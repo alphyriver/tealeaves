@@ -30,7 +30,7 @@ def _routes(monkeypatch, routes, key=True):
     does and the web app and MCP server don't."""
     from tealeaves import runs
     calls = []
-    monkeypatch.setattr(runs, "litellm_routes", lambda c: calls.append(1) or routes)
+    monkeypatch.setattr(runs, "read_routes", lambda c: calls.append(1) or routes)
     real = cfg.read_secret.__wrapped__ if hasattr(cfg.read_secret, "__wrapped__") else cfg.read_secret
 
     def read_secret(name, required=True):
@@ -50,9 +50,16 @@ def _routes(monkeypatch, routes, key=True):
 
 @pytest.mark.parametrize("host,expected", [
     ("127.0.0.1", "lan"), ("192.168.1.20", "lan"), ("10.0.0.5", "lan"), ("172.18.0.4", "lan"), ("::1", "lan"),
-    ("169.254.1.1", "lan"), ("8.8.8.8", "outside"), ("2606:4700::1111", "outside"), (None, "unknown"), ("", "unknown"),
+    ("169.254.1.1", "lan"), ("8.8.8.8", "outside"), ("2606:4700::1111", "outside"),
+    ("172.31.255.1", "lan"), ("fd12:3456::1", "lan"), ("fe80::1", "lan"), ("::ffff:192.168.1.20", "lan"), ("0.0.0.0", "lan"),
+    # private to Python, and what a proxy tool answers for any public server (#467)
+    ("198.18.0.7", "outside"), ("198.19.255.1", "outside"), ("fc00::7", "outside"), ("192.0.2.1", "outside"),
+    ("fdfe:dcba:9876::5", "outside"), ("fd7a:115c:a1e0::1234", "outside"),
+    ("203.0.113.9", "outside"), ("240.0.0.1", "outside"), ("100.64.0.1", "outside"), ("172.32.0.1", "outside"),
+    ("::ffff:8.8.8.8", "outside"), ("64:ff9b::808:808", "outside"), ("2001:db8::1", "outside"),
+    (None, "unknown"), ("", "unknown"),
 ])
-def test_an_address_is_on_this_network_only_when_loopback_private_or_link_local(host, expected):
+def test_an_address_is_on_this_network_only_when_a_home_network_uses_it(host, expected):
     assert gate._host_place(host) == expected
 
 
@@ -79,9 +86,51 @@ def test_a_route_without_an_address_is_local_only_for_ollama():
     assert gate.route_place({"model": "ollama/qwen3:14b"}) == "lan"
     assert gate.route_place({"model": "ollama_chat/qwen3:14b"}) == "lan"
     assert gate.route_place({"model": "openai/gpt-x"}) == "outside"
+    for tag in ("gpt-oss:120b-cloud", "glm-4.6:cloud", "x:Cloud"):  # Ollama passes these on to its own servers (#467)
+        assert gate.route_place({"model": f"ollama_chat/{tag}"}) == "outside"
+        assert gate.route_place({"model": f"openai/{tag}", "api_base": "http://192.168.1.20:11434/v1"}) == "outside"
+        assert gate.route_place({"model": tag, "provider": "ollama"}) == "outside"
+    for name in ("cloud", "x-cloud:8b", "my-cloud", "x:cloudy", "x:8b"):
+        assert gate.route_place({"model": f"ollama/{name}"}) == "lan"
+    # a provider set apart from the name goes before it in LiteLLM (#467)
+    assert gate.route_place({"model": "ollama/x", "provider": "openai"}) == "outside"
+    assert gate.route_place({"model": "ollama/x", "provider": "litellm_proxy"}) == "outside"
+    assert gate.route_place({"model": "x", "provider": "ollama"}) == "lan"
     assert gate.route_place({"model": "openai/x", "api_base": "http://192.168.1.20:8080/v1"}) == "lan"
     assert gate.route_place({"model": "openai/x", "api_base": "10.1.2.3:8080/v1"}) == "lan"
     assert gate.route_place({"model": "openai/x", "api_base": "https://8.8.8.8/v1"}) == "outside"
+
+
+def test_a_route_with_a_stored_credential_doesnt_say_where_it_goes():
+    """The credential can hold an address, which LiteLLM can use before the route's own (#467)."""
+    home, away = "http://192.168.1.20:11434", "https://8.8.8.8"
+    assert gate.route_place({"model": "ollama/qwen3:14b", "credential": True}) == "unlisted"
+    assert gate.route_place({"model": "openai/x", "credential": True}) == "unlisted"
+    assert gate.route_place({"model": "ollama/x", "credential": True, "api_base": home}) == "unlisted"
+    assert gate.route_place({"model": "ollama/x", "credential": True, "api_base": away}) == "outside"
+
+
+def test_a_route_with_fallbacks_of_its_own_doesnt_say_where_it_goes():
+    """LiteLLM follows them for chat although every request says disable_fallbacks (#467)."""
+    assert gate.route_place({"model": "openai/x", "api_base": "http://192.168.1.20:8080", "also": True}) == "unlisted"
+
+
+def test_a_routes_base_url_only_makes_it_stricter():
+    home, away = "http://192.168.1.20:11434", "https://8.8.8.8"
+    assert gate.route_place({"model": "ollama/x", "base_url": away}) == "outside"
+    assert gate.route_place({"model": "ollama/x", "base_url": home}) == "lan"
+    assert gate.route_place({"model": "openai/x", "base_url": home}) == "outside"  # LiteLLM embeds at OpenAI all the same
+    assert gate.route_place({"model": "ollama/x", "api_base": home, "base_url": away}) == "outside"
+    assert gate.route_place({"model": "ollama/x", "api_base": away, "base_url": home}) == "outside"
+    assert gate.route_place({"model": "ollama/x", "api_base": home, "base_url": "http://[::1"}) == "unlisted"
+
+
+def test_your_own_model_with_a_stored_credential_reads_no_name(conn, monkeypatch):
+    """The gateway doesn't show where it runs, so it is treated as outside: stand-ins only, no extra check (#467)."""
+    c = _cfg()
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama_chat/x", "credential": True}])
+    assert gate.reader_place(c) == "outside" and gate.reader_outside(c)
+    assert gate.record_place(conn, c) == "outside"  # what the web app and the MCP server go by
 
 
 def test_reader_place_reads_the_gateway_once_a_minute(monkeypatch):
@@ -95,7 +144,7 @@ def test_reader_place_reads_the_gateway_once_a_minute(monkeypatch):
                           {"alias": "local-reader", "model": "anthropic/claude"}])
     assert gate.reader_place(c) == "outside" and gate.reader_outside(c)  # any outside route makes it outside
     _routes(monkeypatch, [{"alias": "local-embed", "model": "ollama/bge-m3"}])
-    assert gate.reader_place(c) == "unknown"  # no route for it
+    assert gate.reader_place(c) == "outside"  # no route for it (#467)
     _routes(monkeypatch, None)
     assert gate.reader_place(c) == "unknown" and not gate.reader_outside(c)  # the gateway didn't answer
 
@@ -405,8 +454,8 @@ def test_the_name_model_extra_check_and_reader_checks(conn, monkeypatch):
     gate._forget_place()
     _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
     assert gate.reasons(gate.status(conn, c)) == [
-        "your own model is at an outside address, so the extra check doesn't run",
-        "your own model is at an outside address"]
+        "your own model is at an outside address, or its address isn't known, so the extra check doesn't run",
+        "your own model is at an outside address, or the model gateway doesn't list it or doesn't show its address"]
     gate._forget_place()
     _routes(monkeypatch, None)
     assert gate.reasons(gate.status(conn, c)) == ["where your own model runs couldn't be checked"]
@@ -428,11 +477,11 @@ def test_remote_detector_health(monkeypatch):
 
     det = names.RemoteDetector("http://names:8082", timeout=60)
     seen = []
-    monkeypatch.setattr(httpx, "get", lambda url, timeout: seen.append((url, timeout)) or R({"ok": True}))
+    monkeypatch.setattr(httpx, "get", lambda url, timeout, **way: seen.append((url, timeout)) or R({"ok": True}))
     assert det.health() == {"ok": True} and seen == [("http://names:8082/health", 3.0)]
-    monkeypatch.setattr(httpx, "get", lambda url, timeout: R(["not", "a", "dict"]))
+    monkeypatch.setattr(httpx, "get", lambda url, timeout, **way: R(["not", "a", "dict"]))
     assert det.health() == {"ok": False}
-    monkeypatch.setattr(httpx, "get", lambda url, timeout: R({}, 503))
+    monkeypatch.setattr(httpx, "get", lambda url, timeout, **way: R({}, 503))
     assert det.health() == {"ok": False}
 
 
@@ -557,13 +606,14 @@ def test_gate_rows_say_each_state():
     assert details[4] == "Off in Settings, under Privacy checks."
     assert details[5].startswith("Off: your own model is at an outside address")
     assert details[6] == "Off: your model isn't answering."
-    assert details[7].startswith("At an outside address, so it is treated as outside")
+    assert details[7].startswith("At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is treated")
 
 
 def test_settings_say_why_an_outside_reader_reads_stand_ins(conn, monkeypatch):
     from tealeaves import models
     _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
-    assert "address outside your network, so it reads stand-ins only" in models.roles(conn, _cfg())[0].note
+    models.record(conn, _cfg())
+    assert "It is at an address outside your network. It reads stand-ins only" in models.roles(conn, _cfg())[0].note
     gate._forget_place()
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/q"}])
     assert "outside" not in models.roles(conn, _cfg())[0].note
@@ -590,6 +640,9 @@ def test_the_worker_records_the_place_only_when_it_changes_or_is_old(conn, monke
     assert gate.record_place(conn, c) == "outside" and len(writes) == 1   # old: rewritten so readers see it's current
     _routes(monkeypatch, None)
     assert gate.record_place(conn, c) is None and len(writes) == 1   # the gateway didn't answer: left to age out
+    cfg.set_state(conn, gate.PLACE_KEY, {**cfg.get_state(conn, gate.PLACE_KEY), "place": "lan"})
+    _routes(monkeypatch, [{"alias": "*", "model": "ollama/*"}])
+    assert gate.record_place(conn, c) == "outside"   # it answered, and doesn't list the model (#467)
 
 
 def test_without_the_gateways_key_the_place_comes_from_the_workers_record(conn, monkeypatch):
@@ -600,7 +653,7 @@ def test_without_the_gateways_key_the_place_comes_from_the_workers_record(conn, 
 
     def recorded(**rec):
         gate._forget_place()
-        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": base, "alias": "local-reader",
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": base, "alias": "local-reader", "rules": gate.PLACE_RULES,
                                              "at": time.time(), **rec})
         conn.commit()
         return gate.reader_place(c)
@@ -633,7 +686,7 @@ def test_without_the_gateways_key_the_gateway_isnt_asked(conn, monkeypatch):
     calls = _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen"}], key=False)
     c = _cfg()
     cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader",
-                                         "at": time.time()})
+                                         "at": time.time(), "rules": gate.PLACE_RULES})
     conn.commit()
     assert gate.reader_place(c) == "lan" and calls == []
     gate._forget_place()

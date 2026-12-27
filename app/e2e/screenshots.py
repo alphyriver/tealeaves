@@ -18,6 +18,7 @@ import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote_plus
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
@@ -123,6 +124,16 @@ def _embedding(place: str | None) -> None:
             c = cfg.Config.load(conn)
             cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
                                                  "alias": c.get("analysis.models.embed"), "at": time.time()})
+
+
+def _unchecked(on: bool) -> None:
+    """Text for your own model, at an outside address, that waits for the names service (#467)."""
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.UNCHECKED_KEY}",))
+        if on:
+            gate.note_unchecked(conn)
 
 
 _REAL_RECALL = []
@@ -494,6 +505,7 @@ def _oidc(on: bool) -> None:
 
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
+    from tealeaves.metrics import push
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
@@ -509,6 +521,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
+        ("status-names-unchecked", "/status", {"unchecked": True}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -517,6 +530,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-selected-dark", "/people", {"select": 2, "dark": True}),
         ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
         ("people-done", f"/people?done=track&ids={tracked[0]}.{tracked[1]}#done", {}),
+        ("people-figures-left", "/people?msg=" + quote_plus(  # after forgetting someone (#430)
+            "Forgotten. 212 messages and everything made from them are deleted, and later imports leave this person out."
+            + push._still_there("their figures", [17], "http://192.168.1.10:8428 didn't answer or refused", "that VictoriaMetrics")), {}),
         ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
@@ -553,6 +569,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
+        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
@@ -601,6 +618,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-sent-dark", "/requests/sent", {"requests": True, "dark": True}),
         ("requests-checks", "/requests/checks", {}),
         ("requests-checks-dark", "/requests/checks", {"dark": True}),
+        ("requests-checks-outside", "/requests/checks", {"reader": "outside"}),
         ("requests-checks-text", "/requests/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
         ("requests-names", "/requests/names", {}),
         ("requests-names-dark", "/requests/names", {"dark": True}),
@@ -706,6 +724,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))
+    _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))

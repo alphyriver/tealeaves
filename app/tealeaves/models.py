@@ -73,11 +73,11 @@ class Role:
 
 # ---------------------------------------------------------------- the worker's record
 
-def record(conn, c, routes: list[dict] | None) -> None:
+def record(conn, c) -> None:
     """The worker's part: keep what the gateway routes each name to, where that runs, and whether the model server has
     it. Written when that changes, or when the record gets old, so the page can tell a current one."""
     from . import runs
-    if routes is None:
+    if (routes := runs.litellm_routes(c)) is None:
         return
     mine = [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, gate.gateway_place(c))} for r in routes]
     old = cfg.get_state(conn, KEY) or {}
@@ -107,7 +107,7 @@ def _place(route: dict, gateway: str) -> str:
     """Where a route's model runs, for a text that goes through a gateway at that place: what it passes on has left your
     network when it is outside, and may have when nobody here can say where it is."""
     place = gate.route_place(route)
-    return place if gateway == "lan" else "outside" if "outside" in (gateway, place) else "unknown"
+    return place if gateway == "lan" or place == "outside" else gateway if gateway == "outside" else "unknown"
 
 
 BUSY = "busy"
@@ -162,7 +162,7 @@ def _routes(conn) -> tuple[dict[str, dict], str, bool]:
             out[r["alias"]] = dict(r)
             continue
         one["model"] = " and ".join(sorted({*str(one["model"]).split(" and "), str(r["model"])}))
-        one["place"] = next((p for p in ("outside", "unlisted", "unknown") if p in (one["place"], r["place"])), "lan")
+        one["place"] = gate._strictest([one["place"], r["place"]])
         one["has"] = next((h for h in (DOWN, False, None) if h in (one["has"], r["has"])), True)
     return out, rec.get("server") or "", fresh
 
@@ -245,7 +245,8 @@ def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str,
     model = str(route.get("model") or "")
     role.model = short(model or given or _shipped(alias))
     role.where = {"lan": "Your own server, through the model gateway",
-                  "outside": "Outside your network, through the model gateway"}.get(route.get("place") or "", "")
+                  "outside": "Outside your network, through the model gateway",
+                  "unlisted": "The model gateway doesn't show where"}.get(route.get("place") or "", "")
     role.set_in(_gateway_line(alias, model))
     if role.state != "ready":
         return role
@@ -304,9 +305,15 @@ def _reader(conn, c, routes, server, fresh) -> Role:
     elif role.state == "ready" and (why := _failed(conn, mine, role.last, unlike=_search_failed(c))):
         role.state, role.note = "failing", why
     if gate.reader_outside(c):
+        place = (routes.get(alias) or {}).get("place")
+        why = ("The model gateway is at an address outside your network." if gate.gateway_outside(c) else
+               "It is at an address outside your network." if place == "outside" else
+               "The model gateway doesn't show where it runs, so it counts as outside your network." if place == "unlisted" else
+               "It counts as outside your network until the model gateway says where it runs.")
         role.note = (role.note + " " if role.note else "") + (
-            ("The model gateway" if gate.gateway_outside(c) else "It") + " is at an address outside your network, so it reads stand-ins only, the extra check doesn't run and the "
-            "reviewing model's label tasks wait.")
+            f"{why} It reads stand-ins only, the extra check doesn't run and the reviewing model's label tasks wait.")
+        if gate.unchecked(conn):
+            role.note += " Its jobs wait until the name model can read their text first."
     return role
 
 
@@ -441,6 +448,10 @@ def _names(c) -> Role:
         role.more = ("Or, to use one that you have trained on your own chats instead, only this line and the last command:",
                      other["line"])
     role.commands = [f"{job} anonymiser-eval --archive --name-model gliner", command]   # downloads it, and measures it
+    if gate.address_place(detector.url) == "outside":
+        role.where, role.state, role.never = "At an address outside your network", "failing", ""
+        role.note = "No text is sent to it there, so nothing with free text is sent out. Run it on your own network."
+        return role
     said = detector.health()
     if not said.get("ok"):
         role.state, role.never = "failing", ""

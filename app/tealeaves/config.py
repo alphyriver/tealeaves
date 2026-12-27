@@ -133,7 +133,7 @@ DEFAULTS: dict[str, Any] = {
             "temperature": 0.2, "rating_temperature": 0.0, "json_schema": False, "cache_prompt": False,
             "thinking": None},
     "metrics": {
-        "victoriametrics_url": "http://victoriametrics:8428",
+        "victoriametrics_url": "",  # where the figures for the dashboards go (metrics.push.address); empty = nowhere
         "push_after_import": True,
         "min_messages_for_series": 20,
     },
@@ -402,6 +402,13 @@ def unknown_keys(data: dict) -> list[str]:
     return sorted(out)
 
 
+def is_set(c: "Config", dotted: str) -> bool:
+    """Whether the environment or config.yaml sets a key, to its default too: what tells a choice from a default."""
+    p = config_path()
+    data = yaml.safe_load(p.read_text()) if p.exists() else None
+    return dotted in c.env or get_path(data or {}, dotted, _ABSENT) is not _ABSENT
+
+
 def in_yaml(key: str) -> bool:
     """Whether config.yaml itself has this top-level key: load_yaml has every default in it too."""
     p = config_path()
@@ -566,14 +573,21 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
     return out
 
 
+# Keys whose default can be a choice: UTC, or Status says that no zone is set, and no address for the figures, or an
+# install from before 0.13.0 goes on sending them (#430).
+CHOSEN = ("timezone", "metrics.victoriametrics_url")
+
+
 def env_lines(c: "Config") -> list[str]:
-    """TEALEAVES__* lines for every key whose effective value differs from its default, to move a config.yaml (and
-    the Settings page's values) into a compose file. Secrets are files and never config keys, so none is printed."""
+    """TEALEAVES__* lines for every key whose effective value differs from its default, and those of CHOSEN that are set,
+    to move a config.yaml (and the Settings page's values) into a compose file. Secrets are files and never config
+    keys, so none is printed."""
     lines = []
     defaults = flatten(DEFAULTS)
     for key in sorted(public_keys()):
         value = c.get(key, defaults.get(key))
-        if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str):
+        if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str) \
+                and not (key in CHOSEN and is_set(c, key)):
             continue
         if key not in defaults and value is None:
             continue

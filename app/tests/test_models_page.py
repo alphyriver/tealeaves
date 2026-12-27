@@ -32,14 +32,22 @@ def one_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+def _record(conn, c, routes) -> None:
+    """The worker's minute, with a gateway that answers with these routes, or not at all."""
+    from tealeaves import models, runs
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(runs, "litellm_routes", lambda c: routes)
+        models.record(conn, c)
+
+
 def _known(conn, monkeypatch, served=("reader:14b", "second:14b", "embedder:latest"), kind="ollama", routes=ROUTES):
     """The worker's record, as it makes it from what the gateway and the model server say."""
-    from tealeaves import models, runs
+    from tealeaves import runs
     from tealeaves.privacy import gate
     monkeypatch.setattr(runs, "read_model_server",
                         lambda c: None if served is None else {"kind": kind, "models": dict.fromkeys(served, "d")})
     monkeypatch.setattr(gate, "_host_place", lambda host: "lan")
-    models.record(conn, _cfg(), routes)
+    _record(conn, _cfg(), routes)
 
 
 def _roles(conn, **over):
@@ -196,7 +204,7 @@ def test_where_a_model_runs_is_said_as_the_privacy_checks_say_it(conn, one_env, 
 
     def kept(*routes):
         conn.execute("DELETE FROM settings")
-        models.record(conn, _cfg(), list(routes))
+        _record(conn, _cfg(), list(routes))
         return models._routes(conn)[0]["local-reader"]
     at = ["lan"]
     monkeypatch.setattr(gate, "gateway_place", lambda c: at[0])
@@ -242,7 +250,7 @@ def test_a_model_that_the_server_has_under_another_name_isnt_missing(conn, one_e
 
     def has(**over):
         conn.execute("DELETE FROM settings")
-        models.record(conn, _cfg(**over), routes)
+        _record(conn, _cfg(**over), routes)
         return [r["has"] for r in cfg.get_state(conn, models.KEY)["routes"]]
     assert has() == [None, None, None]     # one model, which answers to any name
     listed["models"] = {"mine": {}, "embedder": {}}
@@ -263,7 +271,7 @@ def test_an_ollama_of_your_own_is_named_and_a_kind_that_isnt_one_stops_nothing(c
     assert _roles(conn)["reader"].note.endswith("Download it there with ollama pull reader:14b")
     monkeypatch.undo()
     conn.execute("DELETE FROM settings")
-    models.record(conn, _cfg(llm__model_server__kind="llamacpp"), routes)
+    _record(conn, _cfg(llm__model_server__kind="llamacpp"), routes)
     assert [r["has"] for r in cfg.get_state(conn, models.KEY)["routes"]] == [None, None, None]
 
 
@@ -366,7 +374,7 @@ def test_a_model_server_that_is_off_is_never_ready(conn, monkeypatch, one_env):
     def look(answer, *routes):
         says[0] = answer
         cfg.set_state(conn, models.KEY, {**(cfg.get_state(conn, models.KEY) or {}), "at": 0})   # it is time to ask again
-        models.record(conn, _cfg(), list(routes or ROUTES))
+        _record(conn, _cfg(), list(routes or ROUTES))
         return [r["has"] for r in cfg.get_state(conn, models.KEY)["routes"]]
 
     def status(code):
@@ -389,8 +397,8 @@ def test_a_model_server_that_is_off_is_never_ready(conn, monkeypatch, one_env):
     assert _roles(conn)["reader"].note == models.SERVER_DOWN   # one of two places that the name goes to is off
     asked = []
     monkeypatch.setattr(runs, "read_model_server", lambda c: asked.append(1) or here)
-    models.record(conn, _cfg(), ROUTES[:1])
-    models.record(conn, _cfg(), ROUTES[:1])
+    _record(conn, _cfg(), ROUTES[:1])
+    _record(conn, _cfg(), ROUTES[:1])
     assert asked == [1] and _roles(conn)["reader"].state == "ready"   # and it is asked at once when it was off
 
 
@@ -412,34 +420,34 @@ def test_the_worker_keeps_what_the_gateway_said_and_writes_it_only_when_it_chang
     from tealeaves import config as cfg, models, runs
     asked = []
     monkeypatch.setattr(runs, "read_model_server", lambda c: asked.append(1) or {"kind": "ollama", "models": {}})
-    models.record(conn, _cfg(), None)
+    _record(conn, _cfg(), None)
     assert cfg.get_state(conn, models.KEY) is None
-    models.record(conn, _cfg(), ROUTES)
+    _record(conn, _cfg(), ROUTES)
     first = cfg.get_state(conn, models.KEY)
     assert [r["has"] for r in first["routes"]] == [False, False, False, None]   # the outside one isn't this server's
     assert "api_base" not in str(first)
-    models.record(conn, _cfg(), ROUTES)
+    _record(conn, _cfg(), ROUTES)
     assert len(asked) == 2 and cfg.get_state(conn, models.KEY) == first   # a missing model is looked for again
     monkeypatch.setattr(runs, "read_model_server", lambda c: asked.append(1) or {
         "kind": "ollama", "models": {"reader:14b": "", "second:14b": "", "embedder:latest": ""}})
-    models.record(conn, _cfg(), ROUTES)
+    _record(conn, _cfg(), ROUTES)
     first = cfg.get_state(conn, models.KEY)
     assert [r["has"] for r in first["routes"]] == [True, True, True, None]
-    models.record(conn, _cfg(), ROUTES)
+    _record(conn, _cfg(), ROUTES)
     assert len(asked) == 3 and cfg.get_state(conn, models.KEY) == first
     cfg.set_state(conn, models.KEY, {**first, "at": time.time() - 400})   # asked again, but nothing to write
-    models.record(conn, _cfg(), ROUTES)
+    _record(conn, _cfg(), ROUTES)
     assert len(asked) == 4 and cfg.get_state(conn, models.KEY)["at"] < time.time() - 300
     cfg.set_state(conn, models.KEY, {**first, "at": time.time() - 7200})
     got = _roles(conn)["reader"]
     assert got.state == "unknown" and "may be out of date" in got.note and got.model == "reader:14b"
-    models.record(conn, _cfg(), ROUTES[1:])
+    _record(conn, _cfg(), ROUTES[1:])
     got = _roles(conn)
     assert got["reader"].state == "unset" and "no model named local-reader" in got["reader"].note
     assert _roles(conn, analysis__models__local="my-reader")["reader"].line == "model: provider/model"
     _known(conn, monkeypatch, served=(), kind="openai")
     monkeypatch.setattr(runs, "model_server", lambda c: ("openai", "http://ollama:11434/v1"))
-    models.record(conn, _cfg(), ROUTES)
+    _record(conn, _cfg(), ROUTES)
     assert _roles(conn)["reader"].note.startswith("The model server doesn't have this model.")
 
 
@@ -478,3 +486,43 @@ def test_the_lines_and_defaults_are_the_compose_files_own():
     found = dict(re.findall(r"model_name: (\S+)\n\s+litellm_params:\n\s+model: \$\{([^}]+)\}", content))
     assert found == {alias: f"{line}:-{model}" for alias, (line, model) in models.LINES.items()}
     assert f"request_timeout: ${{{models.TIMEOUT_LINE}:-{models.GATEWAY_TIMEOUT}}}" in content
+
+
+@needs_db
+def test_where_a_model_runs_goes_by_the_rules_of_the_privacy_checks(conn, one_env, monkeypatch):
+    """#467: a stored credential or a fallback can send text elsewhere, and one of Ollama's cloud models always does."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import gate
+    _known(conn, monkeypatch)
+    here = ROUTES[0]
+    for route, place in ((here, "lan"), ({**here, "credential": True}, "unlisted"), ({**here, "also": True}, "unlisted"),
+                         ({**here, "model": "ollama_chat/reader:120b-cloud"}, "outside"),
+                         ({**here, "provider": "openai", "api_base": None}, "outside")):
+        conn.execute("DELETE FROM settings")
+        _record(conn, _cfg(), [route])
+        got = _roles(conn)["reader"]
+        assert got.where == {"lan": "Your own server, through the model gateway",
+                             "outside": "Outside your network, through the model gateway",
+                             "unlisted": "The model gateway doesn't show where"}[place]
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    reads = " It reads stand-ins only, the extra check doesn't run and the reviewing model's label tasks wait."
+    for routes, why in (([{**here, "credential": True}], "The model gateway doesn't show where it runs, so it counts as outside your network."),
+                        ([{**here, "model": "ollama_chat/reader:cloud"}], "It is at an address outside your network."),
+                        (ROUTES[1:], "The model gateway has no model named local-reader. It counts as outside your network "
+                                     "until the model gateway says where it runs.")):
+        conn.execute("DELETE FROM settings")
+        _record(conn, _cfg(), routes)
+        assert _roles(conn)["reader"].note == why + reads
+    gate.note_unchecked(conn)
+    assert _roles(conn)["reader"].note.endswith(" Its jobs wait until the name model can read their text first.")
+    assert cfg.get_state(conn, gate.UNCHECKED_KEY)
+
+
+@needs_db
+def test_a_names_service_outside_your_network_is_never_asked(conn, one_env, monkeypatch):
+    from tealeaves.privacy import gate, names
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: pytest.fail("nothing is sent there"))
+    monkeypatch.setattr(gate, "address_place", lambda url: "outside")
+    got = _roles(conn, anonymiser__name_model__enabled=True)["names"]
+    assert (got.state, got.where, got.never) == ("failing", "At an address outside your network", "")
+    assert got.note == "No text is sent to it there, so nothing with free text is sent out. Run it on your own network."
