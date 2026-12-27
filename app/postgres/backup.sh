@@ -15,6 +15,7 @@ set -Eeuo pipefail
 
 BACKUP_DIR=${BACKUP_DIR:-/backups}
 AT=${BACKUP_AT:-02:30}
+MODE=${1:-run}
 KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}
 KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}
 RECIPIENT=${BACKUP_RECIPIENT_FILE:-/run/secrets/tealeaves/backup_age_recipient}
@@ -40,7 +41,7 @@ prune() {  # $1 folder, $2 how many to keep
   for f in "${old[@]}"; do rm -f -- "$1/$f"; done
 }
 
-once() {
+once() (  # in a subshell, so the lock goes with it: the service that runs every night would keep it until the next one
   umask 077
   mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly"
   exec 9>"$BACKUP_DIR/.lock"
@@ -78,26 +79,62 @@ once() {
   bytes=$(stat -c %s "$BACKUP_DIR/daily/$name")
   finish_row "$row" done "$name" "$bytes" ""
   say "backed up to $name ($bytes bytes)"
+)
+
+# When this service runs, for Settings. Its clock is TZ as this container reads it, which can differ from the app's and
+# from what the app would make of the same name, so it says the moment of its next run, and how far its clock is from
+# UTC then and half a year on. Tried again until it is kept, since on a first start the app may still be making the
+# tables. Said again after every night, so that Settings can tell when this service is gone.
+record_schedule() { until tell "" "$1"; do sleep 30; done; }
+tell() {  # $1 what stops this service, or nothing; $2 its next run, in seconds since 1970
+  local next=${2:-0}
+  sql -v at="$AT" -v tz="${TZ:-UTC}" -v problem="$1" -v next="$next" -v known="$(zone_known && echo true || echo false)" \
+    -v then="$(date -d "@$next" +%z)" -v later="$(date -d "@$((next + 182 * 86400))" +%z)" 2>/dev/null <<'SQL'
+INSERT INTO settings (key, value, source)
+VALUES ('state.backup_schedule',
+        jsonb_strip_nulls(jsonb_build_object('at', :'at', 'tz', :'tz', 'problem', NULLIF(:'problem', ''), 'next', :'next'::bigint,
+                                             'known', :'known'::boolean, 'offsets', jsonb_build_array(:'then', :'later'))), 'state')
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+SQL
+}
+# Whether this container knows the time zone in TZ: a zone it has a file for, or one that gives its own hours (SGT-8). For
+# any other, date uses UTC without a word.
+zone_known() {
+  local tz=${TZ:-UTC}
+  [ -f "/usr/share/zoneinfo/${tz#:}" ] || [[ "$tz" =~ ^(<[^>]+>|[A-Za-z]{3,})[+-]?[0-9] ]]
+}
+# A setting this service can't use: say so in the log and, for Settings, in place of the schedule kept before. A one-off
+# backup only says it: the service that runs every night can be another container, with settings of its own.
+refuse() { say "$1"; [ "$MODE" != run ] || tell "$1" || true; exit 1; }
+
+# When $1 (today, tomorrow) is at $AT. On the night the clocks go forward that time can be missing, which date refuses:
+# then it is as long before or after noon as on any other day, so an hour off, and never a night without a backup.
+moment() {
+  date -d "$1 $AT" +%s 2>/dev/null && return
+  local h=${AT%:*} m=${AT#*:}
+  echo $(($(date -d "$1 12:00" +%s) + (10#$h * 60 + 10#$m - 720) * 60))
 }
 
 run() {
-  [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { say "BACKUP_AT must be HH:MM, not $AT"; exit 1; }
+  [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || refuse "BACKUP_AT must be HH:MM, not $AT"
   say "backing up every night at $AT ($(date +%Z))"
+  local now next recorder=
   while true; do
-    local now next
     now=$(date +%s)
-    next=$(date -d "today $AT" +%s)
-    [ "$next" -gt "$now" ] || next=$(date -d "tomorrow $AT" +%s)
+    next=$(moment today)
+    [ "$next" -gt "$now" ] || next=$(moment tomorrow)
+    [ -z "$recorder" ] || kill "$recorder" 2>/dev/null || true   # last night's, if it never got through
+    record_schedule "$next" 9>&- & recorder=$!   # without the lock that once took, which it would keep
     sleep $((next - now))
     once || true   # a failed night is recorded; the next night tries again
   done
 }
 
 # Checked before anything runs: prune deletes what is over these, so 0 daily or a word would delete every copy.
-[[ "$KEEP_DAILY" =~ ^[1-9][0-9]{0,3}$ ]] || { say "BACKUP_KEEP_DAILY must be a whole number from 1, not $KEEP_DAILY"; exit 1; }
-[[ "$KEEP_WEEKLY" =~ ^(0|[1-9][0-9]{0,3})$ ]] || { say "BACKUP_KEEP_WEEKLY must be a whole number, not $KEEP_WEEKLY"; exit 1; }
+[[ "$KEEP_DAILY" =~ ^[1-9][0-9]{0,3}$ ]] || refuse "BACKUP_KEEP_DAILY must be a whole number from 1, not $KEEP_DAILY"
+[[ "$KEEP_WEEKLY" =~ ^(0|[1-9][0-9]{0,3})$ ]] || refuse "BACKUP_KEEP_WEEKLY must be a whole number, not $KEEP_WEEKLY"
 
-case "${1:-run}" in
+case "$MODE" in
   run) run ;;
   once) once ;;
   *) say "usage: tealeaves-backup.sh [run|once]"; exit 2 ;;
