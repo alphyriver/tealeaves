@@ -16,6 +16,8 @@ CREATE TABLE follow_ups (
     model          text,                    -- what found it, when a model did
     prompt_version text,
     run_id         bigint REFERENCES analysis_runs(id) ON DELETE SET NULL,
+    named          boolean NOT NULL DEFAULT true,  -- false when the model said no message: then its source is the first
+                                                   -- one of the conversation
     checked_to     timestamptz NOT NULL,    -- messages up to here were read for whether it has been settled
     created_at     timestamptz NOT NULL DEFAULT now(),
     changed_at     timestamptz NOT NULL DEFAULT now(),

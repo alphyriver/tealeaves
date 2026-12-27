@@ -568,8 +568,8 @@ def _sessions_since(ctx: Ctx, pid: int, since: datetime) -> list[tuple]:
 
 def _new_messages(ctx: Ctx, sessions, since: datetime, bud: tb.Budget) -> tuple[dict, list, dict, datetime]:
     """The messages of these conversations since then, all of them: a long conversation is read in pieces, as what settles
-    a follow-up can be anywhere in it. Returns ({S-ref: session id}, the blocks, {S-ref: {number: message id}}, when the
-    newest message in them was sent)."""
+    a follow-up can be anywhere in it. Returns ({S-ref: session id}, [(the messages, the block)], {S-ref: {number: message
+    id}}, when the newest message in them was sent)."""
     ref_map, lines = _refs(sessions)
     blocks, messages, to = [], {}, since
     for ref, started, _p in lines:
@@ -581,20 +581,27 @@ def _new_messages(ctx: Ctx, sessions, since: datetime, bud: tb.Budget) -> tuple[
             continue  # stickers and photos only: nothing to read
         numbers = {r[0]: n for n, r in enumerate(whole, 1)}
         head = f"=== {ref} ({_fmt_time(started, ctx, sessions[0][1])}) ===\n"
-        blocks += [text for _rows, text in tb.pieces(
-            rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, sessions[0][1], numbers), bud,
-            OPEN_LOOPS_MESSAGES)]
+        blocks += tb.pieces(rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, sessions[0][1], numbers),
+                            bud, OPEN_LOOPS_MESSAGES)
         messages[ref] = {numbers[r[0]]: r[0] for r in rows}
     return ref_map, blocks, messages, to
 
 
-def _ask_about_saved(ctx: Ctx, pid: int) -> dict:
+CHECK_AT_ONCE = 12  # saved follow-ups named in one prompt, so that a long list of them leaves room for the messages
+
+
+def _ask_about_saved(ctx: Ctx, pid: int) -> list[dict]:
     """Read what was said since each saved follow-up of this person was last looked at, however long ago that is, for a
-    message that may have settled it. Writes nothing: _note_saved does. When a call fails, what the run found is kept and
-    nothing is noted as read, so the next run reads the same messages; a model server that is down holds the job."""
-    saved = follow_ups.to_check(ctx.conn, pid)
-    since = min((u["checked_to"] for u in saved), default=None)
-    sessions = _sessions_since(ctx, pid, since) if since else []
+    message that may have settled it. Writes nothing: _note_saved does. A model server that is down holds the job."""
+    saved = sorted(follow_ups.to_check(ctx.conn, pid), key=lambda u: (u["checked_to"], u["id"]))
+    return [_ask_about(ctx, pid, saved[i:i + CHECK_AT_ONCE]) for i in range(0, len(saved), CHECK_AT_ONCE)]
+
+
+def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
+    """One prompt's worth of them. When a call fails, what the calls before it read still counts, and the next run
+    starts at the first message that wasn't read."""
+    since = saved[0]["checked_to"]
+    sessions = _sessions_since(ctx, pid, since)
     if not sessions:
         return {}
     version, template = load_prompt("follow_up_check")
@@ -608,33 +615,42 @@ def _ask_about_saved(ctx: Ctx, pid: int) -> dict:
     # of those is deleted, a request held from this goes with it.
     read = sorted({*ref_map.values(), *(sid for u in saved for sid in u["sids"])})
     found: list[tuple] = []
-    model = ctx.llm.local_alias
-    for idx in tb.pack(blocks, bud):
+    model, failed = ctx.llm.local_alias, None
+    for idx in tb.pack([text for _rows, text in blocks], bud):
         try:
-            res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i] for i in idx), [pid],
+            res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i][1] for i in idx), [pid],
                                          schema="follow_up_check", session_ids=read)
         except (LLMError, tb.PromptTooLong) as e:
             if isinstance(e, LLMError):
                 ctx.carry_on(e)
-            return {"not_checked": len(saved), "check_error": str(e)}
+            unread = min(r[1] for rows, _text in blocks[idx[0]:] for r in rows if r[1] > since)
+            to = max((r[1] for rows, _text in blocks[:idx[0]] for r in rows if r[1] < unread), default=since)
+            failed = str(e)
+            break
         for f in res.get("found", []):
             ref = str(f.get("ref", "")).strip()
             mid = messages.get(str(f.get("session_ref", "")).strip(), {}).get(_message_no(f.get("message")))
             if mid is not None and ref[:1] == "F" and ref[1:].isdigit() and 1 <= int(ref[1:]) <= len(saved):
                 found.append((saved[int(ref[1:]) - 1]["id"], mid, str(f.get("says"))))
-    return {"asked": [u["id"] for u in saved], "found": found, "read": read, "to": to, "by": (model, version)}
+    return {"asked": [u["id"] for u in saved], "found": found, "read": read, "to": to, "by": (model, version),
+            "failed": failed}
 
 
-def _note_saved(ctx: Ctx, asked: dict) -> dict:
+def _note_saved(ctx: Ctx, asked: list[dict]) -> dict:
     """Link the messages that may have settled a saved follow-up, which itself stays as the owner left it. Returns, for the
-    job's result, how many were looked at and how many may be settled, or why the check didn't run."""
-    if "asked" not in asked:
-        return asked
-    _still_there(ctx, asked["read"])
-    settled = {uid for uid, mid, says in asked["found"]
-               if follow_ups.possibly(ctx.conn, uid, mid, says, *asked["by"], ctx.run_id)}
-    follow_ups.checked(ctx.conn, asked["asked"], asked["to"])   # no further than was read: more can have come in since
-    return {"checked": len(asked["asked"]), "possibly_settled": len(settled)}
+    job's result, how many were looked at and how many may be settled, and for how many the check stopped, and why."""
+    checked, settled, stopped, error = 0, set(), 0, None
+    for a in filter(None, asked):
+        _still_there(ctx, a["read"])
+        settled |= {uid for uid, mid, says in a["found"]
+                    if follow_ups.possibly(ctx.conn, uid, mid, says, *a["by"], ctx.run_id)}
+        follow_ups.checked(ctx.conn, a["asked"], a["to"])   # no further than was read: more can have come in since
+        if a["failed"]:
+            stopped, error = stopped + len(a["asked"]), a["failed"]
+        else:
+            checked += len(a["asked"])
+    return {**({"checked": checked, "possibly_settled": len(settled)} if checked or settled else {}),
+            **({"not_checked": stopped, "check_error": error} if stopped else {})}
 
 
 # ---------------------------------------------------------------- topics

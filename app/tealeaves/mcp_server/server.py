@@ -575,8 +575,9 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
                          "all. owner: me (Self owes), them, or any. status: open, done, dropped or any. 20 come a "
-                         "page; pass next_cursor as cursor for the next. messages_read below conversation_messages means "
-                         "the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
+                         "page; pass next_cursor as cursor for the next. They are what a model found in the conversations it "
+                         "last read; follow-ups that Self wrote, or keeps from before those, aren't among them. "
+                         "messages_read below conversation_messages means the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
                          "words come only while every privacy check passes; else withheld says why.")
 def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:

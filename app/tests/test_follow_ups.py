@@ -182,7 +182,7 @@ def test_a_later_message_may_have_settled_it_and_the_choice_stays_yours(conn):
     assert o["later"]["mid"] == _mid(conn, BOOKED) and o["later"]["mine"]
     # read once: the next run has nothing new to look at, and saying it is still open takes the message off for good
     assert "checked" not in _run(conn, pid, _model(later=[("F1", "done", BOOKED)]))
-    follow_ups.still_open(conn, fid)
+    follow_ups.still_open(conn, fid, o["later"]["mid"])
     assert "checked" not in _run(conn, pid, _model(later=[("F1", "done", BOOKED)]))
     assert follow_ups.listed(conn, "kept", _today(conn))[0]["later"] is None
     # messages grouped again: it still leads to the conversation its message is in now
@@ -377,6 +377,89 @@ def test_a_choice_about_one_that_names_no_message_is_remembered(conn):
     assert _suggested(conn) == []
 
 
+def test_a_choice_made_before_the_prompt_asked_for_the_message_is_remembered(conn):
+    """As on an upgrade: the saved one stands at the first message, and the next run names the one it is really from."""
+    chat, pid = _chat(conn, 77, "Ana", [(9, ["hello there", "hi", TABLE, "great"]), (1, ["morning", "hi", TABLE, "ok"])])
+    _saved(conn, pid, state="dismissed", messages=[])
+    sid = conn.execute("SELECT session_id FROM findings WHERE follow_up_id IS NOT NULL").fetchone()[0]
+    _run(conn, pid, _model([(TABLE, "Book the table on Friday", {})]))
+    same = conn.execute("SELECT session_id FROM findings WHERE superseded_by IS NULL AND kind = 'open_loop'").fetchone()[0] == sid
+    assert same and _suggested(conn) == []
+    # in another conversation it is another booking, with the same words or not
+    conn.execute("UPDATE findings SET follow_up_id = NULL, session_id = (SELECT max(id) FROM sessions WHERE id <> %s)", (sid,))
+    from tealeaves import follow_ups
+    assert follow_ups.match(conn, pid) == 0 and len(_suggested(conn)) == 1
+
+
+def test_the_same_words_are_the_same_also_when_they_are_all_small(conn):
+    from tealeaves import follow_ups
+    assert follow_ups._alike("Be with Ana", "be with  Ana", {"ana"}) == 1.0
+    assert follow_ups._alike("Be with Ana", "Be for Ana", {"ana"}) == follow_ups._alike("", "x") == 0.0
+
+
+def test_a_suggestion_that_a_later_run_replaced_isnt_saved(conn, ana):
+    """A page opened before the run still shows it; saved, it would stand beside the new one."""
+    from tealeaves import follow_ups
+    _chat_id, _pid, finding = ana
+    new = conn.execute("""INSERT INTO findings (kind, job_key, person_id, session_id, route, model, prompt_version, payload)
+                          SELECT kind, 'new', person_id, session_id, route, 'other', prompt_version, payload FROM findings
+                          WHERE id = %s RETURNING id""", (finding,)).fetchone()[0]
+    conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (new, finding))
+    with pytest.raises(LookupError):
+        follow_ups.save(conn, finding, "kept", _today(conn))
+    assert follow_ups.save(conn, new, "kept", _today(conn))["state"] == "kept"
+
+
+def test_still_open_takes_off_only_the_message_that_was_shown(conn, ana):
+    from tealeaves import follow_ups
+    today = _today(conn)
+    _chat(conn, 78, "Ben", [(1, [BOOKED, "moved to nine"])])
+    fid = follow_ups.save(conn, ana[2], "kept", today)["id"]
+    follow_ups.possibly(conn, fid, _mid(conn, BOOKED), "done", "m", "v", None)
+    follow_ups.possibly(conn, fid, _mid(conn, "moved to nine"), "moved", "m", "v", None)
+    later = lambda: follow_ups.listed(conn, "kept", today)[0]["later"]  # noqa: E731
+    assert later()["text"] == "moved to nine"
+    follow_ups.still_open(conn, fid, later()["mid"])
+    assert later()["text"] == BOOKED and later()["says"] == "Possibly done"
+
+
+def test_a_check_that_stops_halfway_keeps_what_it_had_read(conn, monkeypatch):
+    from tealeaves import follow_ups, llm
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "OPEN_LOOPS_MESSAGES", 4)
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (4, [BOOKED, "nice", "a", "b"]), (2, ["c", "d", "e", "f"])])
+    _saved(conn, pid)
+    monkeypatch.setattr(llm_jobs.tb, "pack", lambda blocks, bud, **_kw: [[i] for i in range(len(blocks))])   # a call for each
+    model = _model(later=[("F1", "done", BOOKED)])
+    find = model.answers["open_loops"]
+
+    def answer(user):
+        if _checks(model)[-1:] == model.calls[-1:] and ": f" in user:
+            raise llm.LLMError("not JSON")
+        return find(user)
+    model.answers["open_loops"] = answer
+    res = _run(conn, pid, model)
+    assert (res["possibly_settled"], res["not_checked"], res["check_error"]) == (1, 1, "not JSON")
+    assert follow_ups.listed(conn, "kept", _today(conn))[0]["later"]["text"] == BOOKED
+    assert conn.execute("SELECT checked_to FROM follow_ups").fetchone()[0] == \
+        conn.execute("SELECT max(sent_at) FROM messages WHERE body = 'b'").fetchone()[0]   # the next run starts after it
+
+
+def test_a_long_list_of_saved_ones_is_checked_a_few_at_a_time(conn, monkeypatch):
+    from tealeaves import follow_ups
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "CHECK_AT_ONCE", 2)
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, "nice"])])
+    ids = [follow_ups.write(conn, _mid(conn, TABLE), f"Thing number {n}", "me", "promise") for n in range(5)]
+    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=5),))
+    model = _model(later=[("F2", "done", BOOKED)])
+    res = _run(conn, pid, model)
+    assert (res["checked"], res["possibly_settled"]) == (5, 2)   # the second of each full pair
+    assert [c["messages"][0]["content"].count("Thing number") for c in _checks(model)] == [2, 2, 1]
+    settled = {o["id"] for o in follow_ups.listed(conn, "kept", _today(conn)) if o["later"]}
+    assert settled == {ids[1], ids[3]}
+
+
 def test_a_numbered_line_keeps_its_own_header_through_the_anonymiser():
     from tealeaves.privacy.anonymiser import structure_kept
     raw = "#1 [Day 3 Sun 18:00] Me: see you\n#2 [Day 3 Sun 18:01] Ana: ok"
@@ -551,8 +634,9 @@ def test_a_date_a_snooze_and_a_message_that_may_have_settled_it(conn, ana):
     page = c.get("/you/follow-ups?show=kept").text
     assert f"Possibly moved to another time. You wrote on {NOW - timedelta(days=1):%-d %b %Y}: “{BOOKED}” Read the conversation" \
         in _flat(page)
+    assert f'name="message" value="{_mid(conn, BOOKED)}"' in page
     assert f'?message={_mid(conn, BOOKED)}#m{_mid(conn, BOOKED)}"' in page
-    assert "is still open" in _flat(c.post("/follow-ups/still-open", data={"saved": fid, "back": "/you"}).text)
+    assert "is still open" in _flat(c.post("/follow-ups/still-open", data={"saved": fid, "message": _mid(conn, BOOKED), "back": "/you"}).text)
     until = today + timedelta(days=9)
     assert f"is due on {until:%-d %b %Y}." in _flat(c.post("/follow-ups/due", data={"saved": fid, "due": until}).text)
     assert "has no date now" in _flat(c.post("/follow-ups/due", data={"saved": fid, "due": ""}).text)

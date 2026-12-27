@@ -102,7 +102,7 @@ def save(conn, finding_id: int, state: str, today: date, until: date | None = No
         """SELECT f.follow_up_id, f.person_id, f.payload, s.chat_id, s.first_message_id, s.started_at, s.ended_at,
                   f.model, f.prompt_version, f.run_id
            FROM findings f JOIN sessions s ON s.id = f.session_id
-           WHERE f.id = %s AND f.kind = 'open_loop' FOR UPDATE OF f""", (finding_id,)).fetchone()
+           WHERE f.id = %s AND f.kind = 'open_loop' AND f.superseded_by IS NULL FOR UPDATE OF f""", (finding_id,)).fetchone()
     if row is None:
         raise LookupError(finding_id)
     saved, pid, payload, chat_id, first, started, ended, model, version, run_id = row
@@ -114,12 +114,12 @@ def save(conn, finding_id: int, state: str, today: date, until: date | None = No
     due = day(payload.get("due"))
     fid = conn.execute(
         """INSERT INTO follow_ups (person_id, chat_id, text, owner, kind, state, snoozed_until, due, due_by, found_by,
-                                   model, prompt_version, run_id, checked_to)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'model', %s, %s, %s,
+                                   model, prompt_version, run_id, named, checked_to)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'model', %s, %s, %s, %s,
                    coalesce((SELECT max(sent_at) FROM messages WHERE id = ANY(%s)), %s)) RETURNING id""",
         (pid, chat_id, str(payload.get("text") or "").strip()[:TEXT_MOST] or "Follow-up", payload.get("owner") or "them",
          payload.get("kind") if payload.get("kind") in KINDS else "promise", state, until, due,
-         "model" if due else None, model, version, run_id, named, started)).fetchone()[0]
+         "model" if due else None, model, version, run_id, bool(named), named, started)).fetchone()[0]
     _link(conn, fid, named or [first])
     conn.execute("UPDATE findings SET follow_up_id = %s WHERE id = %s", (fid, finding_id))
     return {"id": fid, "was": None, "until": None, "state": state}
@@ -174,9 +174,11 @@ def set_due(conn, follow_up_id: int, due: date | None) -> None:
                  (due, "you" if due else None, follow_up_id))
 
 
-def still_open(conn, follow_up_id: int) -> None:
-    """The later messages didn't settle it: their links go. They were read already, so they aren't brought up again."""
-    conn.execute("DELETE FROM follow_up_messages WHERE follow_up_id = %s AND role = 'later'", (follow_up_id,))
+def still_open(conn, follow_up_id: int, message_id: int) -> None:
+    """This later message didn't settle it: its link goes. It was read already, so it isn't brought up again. Another one
+    that may have shows in its place."""
+    conn.execute("DELETE FROM follow_up_messages WHERE follow_up_id = %s AND message_id = %s AND role = 'later'",
+                 (follow_up_id, message_id))
 
 
 # ---------------------------------------------------------------- what a run does with them
@@ -184,24 +186,24 @@ def still_open(conn, follow_up_id: int) -> None:
 def match(conn, pid: int) -> int:
     """Link this person's current suggestions to the saved follow-ups they are, so they aren't suggested again.
     A pair shares a source message, the one to act and enough of its words (ALIKE), the two people's names aside; each
-    saved one takes at most one suggestion, the closest in words, so two follow-ups from one message stay two. One that
-    names no message counts as from the first of its conversation, as save() has it. Returns how many were linked."""
+    saved one takes at most one suggestion, the closest in words, so two follow-ups from one message stay two. Where a
+    model named no message for one of the two, as before the prompt asked for it, the same conversation is enough.
+    Returns how many were linked."""
     names = {w for (name,) in conn.execute("SELECT display_name FROM persons WHERE id = %s OR id = %s",
                                            (pid, db.me_person_id(conn))) for w in _words(name)}
     saved = conn.execute(
-        """SELECT u.id, u.owner, u.text, array_agg(l.message_id) FROM follow_ups u
-           JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
+        f"""SELECT u.id, u.owner, u.text, u.named, array_agg(l.message_id), array_agg(({_SESSION})) FROM follow_ups u
+           JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source' JOIN messages m ON m.id = l.message_id
            WHERE u.person_id = %s GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()
     found = conn.execute(
-        """SELECT f.id, f.payload->>'owner', f.payload->>'text', coalesce(f.payload->'messages', to_jsonb(ARRAY[s.first_message_id]))
-           FROM findings f LEFT JOIN sessions s ON s.id = f.session_id
-           WHERE f.kind = 'open_loop' AND f.person_id = %s AND f.superseded_by IS NULL AND f.follow_up_id IS NULL
-           ORDER BY f.id""", (pid,)).fetchall()
+        """SELECT id, payload->>'owner', payload->>'text', payload->'messages', session_id FROM findings
+           WHERE kind = 'open_loop' AND person_id = %s AND superseded_by IS NULL AND follow_up_id IS NULL
+           ORDER BY id""", (pid,)).fetchall()
     pairs = []
-    for fid, owner, text, messages in found:
-        for uid, its_owner, its_text, sources in saved:
-            if owner == its_owner and set(_ids(messages)) & set(sources) \
-                    and (near := _alike(text, its_text, names)) >= ALIKE:
+    for fid, owner, text, messages, sid in found:
+        for uid, its_owner, its_text, named, sources, sids in saved:
+            together = set(_ids(messages)) & set(sources) if named and _ids(messages) else sid is not None and sid in sids
+            if owner == its_owner and together and (near := _alike(text, its_text, names)) >= ALIKE:
                 pairs.append((-near, uid, fid))
     taken: set[tuple[str, int]] = set()
     linked = 0
@@ -276,5 +278,8 @@ ALIKE = 0.3  # of the words in either: "Book a table for Friday" and "Reserve th
 
 def _alike(a, b, names=frozenset()) -> float:
     """How much two descriptions share, 0 to 1. names: words that say nothing about the matter, as both may hold them."""
-    x, y = _words(a) - names, _words(b) - names
+    x, y = _words(a), _words(b)
+    if str(a or "").casefold().split() == str(b or "").casefold().split():
+        return 1.0   # also when all of it is small words and names
+    x, y = x - names, y - names
     return len(x & y) / len(x | y) if x and y else 0.0

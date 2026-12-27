@@ -97,11 +97,11 @@ def due(saved: str = Form(""), due: str = Form(""), back: str = Form("")):
 
 
 @router.post("/follow-ups/still-open")
-def still_open(saved: str = Form(""), back: str = Form("")):
+def still_open(saved: str = Form(""), message: str = Form(""), back: str = Form("")):
     """The message shown as possibly settling it didn't."""
     fid = _int_or_none(saved) or 0
     with db.tx() as conn:
-        follow_ups.still_open(conn, fid)
+        follow_ups.still_open(conn, fid, _int_or_none(message) or 0)
     return _back(back, did="open", id=fid)
 
 
