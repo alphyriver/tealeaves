@@ -875,6 +875,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True, "reader": "unknown"}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
+        # the parts of pages in the README: docs/assets/<name>-light.png and <name>-dark.png (#291)
+        *((f"readme-{name}{'-dark' if dark else ''}", path, {"part": part, "dark": dark})
+          for name, path, part in (("overview", "/", ("body", 860)),
+                                   ("conversation", f"/conversations/{seeded['conversation']}", ("main", 900)),
+                                   ("person", f"/people/{mei}", ("#together", 900)),
+                                   ("status", "/status", ("h2:has-text('What is ready')", 900))) for dark in (False, True)),
         ("conversation-outside-summary", f"/conversations/{seeded['conversation']}", {"outside_summary": True}),
         ("chats", "/chats", {}),
         ("chats-dark", "/chats", {"dark": True}),
@@ -1150,16 +1156,25 @@ def arrange(page, setup: dict) -> None:
         page.wait_for_load_state("networkidle")
 
 
-def shoot(page, path: Path) -> None:
+def shoot(page, path: Path, part: tuple[str, int] | None = None) -> None:
     """The whole page in one picture, the same wherever opening a fold or following a link had scrolled it to (#558):
     what stays in view while scrolling (the menu, the "On this page" list and its mark) is drawn at the top, and a bar
-    that stays at the foot of the screen goes where it rests."""
+    that stays at the foot of the screen goes where it rests. part: only so many pixels down from an element, and without
+    the menu unless the element is the whole page."""
     page.evaluate("""() => {
         document.querySelectorAll('.savebar, #chats-said').forEach(b => b.style.position = 'static');
         scrollTo({top: 0, left: 0, behavior: 'instant'});
         return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));  // the mark follows
     }""")
-    page.screenshot(path=str(path), full_page=True)
+    clip = None
+    if part:
+        selector, height = part
+        left, top, width = page.locator(selector).first.evaluate("""e => {
+            const b = document.querySelector(e === document.body ? 'body' : 'main').getBoundingClientRect();
+            return [b.left, Math.max(0, e.getBoundingClientRect().top + scrollY - 32), b.width];
+        }""")
+        clip = {"x": left, "y": top, "width": width, "height": height}
+    page.screenshot(path=str(path), full_page=True, clip=clip)
 
 
 def main(argv=None) -> int:
@@ -1201,7 +1216,7 @@ def main(argv=None) -> int:
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
-                shoot(page, out / file)
+                shoot(page, out / file, setup.get("part"))
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()

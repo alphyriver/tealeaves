@@ -151,6 +151,19 @@ def test_an_install_without_a_backup_service_is_given_a_command_that_works():
     assert "docker compose exec -T postgres pg_dump -U tealeaves -Fc tealeaves > tealeaves.dump" in text
 
 
+def test_the_readme_is_short_and_shows_the_app():
+    """#291: the name, what it is, what it looks like, then a way to try it. Its install steps aside, under 800 words."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    install = readme[readme.index("## Install"):readme.index("## What it does")]
+    assert len(readme.replace(install, "").split()) < 800
+    order = [readme.index(x) for x in ("docs/logo/", "A private journal", "docs/assets/overview-light.png", "[!IMPORTANT]",
+                                       "## Try it", "## Install", "## What it does", "## Privacy")]
+    assert order == sorted(order)
+    pictures = set(re.findall(r"docs/assets/([\w-]+\.png)", readme))
+    assert pictures == {f"{name}-{mode}.png" for name in ("overview", "conversation", "person", "status") for mode in ("light", "dark")}
+    assert sum((DOCS / "assets" / name).stat().st_size for name in pictures) < 1_000_000   # a phone loads half of them
+
+
 # ------------------------------------------------------------------------------------- the docs website (#380)
 
 REPO_LINK = re.compile(r"https://github\.com/kissahq/tealeaves/(?:blob|tree)/main/([^)#\s\"]+)")

@@ -50,6 +50,10 @@ each time. `e2e/clock.py` holds the clock still for that: the app and its databa
 else differs by chance on a page, such as a random value or an order that isn't settled, needs a fixed stand-in in
 `e2e/screenshots.py`. A few pixels that are a shade lighter on another machine don't count (`e2e/unchanged.py`). A page that is listed as changed on pull requests that never touched it is the sign of one.
 
+The four pictures in the README are parts of such pages, from the demo: they are in `docs/assets/`. When one of those pages
+changes, copy the workflow's `readme-<name>-desktop.png` over `<name>-light.png`, and `readme-<name>-dark-desktop.png` over
+`<name>-dark.png`. The names are `overview`, `conversation`, `person` and `status`.
+
 The same workflow then checks every page for contrast, names for tables and controls, use by keyboard alone, and
 nothing wider than the screen from 320px up. It runs the rules of [axe-core](https://github.com/dequelabs/axe-core)
 in the browser, so it needs that package's script:

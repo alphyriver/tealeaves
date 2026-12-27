@@ -37,3 +37,11 @@ downloads PyTorch for CUDA 13.2, about 3 GB.
 
 After changing the code, run step 3 again. [Development](development.md) has the tests, and how to run the web app on the
 demo data.
+
+## Running a changed version for others
+
+tealeaves is under the GNU AGPL, version 3 or later: if you offer a changed version to others, over a network too, you share
+its source with them. The foot of the Status page links the source of the version that is running. Point that link at your
+source, with `SOURCE_URL` in
+[`shared.py` on GitHub](https://github.com/kissahq/tealeaves/blob/main/app/tealeaves/api/pages/shared.py). Each image keeps the
+licence and the notices of what it uses in `/usr/share/licenses/tealeaves/`.
