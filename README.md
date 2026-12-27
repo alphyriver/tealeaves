@@ -101,3 +101,9 @@ What each release changed is in the [release notes](CHANGELOG.md).
 ## Development
 
 The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`CLAUDE.md`](CLAUDE.md), with how work is planned and merged, and in [development](docs/developer/development.md).
+
+Contributions are welcome: [contributing](CONTRIBUTING.md) says how a change gets in. Report a security problem [privately](SECURITY.md).
+
+## Licence
+
+Copyright 2026 the tealeaves authors. tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or, at your choice, any later version: you may use, change and share it, and if you offer a changed version to others, over a network too, you share its source with them. The word lists, font and models it uses have [licences of their own](THIRD_PARTY.md).
