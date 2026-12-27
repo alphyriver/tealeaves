@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,6 +29,21 @@ def _secrets(folder: Path) -> None:
         (folder / name).write_text(Fernet.generate_key().decode())
     (folder / "mcp_token").write_text("demo-server-token")
     (folder / "admin_password").write_text("demo-admin-password")
+
+
+def _stand_in_keys(folder: Path) -> None:
+    """The recovery checklist (#405) names where an install keeps its keys, not this run's own folder."""
+    from tealeaves import recovery
+    real = recovery.items
+    recovery.items = lambda conn, c: [replace(i, command=i.command.replace(str(folder), "/run/secrets/tealeaves"))
+                                      for i in real(conn, c)]
+
+
+def _s3_keys(on: bool) -> None:
+    """Made-up keys for S3, or none: pictures are kept there only once it has both (#405)."""
+    for name in ("s3_access_key", "s3_secret_key"):
+        p = Path(os.environ["SECRETS_DIR"]) / name
+        p.write_text("demo") if on else p.unlink(missing_ok=True)
 
 
 def _stand_in_telegram() -> None:
@@ -346,6 +362,17 @@ ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 
+S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT": "https://s3.example.com",
+         "TEALEAVES__STORAGE__S3__BUCKET": "tealeaves-pictures", "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true"}
+
+
+def _tried(days_ago: int | None) -> None:
+    """The day a restore was last tried (#405), this many days ago, or none recorded."""
+    from tealeaves import db, recovery
+    today = datetime.now(timezone.utc).date()
+    with db.tx() as conn:
+        recovery.record(conn, (today - timedelta(days=days_ago)).isoformat() if days_ago else "", today)
+
 
 def _env(values: dict | None) -> None:
     """Set these TEALEAVES__ variables, and none other, for the next page."""
@@ -372,6 +399,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status", "/status", {}),
         ("menu-open", "/people", {"menu_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
+        ("recovery", "/status/recovery", {}),
+        ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
@@ -527,6 +556,7 @@ def start() -> tuple:
     from e2e.seed import seed
     seeded = seed()
     _stand_in_telegram()
+    _stand_in_keys(secrets)
     port = _free_port()
     server = _serve(port)
     return seeded, port, server, _sign_in_setup()
@@ -538,6 +568,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _heartbeat(setup.get("heartbeat", 0.2))
     _mcp_url(setup.get("mcp_url"), port)
     _backup(setup.get("backup", "ok"))
+    _tried(setup.get("tried_days_ago"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _read_in_part(seeded, setup.get("read_in_part", False))
@@ -549,6 +580,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _oidc(setup.get("oidc", False))
     _deploy(setup.get("deploy", False))
     _env(setup.get("env"))
+    _s3_keys(setup.get("s3_keys", False))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
     _uploaded(setup.get("uploaded", False))

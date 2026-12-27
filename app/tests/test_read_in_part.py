@@ -109,7 +109,7 @@ def test_a_promise_in_the_middle_is_not_found_and_the_person_page_says_what_was_
     _summarise(conn, chat_id)
     assert _open_loops(conn, pid)["loops"] == 0
     page = _page(f"/people/{pid}")
-    assert "Nothing left open was found." in page and "too long to read whole" in page
+    assert "No follow-ups were found." in page and "too long to read whole" in page
     conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (pid,))  # nothing is searched for any more
     conn.commit()
     assert "too long to read whole" not in _page(f"/people/{pid}")
