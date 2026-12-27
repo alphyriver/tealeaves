@@ -178,7 +178,7 @@ def test_your_own_model_reads_stand_ins_behind_a_gateway_outside_your_network(co
     chat_id, pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
     llm_jobs.job_session_summary(_llm_ctx(conn), {"chat_id": chat_id})
     assert "/v1/chat/completions" in wire.paths() and "Person_" in wire.bodies() and SECRET not in wire.bodies()
-    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
     assert gate.embedding_refused(conn, _cfg()) == "gateway"
     assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == "outside"
     from tealeaves.api import settings_page
@@ -343,7 +343,7 @@ def test_a_gateway_that_is_back_opens_the_gate_again(conn, wire):
     from tealeaves import health, jobs, worker
 
     def minute():
-        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
         return health.state(conn)["down_since"]
 
     _chat(conn)
@@ -494,7 +494,7 @@ def test_topics_left_ungrouped_are_grouped_later_without_asking_for_them_again(c
     out, asked = _topics_run(conn, pid)
     assert "left ungrouped" in out["grouped"] and asked == ["topics"] and len(names()) == 4
     conn.commit()
-    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
     assert queued() == [] and cfg.get_state(conn, gate.SKIPPED_KEY)
     worker._queue_ungrouped(conn, _cfg())
     assert queued() == []  # the route changed since: the run that makes them again groups them
@@ -580,7 +580,7 @@ def test_a_newer_note_isnt_taken_away_with_an_earlier_one(conn, wire, monkeypatc
         return real(conn, c)
     get_state = cfg.get_state
     monkeypatch.setattr(gate, "record_embedding", and_a_job_writes)
-    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
     assert get_state(conn, gate.SKIPPED_KEY)
 
 
@@ -709,7 +709,7 @@ def test_the_worker_records_where_the_embedding_model_runs_and_indexes_once_it_i
     waiting = lambda: [r[0] for r in conn.execute("SELECT type FROM jobs WHERE status = 'pending'")]  # noqa: E731
 
     def minute():
-        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
         return gate.embedding_refused(conn, c)
 
     assert gate.embedding_refused(conn, c) is None  # nothing recorded yet: the calls look for themselves

@@ -18,9 +18,10 @@ invented data before that, run the [demo](https://github.com/kissahq/tealeaves/b
 
     You should see both with `ls -A`: `.env` and `docker-compose.yml`.
 
-2. **Set your time zone in `.env`.** Remove the `#` in front of `TZ` and `TEALEAVES__TIMEZONE`, and write a name such as
-    `America/New_York` or `Europe/Berlin`. Every other line can stay as it is. `docker compose config --quiet` should print
-    nothing. Later, **Settings > Schedules** shows the time zone and when each part runs next.
+2. **Set two things in `.env`.** `ADMIN_PASSWORD` is the password you will sign in with, at least 12 characters. `TZ` and
+    `TEALEAVES__TIMEZONE` are your time zone, such as `America/New_York`: remove the `#` in front of both. Every other line
+    can stay as it is. `docker compose config --quiet` should print nothing. Later, **Settings > Schedules** shows the time
+    zone and when each part runs next.
 
 3. **Start it:**
 
@@ -32,13 +33,8 @@ invented data before that, run the [demo](https://github.com/kissahq/tealeaves/b
     graphics card, first set the two lines in [local models](local-models.md#without-an-nvidia-gpu), and leave out
     `--profile ollama`.
 
-4. **Sign in.** Open <http://127.0.0.1:8080> and sign in as `admin` with the password that this prints:
-
-    ```bash
-    docker compose exec api cat /run/secrets/tealeaves/admin_password
-    ```
-
-    You should see the Overview, saying that nothing has been read yet.
+4. **Sign in.** Open <http://127.0.0.1:8080> and sign in as `admin` with your `ADMIN_PASSWORD`. You should see the Overview,
+    saying that nothing has been read yet.
 
 **Next:** download the [language models](local-models.md#the-bundled-ollama), then the [first steps](first-steps.md) import your
 chats.
@@ -50,6 +46,7 @@ chats.
 - [Sign in with your own provider](../guides/signing-in.md#single-sign-on)
 - [Chart the numbers in Grafana](../guides/dashboards.md)
 - [Keep profile pictures in S3](../reference/privacy.md#profile-pictures)
-- [Every setting and secret](settings.md)
+- [Keep the install in git](settings.md#keeping-the-install-in-git) and deploy it with a tool
+- [Every setting and key](settings.md)
 
 If a step shows something else, see [troubleshooting](../guides/troubleshooting.md).

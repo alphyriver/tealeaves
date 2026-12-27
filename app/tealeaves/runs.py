@@ -162,8 +162,8 @@ def litellm_routes(c) -> list[dict[str, Any]] | None:
         return None
 
 
-def read_routes(c) -> list[dict[str, Any]] | None:
-    """litellm_routes, with the failure raised (httpx's, or ValueError for an answer that isn't LiteLLM's)."""
+def read_routes(c, timeout: float = 3) -> list[dict[str, Any]] | None:
+    """litellm_routes, with the failure raised: httpx's, or ValueError for an answer of any shape but LiteLLM's."""
     base = (os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or "").rstrip("/")
     if not base:
         return None
@@ -171,19 +171,58 @@ def read_routes(c) -> list[dict[str, Any]] | None:
     key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
     import httpx
 
-    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3)
+    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
     r.raise_for_status()
     said = r.json()
-    if not isinstance(said, dict):
+    listed = said.get("data") if isinstance(said, dict) else None
+    if not isinstance(listed, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("litellm_params") or {}, dict) for d in listed):
         raise ValueError("not a list of models")
     routes = []
-    for d in said.get("data", []):
+    for d in listed:
         params = d.get("litellm_params") or {}
         route = {"alias": d.get("model_name"), "model": params.get("model")}
         if params.get("api_base"):
             route["api_base"] = params["api_base"]
         routes.append(route)
     return sorted(routes, key=lambda x: (str(x["alias"]), str(x["model"])))
+
+
+# What says which weights an OpenAI-style server has under a model id; the other fields kept (OPENAI_MODEL_FIELDS,
+# PRESET_KEYS) are settings, which can change while the weights stay.
+WEIGHT_PRESETS = ("model", "hf-repo", "hf-file")
+WEIGHT_META = ("n_params", "size", "n_embd", "n_vocab")
+
+
+def _weights(entry: Any) -> str | None:
+    """A model server's entry (model_server_models) as a short revision: Ollama's digest, or a hash of the fields that
+    name the weights. None when it gives neither."""
+    if isinstance(entry, str):
+        return entry or None
+    entry = entry if isinstance(entry, dict) else {}
+    preset, meta = (entry[k] if isinstance(entry.get(k), dict) else {} for k in ("preset", "meta"))
+    known = {k: preset[k] for k in WEIGHT_PRESETS if k in preset} or {k: meta[k] for k in WEIGHT_META if k in meta}
+    return hashlib.sha256(json.dumps(known, sort_keys=True).encode()).hexdigest()[:12] if known else None
+
+
+def server_id(c, alias: str) -> str | None:
+    """The model server's own name for an alias, when it is set (llm.model_server.ids)."""
+    given = (c.get("llm.model_server.ids") or {}).get(alias)
+    return str(given) if given else None
+
+
+def model_behind(routes: list[dict] | None, served: dict | None, alias: str,
+                 server_name: str | None = None) -> tuple[str | None, str | None]:
+    """(model, revision) behind an alias (#390), from litellm_routes and model_server_models: the model it is routed
+    to, and the revision of the weights the model server has under it, or None. (None, None) when the gateway doesn't
+    name one. server_name is the server's own name for the model (server_id), when it isn't the routed one."""
+    routed = sorted({str(r["model"]) for r in routes or [] if r.get("alias") == alias and r.get("model")})
+    if not routed:
+        return None, None
+    model = " and ".join(routed)
+    has = (served or {}).get("models") or {}
+    wanted = server_name or model.split("/", 1)[-1]
+    return model, _weights(has.get(wanted) or has.get(f"{wanted}:latest"))
 
 
 def _plain(obj: Any) -> Any:
