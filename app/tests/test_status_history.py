@@ -117,3 +117,13 @@ def test_import_times_show_in_the_configured_timezone(conn, singapore):
                     VALUES ('telegram', 'api', 'done', '2026-12-19 16:22:00+00')""")
     conn.commit()
     assert "20 Dec, 00:22" in _get("/import/history")  # in Asia/Singapore, as configured
+
+
+def test_status_links_the_source_of_the_running_version(conn, monkeypatch):
+    """#443: on a new install too, since the link doesn't depend on anything having been imported."""
+    from tealeaves import __version__
+    monkeypatch.setenv("TEALEAVES_COMMIT", "0123456789abcdef0123456789abcdef01234567")
+    foot = _get("/status").split('data-key="source"')[1].split("</p>")[0]
+    assert f"tealeaves {__version__}," in foot
+    assert 'href="https://github.com/kissahq/tealeaves/tree/0123456789abcdef0123456789abcdef01234567"' in foot
+    assert ">Source code</a>" in foot
