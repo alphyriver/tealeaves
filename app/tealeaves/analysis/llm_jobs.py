@@ -640,7 +640,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
         for i in range(0, len(names), 32):
             vectors += ctx.llm.embed(names[i:i + 32])
     except (NotOnYourNetwork, PlaceUnknown) as e:
-        cfg.set_state(ctx.conn, gate.SKIPPED_KEY, True)  # the worker has them grouped once it may (#408)
+        gate.note_skipped(ctx.conn)  # the worker has them grouped once it may (#408)
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
@@ -1054,7 +1054,7 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
         try:
             vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
         except (NotOnYourNetwork, PlaceUnknown) as e:
-            cfg.set_state(ctx.conn, gate.SKIPPED_KEY, True)
+            gate.note_skipped(ctx.conn)
             return {"embedded": n, "skipped": str(e)}
         for (fid, sid, _t), v in zip(batch, vecs):
             if len(v) != 1024:

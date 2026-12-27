@@ -321,7 +321,8 @@ class LLM:
         the cap or the context cut it off), and the answer and its usage in last_text and last_usage, so a job
         can say in counts why an answer failed (#59)."""
         local = alias != self.outside_alias
-        body: dict = {"model": alias, "messages": messages,
+        # disable_fallbacks: LiteLLM would pass the text on to another model, maybe outside, when this one is down (#408)
+        body: dict = {"model": alias, "messages": messages, "disable_fallbacks": True,
                       "temperature": self.temperature if temperature is None else temperature}
         if max_tokens:
             body["max_tokens"] = int(max_tokens)
@@ -332,8 +333,6 @@ class LLM:
                                            "json_schema": {"name": "answer", "schema": schema}}
             else:
                 body["response_format"] = {"type": "json_object"}
-        if local:  # LiteLLM would pass the text on to another model, maybe outside, when this one is down (#408)
-            body["disable_fallbacks"] = True
         if local and self.cache_prompt:
             body["cache_prompt"] = True
         if local and self.thinking_off:

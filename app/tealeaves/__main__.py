@@ -429,7 +429,7 @@ def cmd_model_bakeoff(a):
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
     from .analysis.text import language
-    from .llm import LLM, NotOnYourNetwork, _strip_fences
+    from .llm import LLM, NotOnYourNetwork, PlaceUnknown, _strip_fences
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
@@ -489,10 +489,11 @@ def cmd_model_bakeoff(a):
         for side in ("a", "b"):
             llm.unload_models()
             for sid, user in prompts:
-                t0 = time.time()
                 sides[side]["calls"] += 1
+                t0 = time.time()
                 try:
                     _still_on_your_network(c, sides[side]["label"])  # asked each time: it can run for hours (#408)
+                    t0 = time.time()
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
                                                               {"role": "user", "content": user}],
                                        schema=llm_jobs.SCHEMAS["session_summary"], max_tokens=bud.answer)
@@ -500,7 +501,7 @@ def cmd_model_bakeoff(a):
                     if not isinstance(res, dict) or not checks.summary_text(res):
                         raise ValueError("not a summary")
                     outputs[side][sid] = res
-                except NotOnYourNetwork as e:
+                except (NotOnYourNetwork, PlaceUnknown) as e:
                     llm.unload_models()
                     sys.exit(f"model-bakeoff: {e}. {NAMES_READ}")
                 except Exception:
@@ -667,6 +668,7 @@ def cmd_slots_check(a):
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
     from .llm import LLM, ModelServerDown, NotOnYourNetwork
+    from .privacy import gate
     from .worker import model_slots
 
     with db.connect() as conn:
@@ -699,7 +701,7 @@ def cmd_slots_check(a):
     schema = llm_jobs.SCHEMAS["session_summary"]
 
     def ask(msgs):
-        _still_on_your_network(c, llm.local_alias)  # each time, as in model-bakeoff (#408)
+        gate.require_on_network(c, llm.local_alias)  # each time (#408), and once: a wait would spoil the times
         return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema, max_tokens=bud.answer)[0]
 
     before = _gpu_memory()

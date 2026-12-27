@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
 PLACE_KEY = "reader_place"  # the worker's record, in app state
 EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
-SKIPPED_KEY = "embedding_skipped"  # true once summaries or topic names went without the embedding model (#408)
+SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
@@ -77,17 +77,20 @@ def route_place(route: dict | None) -> str:
 
 
 def address_place(url: str) -> str:
-    """Where a server's address is: lan, outside, or unknown when its name can't be looked up or it can't be read."""
+    """Where a server's address is: lan, outside, unknown when its name can't be looked up, or unlisted when it isn't an
+    address at all."""
     try:
         host = urlparse(url if "//" in url else "//" + url).hostname
     except ValueError:  # such as an IPv6 address with a bracket missing
-        return "unknown"
+        return "unlisted"
     return _host_place(host)
 
 
 def _place_from_routes(routes: list[dict], alias: str) -> str:
     places = [route_place(r) for r in routes if r.get("alias") == alias]
-    return "outside" if "outside" in places else "lan" if places and all(p == "lan" for p in places) else "unknown"
+    if "outside" in places or "unlisted" in places:
+        return "outside" if "outside" in places else "unlisted"
+    return "lan" if places and all(p == "lan" for p in places) else "unknown"
 
 
 def gateway_outside(c) -> bool:
@@ -172,6 +175,7 @@ def reader_place(c) -> str:
     else:
         routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
         place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
+        place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
     return place
@@ -191,7 +195,7 @@ WHY = {"gateway": "the model gateway, which passes text on to the model {}, is a
 
 def network_place(c, alias: str) -> str:
     """Where a model that would read names runs, asked of the gateway now: lan, outside, gateway (the gateway itself is
-    outside), unlisted (the gateway answers and doesn't say) or unknown (it gives an address that can't be looked up
+    outside), unlisted (the gateway answers and gives no address, or none that can be read) or unknown (it gives an address that can't be looked up
     here). ModelServerDown when the gateway doesn't answer."""
     import httpx
 
@@ -239,6 +243,14 @@ def record_embedding(conn, c) -> str | None:
         return None
     _keep(conn, EMBED_KEY, place, _whose(c)[0], alias)
     return place
+
+
+def note_skipped(conn) -> None:
+    """A job kept summaries or topic names from the embedding model: the worker does that part again once it may. The
+    time makes each note a new one, so that none is taken away with an earlier one (worker._pass)."""
+    from .. import config as cfg
+
+    cfg.set_state(conn, SKIPPED_KEY, time.time())
 
 
 def embedding_refused(conn, c) -> str | None:

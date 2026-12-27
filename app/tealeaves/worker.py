@@ -8,6 +8,7 @@ post_import (cpu) -> sessions rebuilt for changed chats -> classify (gpu) -> rol
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -221,9 +222,11 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
     return ran
 
 
-def _queue_ungrouped(conn) -> None:
+def _queue_ungrouped(conn, c) -> None:
     """Make the topics again that stayed ungrouped because their names couldn't be embedded (#408). Only those your own
-    model made: the outside model isn't asked, or paid, a second time."""
+    model made and would make again: the outside model isn't asked, or paid, a second time."""
+    if cfg.route(c, "topics") != "local":
+        return
     for (pid,) in conn.execute(
             """SELECT DISTINCT person_id FROM findings WHERE kind = 'topic' AND superseded_by IS NULL
                  AND route = 'local' AND input_ref->'fit' ? 'grouping_failed' ORDER BY person_id""").fetchall():
@@ -244,10 +247,13 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
-        if place == "lan" and cfg.get_state(conn, gate.SKIPPED_KEY):
-            cfg.set_state(conn, gate.SKIPPED_KEY, False)
-            _queue_indexing(conn, c)  # what went without the embedding model while nothing was sent to it (#408)
-            _queue_ungrouped(conn)
+        # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
+        # the one read here: a job that just wrote a newer one may have stored nothing yet, and is seen to next time.
+        if place == "lan" and (note := cfg.get_state(conn, gate.SKIPPED_KEY)) and conn.execute(
+                "DELETE FROM settings WHERE key = %s AND value = %s",
+                (f"state.{gate.SKIPPED_KEY}", json.dumps(note))).rowcount:
+            _queue_indexing(conn, c)
+            _queue_ungrouped(conn, c)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
@@ -270,6 +276,17 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     return "ran"
 
 
+PLACE_WAIT = "1 hour"  # a job waits this long for a model's address that can't be looked up, then fails and says so
+
+
+def _long_unknown(conn, job_id: int) -> bool:
+    """Whether this job has found a model's address missing for PLACE_WAIT: it is then no container being replaced."""
+    return conn.execute(
+        """SELECT min(started_at) < now() - %s::interval FROM analysis_runs
+           WHERE job_id = %s AND status = 'held' AND result->>'reason' LIKE '%%be looked up from here%%'""",
+        (PLACE_WAIT, job_id)).fetchone()[0] or False
+
+
 def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
     """Run one claimed job and record how it ended. A failure of the job itself is recorded here; only a failure to
     record it (the database gone) is raised."""
@@ -282,9 +299,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        if job_type in jobs.MODEL_TYPES:
-            # one that stopped early asked the gateway where a model runs, and no model anything
-            (health.gateway_answered if "skipped" in (res or {}) else health.mark_ok)(conn)
+        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}):  # one that stopped early may have asked no model
+            health.mark_ok(conn)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
     except outbound.HeldForApproval as e:
@@ -301,14 +317,21 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.hold(conn, job_id, "waiting_gate", str(e))
         conn.commit()
         log.info("[%s] %s %s", queue, job_type, e)
+    except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
+        conn.rollback()
+        over = _long_unknown(conn, job_id)
+        finish_run(conn, run_id, "failed" if over else "held", {"error" if over else "reason": str(e)})
+        if over:
+            jobs.finish(conn, job_id, "failed", str(e))
+        else:
+            jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        conn.commit()
+        log.warning("[%s] %s job %s %s: %s", queue, job_type, job_id, "failed" if over else "waits", e)
     except ModelServerDown as e:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-        if isinstance(e, PlaceUnknown):  # the gateway answered, and other models may too: only this job waits
-            health.gateway_answered(conn)
-        else:
-            health.mark_down(conn, str(e), e.gateway)
+        health.mark_down(conn, str(e), e.gateway)
         conn.commit()
         log.warning("[%s] %s waits: %s", queue, job_type, e)
     except outbound.SourceGone as e:  # deleted while the model read it: nothing was stored or sent (#307)
@@ -326,7 +349,6 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.rollback()
         finish_run(conn, run_id, "failed", {"error": str(e)})
         jobs.finish(conn, job_id, "failed", str(e))
-        health.gateway_answered(conn)
         conn.commit()
         log.warning("[%s] %s job %s failed: %s", queue, job_type, job_id, e)
     except Exception as e:

@@ -105,15 +105,16 @@ def test_nothing_is_embedded_while_the_place_isnt_known(wire, answer, error, say
     assert type(e.value) is error and wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
 
 
-@pytest.mark.parametrize("base", ["http://embedder.internal:8080/v1", "http://[fd00::5:8080/v1"])
-def test_an_address_that_cant_be_read_or_looked_up_now_waits(wire, base):
-    """Such as a container's name while the container is being replaced."""
-    wire.at["local-embed"] = base
-    assert gate.address_place(base) == "unknown"
+def test_an_address_that_cant_be_looked_up_now_waits_and_one_that_is_none_doesnt(wire):
+    """The first may be a container that is being replaced; the second is a typing mistake."""
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
     with pytest.raises(llm_mod.PlaceUnknown, match="nothing was sent, because the address of the model local-embed can't be "
                                                    "looked up from here"):
         llm_mod.LLM(_cfg()).embed([SECRET])
-    assert SECRET not in wire.bodies()
+    wire.at |= {"local-embed": "http://[fd00::5:8080/v1", "local-reader": "http://[fd00::5:8080/v1"}
+    with pytest.raises(llm_mod.NotOnYourNetwork, match="doesn't say where"):
+        llm_mod.LLM(_cfg()).embed([SECRET])
+    assert SECRET not in wire.bodies() and gate.reader_place(_cfg()) == "unknown"
 
 
 def test_the_gateway_is_told_never_to_fall_back_to_another_model(wire):
@@ -121,9 +122,9 @@ def test_the_gateway_is_told_never_to_fall_back_to_another_model(wire):
     client = llm_mod.LLM(_cfg())
     client.embed([SECRET])
     client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
-    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])  # stand-ins only
+    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
     asked = [json.loads(body) for method, _url, body in wire.sent if method == "POST"]
-    assert [a.get("disable_fallbacks") for a in asked] == [True, True, None]
+    assert [a.get("disable_fallbacks") for a in asked] == [True, True, True]
 
 
 def test_an_alias_with_two_places_counts_as_outside(wire):
@@ -262,49 +263,55 @@ def test_a_question_waits_while_the_address_cant_be_looked_up(conn, wire):
 
 
 @needs_db
+def test_a_question_doesnt_wait_for_ever(conn, wire):
+    import threading
+
+    from tealeaves import ask, worker
+    _chat(conn)
+    qid = ask.ask(conn, "When was lunch?")
+    conn.execute("UPDATE jobs SET created_at = now() - interval '2 days'")  # held for something else until now
+    conn.commit()
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    worker.loop("gpu", threading.Event(), once=True)
+    assert ask.get(conn, qid)["state"] == "waiting"
+    conn.execute("UPDATE jobs SET run_after = now()")
+    conn.execute("UPDATE analysis_runs SET started_at = now() - interval '61 minutes'")
+    conn.commit()
+    worker.loop("gpu", threading.Event(), once=True)
+    q = ask.get(conn, qid)
+    assert q["state"] == "failed" and "can't be looked up from here" in q["error"]
+
+
+@needs_db
 def test_a_gateway_that_is_back_opens_the_gate_again(conn, wire):
     """It was down when a job asked where the model runs, and that job then ended without asking any model."""
     import threading
 
     from tealeaves import health, jobs, worker
 
-    def run(job, **scope):
-        conn.execute("DELETE FROM jobs")
-        jobs.enqueue(conn, job, scope)
-        conn.commit()
-        assert worker.loop("gpu", threading.Event(), once=True) == 1
-        return health.state(conn)
-
-    def down():
-        wire.info = httpx.Response(429)
-        assert run("embed_sessions")["gateway"]
-        assert gate._extra_check(conn, _cfg(anonymiser__llm_sweep=True), "lan")["state"] == "down"
-        conn.execute("UPDATE settings SET value = value - 'checked_at' WHERE key = %s", (f"state.{health.KEY}",))
-        conn.commit()
+    def minute():
+        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+        return health.state(conn)["down_since"]
 
     _chat(conn)
-    from tealeaves import ask
-    down()
-    wire.info, wire.at["local-embed"] = None, AWAY
-    assert run("embed_sessions")["down_since"] is None  # it ended there, as nothing may be sent
-    down()
-    wire.info = None
-    conn.execute("DELETE FROM jobs")
-    ask.ask(conn, "When was lunch?")
+    wire.info = httpx.Response(429)
+    jobs.enqueue(conn, "embed_sessions", {})
     conn.commit()
-    assert worker.loop("gpu", threading.Event(), once=True) == 1  # refused
-    assert health.state(conn)["down_since"] is None
-    down()
-    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
-    assert health.state(conn)["down_since"]  # no answer yet
-    wire.info = None
-    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
-    assert health.state(conn)["down_since"] is None
+    worker.loop("gpu", threading.Event(), once=True)
+    assert health.state(conn)["gateway"] and minute()  # no answer yet
+    assert gate._extra_check(conn, _cfg(anonymiser__llm_sweep=True), "lan")["state"] == "down"
+    wire.info, wire.at["local-embed"] = None, AWAY
+    conn.execute("UPDATE jobs SET run_after = now()")
+    health.check_now(conn)
+    conn.commit()
+    worker.loop("gpu", threading.Event(), once=True)
+    assert health.state(conn)["down_since"]  # the job ended there, and asked no model
+    assert minute() is None  # the gateway says where the models run, so it is back
+    assert gate._extra_check(conn, _cfg(anonymiser__llm_sweep=True), "lan")["state"] == "ok"
     health.mark_down(conn, "gateway", gateway=True)
     health.mark_down(conn, "the server behind it")
     health.mark_down(conn, "gateway", gateway=True)
-    health.gateway_answered(conn)
-    assert health.state(conn)["down_since"]  # only a model's own answer shows that its server is back
+    assert minute()  # only a model's own answer shows that its server is back
 
 
 @needs_db
@@ -337,6 +344,27 @@ def test_topics_left_ungrouped_are_made_again_once_the_model_is_back(conn, wire)
     wire.at["local-embed"] = HOME
     worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
     assert queued() == [("topics", {"person_id": pid})]  # not the outside model's, which would be paid again
+    assert cfg.get_state(conn, gate.SKIPPED_KEY) is None
+    conn.execute("DELETE FROM jobs")
+    worker._queue_ungrouped(conn, _cfg(analysis__routes={"topics": "outside"}))
+    assert queued() == []  # nor where the outside model would make them now
+
+
+@needs_db
+def test_a_newer_note_isnt_taken_away_with_an_earlier_one(conn, wire, monkeypatch):
+    """A topics job can note that its names went without the embedding model while the worker acts on an older note."""
+    from tealeaves import worker
+    gate.note_skipped(conn)
+    real = gate.record_embedding
+
+    def and_a_job_writes(conn, c):
+        monkeypatch.setattr(cfg, "get_state", lambda conn, key, default=None: 1.0 if key == gate.SKIPPED_KEY
+                            else get_state(conn, key, default))
+        return real(conn, c)
+    get_state = cfg.get_state
+    monkeypatch.setattr(gate, "record_embedding", and_a_job_writes)
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    assert get_state(conn, gate.SKIPPED_KEY)
 
 
 @needs_db

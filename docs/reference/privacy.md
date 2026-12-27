@@ -66,9 +66,9 @@ The MCP tools go through the same gate. While it is shut, label tasks wait and n
 - **The embedding model** (`local-embed`) reads each conversation summary, each question on the Ask page, each search from a connected app, and topic names. Without it, questions and search by meaning are off, topics aren't grouped, and Status, Ask and the Server settings say why. Once the model is on your network, summaries written meanwhile are indexed, and topics your own model made are made again.
 - **`model-bakeoff` and `slots-check`** send conversations as they are, so they stop when a model they would use is outside.
 
-While the gateway itself doesn't answer, nothing is sent either, and the work waits. It also waits while the model's address can't be looked up, as when its container is being replaced.
+While the gateway itself doesn't answer, nothing is sent either, and the work waits. A question also waits, for up to an hour, while the model's address can't be looked up, as when its container is being replaced.
 
-LiteLLM can fall back to another model when one is down. The app only asks where the model it named runs, so every request to a model of your own also says `disable_fallbacks`, which LiteLLM 1.115.1 obeys for chat and embeddings. If you set `fallbacks` for your own models, they do nothing for tealeaves. With a gateway other than LiteLLM, make sure that it never sends your own models' text on to another one.
+LiteLLM can fall back to another model when one is down. The app only knows where the model it named runs, so every request also says `disable_fallbacks`, which LiteLLM 1.115.1 obeys for chat and embeddings. Any `fallbacks` in its config do nothing for tealeaves. With a gateway other than LiteLLM, make sure that it never passes text on to another model by itself.
 
 The app goes by the addresses in the gateway's config. An `ollama/` or `ollama_chat/` model without an `api_base` counts as on your network, since LiteLLM then asks this machine. If you set LiteLLM's own `OLLAMA_API_BASE`, put that address in `api_base` instead, so that the app can check it.
 
