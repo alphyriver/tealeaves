@@ -114,10 +114,10 @@ the two files can live in a repository, and any tool that runs Docker Compose ca
     `BACKUP_AGE_RECIPIENT`, which is a public key.
 
 Leave the keys out of the `.env` in the repository, and let the deploy tool set them as environment variables with the same
-names, from whatever secret store it uses. A variable in the environment that runs Compose wins over the same line in `.env`,
-for settings as well as keys. An empty one also wins: it clears a setting, and removes a key, also one that a file in `secrets` holds. A setting given to
-one service in a Compose override file, or with `docker compose run -e`, gives way to the same line in `.env`, so take that line
-out first. By hand, a second file outside the repository does the same:
+names, from whatever secret store it uses. A variable in the environment that runs Compose wins over the same line in
+`.env`, for settings as well as keys. An empty one also wins: it clears a setting, and removes a key, also one that a file
+in `secrets` holds. A setting given to one service in a Compose override file, or with `docker compose run -e`, gives way to
+the same line in `.env`, so take that line out first. By hand, a second file outside the repository does the same:
 
 ```bash
 docker compose --env-file .env --env-file /path/to/keys.env up -d
