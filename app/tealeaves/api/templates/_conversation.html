@@ -1,0 +1,6 @@
+{# The way from something a model found in a conversation to the conversation itself (#285). Without one, because it was
+   deleted or its messages were grouped again, the line says so in place of a link that leads nowhere. #}
+{% macro read_it(sid, started=none) -%}
+{% if sid %}<a class="read-it" href="/conversations/{{ sid }}">Read the conversation{% if started %}<span class="visually-hidden"> from {{ started.strftime('%-d %b %Y') }}</span>{% endif %}</a>
+{%- else %}<span class="muted">The conversation is no longer available.</span>{% endif %}
+{%- endmacro %}

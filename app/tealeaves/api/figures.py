@@ -769,22 +769,24 @@ OPEN_LOOPS = f"""FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN 
 
 def open_with(conn, pid: int, limit: int = 20) -> tuple[list[tuple], int]:
     """What is open with a person, theirs and yours, newest conversation first, as (payload, when, how much of the
-    conversation was read); and how many there are in all."""
+    conversation was read, the conversation, or None when it is gone); and how many there are in all."""
     where = f"{OPEN_LOOPS} AND f.person_id = %s"
     total = conn.execute(f"SELECT count(*) {where}", (pid,)).fetchone()[0]
-    return conn.execute(f"""SELECT f.payload, s.started_at, f.input_ref->'read' {where}
+    return conn.execute(f"""SELECT f.payload, s.started_at, f.input_ref->'read', s.id {where}
                             ORDER BY s.started_at DESC NULLS LAST LIMIT %s""", (pid, limit)).fetchall(), total
 
 
 def owed(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]:
     """Open loops that are yours to follow up (the design doc's "what you owe"), newest conversation first, with
-    the person each is with. What is kept out or forgotten is left out."""
+    the person each is with and the conversation it is from (sid, None when it is gone). What is kept out or forgotten
+    is left out."""
     where = f"{OPEN_LOOPS} AND f.payload->>'owner' = 'me'"
     total = conn.execute(f"SELECT count(*) {where}").fetchone()[0]
     rows = conn.execute(
-        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at, f.input_ref->'read' {where}
+        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at, f.input_ref->'read', s.id {where}
             ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
-    return [{"text": t, "pid": pid, "name": name, "at": at, "read": read} for t, pid, name, at, read in rows], total
+    return [{"text": t, "pid": pid, "name": name, "at": at, "read": read, "sid": sid}
+            for t, pid, name, at, read, sid in rows], total
 
 
 def loops_read(conn, pid: int) -> dict | None:
