@@ -119,8 +119,8 @@ def test_follow_ups_come_first_in_three_kinds_and_a_plan_isnt_an_obligation(conn
     assert "Suggestions" in part and "excerpts of your conversations" in part and "conversation summaries" not in part
     plans = c.get("/you/follow-ups?show=plans").text
     assert "See the exhibition" in plans and "Send the photos" not in plans and "1–2 of 2" in plans
-    assert 'show=plans" aria-current="page">Possible plans 2</a>' in plans and "All suggestions 6</a>" in plans
-    assert "All suggestions 6</a>" in c.get("/you/follow-ups?show=nonsense").text
+    assert '<option value="plans" selected>Possible plans (2)</option>' in plans and "All suggestions (6)</option>" in plans
+    assert "All suggestions (6)</option>" in c.get("/you/follow-ups?show=nonsense").text
 
 
 @needs_db

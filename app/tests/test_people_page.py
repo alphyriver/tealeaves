@@ -67,7 +67,7 @@ def test_everyone_else_counts_group_messages_and_filters(conn):
     assert rows[0].startswith("Joanne Book club, Climbing 43") and rows[0].endswith(" 2")
     assert rows[1].startswith("Ana One to one 40")
     assert rows[2].startswith("Ken Climbing 30")
-    assert '<option value="groups">Only in groups (2)</option>' in page
+    assert 'who=groups#everyone">Only in groups 2</a>' in page
     client = _client()
     assert [r.split()[0] for r in _rows(client.get("/people?who=groups").text)] == ["Joanne", "Ken"]
     assert [r.split()[0] for r in _rows(client.get("/people?who=direct").text)] == ["Ana"]
@@ -89,7 +89,7 @@ def test_excluded_people_leave_the_table_until_you_pick_kept_out(conn):
     assert "You track 0 people, out of 1 you have messages with." in " ".join(page.split())
     rows = _rows(client.get("/people?who=excluded").text)
     assert len(rows) == 1 and rows[0].startswith("Ben")
-    assert '<option value="excluded">Kept out (1)</option>' in page
+    assert 'who=excluded#everyone">Kept out 1</a>' in page
 
 
 def test_tracked_shows_four_then_links_to_all(conn):
