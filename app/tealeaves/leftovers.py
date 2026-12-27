@@ -55,7 +55,8 @@ def can_stay(conn, c, person: bool = False) -> list[Left]:
         out.append(Left("uploads", f"Export files you uploaded. Each stays in {' or '.join(kept)} afterwards, with "
                                    "every message in it.",
                         f"Delete the export files you no longer need. docker compose exec importer ls {' '.join(kept)} "
-                        f"lists them, and docker compose exec importer rm -r {kept[0]}/NAME deletes the one called NAME."))
+                        "lists them, and " + ", and ".join(f"docker compose exec importer rm -r {folder}/NAME deletes the "
+                                                           f"one called NAME in {Path(folder).name}" for folder in kept) + "."))
     runs_dir = c.get("exports.runs_dir") or "/data/runs"
     if _holds(runs_dir, "*-run-*"):  # one that stopped partway has files in it too
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",

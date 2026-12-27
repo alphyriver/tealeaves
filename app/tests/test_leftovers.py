@@ -93,6 +93,8 @@ def test_an_upload_is_named_whichever_import_stored_the_messages_and_also_when_i
     (done / "result.json").write_text("{}")
     [upload] = leftovers.can_stay(conn, c)
     assert f"{done} or {failed}" in upload.text and f"exec importer ls {done} {failed} lists" in upload.todo
+    for folder in (done, failed):   # a step for each, as a path in the other finds nothing
+        assert f"docker compose exec importer rm -r {folder}/NAME deletes the one called NAME in {folder.name}" in upload.todo
 
 
 def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
@@ -103,7 +105,7 @@ def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
     (tmp_path / "inbox" / "result.json").write_text("{}")
     [upload] = leftovers.can_stay(conn, c)
     done = tmp_path / "inbox" / "done"
-    assert f"stays in {done} afterwards" in upload.text and f"rm -r {done}/NAME deletes the one called NAME." in upload.todo
+    assert f"stays in {done} afterwards" in upload.text and f"rm -r {done}/NAME deletes the one called NAME in done." in upload.todo
 
 
 def test_your_own_model_at_an_outside_address_counts_as_one_also_after_it_moved_back(conn, ana, monkeypatch):
@@ -143,11 +145,14 @@ def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana, monkeyp
 
 def test_a_name_model_in_use_counts_as_trained_and_one_trained_on_no_chats_doesnt(conn, ana, monkeypatch):
     from pathlib import Path
-    from tealeaves import leftovers
+    from tealeaves import config as cfg, leftovers
     from tealeaves.privacy import names_train
     on = {"anonymiser__name_model__enabled": True}
     assert names_train.trained_here(conn, _cfg(**on)) and not names_train.trained_here(conn, _cfg())
     assert not names_train.trained_here(conn, _cfg(**on, anonymiser__name_model__kind="gliner"))
+    for kind, trained in (("gliner", False), ("trained", True)):   # one from before 0.12.0, by its last measurement
+        cfg.set_state(conn, "anonymiser_archive_recall", {"model": {"kind": kind}})
+        assert names_train.trained_here(conn, _cfg()) is trained
 
     def closed(self, pattern):
         raise PermissionError

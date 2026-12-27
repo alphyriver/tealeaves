@@ -664,9 +664,11 @@ def in_use(c) -> bool:
 
 
 def trained_here(conn, c) -> bool:
-    """Whether a name model was trained on these chats: a training run left its record, alone or in groups (#316), or
-    one is in use."""
-    return bool(in_use(c) or cfg.get_state(conn, UNSEEN_KEY) or cfg.get_state(conn, gate.GROUPS_KEY))
+    """Whether a name model was trained on these chats: a training run left its record, alone or in groups (#316), one
+    is in use, or the last measurement was of one (before 0.12.0 a training run left no record)."""
+    measured = (cfg.get_state(conn, "anonymiser_archive_recall") or {}).get("model")
+    return bool(in_use(c) or cfg.get_state(conn, UNSEEN_KEY) or cfg.get_state(conn, gate.GROUPS_KEY)
+                or (isinstance(measured, dict) and measured.get("kind") == "trained"))
 
 
 # ---------- measuring in groups (#316) ----------
