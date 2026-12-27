@@ -156,7 +156,8 @@ def status_page(request: Request):
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures, zone_set=cfg.is_set(c, "timezone"))
+                  pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures, 
+                  zone_set=bool(cfg.is_set(c, "timezone") and c.get("timezone")))
 
 
 JOB_WHAT = {

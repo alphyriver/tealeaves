@@ -522,13 +522,14 @@ def _warn_env(env: EnvSettings) -> None:
 
 
 def env_lines(c: "Config") -> list[str]:
-    """TEALEAVES__* lines for every key whose effective value differs from its default, to move a config.yaml (and
+    """TEALEAVES__* lines for every key whose effective value differs from its default, and a time zone you chose, to move a config.yaml (and
     the Settings page's values) into a compose file. Secrets are files and never config keys, so none is printed."""
     lines = []
     defaults = flatten(DEFAULTS)
     for key in sorted(public_keys()):
         value = c.get(key, defaults.get(key))
-        if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str):
+        if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str) \
+                and not (key == "timezone" and is_set(c, key)):  # UTC chosen, or Status says that no zone is set
             continue
         if key not in defaults and value is None:
             continue

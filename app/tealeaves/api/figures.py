@@ -358,13 +358,17 @@ PACE_SUMMARIES = 30  # the time left goes by the pace of this many of the newest
 
 
 def _pace(conn) -> float:
-    """Summaries an hour now: the newest PACE_SUMMARIES of the last hour, over the time since the first of them. An
-    average of the whole hour would keep an earlier, slower stretch in the time left long after it ended (#430)."""
-    n, seconds = conn.execute(
-        """SELECT count(*), extract(epoch FROM now() - min(created_at)) FROM (
-               SELECT created_at FROM findings WHERE kind = 'summary' AND created_at > now() - interval '1 hour'
-               ORDER BY created_at DESC LIMIT %s) newest""", (PACE_SUMMARIES,)).fetchone()
-    return n * 3600 / max(float(seconds), 1.0) if n > 1 else 0.0
+    """Summaries an hour now: the newest PACE_SUMMARIES of the last hour, or the newest two of the last three hours where
+    a slow model wrote fewer than two in it. The first of them only starts the clock, as the time it took isn't known.
+    An average of the whole hour would keep an earlier, slower stretch in the time left long after it ended (#430)."""
+    for window, newest in (("1 hour", PACE_SUMMARIES), ("3 hours", 2)):
+        n, seconds = conn.execute(
+            """SELECT count(*), extract(epoch FROM now() - min(created_at)) FROM (
+                   SELECT created_at FROM findings WHERE kind = 'summary' AND created_at > now() - %s::interval
+                   ORDER BY created_at DESC LIMIT %s) newest""", (window, newest)).fetchone()
+        if n > 1:
+            return (n - 1) * 3600 / max(float(seconds), 1.0)
+    return 0.0
 
 
 def pipeline(conn) -> dict:

@@ -75,13 +75,34 @@ ROLLUPS_SENT = "metrics_rollups_sent"  # state: the fingerprint of the rollup se
 BUNDLED = "http://victoriametrics:8428"  # the stack's own (--profile obs): the address up to 0.12.0 when none was set
 
 
+USES_BUNDLED = "metrics_uses_bundled"  # state: true for an install from before an address had to be set (#430)
+ADDRESS = "metrics.victoriametrics_url"
+
+
+def _sent_before(conn) -> bool:
+    """Whether figures have ever arrived: the fingerprint is kept from 0.9.0 on, and a finished push before that."""
+    return bool(cfg.get_state(conn, ROLLUPS_SENT)) or conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE type = 'metrics_push' AND status = 'done')").fetchone()[0]
+
+
+def settle_address(conn, c) -> None:
+    """At each start of the worker: note once whether this install sent its figures to the stack's own VictoriaMetrics
+    because no address was set, so it keeps doing so. Setting an address, or none, ends that for good, so taking the
+    line out later sends nothing."""
+    if cfg.is_set(c, ADDRESS):
+        cfg.set_state(conn, USES_BUNDLED, False)
+    elif cfg.get_state(conn, USES_BUNDLED) is None:
+        cfg.set_state(conn, USES_BUNDLED, _sent_before(conn))
+
+
 def address(conn, c) -> str:
     """Where the figures go: metrics.victoriametrics_url, or "" when none is set and nothing is sent (#430). An install
-    that has sent figures and never set an address used the stack's own VictoriaMetrics, so it keeps it."""
-    url = (c.get("metrics.victoriametrics_url") or "").rstrip("/")
-    if not url and cfg.get_state(conn, ROLLUPS_SENT) and not cfg.is_set(c, "metrics.victoriametrics_url"):
-        return BUNDLED
-    return url
+    that sent figures before an address had to be set keeps using the stack's own VictoriaMetrics (settle_address)."""
+    url = (c.get(ADDRESS) or "").rstrip("/")
+    if url or cfg.is_set(c, ADDRESS):
+        return url
+    noted = cfg.get_state(conn, USES_BUNDLED)
+    return BUNDLED if (_sent_before(conn) if noted is None else noted) else ""
 
 
 def _tz(c) -> ZoneInfo:

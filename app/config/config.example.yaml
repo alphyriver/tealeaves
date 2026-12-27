@@ -6,7 +6,7 @@ me:
   display_name: "Me"            # your name as these pages show it; anything sent out says Self
   telegram_user_id: null        # only needed for single-chat exports; full exports carry it
   names: []                     # your display name(s), for group chats in HTML exports (no user ids there)
-timezone: UTC                   # an IANA name such as America/New_York, Europe/Berlin or Asia/Singapore
+# timezone: Europe/Berlin       # an IANA name such as America/New_York or Asia/Singapore; UTC while none is set
 
 import:
   inbox_dir: /data/inbox        # drop result.json, an export folder or its .zip here (./data/inbox on the server)
