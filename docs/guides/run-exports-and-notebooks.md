@@ -50,5 +50,5 @@ docker compose exec api python -m tealeaves.notebooks.stability
 Each prints a Markdown report that names the run it is about. They sign in to the database only as `grafana_ro`, the
 dashboards' role, which reads counts, labels and names but no text, and refuse any other connection.
 
-They are percent-format scripts in [`app/tealeaves/notebooks`](https://github.com/alphyriver/tealeaves/tree/main/app/tealeaves/notebooks), so they also open as notebooks
+They are percent-format scripts in [`app/tealeaves/notebooks`](https://github.com/kissahq/tealeaves/tree/main/app/tealeaves/notebooks), so they also open as notebooks
 in Jupyter or VS Code. From another machine, set `TEALEAVES_RO_URL` to that role's address.

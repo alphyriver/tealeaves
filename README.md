@@ -13,12 +13,12 @@ It is early, pre-1.0 software. Every result records the model, prompt and run th
 
 You need Docker with Compose. For the summaries and ratings you also need a place for the language models to run: an NVIDIA GPU for the bundled Ollama, or a model server you already have. Without either, everything that is counted still works.
 
-1. **Make a folder and download two files** from the [latest release](https://github.com/alphyriver/tealeaves/releases/latest):
+1. **Make a folder and download two files** from the [latest release](https://github.com/kissahq/tealeaves/releases/latest):
 
    ```bash
    mkdir tealeaves && cd tealeaves
-   curl -fsSLo docker-compose.yml https://github.com/alphyriver/tealeaves/releases/latest/download/compose.yaml
-   curl -fsSLo .env https://github.com/alphyriver/tealeaves/releases/latest/download/example.env
+   curl -fsSLo docker-compose.yml https://github.com/kissahq/tealeaves/releases/latest/download/compose.yaml
+   curl -fsSLo .env https://github.com/kissahq/tealeaves/releases/latest/download/example.env
    ```
 
 2. **Look through `.env`.** Every line is optional and explained there. Most people set their time zone, and where the models run if that isn't the bundled Ollama. [Local models](docs/install/local-models.md) also has the two lines for a machine without an NVIDIA GPU.
@@ -38,7 +38,7 @@ You need Docker with Compose. For the summaries and ratings you also need a plac
 The demo runs the web app on invented data, so you can look around before setting anything up. It needs only Docker with Compose: no GPU, no model server and no chats of your own.
 
 ```bash
-git clone https://github.com/alphyriver/tealeaves.git
+git clone https://github.com/kissahq/tealeaves.git
 cd tealeaves/docker
 docker compose -f docker-compose.demo.yml up -d --build      # the first build takes a few minutes
 ```
@@ -81,18 +81,18 @@ Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGEL
 
 ## Roadmap
 
-The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/milestones). Each one has a tracking issue that gives the order of the work and a decisions log.
+The roadmap lives in the [milestones](https://github.com/kissahq/tealeaves/milestones). Each one has a tracking issue that gives the order of the work and a decisions log.
 
 | Milestone | What it brings | Plan |
 |---|---|---|
-| 0.7.0 (released) | Faster and just as accurate, with more metrics: run provenance and a regression check, a token budget, one model switch | [#5](https://github.com/alphyriver/tealeaves/issues/5) |
-| 0.8.0 (released) | The privacy gate and local analysis: a trained name-detection model, topic grouping, questions answered locally, backups, the Postgres upgrade | [#10](https://github.com/alphyriver/tealeaves/issues/10) |
-| 0.9.0 (released) | The reviewing model's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
-| 0.10.0 (released) | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
-| 0.11.0 (released) | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/alphyriver/tealeaves/issues/166) |
-| 0.12.0 (released) | Quality, efficiency and the 1.0 blockers: profile pictures, optional S3 storage, settings from the environment, the stability rules, the logo | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
-| 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups. Then the feature freeze | [#297](https://github.com/alphyriver/tealeaves/issues/297) |
-| 1.0.0 | The release checks: upgrade and restore tests, a seven-day trial, the docs | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
+| 0.7.0 (released) | Faster and just as accurate, with more metrics: run provenance and a regression check, a token budget, one model switch | [#5](https://github.com/kissahq/tealeaves/issues/5) |
+| 0.8.0 (released) | The privacy gate and local analysis: a trained name-detection model, topic grouping, questions answered locally, backups, the Postgres upgrade | [#10](https://github.com/kissahq/tealeaves/issues/10) |
+| 0.9.0 (released) | The reviewing model's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/kissahq/tealeaves/issues/14) |
+| 0.10.0 (released) | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/kissahq/tealeaves/issues/125) |
+| 0.11.0 (released) | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/kissahq/tealeaves/issues/166) |
+| 0.12.0 (released) | Quality, efficiency and the 1.0 blockers: profile pictures, optional S3 storage, settings from the environment, the stability rules, the logo | [#167](https://github.com/kissahq/tealeaves/issues/167) |
+| 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups. Then the feature freeze | [#297](https://github.com/kissahq/tealeaves/issues/297) |
+| 1.0.0 | The release checks: upgrade and restore tests, a seven-day trial, the docs | [#31](https://github.com/kissahq/tealeaves/issues/31) |
 | 1.1.0 | More sources (WhatsApp, Instagram), a weekly review, one communication habit at a time | |
 | Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
 
@@ -101,3 +101,9 @@ What each release changed is in the [release notes](CHANGELOG.md).
 ## Development
 
 The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`CLAUDE.md`](CLAUDE.md), with how work is planned and merged, and in [development](docs/developer/development.md).
+
+Contributions are welcome: [contributing](CONTRIBUTING.md) says how a change gets in. Report a security problem [privately](SECURITY.md).
+
+## Licence
+
+Copyright 2026 the tealeaves authors. tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or, at your choice, any later version: you may use, change and share it, and if you offer a changed version to others, over a network too, you share its source with them. The word lists, font and models it uses have [licences of their own](THIRD_PARTY.md).
