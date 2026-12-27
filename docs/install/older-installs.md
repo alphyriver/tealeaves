@@ -10,7 +10,7 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
 
 ## Updating it
 
-1. Read the [release notes](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md), take a [backup](../guides/backups.md), and check out the new version's tag.
+1. Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md), take a [backup](../guides/backups.md), and check out the new version's tag.
 2. From the `app` folder, add the secret files a new version mounts. The script keeps the files you have. Without it,
     `docker compose up` can stop with "bind source path does not exist":
 
