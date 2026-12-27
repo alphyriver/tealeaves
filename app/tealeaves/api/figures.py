@@ -12,6 +12,7 @@ import math
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from itertools import dropwhile, takewhile
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
@@ -354,21 +355,28 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
             "While that lasts, nobody is marked quieter than usual on their own.")
 
 
-PACE_SUMMARIES = 30  # the time left goes by the pace of this many of the newest summaries
+PACE_SUMMARIES = 30  # the time left goes by the pace of at most this many of the newest summaries
+PAUSE_SECONDS = 300  # no summary for longer than this, and than five times what they usually take, was a pause
 
 
 def _pace(conn) -> float:
-    """Summaries an hour now: the newest PACE_SUMMARIES of the last hour, or the newest two of the last three hours where
-    a slow model wrote fewer than two in it. The first of them only starts the clock, as the time it took isn't known.
-    An average of the whole hour would keep an earlier, slower stretch in the time left long after it ended (#430)."""
-    for window, newest in (("1 hour", PACE_SUMMARIES), ("3 hours", 2)):
-        n, seconds = conn.execute(
-            """SELECT count(*), extract(epoch FROM now() - min(created_at)) FROM (
-                   SELECT created_at FROM findings WHERE kind = 'summary' AND created_at > now() - %s::interval
-                   ORDER BY created_at DESC LIMIT %s) newest""", (window, newest)).fetchone()
-        if n > 1:
-            return (n - 1) * 3600 / max(float(seconds), 1.0)
-    return 0.0
+    """Summaries an hour while the model works, from the time between the newest summaries of the last three hours
+    (#430). A pause isn't work, so it is left out, and what came before it doesn't count: the model was down, had other
+    work, or had nothing to do. An average of the whole hour would keep an earlier, slower stretch in the time left
+    long after it ended. A summary that is taking longer than they usually do slows the pace, until it is a pause too."""
+    ages = [float(a) for (a,) in conn.execute(
+        """SELECT extract(epoch FROM now() - created_at) FROM findings
+           WHERE kind = 'summary' AND created_at > now() - interval '3 hours' ORDER BY created_at DESC LIMIT %s""",
+        (PACE_SUMMARIES,))]
+    gaps = [older - newer for newer, older in zip(ages, ages[1:])]  # newest first
+    if not gaps:
+        return 0.0
+    pause = max(PAUSE_SECONDS, 5 * statistics.median_low(gaps))  # so at least one gap isn't one
+    work = list(takewhile(lambda g: g <= pause, dropwhile(lambda g: g > pause, gaps)))
+    seconds = sum(work)
+    if gaps[0] <= pause and ages[0] <= pause:
+        seconds += max(0.0, ages[0] - seconds / len(work))
+    return len(work) * 3600 / max(seconds, 0.001)
 
 
 def pipeline(conn) -> dict:

@@ -311,16 +311,16 @@ def test_big_pushes_go_in_batches_of_fifty_thousand(conn, http, monkeypatch):
     assert res["samples"] >= 50_001
 
 
-def test_forget_person_deletes_only_their_tealeaves_series(http):
+def test_forgetting_someone_deletes_only_their_tealeaves_series(conn, http):
     from tealeaves.metrics import push
-    push.forget_person(_config(), 17)
+    assert push.forget_people(_config(), [17]) == ""
     assert http.posts[0] == ("/api/v1/admin/tsdb/delete_series", {"match[]": '{job=~"tealeaves_.*",person="p017"}'},
                              None)
     assert http.paths()[1:] == ["/internal/force_flush", "/internal/resetRollupResultCache"]
 
 
-def test_forget_person_without_a_url_does_nothing(http):
+def test_forgetting_someone_does_nothing_where_no_figures_were_sent(conn, http):
     from tealeaves import config as cfg
     from tealeaves.metrics import push
-    push.forget_person(cfg.Config({"metrics": {}}), 17)
+    assert push.forget_people(cfg.Config({"metrics": {}}), [17]) == ""
     assert http.posts == []

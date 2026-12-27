@@ -70,6 +70,7 @@ def h_classify(conn, c, job_id, scope):
 def h_rollups(conn, c, job_id, scope, run_id=None):
     me = db.ensure_me(conn, c)
     res = stats.rebuild_rollups(conn, c, me, run_id=run_id)
+    push.settle_address(conn, c)
     if c.get("metrics.push_after_import", True) and push.address(conn, c):
         jobs.enqueue(conn, "metrics_push", {}, priority=35)
     return res
@@ -350,6 +351,8 @@ def main(once: bool = False) -> None:
         slots = model_slots(c)
         push.settle_address(conn, c)
         _drop_pushes(conn, c)
+        if c.get("metrics.push_after_import", True) and push.due(conn, c):  # an address set since: don't wait for an import
+            jobs.enqueue(conn, "metrics_push", {}, priority=35)
         _queue_indexing(conn, c)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,

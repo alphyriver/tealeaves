@@ -541,15 +541,21 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
     return out
 
 
+# Keys whose default can be a choice: UTC, or Status says that no zone is set, and no address for the figures, or an
+# install from before 0.13.0 goes on sending them (#430).
+CHOSEN = ("timezone", "metrics.victoriametrics_url")
+
+
 def env_lines(c: "Config") -> list[str]:
-    """TEALEAVES__* lines for every key whose effective value differs from its default, and a time zone you chose, to move a config.yaml (and
-    the Settings page's values) into a compose file. Secrets are files and never config keys, so none is printed."""
+    """TEALEAVES__* lines for every key whose effective value differs from its default, and those of CHOSEN that are set,
+    to move a config.yaml (and the Settings page's values) into a compose file. Secrets are files and never config
+    keys, so none is printed."""
     lines = []
     defaults = flatten(DEFAULTS)
     for key in sorted(public_keys()):
         value = c.get(key, defaults.get(key))
         if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str) \
-                and not (key == "timezone" and is_set(c, key)):  # UTC chosen, or Status says that no zone is set
+                and not (key in CHOSEN and is_set(c, key)):
             continue
         if key not in defaults and value is None:
             continue

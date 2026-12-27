@@ -328,14 +328,11 @@ def test_forget_needs_the_word_and_refuses_yourself_and_nobody(conn, monkeypatch
     assert res.headers["location"] == "/people?error=No+such+person."
     asked = []
 
-    def unreachable(c, p):
-        asked.append(p)
-        raise ConnectionError("VictoriaMetrics is down")
-
-    monkeypatch.setattr(push, "forget_person", unreachable)
+    monkeypatch.setattr(push, "forget_people", lambda c, pids: asked.extend(pids) or " Still there: their figures.")
     res = client.post(f"/people/{pid}/forget", data={"confirm": " Forget "}, follow_redirects=False)
     _, q = _loc(res)
-    assert q["msg"].startswith("Forgotten. 6 messages")  # still forgotten when the metrics store is away
+    assert q["msg"].startswith("Forgotten. 6 messages")  # still forgotten when the metrics store is away, and it says so
+    assert q["msg"].endswith("later imports leave this person out. Still there: their figures.")
     assert asked == [pid]
     assert conn.execute("SELECT forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()[0]
 

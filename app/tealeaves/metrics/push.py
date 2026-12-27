@@ -69,30 +69,47 @@ def _line(name: str, labels: dict, value: float, ts_ms: int) -> str:
     return f"{name}{{{lab}}} {value} {ts_ms}"
 
 
-ROLLUPS_SENT = "metrics_rollups_sent"  # state: the fingerprint of the rollup series last sent (#124)
-
-
+ROLLUPS_SENT = "metrics_rollups_sent"  # state: {"rollups": fingerprint of the series last sent (#124), "to": address}
+SENT_TO = "metrics_sent_to"  # state: every address that figures were sent to, so that forgetting someone reaches them
 BUNDLED = "http://victoriametrics:8428"  # the stack's own (--profile obs): the address up to 0.12.0 when none was set
-
-
 USES_BUNDLED = "metrics_uses_bundled"  # state: true for an install from before an address had to be set (#430)
 ADDRESS = "metrics.victoriametrics_url"
 
 
+def _plain(url: str) -> str:
+    """The address without a name and password in it, to keep and to show."""
+    head, sep, rest = url.rpartition("@")
+    return head.split("//")[0] + "//" + rest if sep and "//" in head else url
+
+
 def _sent_before(conn) -> bool:
-    """Whether figures have ever arrived: the fingerprint is kept from 0.9.0 on, and a finished push before that."""
+    """Whether an install from before addresses were noted ever sent figures: the fingerprint is kept from 0.9.0 on, and
+    a finished push before that. Neither says where to, and a push with nowhere to go finishes too."""
+    if cfg.get_state(conn, SENT_TO) is not None:
+        return BUNDLED in cfg.get_state(conn, SENT_TO)
     return bool(cfg.get_state(conn, ROLLUPS_SENT)) or conn.execute(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE type = 'metrics_push' AND status = 'done')").fetchone()[0]
 
 
+def _bundled_answers() -> bool:
+    try:
+        return httpx.get(f"{BUNDLED}/health", timeout=3).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
 def settle_address(conn, c) -> None:
-    """At each start of the worker: note once whether this install sent its figures to the stack's own VictoriaMetrics
-    because no address was set, so it keeps doing so. Setting an address, or none, ends that for good, so taking the
-    line out later sends nothing."""
+    """At each start of the worker and after each import, until it is settled: note once whether this install sent its
+    figures to the stack's own VictoriaMetrics because no address was set, so it keeps doing so. It has to answer: an
+    earlier version didn't note where figures went, and they may have gone to a server of your own. Setting an address,
+    or none, ends that for good, so taking the line out later sends nothing."""
     if cfg.is_set(c, ADDRESS):
         cfg.set_state(conn, USES_BUNDLED, False)
     elif cfg.get_state(conn, USES_BUNDLED) is None:
-        cfg.set_state(conn, USES_BUNDLED, _sent_before(conn))
+        if not _sent_before(conn):
+            cfg.set_state(conn, USES_BUNDLED, False)
+        elif _bundled_answers():
+            cfg.set_state(conn, USES_BUNDLED, True)
 
 
 def address(conn, c) -> str:
@@ -101,8 +118,24 @@ def address(conn, c) -> str:
     url = (c.get(ADDRESS) or "").rstrip("/")
     if url or cfg.is_set(c, ADDRESS):
         return url
-    noted = cfg.get_state(conn, USES_BUNDLED)
-    return BUNDLED if (_sent_before(conn) if noted is None else noted) else ""
+    return BUNDLED if cfg.get_state(conn, USES_BUNDLED) else ""
+
+
+def _sent_to(conn, url: str) -> list[str]:
+    """Every address that figures were sent to. For an install from before they were noted that may be the stack's own
+    too: it counts when it answers, and when no address is set, so nobody is told that everything is gone when it isn't."""
+    known = cfg.get_state(conn, SENT_TO)
+    if known is None:
+        known = [BUNDLED] if _sent_before(conn) and (url in ("", BUNDLED) or _bundled_answers()) else []
+    return known
+
+
+def due(conn, c) -> bool:
+    """Whether there are figures that the address has never been sent, as after it was set or changed."""
+    url = address(conn, c)
+    last = cfg.get_state(conn, ROLLUPS_SENT)
+    return bool(url) and (last.get("to") if isinstance(last, dict) else None) != _plain(url) and conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM metric_rollups)").fetchone()[0]
 
 
 def _tz(c) -> ZoneInfo:
@@ -189,19 +222,23 @@ def pipeline_lines(conn, anonymiser_recall: float | None = None) -> list[str]:
 
 
 def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
-    """Send the pipeline metrics, and the rollups when they differ from the last ones sent or force is set. The
+    """Send the pipeline metrics, and the rollups when they differ from the last ones sent there or force is set. The
     fingerprint is kept only after VictoriaMetrics took every batch, and with the caller's commit, so a push that
     fails is sent again next time."""
     url = address(conn, c)
     if not url:
         return {"skipped": "no victoriametrics_url"}
+    known = _sent_to(conn, url)
+    if _plain(url) not in known or cfg.get_state(conn, SENT_TO) is None:
+        cfg.set_state(conn, SENT_TO, list(dict.fromkeys([*known, _plain(url)])))
+        conn.commit()  # before anything goes out: a push that fails on the way has left figures there too
     res = {}
     with httpx.Client(timeout=120) as http:
         n = 0
         if rollups:
             series = rollup_series(conn, c)
-            fp = fingerprint(c, series)
-            if not force and cfg.get_state(conn, ROLLUPS_SENT) == fp:
+            sent = {"rollups": fingerprint(c, series), "to": _plain(url)}
+            if not force and cfg.get_state(conn, ROLLUPS_SENT) == sent:
                 res["rollups"] = "unchanged"
             else:
                 http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": '{job="tealeaves_rollup"}'})
@@ -211,7 +248,7 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
                                   content="\n".join(lines[i:i + 50_000]).encode())
                     r.raise_for_status()
                 n += len(lines)
-                cfg.set_state(conn, ROLLUPS_SENT, fp)
+                cfg.set_state(conn, ROLLUPS_SENT, sent)
                 res["rollups"] = "sent"
         # Per-import and per-day counters are rebuilt from the database each time, so drop their old
         # points first. Gauges read "now" (jobs pending, recall, last import) are only appended,
@@ -243,16 +280,34 @@ def _refresh(http, url: str, flush: bool = True) -> None:
             pass
 
 
-def forget_selector(person_id: int) -> str:
-    """Series to delete when a person is forgotten: only tealeaves' own, so a VictoriaMetrics shared with
+def forget_selector(person_ids: list[int]) -> str:
+    """Series to delete when people are forgotten: only tealeaves' own, so a VictoriaMetrics shared with
     other exporters never loses series that happen to carry a person label."""
-    return f'{{job=~"tealeaves_.*",person="p{person_id:03d}"}}'
+    if len(person_ids) == 1:
+        return f'{{job=~"tealeaves_.*",person="p{person_ids[0]:03d}"}}'
+    return '{job=~"tealeaves_.*",person=~"%s"}' % "|".join(f"p{pid:03d}" for pid in person_ids)
 
 
-def forget_person(c, person_id: int) -> None:
+def forget_people(c, person_ids: list[int]) -> str:
+    """Delete these people's series at the address in the settings and at every other one that figures were ever sent
+    to (#430). Returns what is left to do where that failed, as a sentence to end the page's message with, or "". It
+    raises nothing: the people are forgotten by then, and the page has to say so."""
+    if not person_ids:
+        return ""
     with db.tx() as conn:
         url = address(conn, c)
-    if url:
-        with httpx.Client(timeout=60) as http:
-            http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": forget_selector(person_id)})
-            _refresh(http, url)
+        others = [at for at in _sent_to(conn, url) if at != _plain(url)]
+    selector, left = forget_selector(person_ids), []
+    for at in ([url] if url else []) + others:
+        try:
+            with httpx.Client(timeout=httpx.Timeout(60, connect=5)) as http:
+                http.post(f"{at}/api/v1/admin/tsdb/delete_series", params={"match[]": selector}).raise_for_status()
+                _refresh(http, at)
+        except Exception as e:  # a wrong address raises more than httpx's own
+            log.warning("could not delete VictoriaMetrics series: %s", type(e).__name__)
+            left.append(_plain(at))
+    if not left:
+        return ""
+    return (f" Still there: their figures for the Grafana dashboards, because {' and '.join(left)} didn't answer or "
+            f"refused. If you still have that VictoriaMetrics, delete the series {selector} in it, as the dashboards "
+            "guide shows.")

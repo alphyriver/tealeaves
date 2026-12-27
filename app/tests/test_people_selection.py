@@ -363,10 +363,7 @@ def test_three_people_become_one(conn, people, monkeypatch):
     from tealeaves.api.pages import people as web
     forgotten = []
 
-    def forget_series(c, pid):
-        forgotten.append(pid)
-        raise OSError("metrics are down")  # said in the log; the merge stands
-    monkeypatch.setattr(web.push, "forget_person", forget_series)
+    monkeypatch.setattr(web.push, "forget_people", lambda c, pids: forgotten.extend(pids) or " Still there.")
     client = _client()
     three = [people[n] for n in ("Ann", "Ben", "Cat")]
     messages = conn.execute("SELECT count(*) FROM messages WHERE sender_person_id = ANY(%s)", (three,)).fetchone()[0]

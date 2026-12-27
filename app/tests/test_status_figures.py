@@ -3,7 +3,9 @@ pace of now, figures sent only where there is an address for them, and the time 
 (see conftest.py); skipped without it.
 """
 import os
+import time
 
+import httpx
 import pytest
 
 from test_cov_llm_jobs import _cfg, _seed
@@ -59,14 +61,53 @@ def test_the_time_left_goes_by_the_pace_now_not_an_hours_average(conn):
     assert 2.9 <= figures._pace(conn) <= 3  # the second took 20 minutes
     conn.execute("DELETE FROM findings")
     _summaries(conn, 1200, 3700, 3 * 3600 + 60)
-    assert 0.9 <= figures._pace(conn) <= 1  # one in the last hour: the newest two, over the time since the older
+    assert 1.4 <= figures._pace(conn) <= 1.5  # a slow model: 2,500 seconds for one, and the next isn't late yet
     conn.execute("DELETE FROM findings")
     # ten in the slow first part of the hour, then one every four seconds
     _summaries(conn, *range(3500, 500, -300), *range(4, 164, 4))
-    assert 860 <= figures._pace(conn) <= 880  # the hour's average would be 50 an hour, and 17 times as long
+    assert 890 <= figures._pace(conn) <= 901  # the hour's average would be 50 an hour, and 18 times as long
     conn.execute("DELETE FROM findings")
     _summaries(conn, *range(600, 3600, 300))  # none for ten minutes: slower than when they came every five
-    assert 9 <= figures._pace(conn) <= 10
+    assert 10.7 <= figures._pace(conn) <= 10.9
+
+
+def test_the_time_left_leaves_a_pause_out(conn):
+    from tealeaves.api import figures
+    new, old = range(4, 44, 4), range(2700, 2800, 10)  # one every four seconds, after a pause of over 40 minutes
+    _summaries(conn, *new, *old)
+    assert 890 <= figures._pace(conn) <= 901
+    conn.execute("DELETE FROM findings")
+    _summaries(conn, 2, *old)  # just back: one says nothing yet, so it goes by the pace before the pause
+    assert 350 <= figures._pace(conn) <= 361
+    conn.execute("DELETE FROM findings")
+    _summaries(conn, *old)  # nothing for 45 minutes: paused now
+    assert 350 <= figures._pace(conn) <= 361
+    conn.execute("DELETE FROM findings")
+    _summaries(conn, *range(400, 8000, 400))  # a slow model that takes over five minutes each time isn't pausing
+    assert 8.9 <= figures._pace(conn) <= 9.1
+
+
+def test_the_pace_counts_the_time_the_model_takes(conn):
+    """Through the real job: a summary is dated when it was saved, not when its transaction began, which is before the
+    model is asked."""
+    from test_cov_llm_jobs import FakeLLM
+    from tealeaves import worker
+    from tealeaves.api import figures
+    chat_id, _pid = _seed(conn, sessions=4)
+    conn.commit()
+
+    class Slow(FakeLLM):
+        def complete_json(self, *a, **kw):
+            time.sleep(0.5)
+            return super().complete_json(*a, **kw)
+
+    assert worker.run_job(conn, _cfg(analysis__embeddings=False), Slow(), None, "session_summary",
+                          {"chat_id": chat_id})["summarised"] == 4
+    conn.commit()
+    first, last = conn.execute(
+        "SELECT min(created_at), max(created_at) FROM findings WHERE kind = 'summary'").fetchone()
+    assert 1.5 <= (last - first).total_seconds() < 3
+    assert 3 * 3600 / 3 < figures._pace(conn) <= 3 * 3600 / 1.5
 
 
 def test_the_lede_says_the_time_left(conn):
@@ -115,30 +156,166 @@ def test_taking_out_an_address_of_your_own_sends_nothing(conn, monkeypatch):
     assert push.address(conn, cfg.Config.load(conn)) == ""
 
 
+class Servers:
+    """VictoriaMetrics servers by address, in place of httpx: those in up take what is sent, the others don't answer."""
+
+    def __init__(self, monkeypatch, *up):
+        from tealeaves.metrics import push
+        self.up, self.sent = set(up), []
+        monkeypatch.setattr(push.httpx, "get", lambda url, timeout: self.answer("GET", url))
+        monkeypatch.setattr(push.httpx, "Client", lambda timeout: self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def post(self, url, params=None, content=None, timeout=None):
+        return self.answer("POST", url, params)
+
+    def answer(self, method, url, params=None):
+        at, path = url.split("/", 3)[2], url.split("/", 3)[3]
+        request = httpx.Request(method, url)
+        if at not in self.up:
+            raise httpx.ConnectError("no such server", request=request)
+        self.sent.append((at, path, (params or {}).get("match[]", "")))
+        return httpx.Response(200, request=request)
+
+    def forgotten(self):
+        return [(at, match) for at, path, match in self.sent if path.endswith("delete_series") and "person=" in match]
+
+
+STACK = "victoriametrics:8428"
+
+
 @pytest.mark.parametrize("sent", ["a fingerprint", "a finished push"])
 def test_an_install_that_used_the_stacks_own_address_keeps_it_until_told_otherwise(conn, monkeypatch, tmp_path, sent):
     from tealeaves import config as cfg, jobs
     from tealeaves.metrics import push
+    servers = Servers(monkeypatch)
+
     def start():  # as the worker does; and what Status and the jobs go by then
-        c = cfg.Config.load(conn)
-        before = push.address(conn, c)
-        push.settle_address(conn, c)
-        assert push.address(conn, c) == before
-        return before
+        push.settle_address(conn, cfg.Config.load(conn))
+        return push.address(conn, cfg.Config.load(conn))
 
     if sent == "a fingerprint":
         cfg.set_state(conn, push.ROLLUPS_SENT, sent)
     else:  # up to 0.8.0
         jobs.finish(conn, jobs.enqueue(conn, "metrics_push", {}), "done")
-    assert start() == start() == push.BUNDLED
+    # Neither says where the figures went, and a push with nowhere to go finished too: a server has to be there.
+    assert start() == "" and cfg.get_state(conn, push.USES_BUNDLED) is None
+    servers.up.add(STACK)
+    assert start() == push.BUNDLED
+    servers.up.clear()
+    assert start() == push.BUNDLED  # settled: it may be down now and then
     monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "")
     assert start() == ""
     monkeypatch.delenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL")
+    servers.up.add(STACK)
     assert start() == ""  # told once
     conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{push.USES_BUNDLED}",))
     (tmp_path / "c.yaml").write_text('metrics:\n  victoriametrics_url: ""\n')
     monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "c.yaml"))
     assert push.address(conn, cfg.Config.load(conn)) == ""
+    assert 'TEALEAVES__METRICS__VICTORIAMETRICS_URL=""' in cfg.env_lines(cfg.Config.load(conn))  # kept on a move
+
+
+def test_an_install_that_never_sent_figures_doesnt_look_for_a_server(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch, STACK)
+    push.settle_address(conn, cfg.Config.load(conn))
+    assert push.address(conn, cfg.Config.load(conn)) == "" and servers.sent == []
+    assert cfg.get_state(conn, push.USES_BUNDLED) is False
+
+
+def test_a_new_address_gets_the_figures_without_an_import(conn, monkeypatch):
+    from tealeaves import config as cfg, worker
+    from tealeaves.metrics import push
+    _seed(conn, sessions=2)
+    worker.h_rollups(conn, cfg.Config.load(conn), None, {})
+    assert not push.due(conn, cfg.Config.load(conn))  # no address
+    servers = Servers(monkeypatch, "first:8428", "second:8428")
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://user:pw@first:8428/")
+    c = cfg.Config.load(conn)
+    servers.up.add("user:pw@first:8428")
+    assert push.due(conn, c)
+    assert push.push(conn, c)["rollups"] == "sent" and not push.due(conn, c)
+    assert push.push(conn, c)["rollups"] == "unchanged"
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://second:8428")
+    c = cfg.Config.load(conn)
+    assert push.due(conn, c)
+    assert push.push(conn, c)["rollups"] == "sent" and not push.due(conn, c)  # the same figures, at another server
+    assert cfg.get_state(conn, push.SENT_TO) == ["http://first:8428", "http://second:8428"]  # no password kept
+
+
+def _forget(conn, name):
+    from urllib.parse import parse_qs, urlsplit
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (name,)).fetchone()[0]
+    conn.commit()
+    res = TestClient(app).post(f"/people/{pid}/forget", data={"confirm": "forget"}, follow_redirects=False)
+    assert conn.execute("SELECT forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()[0]
+    return pid, parse_qs(urlsplit(res.headers["location"]).query)["msg"][0]
+
+
+def test_forgetting_someone_deletes_their_figures_where_they_were_sent_before(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch, "first:8428", "second:8428")
+    for at in ("first", "second"):
+        monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", f"http://{at}:8428")
+        push.push(conn, cfg.Config.load(conn))
+    conn.commit()
+    monkeypatch.delenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL")
+    pid, said = _forget(conn, "Ana Example")
+    assert [at for at, _ in servers.forgotten()] == ["first:8428", "second:8428"]
+    assert f'person="p{pid:03d}"' in servers.forgotten()[0][1] and said.endswith("leave this person out.")
+    servers.up.remove("first:8428")
+    pid, said = _forget(conn, "Ben Example")
+    assert servers.forgotten()[-1][0] == "second:8428"
+    assert "Still there: their figures" in said and "http://first:8428 didn't answer" in said and "second" not in said
+    assert f'{{job=~"tealeaves_.*",person="p{pid:03d}"}}' in said and "Ben" not in said
+
+
+def test_a_push_that_stops_on_the_way_is_remembered_too(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    Servers(monkeypatch)
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
+    with pytest.raises(httpx.ConnectError):
+        push.push(conn, cfg.Config.load(conn))
+    conn.rollback()
+    assert cfg.get_state(conn, push.SENT_TO) == ["http://first:8428"]
+
+
+@pytest.mark.parametrize("url", ["", "http://own:8428"])
+def test_figures_from_before_addresses_were_noted_are_looked_for_at_the_stacks_own(conn, monkeypatch, url):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch, STACK, "own:8428")
+    cfg.set_state(conn, push.ROLLUPS_SENT, "a fingerprint")
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", url)
+    assert "Still there" not in _forget(conn, "Ana Example")[1]
+    assert [at for at, _ in servers.forgotten()] == (["own:8428"] if url else []) + [STACK]
+    servers.up.remove(STACK)
+    # with an address of your own nothing says that the stack's was ever used, and without one it may have been
+    assert ("Still there" in _forget(conn, "Ben Example")[1]) is (not url)
+    if url:
+        servers.up.add(STACK)
+        push.push(conn, cfg.Config.load(conn))
+        assert cfg.get_state(conn, push.SENT_TO) == [push.BUNDLED, url]
+
+
+def test_several_people_at_once_are_one_request(conn, monkeypatch):
+    from tealeaves.metrics import push
+    from tealeaves import config as cfg
+    Servers(monkeypatch)
+    c = cfg.Config({"metrics": {"victoriametrics_url": "http://first:8428"}})
+    assert push.forget_people(c, []) == ""
+    assert '{job=~"tealeaves_.*",person=~"p003|p014"}' in push.forget_people(c, [3, 14])
 
 
 def test_status_says_that_times_are_in_utc_until_a_zone_is_set(conn, monkeypatch):

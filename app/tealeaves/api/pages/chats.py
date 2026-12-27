@@ -1,7 +1,6 @@
 """The Chats list and each chat's page."""
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from urllib.parse import quote_plus, urlencode
 
@@ -14,7 +13,6 @@ from .. import chats_page
 from .imports import CHATS_IMPORTS, _imports, _last_pull, _pull_waiting
 from .shared import _go, _int_or_none, _page_of, render, templates
 
-log = logging.getLogger(__name__)
 router = APIRouter()
 
 KEPT_PEOPLE_FIRST_ROWS = 8
@@ -261,16 +259,13 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
             res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
         except LookupError:
             return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
-    for pid in res["people"]:
-        try:
-            push.forget_person(c, pid)
-        except Exception as e:
-            log.warning("could not delete VictoriaMetrics series: %s", e)
+    left = push.forget_people(c, res["people"])
     people = len(res["people"])
     msg = f"Deleted {res['messages']:,} message{'s' if res['messages'] != 1 else ''}"
     if people:
         msg += f" and {people} {'person' if people == 1 else 'people'} found only in that chat"
     msg += ". Later imports skip it." if res["kept_out"] else ". A later import can bring it back."
+    msg += left
     return RedirectResponse("/chats?msg=" + quote_plus(msg), status_code=303)
 
 
