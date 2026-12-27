@@ -155,13 +155,15 @@ def _adopt(conn, c, alias: str, now: int) -> None:
 
 
 def vectors(conn, llm, texts: list[str], for_index: bool = True) -> tuple[int, list[list[float]]]:
-    """(the model's id, a vector for each text). The model is read before and after, so vectors made while another
-    was put in place are dropped and asked for again. for_index: refuse a model whose vectors don't fit the index."""
-    before = resolve(conn, llm)
+    """(the model's id, a vector for each text). The model is read after each call, and vectors made while another one
+    was on record are dropped and asked for again (not the very first ones, with nothing on record).
+    for_index: refuse a model whose vectors don't fit the index."""
+    before = current(conn)
+    before = before if _for(conn, before, llm.embed_alias) else None
     for _try in range(3):
         made = llm.embed(texts)
         after = resolve(conn, llm)
-        if after == before:
+        if before is None or after == before:
             break
         before = after
     else:

@@ -259,6 +259,8 @@ def test_vectors_made_while_the_model_changes_are_dropped(conn, chat):
             self.model = self.then.pop(0) if self.then else self.model
             return super().embed(texts)
     llm = Switching()
+    llm.then = []
+    embedding.resolve(conn, llm)
     llm.then = [NEW]
     model, _vecs = embedding.vectors(conn, llm, ["x"])
     assert embedding.name(conn, model) == NEW[0] and llm.asked == ["x", "x"]
