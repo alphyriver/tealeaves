@@ -58,7 +58,7 @@ release = "0.12.0"   # x-release-please-version
 
 [[project.extra.social]]
 icon = "simple/github"
-link = "https://github.com/alphyriver/tealeaves"
+link = "https://github.com/kissahq/tealeaves"
 name = "tealeaves on GitHub"
 
 [project.theme]

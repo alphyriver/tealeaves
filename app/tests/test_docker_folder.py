@@ -102,7 +102,7 @@ def test_the_images_are_the_released_ones_at_the_current_release():
     text = COMPOSE.read_text()
     version = re.search(r'^__version__ = "([^"]+)"', (APP / "tealeaves" / "__init__.py").read_text(), re.M)[1]
     for line in text.splitlines():
-        if "ghcr.io/alphyriver/tealeaves/" in line and "image:" in line:
+        if "ghcr.io/kissahq/tealeaves/" in line and "image:" in line:
             assert f"${{TEALEAVES_TAG:-{version}}}" in line and "# x-release-please-version" in line, line
     for name, s in _services().items():
         assert "build" not in s, name
@@ -190,7 +190,7 @@ def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
 
 def test_the_install_guide_downloads_what_each_release_carries():
     """#329: from main, the files can be ahead of the released images and not start with them."""
-    latest = "https://github.com/alphyriver/tealeaves/releases/latest/download/"
+    latest = "https://github.com/kissahq/tealeaves/releases/latest/download/"
     for page in ("README.md", "docs/install/install.md"):
         files = set(re.findall(r"curl -fsSLo (\S+) (https://\S+)", (ROOT / page).read_text()))
         # compose.yaml, because 0.12.0 has the file under that name only, and every release until 1.0.0 has both names
