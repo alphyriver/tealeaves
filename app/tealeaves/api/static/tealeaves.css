@@ -773,7 +773,8 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .chatlist.picks td.acts { grid-column: 3; }
   .picker a { min-height: 44px; }
   .showfind .find input[type=search] { flex: 1 1 0; min-width: 0; width: 0; min-height: 44px; }
-  .showfind .find { flex-wrap: nowrap; flex-basis: 100%; }
+  .showfind .find { flex-wrap: nowrap; flex-basis: 100%; min-width: 0; }
+  .showfind .find select { flex: 0 1 auto; min-width: 0; }
   .showfind .find label { flex: none; }
   .chatlist td.num { text-align: left; }
   .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: calc(36px + 0.7rem); }  /* under the name */
