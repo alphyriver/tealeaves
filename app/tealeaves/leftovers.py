@@ -38,11 +38,12 @@ def _holds(folder, pattern: str = "*") -> bool:
 
 def _in_inbox(inbox: Path) -> bool:
     """Whether the inbox itself can hold an export: one that waits or is being read, an upload that is arriving or was cut
-    short, or any folder, as one may be closed to this app further down. The app's own folder for unpacking and the disk's
-    lost+found don't count."""
+    short, or any folder, as one may be closed to this app further down. The app's own folder for unpacking
+    counts while something is in it, as after a crash, and the disk's lost+found doesn't."""
     try:
-        return any(p.name.endswith(".part") or p.suffix.lower() in (".json", ".zip") or p.is_dir()
-                   for p in inbox.iterdir() if p.name not in ("done", "failed", ".extract", "lost+found"))
+        return any(p.name.endswith(".part") or p.suffix.lower() in (".json", ".zip")
+                   or p.is_dir() and (p.name != ".extract" or _holds(p))
+                   for p in inbox.iterdir() if p.name not in ("done", "failed", "lost+found"))
     except (FileNotFoundError, NotADirectoryError):
         return False
     except OSError:

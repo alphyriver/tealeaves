@@ -106,9 +106,9 @@ def test_what_is_in_the_inbox_counts_wherever_it_ends_up(conn, ana, tmp_path, mo
     (inbox / "notes.txt").write_text("not an export")   # the importer leaves it where it is
     assert leftovers.can_stay(conn, c) == []
     all_three = f"{inbox / 'done'} or {inbox / 'failed'} or {inbox}"
-    for name in ("result.json", ".upload-20261201-ab.part", "Telegram Desktop"):   # the last may be closed further down
+    for name in ("result.json", ".upload-20261201-ab.part", ".extract/2026", "Telegram Desktop"):   # the last may be closed inside
         path = inbox / name
-        path.write_text("{") if "." in name else path.mkdir()
+        path.write_text("{") if path.suffix else path.mkdir()
         [upload] = leftovers.can_stay(conn, c)
         assert f"stays in {all_three} afterwards" in upload.text
         assert f"rm -r {inbox}/NAME deletes the one called NAME in inbox. One may still be arriving or being read" in upload.todo
