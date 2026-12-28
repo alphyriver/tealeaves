@@ -16,9 +16,10 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from itertools import count
 from pathlib import Path
@@ -34,6 +35,7 @@ SETTLED = 600  # seconds without a change before anything counts as left behind:
 UNLOCKABLE = 86400  # the same on a disk that knows no locks, where only its age can tell
 NAME_MAX = 255  # bytes in one name, on the usual file systems
 NOTE = ".error"  # what the note beside a failed export adds to its name
+MOVING = ".moving.part"  # a copy on its way to done/ or failed/ on another disk: one name, so there is never more than one
 
 
 class NotRemoved(OSError):
@@ -42,6 +44,10 @@ class NotRemoved(OSError):
     def __init__(self, dest: Path):
         super().__init__(f"copied, but not removed from the inbox: {dest.name}")
         self.dest = dest
+
+
+class Changed(Exception):
+    """The entry isn't what was read any more, so it stays where it is, to be read again."""
 
 
 def fit(stem: str, tail: str = "", room: int = NAME_MAX) -> str:
@@ -103,27 +109,25 @@ def put(inbox: Path, tmp: Path, f: BinaryIO, name: str) -> None:
         raise
 
 
-def set_aside(src: Path, folder: Path, name: str) -> Path:
-    """Move an inbox entry into folder (done/ or failed/) under name, cut to fit. Returns where it is now."""
+def set_aside(src: Path, folder: Path, name: str, as_read: Callable[[], bool]) -> Path:
+    """Move an inbox entry into folder (done/ or failed/) under name, cut to fit. Returns where it is now. as_read says
+    whether it is still what was imported."""
     suffix = "" if src.is_dir() else Path(name).suffix
-    return _to_free_name(folder, name.removesuffix(suffix), suffix, lambda dest: _move_entry(src, dest))
+    return _to_free_name(folder, name.removesuffix(suffix), suffix, lambda dest: _move_entry(src, dest, as_read))
 
 
-def remove(path: Path) -> None:
-    """Delete an inbox entry: a file, a folder, or a link (not what it points at)."""
-    shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
-
-
-def _move_entry(src: Path, dest: Path) -> None:
-    """Rename src to dest. done/ or failed/ can be on another disk, where it is copied and then removed: a copy that
-    fails leaves nothing behind, so a full disk doesn't fill further with each try."""
+def _move_entry(src: Path, dest: Path, as_read: Callable[[], bool]) -> None:
+    """Rename src to dest. done/ or failed/ can be on another disk, where it is copied and then removed."""
+    if not as_read():
+        raise Changed
     try:
         src.rename(dest)
         return
     except OSError as e:
         if e.errno != errno.EXDEV:
             raise
-    part = dest.parent / f".moving-{secrets.token_hex(8)}.part"
+    part = dest.parent / MOVING
+    _discard(part)
     try:
         if src.is_symlink():
             part.symlink_to(os.readlink(src))
@@ -131,15 +135,27 @@ def _move_entry(src: Path, dest: Path) -> None:
             shutil.copytree(src, part, symlinks=True)
         else:
             shutil.copy2(src, part)
+        if not as_read():  # written over while it was copied
+            raise Changed
         part.rename(dest)
-    except BaseException:
-        if os.path.lexists(part):
-            remove(part)
-        raise
+    finally:  # a failed copy must not keep a full disk full
+        with suppress(OSError):
+            _discard(part)
     try:
-        remove(src)
+        shutil.rmtree(src) if src.is_dir() and not src.is_symlink() else src.unlink()
     except OSError as e:
         raise NotRemoved(dest) from e
+
+
+def _discard(path: Path) -> None:
+    """Delete a copy, if it is there. A copied folder keeps the read-only subfolders of the original, which are opened
+    for writing first."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        for folder, _, _ in os.walk(path):
+            os.chmod(folder, os.stat(folder).st_mode | stat.S_IWUSR)
+        shutil.rmtree(path)
 
 
 def _to_free_name(folder: Path, base: str, suffix: str, move: Callable[[Path], object]) -> Path:
@@ -197,7 +213,13 @@ _warned: set[str] = set()  # leftovers that couldn't be deleted, so the log says
 
 
 def clear_uploads(inbox: Path) -> int:
-    """Delete the hidden copies that stopped uploads left in the inbox. Returns how many."""
+    """Delete the hidden copies that stopped uploads left in the inbox, and a half copy that a stop left in done/ or
+    failed/ (only the importer makes one, and calls this between two). Returns how many uploads."""
+    for sub in ("done", "failed"):
+        try:
+            _discard(inbox / sub / MOVING)
+        except OSError as e:
+            log.warning("a half copy in %s/ can't be deleted: %s", sub, logs.what(e))
     n = 0
     now = time.time()
     for path in list(inbox.iterdir()) if inbox.is_dir() else []:

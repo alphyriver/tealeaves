@@ -4,7 +4,8 @@ runs the nightly Telegram API pull on its schedule.
 
 An export dropped in the inbox is imported, then moved to inbox/done/ (or inbox/failed/ with a .error file). They are
 read in the order they arrived. One that can't be moved stays, and isn't read again unless it changes: only the move is
-tried again each round (until a restart, which reads it once more).
+tried again each round (until a restart, which reads it once more). One written over while it is read isn't moved, but
+read again.
 
 It stops cleanly on SIGTERM: between jobs it exits at once, and a Telegram pull in progress closes itself as
 stopped (importers/telegram_api.py). When it starts and finds the last pull stopped midway, it asks for another,
@@ -128,8 +129,8 @@ class _Waiting:
     sub: str  # done or failed
     name: str  # what it is to be called there, before it is cut to fit
     note: str | None = None  # why it failed, for the .error file
-    copied: bool = False  # it is there already, and only has to leave the inbox
-    seen: tuple = ()  # what it looked like when it couldn't be moved
+    seen: tuple = ()  # what it looked like when it was read
+    copied: bool = False  # it is there already, on another disk, but couldn't be removed from the inbox
 
 
 _stuck: dict[Path, _Waiting] = {}  # read, but still in the inbox: not to be read again
@@ -156,30 +157,33 @@ def _write_note(dest: Path, note: str | None) -> None:
 def _move_on(path: Path, inbox: Path, w: _Waiting) -> None:
     """Move a read export to done/ or failed/. Where that fails, it is remembered, said once in the log."""
     try:
-        if w.copied:
-            inbox_files.remove(path)
-        else:
-            try:
-                dest = inbox_files.set_aside(path, inbox / w.sub, w.name)
-            except inbox_files.NotRemoved as e:
-                w.copied = True
-                _write_note(e.dest, w.note)
-                raise
-            _write_note(dest, w.note)
-    except OSError as e:
+        dest = inbox_files.set_aside(path, inbox / w.sub, w.name, lambda: _signature(path) == w.seen)
+        _write_note(dest, w.note)
+    except inbox_files.Changed:
+        log.info("%s changed while it was read, so it is read again", path.name)
+    except inbox_files.NotRemoved as e:
+        _write_note(e.dest, w.note)
+        log.error("%s is in %s/ now but can't be removed from the inbox (%s): delete it there yourself. It isn't read "
+                  "again unless it changes", path.name, w.sub, logs.what(e.__cause__))
+        w.copied = True
+        if path.is_dir():  # part of it may be gone
+            w.seen = _signature(path)
+        _stuck[path] = w
+        return
+    except Exception as e:  # whatever it is: an entry that was read and is still here must not be read every round
         if path not in _stuck:
             log.error("%s was read but can't be moved to %s/: %s. It isn't read again unless it changes; the move is "
-                      "tried again each round", path.name, w.sub, e.strerror or logs.what(e.__cause__ or e))
-        w.seen = _signature(path)
+                      "tried again each round", path.name, w.sub, getattr(e, "strerror", None) or logs.what(e))
         _stuck[path] = w
-    else:
-        _stuck.pop(path, None)
+        return
+    _stuck.pop(path, None)
 
 
 def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
     """Import one entry and move it on. Returns the import's result, or None where there is none."""
     if (w := _stuck.get(path)) is not None and w.seen == _signature(path):
-        _move_on(path, inbox, w)
+        if not w.copied:
+            _move_on(path, inbox, w)
         return None
     # Wait until it has stopped growing (still being copied in).
     size = _size(path)
@@ -188,7 +192,7 @@ def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
         return None
     _stuck.pop(path, None)  # changed since it couldn't be moved: it is read afresh
     log.info("importing %s", path)
-    w = _Waiting("done", f"{datetime.now():%Y%m%d-%H%M%S}-{path.name}")
+    w = _Waiting("done", f"{datetime.now():%Y%m%d-%H%M%S}-{path.name}", seen=_signature(path))  # before it is read
     res = None
     try:
         res = import_path(path, c, inbox / ".extract")

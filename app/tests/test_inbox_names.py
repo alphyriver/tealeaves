@@ -110,7 +110,7 @@ def test_two_names_that_are_cut_to_the_same_are_both_kept(tmp_path):
     done.mkdir()
     for end in ("one", "two"):
         (tmp_path / end).write_text(end)
-        box.set_aside(tmp_path / end, done, "20270102-030405-" + "a" * 240 + end + ".json")
+        box.set_aside(tmp_path / end, done, "20270102-030405-" + "a" * 240 + end + ".json", lambda: True)
     first, second = sorted(done.iterdir(), key=lambda p: p.read_text())
     assert first.name.endswith("a.json") and second.name.endswith("a-2.json")
 
@@ -209,25 +209,161 @@ def test_a_copy_that_runs_out_of_room_leaves_no_part_of_itself(conn, inbox, monk
 
 @needs_db
 @pytest.mark.parametrize("body,sub", [(_export(), "done"), (b"{nope", "failed")])
-def test_one_copied_but_not_removed_is_not_copied_again(conn, inbox, monkeypatch, body, sub):
+def test_one_copied_but_not_removed_is_neither_copied_nor_read_again(conn, inbox, monkeypatch, caplog, body, sub):
     _other_disk(monkeypatch)
     real = box.Path.unlink
-    held = pytest.MonkeyPatch()
 
     def unlink(self, *a, **kw):
         if self == inbox / "a.json":
             raise PermissionError(errno.EACCES, "Permission denied")
         real(self, *a, **kw)
-    held.setattr(box.Path, "unlink", unlink)
+    monkeypatch.setattr(box.Path, "unlink", unlink)
     _drop_in(inbox, "a.json", body)
     for _ in range(3):
         _scan(conn)
     copies = [n for n in _names(inbox / sub) if not n.endswith(".error")]
     assert len(copies) == 1 and len(_imports(conn)) == 1
     assert len(_names(inbox / sub)) == (2 if sub == "failed" else 1)
-    held.undo()
+    assert caplog.text.count("delete it there yourself") == 1
+    (inbox / "a.json").write_bytes(_export(9, "Sam Orlo"))  # written over: that one is read
     _scan(conn)
-    assert not (inbox / "a.json").exists() and len(_imports(conn)) == 1 and svc._stuck == {}
+    assert len(_imports(conn)) == 2
+
+
+@needs_db
+def test_a_folder_removed_in_part_is_not_read_again(conn, inbox, monkeypatch):
+    _other_disk(monkeypatch)
+    real = box.shutil.rmtree
+
+    def partly(path, *a, **kw):
+        if path == inbox / "Export":
+            (path / "notes.txt").unlink()
+            raise PermissionError(errno.EACCES, "Permission denied")
+        real(path, *a, **kw)
+    monkeypatch.setattr(box.shutil, "rmtree", partly)
+    (inbox / "Export").mkdir()
+    (inbox / "Export" / "notes.txt").write_text("x")
+    _drop_in(inbox / "Export", "result.json", _export())
+    for _ in range(3):
+        _scan(conn)
+    assert len(_imports(conn)) == 1 and len(_names(inbox / "done")) == 1
+
+
+# --- written over while it is read, or copied -----------------------------------------------------------------------
+
+
+def _write_over_after(monkeypatch, owner, attr, path):
+    """The entry is written over, once, right after that step."""
+    real, done = getattr(owner, attr), []
+
+    def step(*a, **kw):
+        try:
+            return real(*a, **kw)
+        finally:
+            if not done:
+                done.append(True)
+                time.sleep(0.02)
+                path.write_bytes(_export(9, "Sam Orlo"))
+    monkeypatch.setattr(owner, attr, step)
+
+
+def _titles(conn):
+    rows = conn.execute("SELECT title FROM chats ORDER BY title").fetchall()
+    conn.commit()
+    return [r[0] for r in rows]
+
+
+@needs_db
+@pytest.mark.parametrize("movable", [True, False])
+def test_one_written_over_while_it_is_read_is_read_again(conn, inbox, monkeypatch, movable):
+    path = _drop_in(inbox, "a.json", _export())
+    broken = None if movable else _refuse(monkeypatch, "a.json")
+    _write_over_after(monkeypatch, svc, "import_path", path)
+    _scan(conn)
+    assert path.exists() and _names(inbox / "done") == []
+    _scan(conn)
+    assert _titles(conn) == ["Kai Moreau", "Sam Orlo"]
+    if broken:
+        broken.undo()
+        _scan(conn)
+    assert not path.exists() and len(_names(inbox / "done")) == 1 and len(_imports(conn)) == 2
+
+
+@needs_db
+def test_one_written_over_while_it_is_copied_is_not_deleted(conn, inbox, monkeypatch):
+    _other_disk(monkeypatch)
+    path = _drop_in(inbox, "a.json", _export())
+    _write_over_after(monkeypatch, box.shutil, "copy2", path)
+    _scan(conn)
+    assert path.read_bytes() == _export(9, "Sam Orlo") and _names(inbox / "done") == []
+    _scan(conn)
+    assert _titles(conn) == ["Kai Moreau", "Sam Orlo"] and not path.exists()
+
+
+@needs_db
+def test_one_written_over_before_a_removal_that_fails_is_never_deleted_unread(conn, inbox, monkeypatch):
+    _other_disk(monkeypatch)
+    path = _drop_in(inbox, "a.json", _export())
+    real, held = box.Path.unlink, []
+
+    def unlink(self, *a, **kw):
+        if self == path and not held:
+            held.append(True)
+            time.sleep(0.02)
+            path.write_bytes(_export(9, "Sam Orlo"))
+            raise PermissionError(errno.EACCES, "Permission denied")
+        real(self, *a, **kw)
+    monkeypatch.setattr(box.Path, "unlink", unlink)
+    _scan(conn)
+    _scan(conn)
+    assert _titles(conn) == ["Kai Moreau", "Sam Orlo"]
+
+
+# --- half a copy ----------------------------------------------------------------------------------------------------
+
+
+def _locked_folder(root):
+    """An export folder with a subfolder that can't be written to."""
+    (root / "photos").mkdir(parents=True)
+    (root / "photos" / "p.jpg").write_bytes(b"x")
+    (root / "result.json").write_bytes(_export())
+    (root / "photos").chmod(0o500)
+
+
+@needs_db
+@pytest.mark.parametrize("deletable", [True, False])
+def test_failed_copies_leave_at_most_one_half_of_themselves(conn, inbox, monkeypatch, deletable):
+    _other_disk(monkeypatch)
+    copytree, rmtree = box.shutil.copytree, box.shutil.rmtree
+
+    def full(*a, **kw):  # copytree calls itself for a subfolder
+        copytree(*a, **kw)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def held(path, *a, **kw):
+        if path.name == box.MOVING:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        rmtree(path, *a, **kw)
+    monkeypatch.setattr(box.shutil, "copytree", full)
+    if not deletable:
+        monkeypatch.setattr(box.shutil, "rmtree", held)
+    _locked_folder(inbox / "Export")
+    try:
+        for _ in range(3):
+            _scan(conn)
+            assert _names(inbox / "done") == ([] if deletable else [box.MOVING])
+        assert len(_imports(conn)) == 1
+    finally:
+        for folder in inbox.rglob("photos"):
+            folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("sub", ["done", "failed"])
+def test_half_a_copy_that_a_stop_left_is_deleted(tmp_path, sub):
+    _locked_folder(tmp_path / sub / box.MOVING)
+    (tmp_path / sub / "kept.json").write_text("{}")
+    assert box.clear_uploads(tmp_path) == 0
+    assert _names(tmp_path / sub) == ["kept.json"]
 
 
 @needs_db
