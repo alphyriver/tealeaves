@@ -154,6 +154,48 @@ def name_finder(name: str, any_case: bool = True) -> NameFinder:
     return NameFinder(re.compile(f"(?<![{before}])(?<![@_]){re.escape(name)}(?![{after}])(?!_)", flags), AS_IT_IS, fits)
 
 
+# A two-letter given name in Hangul or kana (#536) is also a piece of many ordinary words, so on its own it counts only at the
+# start of a word, before the word's end or before what is written onto a name: a particle or a form of address. Those are
+# listed by how they start.
+_HANGUL, _HIRAGANA, _KATAKANA = r"\uac00-\ud7a3", r"\u3041-\u3096\u309d\u309e\u30fc", r"\u30a1-\u30fa\u30fc-\u30fe"
+_AFTER_HANGUL = ("[이가은는을를와과랑도만의에께야아여로으네요씨님군양형]|한테|하고|하구|부터|까지|보다|보고|처럼|같[이은]|마저|조차|밖에"
+                 "|라[고는서도]|인[데가지]|입니|였|누나|언니|오빠|선배|선생|쌤|삼촌|이모")
+_AFTER_KANA = ("[はがをにへともので やかねよなだー]|から|まで|まだ|より|です|って|った|っち|じゃ|ば|しか|さ[んま]|ちゃ|ちん|たん|くん|せん|"
+               "サン|サマ|チャ|クン").replace(" ", "")
+_JOINS_KANA = "はがをにへともでやかねよて"  # Japanese has no spaces, so a word can also start after one of these: "今日はゆいと"
+# (a script's letter, what comes before such a name in it, what comes after it)
+_AROUND_GIVEN = [(re.compile(f"[{letters}]"), re.compile(before), re.compile(f"(?![{letters}])|{after}")) for letters, before, after in (
+    (_HANGUL, f"(?<![{_HANGUL}])", _AFTER_HANGUL),
+    (_HIRAGANA, f"(?<![{_HIRAGANA}])|(?<=[{_JOINS_KANA}])", _AFTER_KANA),
+    (_KATAKANA, f"(?<![{_KATAKANA}])", _AFTER_KANA))]
+_HANGUL_WORD, _KANA_WORD = re.compile(f"[{_HANGUL}]{{2,}}"), re.compile(f"[{_HIRAGANA}]{{2,}}|[{_KATAKANA}]{{2,}}")
+_RUN_TOGETHER = re.compile(f"[{_HANGUL}]+|[{_HIRAGANA}{_KATAKANA}]+")
+# What a contact is saved with beside a name and isn't one: "민준 엄마"
+_NOT_GIVEN = frozenset("엄마 아빠 형님 누나 언니 오빠 이모 고모 삼촌 선배 후배 친구 동생 아들 남편 아내 부장 과장 차장 대리 팀장 사장 회장 "
+                       "교수 박사 선생 회사 학교 さん くん さま ちゃん ママ パパ".split())
+
+
+def given_names(name: str) -> set[str]:
+    """The two-letter given names in a display name in Hangul or kana, which are found on their own as _given_name_fits says:
+    each part of two letters, and the last two of a name written without a space ("김민준"), as for Chinese names."""
+    parts = name.split()
+    out = {p for p in parts if len(p) == 2 and len(parts) > 1 and (_HANGUL_WORD.fullmatch(p) or _KANA_WORD.fullmatch(p))}
+    out |= {p[-2:] for p in parts if _HANGUL_WORD.fullmatch(p) and len(p) in (3, 4)}
+    if len(parts) == 1 and _KANA_WORD.fullmatch(name.strip()) and len(name.strip()) >= 4:  # "さくら" is a given name whole
+        out.add(name.strip()[-2:])
+    return out - _NOT_GIVEN
+
+
+def _given_name_fits(text: str, s: int, e: int) -> bool:
+    """Whether text[s:e], a two-letter given name in Hangul or kana, is a word there and not a piece of one."""
+    return any(letter.match(text, s) and before.match(text, s) and after.match(text, e) for letter, before, after in _AROUND_GIVEN)
+
+
+def given_name_finder(name: str) -> NameFinder:
+    """What finds one of given_names in a text."""
+    return NameFinder(re.compile(re.escape(name)), AS_IT_IS, _given_name_fits)
+
+
 def names_in(text: str, names) -> bool:
     """Whether any of names is in text, found as the anonymiser finds a known name."""
     read = readings(composed(text))
@@ -805,6 +847,7 @@ class Anonymiser:
 
         me = me_person_id(self.conn)
         entries: list[tuple[str, ...]] = []  # (surface form, token), then with its source and kind
+        given: list[tuple[str, str]] = []  # the same, for given_names
         exact: set[str] = set()  # surnames that are also everyday words: matched only when capitalised
         rows = self.conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall()
         handles = self.conn.execute(
@@ -837,6 +880,11 @@ class Anonymiser:
                 for n in range(2, len(parts)):
                     for i in range(len(parts) - n + 1):
                         forms.add(" ".join(parts[i:i + n]))
+            if not placeholder:
+                given += [(g, tok) for g in given_names(name) - forms]
+                if len(parts) > 1 and _RUN_TOGETHER.fullmatch(joined := "".join(parts)):  # "김 민준" is also written "김민준"
+                    given += [(joined, tok)] if len(joined) == 2 else []
+                    forms |= {joined} if len(joined) > 2 else set()
             forms |= set(nicks)
             for f in forms:
                 if f and not f.lower().startswith("unknown "):
@@ -876,6 +924,7 @@ class Anonymiser:
         out = []
         for surface, tok, src, kind in entries:
             out.append((name_finder(surface, any_case=tok != "[NAME]"), tok, src, kind))  # an everyday surname as written
+        out += [(given_name_finder(g), tok, "known", "person") for g, tok in given]
         self._names = out
         return out
 

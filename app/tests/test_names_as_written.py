@@ -150,3 +150,33 @@ def test_a_number_with_its_prefix_written_on(conn, before, after, value, out):
 ])
 def test_a_longer_number_that_holds_one_isnt_taken_for_it(conn, text):
     assert _anon(conn).clean_text(text, False)[0] == text
+
+
+# ---------- two-letter given names in Hangul and kana (#536) ----------
+
+@needs_db
+@pytest.mark.parametrize("name,text,out", [
+    ("김 민준", "민준이 왔어", "{}이 왔어"), ("김민준", "민준이 왔어", "{}이 왔어"), ("김 민준", "김민준이 왔어", "{}이 왔어"),
+    ("김민준", "어제 민준 씨랑, 민준아! 민준", "어제 {} 씨랑, {}아! {}"), ("김민준", "ok민준한테 말해", "ok {}한테 말해"),
+    ("남궁민준", "민준누나", "{}누나"), ("김 준", "김준은", "{}은"),
+    ("田中 ゆい", "ゆいさん", "{}さん"), ("たなか ゆい", "今日はゆいと会う", "今日は{}と会う"), ("たなかゆい", "昨日ゆいちゃんが来た", "昨日{}ちゃんが来た"),
+    ("たなか ゆい", "たなかゆいです", "{}です"), ("田中 ユイ", "ユイ来た、ユイは", "{}来た、{}は"), ("ゆい 田中", "ゆい", "{}"),
+])
+def test_a_two_letter_given_name(conn, name, text, out):
+    a = _anon(conn)
+    tok = a.person_token(_person(conn, name))
+    assert a.known_left(text)
+    assert a.clean_text(text, False)[0] == out.format(tok, tok, tok)
+    assert not a.known_left(out.format(tok, tok, tok))
+    assert a.known_left(nfd(text)) and a.clean_text(nfd(text), False)[0] == out.format(tok, tok, tok)
+
+
+@needs_db
+@pytest.mark.parametrize("name,text", [
+    ("김 민준", "국민준비"), ("김민준", "시민준법, 민준비"), ("田中 ゆい", "つゆいり"), ("田中 ゆい", "ゆいごん"), ("田中 ユイ", "ユイット, クユイ"),
+    ("さくら", "くらい"), ("민준 엄마", "엄마가 왔어"), ("たなか ママ", "ママが来た"), ("さとう さくら", "くらが"),
+])
+def test_a_piece_of_another_word_isnt_a_given_name(conn, name, text):
+    _person(conn, name)
+    a = _anon(conn)
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text

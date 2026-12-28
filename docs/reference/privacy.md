@@ -55,7 +55,7 @@ Every payload bound for an outside model passes `privacy/anonymiser.py` in three
 
 When the finds of two checks overlap, every word of both is replaced (#455). A known first name inside a full name that a model found keeps that person's stand-in, and the rest of the name becomes `[NAME]`, as it could be someone else's. The full name is saved, so it has a stand-in of its own from then on.
 
-A name in Latin letters is found with or without a space between it and Chinese, Japanese, Korean or Thai (#489). The same goes for towns, phone numbers and the other patterns. A name inside a longer word in the same letters isn't: "Zoe" doesn't match in "Zoey". A name in letters of a script without spaces is found wherever they stand.
+A name in Latin letters is found with or without a space between it and Chinese, Japanese, Korean or Thai (#489). The same goes for towns, phone numbers and the other patterns. A name inside a longer word in the same letters isn't: "Zoe" doesn't match in "Zoey". A name in letters of a script without spaces is found wherever they stand. Only a two-letter given name in Hangul or kana, taken from a longer name (민준 from 김민준), has to stand at the start of a word, with the word's end, a particle or a form of address after it, as two such letters are also a piece of many ordinary words (#536).
 
 A known name is found with a digit right beside it too: "zoe3" and "3zoe" (#534). When "zoe3" is itself a name the app knows, such as someone's username, it is that one. A name of up to three letters counts there only with a capital, so that "min" doesn't match in "10min", and a single letter never does.
 
