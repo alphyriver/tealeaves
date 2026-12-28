@@ -5,7 +5,8 @@
 - analysis.session_gap_hours: a new gap regroups every chat into conversations; the ones that change get new
   summaries.
 
-The settings page shows the estimates here before you confirm.
+Another model behind your own model's name rewrites only what you ask for (model_switch.py). The settings page shows the
+estimates here before you confirm.
 """
 from __future__ import annotations
 
@@ -37,14 +38,18 @@ def in_llm_hours(c, now: datetime | None = None) -> bool:
     return start <= t < end if start < end else (t >= start or t < end)
 
 
-def seconds_per_summary(conn) -> float:
-    """The usual time between two local summaries, from the last 200; FALLBACK_SECONDS with fewer than 10."""
+def seconds_per_summary(conn, by: tuple[str, str | None] | None = None) -> float | None:
+    """The usual time between two local summaries, from the last 200; FALLBACK_SECONDS with fewer than 10. by: only those
+    of this model (its name and revision), and None with fewer."""
+    model = """AND run_id IN (SELECT id FROM analysis_runs WHERE reader_model = %(name)s
+                                AND (reader_revision = %(revision)s) IS NOT FALSE)""" if by else ""
     gaps = [g for (g,) in conn.execute(
-        """SELECT extract(epoch FROM at - lag(at) OVER (ORDER BY at)) FROM (
-               SELECT at FROM llm_usage WHERE job_type = 'session_summary' AND route = 'local'
-               ORDER BY at DESC LIMIT 200) recent""").fetchall() if g is not None and 0 < g < 600]
+        f"""SELECT extract(epoch FROM at - lag(at) OVER (ORDER BY at)) FROM (
+               SELECT at FROM llm_usage WHERE job_type = 'session_summary' AND route = 'local' {model}
+               ORDER BY at DESC LIMIT 200) recent""", {"name": by[0], "revision": by[1]} if by else None).fetchall()
+        if g is not None and 0 < g < 600]
     if len(gaps) < 10:
-        return FALLBACK_SECONDS
+        return None if by else FALLBACK_SECONDS
     gaps.sort()
     return float(gaps[len(gaps) // 2])
 
