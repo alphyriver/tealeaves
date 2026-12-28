@@ -1,6 +1,8 @@
 """Names and numbers as people write them: accents stored in two ways, a digit beside a name, a prefix written onto a
 number, two-letter given names in Hangul and kana, and forgotten names beside other letters. Made-up names and numbers
 only. The tests with conn need DATABASE_URL (see conftest.py)."""
+import re
+import sys
 import unicodedata
 
 import pytest
@@ -124,9 +126,9 @@ def test_a_number_that_is_a_word_of_a_name_isnt_another_number(conn):
 
 
 @needs_db
-def test_an_address_with_a_username_after_the_at_goes_whole(conn):
+def test_a_username_after_a_digit_and_in_an_address(conn):
     _person(conn, "Vexmar Quellmark", username="zorb")
-    assert _anon(conn).clean_text("ok quill3@zorb.com", False)[0] == "ok [EMAIL]"
+    assert _anon(conn).clean_text("10@zorb, quill3@zorb.com", False)[0] == "10 Person_001, [EMAIL] Person_001.[EMAIL]"
 
 
 # ---------- a prefix written onto a number (#535) ----------
@@ -161,6 +163,7 @@ def test_a_longer_number_that_holds_one_isnt_taken_for_it(conn, text):
     ("남궁민준", "민준누나", "{}누나"), ("김 준", "김준은", "{}은"),
     ("田中 ゆい", "ゆいさん", "{}さん"), ("たなか ゆい", "今日はゆいと会う", "今日は{}と会う"), ("たなかゆい", "昨日ゆいちゃんが来た", "昨日{}ちゃんが来た"),
     ("たなか ゆい", "たなかゆいです", "{}です"), ("田中 ユイ", "ユイ来た、ユイは", "{}来た、{}は"), ("ゆい 田中", "ゆい", "{}"),
+    ("田中 ゆい", "ゆいにちょっと、ゆいかわいい、ゆいだいすき", "{}にちょっと、{}かわいい、{}だいすき"),
 ])
 def test_a_two_letter_given_name(conn, name, text, out):
     a = _anon(conn)
@@ -174,6 +177,7 @@ def test_a_two_letter_given_name(conn, name, text, out):
 @needs_db
 @pytest.mark.parametrize("name,text", [
     ("김 민준", "국민준비"), ("김민준", "시민준법, 민준비"), ("田中 ゆい", "つゆいり"), ("田中 ゆい", "ゆいごん"), ("田中 ユイ", "ユイット, クユイ"),
+    ("さとう とも", "ともだち, ともかく"), ("すずき まい", "まいにち"), ("いとう あい", "あいだに, あいかわらず"),
     ("さくら", "くらい"), ("민준 엄마", "엄마가 왔어"), ("たなか ママ", "ママが来た"), ("さとう さくら", "くらが"),
 ])
 def test_a_piece_of_another_word_isnt_a_given_name(conn, name, text):
@@ -215,3 +219,13 @@ def test_a_message_with_a_forgotten_name_isnt_an_example_of_one_without_names(co
     flagger = names_train.Flagger(presidio=False)
     _train, _test, counts = names_train.collect(conn, {"zorblax": {1}}, names_train.Settings(test_share=0), flagger)
     assert counts["without_names_set_aside_forgotten"] == 1 and counts["train_messages"] == 1
+
+
+# ---------- how fast ----------
+
+def test_the_quick_look_misses_nothing_that_a_pattern_finds():
+    """Every character that a pattern in any case takes for an ASCII one is that one in the reading looked at first."""
+    every = "".join(map(chr, range(sys.maxunicode + 1)))
+    for ch in map(chr, range(33, 127)):
+        for like in re.findall(re.escape(ch), every, re.IGNORECASE):
+            assert an.readings(like)[an.LOWER] == ch.lower(), hex(ord(like))

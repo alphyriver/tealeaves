@@ -107,19 +107,24 @@ class NameFinder:
     pattern: re.Pattern
     reading: str                                          # which of readings() the pattern is for
     fits: Callable[[str, int, int], bool] | None = None   # whether text[s:e], which the pattern found, is the name there
+    plain: str = ""                                       # an ASCII name in lower case, to pass over most texts quickly
 
     def find(self, readings: dict[str, str]):
         """The matches in a text, given as readings() has it."""
+        if self.plain not in readings[LOWER]:
+            return
         for m in self.pattern.finditer(readings[self.reading]):
             if self.fits is None or self.fits(readings[AS_IT_IS], *m.span()):
                 yield m
 
 
-AS_IT_IS = "as it is"
+AS_IT_IS, LOWER = "as it is", "lower case"
+# The letters that a pattern in any case takes for an ASCII one and lower() doesn't: a dotted capital I, a dotless i, a long s
+_LIKE_ASCII = str.maketrans("\u0130\u0131\u017f", "iis")
 
 
 def readings(text: str) -> dict[str, str]:
-    return {AS_IT_IS: text, **{reading: left_out.sub("\0", text) for reading, left_out in _READINGS.items()}}
+    return {AS_IT_IS: text, LOWER: text.translate(_LIKE_ASCII).lower(), **{reading: left_out.sub("\0", text) for reading, left_out in _READINGS.items()}}
 
 
 _DIGIT = re.compile("[0-9]")
@@ -134,22 +139,23 @@ def _short_name_fits(text: str, s: int, e: int) -> bool:
 def name_finder(name: str, any_case: bool = True) -> NameFinder:
     """What finds name, which is as composed() has it, in a text wherever it isn't part of a longer word. A digit beside it
     doesn't make it longer, except where the name has a digit and no more than SHORT letters, or a number that is a word of
-    its own ("Block 12"), and before an @."""
+    its own ("Block 12")."""
     flags = re.IGNORECASE if any_case else 0
     if UNSPACED.search(name):
         return NameFinder(re.compile(re.escape(name), flags), AS_IT_IS)
     short = sum(ch.isalpha() for ch in name) <= SHORT
     has_digit = re.search(r"\d", name) is not None
+    plain = name.lower() if name.isascii() else ""
     fits = _short_name_fits if short and not has_digit and _LATIN_CHAR.search(name) else None
-    first = name[0] == "@" or (has_digit and (short or re.match(r"\d+(?!\w)", name) is not None))  # a digit makes it longer
+    first = has_digit and (short or re.match(r"\d+(?!\w)", name) is not None)  # a digit makes it longer
     last = has_digit and (short or re.search(r"(?<!\w)\d+$", name) is not None)
     for reading in ("latin", "other"):
         if _READINGS[f"{reading} with digits"].search(name):
             continue
-        if not (has_digit or first):
-            return NameFinder(re.compile(rf"(?<![\w@]){re.escape(name)}(?!\w)", flags), reading, fits)
+        if not has_digit:
+            return NameFinder(re.compile(rf"(?<![\w@]){re.escape(name)}(?!\w)", flags), reading, fits, plain)
         before, after = (r"\w" if longer else r"[^\W\d]" for longer in (first, last))
-        return NameFinder(re.compile(rf"(?<!{before})(?<!@){re.escape(name)}(?!{after})", flags), f"{reading} with digits", fits)
+        return NameFinder(re.compile(rf"(?<!{before})(?<!@){re.escape(name)}(?!{after})", flags), f"{reading} with digits", fits, plain)
     before, after = _longer(name[0], first), _longer(name[-1], last)  # letters of two kinds, such as Latin and Cyrillic
     return NameFinder(re.compile(f"(?<![{before}])(?<![@_]){re.escape(name)}(?![{after}])(?!_)", flags), AS_IT_IS, fits)
 
@@ -160,8 +166,9 @@ def name_finder(name: str, any_case: bool = True) -> NameFinder:
 _HANGUL, _HIRAGANA, _KATAKANA = r"\uac00-\ud7a3", r"\u3041-\u3096\u309d\u309e\u30fc", r"\u30a1-\u30fa\u30fc-\u30fe"
 _AFTER_HANGUL = ("[이가은는을를와과랑도만의에께야아여로으네요씨님군양형]|한테|하고|하구|부터|까지|보다|보고|처럼|같[이은]|마저|조차|밖에"
                  "|라[고는서도]|인[데가지]|입니|였|누나|언니|오빠|선배|선생|쌤|삼촌|이모")
-_AFTER_KANA = ("[はがをにへともので やかねよなだー]|から|まで|まだ|より|です|って|った|っち|じゃ|ば|しか|さ[んま]|ちゃ|ちん|たん|くん|せん|"
-               "サン|サマ|チャ|クン").replace(" ", "")
+# に, か and だ aren't particles in "まいにち", "ともかく", "あいかわらず", "ともだち", "ゆきだるま" and "あいだに"
+_AFTER_KANA = ("[はがをへともでやねよなー]|の|に(?!ち(?![ゃゅょ]))|か(?!く|わら)|だ(?!ち|るま|に|を)|まで|まだ|より|です|って|った|っち|じゃ|ば|しか|さ[んま]|ちゃ|ちん|たん|くん|せん|"
+               "サン|サマ|チャ|クン")
 _JOINS_KANA = "はがをにへともでやかねよて"  # Japanese has no spaces, so a word can also start after one of these: "今日はゆいと"
 # (a script's letter, what comes before such a name in it, what comes after it)
 _AROUND_GIVEN = [(re.compile(f"[{letters}]"), re.compile(before), re.compile(f"(?![{letters}])|{after}")) for letters, before, after in (
