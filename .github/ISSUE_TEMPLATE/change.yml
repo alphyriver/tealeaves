@@ -1,9 +1,9 @@
 name: Change
-description: A new page, metric, pipeline step or improvement
+description: An idea, a new feature or an improvement
 body:
   - type: markdown
     attributes:
-      value: One issue per change. Describe structure and counts only, never message content from real chats.
+      value: One issue per change. The first two boxes are enough for an idea. Everyone can read this, so describe structure and counts only, never message content or names from real chats.
   - type: textarea
     id: today
     attributes:
@@ -13,8 +13,8 @@ body:
   - type: textarea
     id: build
     attributes:
-      label: What to build
-      description: Pages, settings, jobs, tables. For a metric, the research it rests on and how far to trust it.
+      label: What you would like instead
+      description: If you know the parts, name them (pages, settings, jobs, tables). For a metric, add the research it rests on and how far to trust it.
     validations:
       required: true
   - type: textarea
@@ -26,8 +26,7 @@ body:
     id: done
     attributes:
       label: Done when
-    validations:
-      required: true
+      description: How you would check that it works.
   - type: input
     id: depends
     attributes:
