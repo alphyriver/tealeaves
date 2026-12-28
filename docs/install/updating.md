@@ -1,5 +1,8 @@
 # Updating
 
+[What each kind of release may change](../reference/stability.md#what-each-kind-of-release-may-change) says what to expect from an
+update.
+
 1. **Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md)** of every version since yours. They say when a release changes the
     compose file, removes data, or needs a step of its own.
 2. **Take a backup:** `docker compose exec backup tealeaves-backup.sh once`.
