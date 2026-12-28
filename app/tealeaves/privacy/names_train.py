@@ -128,7 +128,8 @@ def person_forms(display: str | None, nicknames, usernames, forgotten: bool = Fa
     cands |= {" ".join(n.split()) for n in (nicknames or []) if n and n.strip()}
     cands |= {u.lstrip("@") for u in (usernames or []) if u}
     if forgotten and not _PLACEHOLDER.fullmatch(display):
-        cands |= an.given_names(display)
+        cands |= {*an.given_names(display), an.run_together(display) or ""}  # as the anonymiser finds them (#536)
+        cands -= an.NOT_GIVEN  # "엄마" in "민준 엄마" is an ordinary word
     return {f.lower() for f in map(an.composed, cands) if f and (_keep_forgotten if forgotten else _keep)(f)}
 
 

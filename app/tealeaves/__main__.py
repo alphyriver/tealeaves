@@ -78,10 +78,11 @@ def _left(s: str, out: str) -> bool:
     name only re-cased ("Zed" to "zed") or half replaced isn't caught (#3)."""
     import re
 
-    from .privacy.anonymiser import whole_words
+    from .privacy.anonymiser import composed, whole_words
 
+    s = composed(s)
     parts = [s] + [p for p in s.split() if len(p) >= 3]
-    return re.search(whole_words(parts, not_after=""), out, re.IGNORECASE) is not None
+    return re.search(whole_words(parts, not_after=""), composed(out), re.IGNORECASE) is not None
 
 
 def _recall(anon, rows) -> tuple[float, list[dict]]:

@@ -23,7 +23,7 @@ from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
+from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable, composed
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -1102,7 +1102,7 @@ def _share(value) -> float | None:
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", text.lower())).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", composed(text).lower())).strip()
 
 
 def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool,

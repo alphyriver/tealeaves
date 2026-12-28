@@ -229,3 +229,125 @@ def test_the_quick_look_misses_nothing_that_a_pattern_finds():
     for ch in map(chr, range(33, 127)):
         for like in re.findall(re.escape(ch), every, re.IGNORECASE):
             assert an.readings(like)[an.LOWER] == ch.lower(), hex(ord(like))
+
+
+# ---------- nothing that was replaced before goes out (the review of #563) ----------
+
+@needs_db
+def test_a_short_name_with_a_capital_before_a_digit_goes_in_lower_case_too(conn):
+    _person(conn, "Zoe Vexley")
+    a = _anon(conn)
+    assert a.clean_text("Zoe3 came, later zoe3 left", False, caps=True)[0] == "Person_001 3 came, later [NAME]3 left"
+    assert a.pseudonymise(["Zoe3 came", "10zoe, zoe3"], "local:test", sweep=False, caps=True).payload == \
+        ["Person_001 3 came", "10zoe, [NAME]3"]
+
+
+@needs_db
+@pytest.mark.parametrize("text,out", [
+    ("met josé", "met Person_001"), ("zoë came", "Person_002 came"), ("zoëVexmar", "Person_002 Person_003"),
+    ("éjosé", "é Person_001"), ("ëzorb_vey", "ë Person_003"), ("é91234567", "é[PHONE]"), ("ëbedok", "ë Place_001"),
+    ("ésecret@quorlen.com", "[EMAIL]"),
+])
+def test_a_loose_accent_still_ends_a_word(conn, text, out):
+    for name, user in (("Jose Quellmark", None), ("Zoe Ottley", None), ("Vexmar Marrow", "zorb_vey")):
+        _person(conn, name, username=user)
+    a = _anon(conn)
+    a._known_names()
+    assert a.clean_text(nfd(text), False)[0] == out
+    if "Person" in out:
+        assert a.known_left(nfd(text))
+    assert not a.known_left("josé") and name_left(nfd("josé"), ["Jose"])
+
+
+@needs_db
+@pytest.mark.parametrize("text,out", [
+    ("éQuorlen went", "é[NAME] went"), ("Vexlié. ok vexliéx, vexlié", "[NAME]. ok [NAME]x, [NAME]"),
+    ("José came, joséx", "Person_001 came, [NAME]x"), ("ZorbinéQuorlen", "[NAME]"),
+    ("éQuorlen和grace去", "é[NAME]和[NAME]去"), ("-JoséPerson_007", "-[NAME] Person_007"),
+])
+def test_capitalised_words_beside_a_loose_accent(conn, text, out):
+    _person(conn, "José Quellmark")
+    a = _anon(conn)
+    a._known_names()
+    cleaned = a.clean_text(nfd(text), False, caps=True)[0]
+    assert cleaned == out
+
+
+@needs_db
+def test_the_rest_of_a_word_goes_with_the_name_in_it(conn):
+    _person(conn, "Зорбин")
+    a = _anon(conn)
+    assert a.clean_text("12ЗорбинquorlenX", False, caps=True)[0] == "12 Person_001 [NAME]"
+    assert a.clean_text("#12-34Зорбинquorlen", False, caps=True)[0] == "[ADDRESS] Person_001 [NAME]"
+    assert a.clean_text("[Day 3 Sun 18:00] Person_004: 3Зорбин's", False, caps=True)[0] == "[Day 3 Sun 18:00] Person_004: 3 Person_001's"
+    out = a.pseudonymise("12ЗорбинquorlenX", "local:test", sweep=False, caps=True, numbered=True)
+    assert out.payload.startswith("12 Person_001 [NAME_") and "quorlen" not in out.payload
+    assert "quorlenx" in out.put_back(out.payload).lower()
+
+
+@needs_db
+def test_a_models_find_beside_a_loose_accent(conn):
+    a = _anon(conn, detector=Finds("quorlen"), llm=Sweep("vexley"))
+    assert a.clean_text(nfd("zoëquorlen, évexley"), True)[0] == "zoë Person_001, é Person_002"
+    assert a.clean_text("zoëmarrow, xquorlen", False)[0] == "zoëmarrow, xquorlen"
+
+
+@needs_db
+def test_a_name_stored_with_its_accents_apart_keeps_the_parts_that_were_matched(conn):
+    one, two = _person(conn, nfd("Lệ Quellmark")), _person(conn, nfd("하늘 최"))
+    a = _anon(conn)
+    one, two = a.person_token(one), a.person_token(two)
+    assert a.clean_text(nfd("met lệ, 우리하늘이"), False)[0] == f"met {one}, 우리{two}이"
+    assert a.clean_text("met lệ, 우리하늘색, 하늘이", False)[0] == f"met {one}, 우리하늘색, {two}이"
+
+
+@needs_db
+def test_a_find_saved_partly_composed_keeps_its_stand_in(conn):
+    a = _anon(conn)
+    partly = "Nguy\u00ea\u0303n"
+    conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
+                 "VALUES ('person', %s, %s, 'Person_010', 'presidio')", (a.keys.enc(partly), a.keys.hash_as_written(partly)))
+    assert a.token_for("person", partly, "presidio") == "Person_010"
+    a._known_names()
+    assert a.token_for("person", "Nguyễn", "presidio") == "Person_010"
+    assert a.clean_text(f"met {partly}", False)[0] == "met Person_010"
+
+
+def test_forgetting_keeps_the_name_as_written_together_and_no_role():
+    key = b"k" * 32
+
+    def spans(name, text):
+        forms = names_train.person_forms(name, [], [], forgotten=True)
+        gone = names_train.Forgotten(key, {names_train.form_hash(key, f) for f in forms})
+        return {text[s:e] for s, e in gone.spans(text)}
+
+    assert spans("김 준", "김준이 왔어") == {"김준"}
+    assert spans("민준 엄마", "엄마가 민준이랑") == {"민준"}
+
+
+def test_a_quote_and_a_missed_name_are_compared_in_one_form():
+    from tealeaves.__main__ import _left
+    from tealeaves.analysis.llm_jobs import _norm
+    assert _norm(nfd("the Café was good")) == _norm("the café was good") == "the café was good"
+    assert _left(nfd("zoë"), "met zoë") and _left("zoë", nfd("met zoë"))
+
+
+@pytest.mark.parametrize("name,given", [
+    ("우리 엄마", set()), ("택배기사", set()), ("피자가게", set()), ("치과의사", set()), ("사장님", set()), ("할머니", set()),
+    ("おかあさん", set()), ("おとうと", set()), ("タクシー", set()),
+    ("김 우리", {"우리"}), ("최우리", {"우리"}), ("김유나", {"유나"}), ("민준 엄마", {"민준"}), ("たなかゆい", {"ゆい"}),
+])
+def test_which_words_of_a_contact_are_given_names(name, given):
+    assert an.given_names(name) == given
+
+
+@needs_db
+@pytest.mark.parametrize("name,after", [
+    *(("김유나", x) for x in ("예요", "다", "면", "지", "니", "잖아", "거든", "든지")),
+    *(("田中 ゆい", x) for x in ("けど", "みたい", "らしい")),
+])
+def test_what_is_written_onto_a_given_name(conn, name, after):
+    a = _anon(conn)
+    tok = a.person_token(_person(conn, name))
+    assert a.clean_text(name[-2:] + after, False)[0] == tok + after
+
