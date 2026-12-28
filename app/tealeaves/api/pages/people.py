@@ -292,8 +292,8 @@ def _traits(labels: dict) -> list[dict]:
     for group in groups:
         for key, r in group.items():
             if isinstance(r, dict) and isinstance(r.get("score"), (int, float)):
-                out.append({"name": TRAIT_NAMES.get(key, key.replace("_", " ").capitalize()),
-                            "score": max(1, min(5, round(r["score"]))), "confidence": r.get("confidence"),
+                out.append({"key": key, "name": TRAIT_NAMES.get(key, key.replace("_", " ").capitalize()),
+                            "score": max(1, min(5, round(r["score"], 1))), "confidence": r.get("confidence"),
                             "quote": r.get("quote")})
     return out
 
@@ -348,7 +348,7 @@ def person(request: Request, pid: int):
         saved = conn.execute("SELECT count(*) FROM follow_ups WHERE person_id = %s", (pid,)).fetchone()[0]
         follow_ups = figures.open_with(conn, pid, row[1], _today(conn))
         label = conn.execute(
-            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ} FROM findings
+            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ}, id FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(
@@ -394,15 +394,24 @@ def person(request: Request, pid: int):
         loops_read = figures.loops_read(conn, pid)
         split = figures.session_split(conn, shown)
         made = runs.person_provenance(conn, pid, shown, tz)
-        readings = figures.model_readings(conn, pid, label[0] if label else None)
+        finding = label[4] if label else None  # the reading shown: only a rating of it is set beside it (#431)
+        readings = figures.model_readings(conn, label[0] if label else None, finding)
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
-        checked = check_status.person_lines(conn, tz)
+        rated = figures.reviewer_rating(conn, finding)
         note = _people_note(conn, c, request)
         decision = decision_note(conn, request)
         merges = [{**m, "at": m["at"].astimezone(tz)} for m in people_merge.merges(conn, pid)]
     traits = _traits(label[0]) if label else []
+    for t in traits:  # the reviewing model's score for the same trait, where it rated this person (#431)
+        t["reviewer"] = figures.rated_score(rated, t["key"], 5)
+    close = (readings or {}).get("closeness") or {}
+    scores = {"five": [(t["local"], t["reviewer"]) for t in (readings or {}).get("five", [])],
+              "closeness": [(close.get("local"), close.get("reviewer"))],
+              "traits": [(t["score"], t["reviewer"]) for t in traits]}
+    with db.connect() as conn:
+        checked = check_status.person_lines(conn, scores)
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()

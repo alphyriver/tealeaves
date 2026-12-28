@@ -3,8 +3,8 @@ you, what changed for the people you track since your last visit, one line about
 (in this order since #287, so the first screen is of use also when nothing is overdue).
 
 Each line about a person is tagged with how it was made, in check_status's words: Counted (exact counts), Model, not
-checked (the local model, not yet set against a second model), or that the two models agreed or disagreed on sampled
-examples, with how many and when (#290). So a reading by a model never passes for a count.
+checked (the local model), or Read by two models (the reviewing model rated them too). So a reading by a model never
+passes for a count, and a test over several people never passes for a check of this one (#431).
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ FOLLOW_UP_ROWS = 3               # of those you kept, and of the suggestions
 RECENT_ROWS = 5
 OLD_IMPORT = timedelta(days=7)   # past this, the page says that newer messages aren't here yet
 
-COUNTED = (check_status.STATUSES["descriptive"], check_status.TAG_CLASS["descriptive"], "")  # as check_status.tag
+COUNTED = (check_status.STATUSES["descriptive"], check_status.TAG_CLASS["descriptive"])  # as check_status.person_tag
 
 
 def visit(conn, account_id: int | None, now: datetime) -> datetime | None:
@@ -139,8 +139,10 @@ def _changes(conn, since: datetime, tz=None) -> list[dict]:
     reread = {r[0] for r in conn.execute(
         """SELECT DISTINCT person_id FROM findings WHERE kind = 'label' AND superseded_by IS NULL
              AND created_at >= %s AND person_id = ANY(%s)""", (since, ids))}
-    statuses = check_status.latest(conn, tz)
-    trait_keys = [key for key, _name, _top in check_status.checks.TRAIT_FIELDS]
+    # those whose current reading the reviewing model has rated too, as their page says
+    rated = {r[0] for r in conn.execute(
+        """SELECT f.person_id FROM check_items i JOIN findings f ON f.id = i.finding_id
+           WHERE i.answered_at IS NOT NULL AND f.superseded_by IS NULL AND f.person_id = ANY(%s)""", (ids,))}
     weeks = max((datetime.now(since.tzinfo) - since).days / 7, 0)
     out = []
     for pid, name in people:
@@ -159,9 +161,9 @@ def _changes(conn, since: datetime, tz=None) -> list[dict]:
                           "text": f"No conversations one to one in that time{against}."})
         open_now = _open_now(*loops.get(pid, (0, 0)))
         if new and open_now:
-            lines.append({"tag": check_status.tag(statuses, ["open_loops"]), "text": open_now})
+            lines.append({"tag": check_status.person_tag(["open_loops"]), "text": open_now})
         if pid in reread:
-            lines.append({"tag": check_status.tag(statuses, trait_keys),
+            lines.append({"tag": check_status.person_tag(check_status.TRAIT_KEYS, pid in rated),
                           "text": "There is a new reading of how they come across."})
         out.append({"pid": pid, "name": name, "lines": lines, "off": abs(new - usual * weeks) if lines else 0})
     return out
@@ -294,7 +296,7 @@ def build(conn, c, tz, since: datetime | None, now: datetime, backup: dict) -> d
     return {"route": demo_route(conn) if readiness.demo() else None,
             "setup": None if readiness.demo() else readiness.setup(conn, c, lambda: readiness.parts(conn, c, backup)),
             "follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn, c, tz), "tomorrow": now.date() + timedelta(days=1),
-            "checked": check_status.person_lines(conn, tz),
+            "checked": check_status.person_lines(conn),
             "waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
             "tracked": tracked, "since": since.astimezone(tz), "first": first,
             "chats": chats_line(conn, tz, now.astimezone(tz)),

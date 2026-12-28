@@ -30,14 +30,20 @@
 {%- if m.latest %}{{ ', the latest' if m.count > 1 }} on {{ m.latest.strftime('%-d %b %Y') }}{% endif %}.{{ example() }}</p>{% endif -%}
 {%- endmacro %}
 
-{# How a line was made, from check_status.tag: the tag and, where models were compared, the sample and the day of the last check (#290). #}
+{# How a line was made, from check_status.person_tag. #}
 {% macro tagged(t) -%}
-<span class="tagline"><span class="tag {{ t[1] }}">{{ t[0] }}</span>{% if t[2] %} <span class="basis">{{ t[2] }}</span>{% endif %}</span>
+<span class="tagline"><span class="tag {{ t[1] }}">{{ t[0] }}</span></span>
 {%- endmacro %}
 
-{# How far the metrics a section shows have been checked (#36), from check_status.line: one line that stands on its own. #}
+{# Who made what a section shows (#36), from check_status.person_lines, and where its test over several people is. #}
 {% macro checked(c) -%}
-{%- if c %}<p class="muted checked" data-status="{{ c.status }}">{{ c.text }}</p>{% endif -%}
+{%- if c %}<p class="muted checked" data-status="{{ c.status }}">{{ c.text }}{% if c.tested %} <a href="/checks#tested">See how the models were tested over several people</a>.{% endif %}</p>{% endif -%}
+{%- endmacro %}
+
+{# Both models' scores for one person, compared (#431): the local model's first. #}
+{% macro both(local, reviewer, top) -%}
+{%- set a, b = '%g'|format(local|round(1)), '%g'|format(reviewer|round(1)) -%}
+<span class="tag {{ 'agree' if a == b else 'model' }}">{% if a == b %}Both models: {{ a }} of {{ top }}{% else %}Models differ: {{ a }} and {{ b }}{% endif %}</span>
 {%- endmacro %}
 
 {# A section's heading with the tag that says how it was made beside it (#286): level is h2 or h3, c a line of check_status.person_lines. #}

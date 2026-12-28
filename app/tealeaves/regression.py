@@ -356,8 +356,10 @@ def compare_status(conn, base: list[int], cand: list[int]) -> dict:
     Reported, never a break: a status moves with the checks, not with the analysis."""
     from . import check_status
     before, after = check_status.as_of(conn, max(base)), check_status.as_of(conn, max(cand))
-    changed = [{"metric": m.key, "name": m.name, "before": check_status.STATUSES.get(before.get(m.key), "none stored"),
-                "after": check_status.STATUSES.get(after.get(m.key), "none stored")}
+    def said(key, statuses):
+        return check_status.status_words(key, statuses[key]) if key in statuses else "none stored"
+
+    changed = [{"metric": m.key, "name": m.name, "before": said(m.key, before), "after": said(m.key, after)}
                for m in check_status.REGISTRY if before.get(m.key) != after.get(m.key)]
     return {"metrics": len(check_status.REGISTRY), "baseline": len(before), "candidate": len(after),
             "changed": changed}

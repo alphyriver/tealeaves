@@ -43,7 +43,7 @@ def report(conn) -> str:
         lines += ["| Metric | Status | Checked | rho | People | Run |", "| --- | --- | --- | --- | --- | --- |"]
         for h in held:
             for c in h["figure"].get("checks") or [{}]:
-                lines.append(f"| {names.get(h['metric'], h['metric'])} | {check_status.STATUSES[h['status']]} | "
+                lines.append(f"| {names.get(h['metric'], h['metric'])} | {check_status.status_words(h['metric'], h['status'])} | "
                              f"{c.get('field', '')} | {_num(c.get('rho'))} | {c.get('n', '')} | {h['run_id'] or ''} |")
     else:
         lines.append("No metric has a halves check yet: it needs a count of messages with enough people.")

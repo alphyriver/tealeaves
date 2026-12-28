@@ -50,7 +50,7 @@ def report(conn) -> str:
         checks = r["figure"].get("checks") or [{}]
         for c in checks:
             number = f"{c['n']} {c.get('unit', '')}".strip() if c.get("n") is not None else ""
-            lines.append(f"| {names.get(r['metric'], r['metric'])} | {check_status.STATUSES[r['status']]} | "
+            lines.append(f"| {names.get(r['metric'], r['metric'])} | {check_status.status_words(r['metric'], r['status'])} | "
                          f"{c.get('field', '')} | {_figure(c) if c else ''} | {number} |")
     return "\n".join(lines) + "\n"
 

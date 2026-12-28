@@ -191,12 +191,8 @@ def test_agreement_per_side_needs_five_conversations_and_sets_the_word_lists_sta
     # both sides now have the same figure: the table names each side, so neither is dropped as a repeat
     fig = {r["key"]: r for r in cs.table(cs.compute(conn))}["politeness_words"]["figure"]
     assert fig.startswith("your messages: rank agreement ") and "; their messages: rank agreement " in fig
-    cs.refresh(conn)
-    line = cs.line(cs.latest(conn), ["politeness_words", "values_words", "word_categories"])
-    assert line["status"] == "agree"
-    assert line["text"].startswith("Models agreed on sampled examples for politeness in English messages. The word list against "
-                                   "the reviewing model, via MCP (reviewer-test, as the client reported it), over 6 conversations, last checked on ")
-    assert line["text"].endswith("Values words and what the words are about are counted.")
+    row = {r["key"]: r for r in cs.table(cs.compute(conn))}["politeness_words"]
+    assert row["status_name"] == "Tested on 6 conversations: similar ranking"
 
 
 @needs_db
@@ -214,7 +210,7 @@ def test_the_checks_page_shows_each_sides_agreement(conn, keys):
     page = client.get(f"/checks/{bid}").text
     assert "The reviewing model&#39;s ratings against the politeness word list" in page or \
         "The reviewing model's ratings against the politeness word list" in page
-    assert ">Your messages</td>" in page and "<td>Agree</td>" in page
+    assert ">Your messages</td>" in page and "<td>Similar ranking</td>" in page
     assert ">Their messages</td>" in page and "No figure: the scores do not vary" in page  # all a 3
     assert "Rated by the reviewing model through the MCP server (reviewer-test" in page
     assert "Danescu-Niculescu-Mizil" in page and "6 of 6 conversations rated" in page

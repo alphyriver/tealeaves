@@ -50,11 +50,14 @@ def test_conversations_and_follow_ups_come_first_and_the_models_readings_last(se
     made = re.findall(r'How this was made<span class="visually-hidden">: ([^<]+)</span>', page)
     assert dict(tags)["The years together"] == dict(tags)["Give and take"] == dict(tags)["Values words"] == "Counted"
     assert dict(tags)["Where you left off"] == dict(tags)["Emotions in the messages"] == "Model, not checked"
-    assert dict(tags)["Five traits"] == dict(tags)["Politeness, in English messages"] == "Models disagreed on sampled examples"
-    assert re.search(r'Five traits</h3>.*?<span class="basis">over \d+ people, last checked on \d+ \w+ \d{4}</span>', readings, re.S)
+    # the demo's reviewing model rated Mei Ling: each score compares this person only (#431)
+    assert dict(tags)["Closeness"] == dict(tags)["Five traits"] == dict(tags)["How they come across"] == "Read by two models"
+    assert dict(tags)["Politeness, in English messages"] == "Counted"
+    assert "Models differ: " in readings and "Both models: " in readings
+    assert "sampled examples" not in page and "Tested on" not in page
     assert len(tags) == 15 and len(made) == len(set(made)) == 15  # the tie strength's tag stands in its own line
     assert re.search(r'Interests and values</h4><span class="tagline"><span class="tag \w+">Model, not checked</span>', readings)
-    assert "not on Mei Ling Tan alone" in page
+    assert "about Mei Ling Tan alone" in page
     # the long ones fold, each with a line that says what is in it (#225)
     folds = dict(re.findall(r'data-fold="(\w+)"><summary>([^<]+)</summary>', readings))
     assert re.fullmatch(r"Show all 5: from [A-Z][a-z ]+ \([\d.]+ of 5\) to [A-Z][a-z ]+ \([\d.]+ of 5\)", folds["five"])
@@ -197,16 +200,3 @@ def test_every_day_is_in_your_time_zone(conn, ana, monkeypatch):
     first = _part(page, "left-off")
     assert day in first and before not in first
     assert day in _part(page, "follow-ups") and before not in _part(page, "follow-ups")
-
-
-def test_a_section_is_agreed_on_only_when_every_reading_in_it_was_compared(monkeypatch):
-    from tealeaves import check_status
-    agreed = {"status": "agree", "figure": {"checks": []}}
-    never = {k: {"status": "unchecked"} for k in ("interests", "values")}   # no second model reads these two
-    every = {k: agreed for k in check_status.STYLE} | never   # so they have a tag of their own
-    for statuses, tag in (({**every, "warmth": {"status": "unchecked"}}, "Model, not checked"),
-                          (every, "Models agreed on sampled examples")):
-        monkeypatch.setattr(check_status, "latest", lambda conn, tz=None, s=statuses: s)
-        lines = check_status.person_lines(None)
-        assert lines["traits"]["tag"][0] == tag and "interests" not in lines["traits"]["text"]
-        assert lines["leanings"]["tag"][0] == "Model, not checked"

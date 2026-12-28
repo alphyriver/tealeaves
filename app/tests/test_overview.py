@@ -181,13 +181,25 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     since = flat.split("In the last 7 days")[1].split("Your chats")[0]
     assert since.count("Ana") == 1
     assert "All 1 tracked person" in flat
-    # once the open loops are checked against a second model and agree, the line says so
+    # a test over several conversations says nothing of this person's line, so the tag stays (#431)
     conn.execute("""INSERT INTO metric_status (metric, status, figure, at) VALUES ('open_loops', 'agree',
                     '{"rater": "r", "checks": [{"n": 12, "agree": true, "unit": "conversations"}]}', '2026-12-18 12:00+00')""")
     conn.commit()
     assert check_status.latest(conn)["open_loops"]["status"] == "agree"
-    said = "Models agreed on sampled examples over 12 conversations, last checked on 18 Dec 2026"
-    assert f"Counted Possibly open: 1 thing for you to follow up and 1 for them. {said}" in _flat(_client().get("/").text)
+    flat = _flat(_client().get("/").text)
+    assert "Counted Possibly open: 1 thing for you to follow up and 1 for them. Model, not checked" in flat
+    # a new reading says who made it: the local model alone, until the reviewing model has rated it too
+    label = conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, person_id, payload)
+                            VALUES ('label', 'label:new', 'local', 'm', 'v1', %s, '{}') RETURNING id""", (pid,)).fetchone()[0]
+    conn.commit()
+    reading = "There is a new reading of how they come across."
+    assert f"{reading} Model, not checked" in _flat(_client().get("/").text)
+    batch = conn.execute("""INSERT INTO check_batches (kind, purpose, title)
+                            VALUES ('traits', 'labels', 't') RETURNING id""").fetchone()[0]
+    conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, finding_id, answer, answered_at)
+                    VALUES (%s, 1, %s, %s, '{}', now())""", (batch, [pid], label))
+    conn.commit()
+    assert f"{reading} Read by two models" in _flat(_client().get("/").text)
 
 
 def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_again(conn):
