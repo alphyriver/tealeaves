@@ -161,7 +161,7 @@ def test_an_everyday_word_in_a_loose_find_stays_elsewhere(conn):
 
 
 @needs_db
-def test_your_own_model_reading_stand_ins_gets_the_word_back(conn, monkeypatch):
+def test_your_own_model_reading_stand_ins_gets_the_word_back(conn):
     from tealeaves import config as cfg
     from tealeaves.analysis import llm_jobs
     conn.execute("INSERT INTO persons (display_name) VALUES ('Zorbina')")
@@ -175,8 +175,8 @@ def test_your_own_model_reading_stand_ins_gets_the_word_back(conn, monkeypatch):
         def complete_json(self, job_type, messages, *a, **k):
             said.append(messages[1]["content"])
             return {"summary": messages[1]["content"]}
+    cfg.set_ui_setting(conn, "analysis.own_model_reads", "stand_ins")
     ctx = llm_jobs.Ctx(conn, cfg.Config.load(conn), Reader(), None)
-    monkeypatch.setattr(llm_jobs.Ctx, "stand_ins", True)
     ctx._anon = _anon(conn, "Zorbina Quellmark")
     res, _route, _model = ctx.run("session_summary", "Sum it up.", "met Zorbina Quellmark", [])
     assert re.fullmatch(r"met Person_\d{3} \[NAME_1\]", said[0]) and res == {"summary": "met Zorbina Quellmark"}
