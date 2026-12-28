@@ -1171,7 +1171,7 @@ class Anonymiser:
             if self.name_detector is None:
                 raise name_model.NameModelUnavailable("the name model is off")
             if self.llm is None or not self._reader_here():
-                raise ExtraCheckUnavailable("your own model can't read it")
+                raise ExtraCheckNotRun(self._why_not_swept(True))
         elif sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
@@ -1210,8 +1210,8 @@ class Anonymiser:
         words: dict[str, str] = {}
         done = self._clean_all(list(strings(payload)), sweep, caps, self._capitalised,
                                {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None)
-        if every_check and sweep and not self.swept:  # where your own model runs has changed meanwhile
-            raise ExtraCheckUnavailable("your own model can't read it")
+        if sweep and leaves and not self.swept:  # asked for, and it didn't run: nothing goes out without it
+            raise ExtraCheckNotRun(self._why_not_swept(every_check))
         cleaned = walk(payload)
         self._found.clear()
         # Again after cleaning: if anything asked the model while cleaning and it failed, those strings were cleaned
@@ -1225,6 +1225,15 @@ class Anonymiser:
             raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check,
                             names=words, _minted=True)
+
+    def _why_not_swept(self, always: bool) -> str:
+        """always: the text may not go without the extra check, so switching it off wouldn't help."""
+        if self.llm is None:
+            return "The extra check was asked for, but no model was given to run it."
+        from . import gate
+        return (f"The extra check is on but can't run, as {gate.why_stand_ins(self.c)}. List that model in the model "
+                "gateway with an address on your network"
+                + ("." if always else ", or switch off the extra check of figures under Settings, Sharing."))
 
     # ---------- local display ----------
     def unreadable_ids(self) -> list[int]:
@@ -1302,6 +1311,11 @@ class SweepFailed(RuntimeError):
 
 class ExtraCheckUnavailable(RuntimeError):
     """The extra check is switched on but didn't answer, so a payload that would leave the server isn't made (#251)."""
+
+
+class ExtraCheckNotRun(ExtraCheckUnavailable):
+    """The extra check was asked for and never ran, as your own model isn't known to be on your network (#464). The
+    message is for the owner: why, and what to do. No names in it."""
 
 
 class UnreadableFinds(RuntimeError):

@@ -98,6 +98,32 @@ def regroup_all(conn) -> int:
     return len(ids)
 
 
+NAMES_WAIT_KEY = "summaries_from_names_wait"  # in app state: your own model is to read names, once it may (#464)
+
+
+def after_reads(conn, c) -> int | None:
+    """After a change of what your own model reads: resummarise_all, and the number of chats. None when it is to read names
+    but isn't known to be on your network: nothing would be written again now, so the worker does it once it is."""
+    from .privacy import gate
+
+    if c.get("analysis.own_model_reads") != "stand_ins" and not gate.reader_on_network(c):
+        cfg.set_state(conn, NAMES_WAIT_KEY, True)
+        return None
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{NAMES_WAIT_KEY}",))
+    return resummarise_all(conn, c)
+
+
+def names_wait_over(conn, c) -> int:
+    """The worker's part: queue what after_reads left, once. By reader_on_network, as the jobs go by it too."""
+    from .privacy import gate
+
+    if not cfg.get_state(conn, NAMES_WAIT_KEY) or not gate.reader_on_network(c):
+        return 0
+    if not conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{NAMES_WAIT_KEY}",)).rowcount:
+        return 0  # the setting went back meanwhile
+    return resummarise_all(conn, c)
+
+
 def resummarise_all(conn, c) -> int:
     """Queue a summary job for every chat that gets summaries. Summaries written the other way no longer match,
     so each one is written again. Returns the number of chats."""

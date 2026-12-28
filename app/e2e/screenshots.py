@@ -123,6 +123,18 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
+def _own_reads(what: str | None) -> None:
+    """What your own model reads, as saved in Settings; None: as config.yaml has it."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = 'analysis.own_model_reads' AND source = 'ui'")
+        if what:
+            cfg.set_ui_setting(conn, "analysis.own_model_reads", what)
+        else:
+            cfg.sync_yaml_to_settings(conn)
+
+
 def _embedding(place: str | None) -> None:
     """Where the embedding model runs (#408), as the worker records it every minute: at an address outside your
     network, or no record."""
@@ -859,6 +871,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-sharing-yes-dark", "/settings/sharing",
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
+        ("settings-sharing-names-unknown", "/settings/sharing", {
+            "own_reads": "stand_ins", "reader": "unknown", "choose": 'input[name="analysis.own_model_reads"][value=names]',
+            "press": ".savebar button.primary"}),
         ("settings-models", "/settings/models", {"models": "ready"}),
         ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
         ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
@@ -983,6 +998,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
+    _own_reads(setup.get("own_reads"))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))

@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, jobs, model_switch, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
-from ...privacy import outbound
+from ...privacy import gate, outbound
 from .. import demo_off, guard, settings_page, signin
 from .shared import _go, render
 from .status import _day_and_time
@@ -99,7 +99,9 @@ def _after_settings(conn, section: str, changed) -> str:
     if "analysis.session_gap_hours" in changed:
         notes += f" {rebuild.regroup_all(conn):,} chats are being grouped into conversations again."
     if "analysis.own_model_reads" in changed:
-        notes += f" Summaries in {rebuild.resummarise_all(conn, after):,} chats are being written again."
+        n = rebuild.after_reads(conn, after)
+        notes += (f" Summaries in {n:,} chats are being written again." if n is not None else
+                  " The summaries are written again once the app knows that your own model is on your network.")
     return notes
 
 
@@ -210,10 +212,14 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
                           "seconds": summarised * secs})
         else:
             n = rebuild.summaries_now(conn, c)
+            waits = changes[key] == "names" and not gate.reader_on_network(c)
             items.append({"title": f"What your own model reads: {settings_page.words(f, changes[key]).lower()}",
                           "lines": [f"Every summary is written again: {n:,} conversations, "
                                     f"{rebuild.how_long(n * secs)} on your own model.",
-                                    "Until each one is rewritten, its old summary stays."],
+                                    "Until each one is rewritten, its old summary stays.",
+                                    *([f"This waits until the app knows that your own model is on your network. Now "
+                                       f"{gate.why_stand_ins(c)}, so it goes on reading stand-ins. Settings, Models says "
+                                       "what to check."] if waits else [])],
                           "seconds": n * secs})
     fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
     return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields,

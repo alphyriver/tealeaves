@@ -617,12 +617,12 @@ def test_call_records_cut_long_arguments(conn):
     caller = tokens.Caller(tid, "laptop", tuple(tokens.TOOLS))
     args = {"compare_with": [f"Person_{i:03d}" for i in range(30)], "nested": {"k" * 100: "v" * 100},
             "when": date(2026, 1, 2), "n": 3, "flag": True, "none": None}
-    tokens.record_call(conn, caller, "self_profile", args, "failed", "E" * 300, 10, None)
+    tokens.record_call(conn, caller, "self_profile", args, "failed", "E" * 900, 10, None)
     stored, detail = conn.execute("SELECT args, detail FROM mcp_calls").fetchone()
     assert len(stored["compare_with"]) == 20
     assert stored["nested"] == {"k" * 64: "v" * 64}
     assert stored["when"] == "2026-01-02" and stored["n"] == 3 and stored["flag"] is True and stored["none"] is None
-    assert len(detail) == 200
+    assert len(detail) == tokens.DETAIL_MAX
     assert conn.execute("SELECT last_used_at IS NOT NULL FROM mcp_tokens").fetchone()[0]
     line = tokens.args_text("self_profile", {"compare_with": ["Person_001", "Person_002", "Person_003",
                                                                "Person_004", "Person_005"],

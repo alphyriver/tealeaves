@@ -3,6 +3,7 @@ models, and the model server's token counter. Every request the app makes is rec
 each test can say what left: with a model at an outside address, or one the gateway doesn't place, nothing that holds
 a word of the chats. Invented names only. The database tests need DATABASE_URL (see conftest.py).
 """
+import html
 import json
 import threading
 import time
@@ -828,6 +829,57 @@ def test_a_gateway_without_a_list_keeps_the_summaries_there_are(conn, wire, monk
     assert llm_jobs.current_models(_cfg(analysis__own_model_reads="stand_ins"), "session_summary") == [marked]
     assert llm_jobs.current_models(_cfg(analysis__routes={"session_summary": "outside"}, analysis__outside={"enabled": True}),
                                    "session_summary") == ["outside-reader"]
+
+
+@needs_db
+@pytest.mark.parametrize("now", [{"says": NO_LIST}, {"at": AWAY}])
+def test_a_switch_to_real_names_waits_until_your_own_model_is_on_your_network(conn, wire, now):
+    """The summaries from stand-ins still count until then, so nothing would be written again at the switch."""
+    from test_settings_behaviours import _client, _text
+    from tealeaves import rebuild, worker
+    chat_id, pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
+    _now(conn, wire, **now)
+    _read(conn, wire, chat_id)
+    assert set(_written_by(conn)) == {"local-reader+stand-ins"}
+    client, form = _client(), {"analysis.own_model_reads": "stand_ins"}
+
+    def switch(to, **more):
+        form["analysis.own_model_reads"] = to
+        res = client.post("/settings/sharing", data={**form, **more}, follow_redirects=False)
+        return res.headers.get("location", "") or _text(res.text)
+
+    def queued():
+        return conn.execute("SELECT count(*) FROM jobs WHERE type = 'session_summary'").fetchone()[0]
+
+    def a_minute():
+        conn.commit()
+        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
+
+    waiting = "once+the+app+knows+that+your+own+model+is+on+your+network"
+    assert "being+written+again" in switch("stand_ins", confirmed="1")
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    page = switch("names")
+    assert "This waits until the app knows that your own model is on your network" in page
+    assert gate.why_stand_ins(_cfg()) in html.unescape(page)
+    assert waiting in switch("names", confirmed="1") and queued() == 0
+    a_minute()
+    assert queued() == 0
+    switch("stand_ins", confirmed="1")   # back again: nothing is left to do later
+    assert cfg.get_state(conn, rebuild.NAMES_WAIT_KEY) is None
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    assert waiting in switch("names", confirmed="1")
+    _now(conn, wire)
+    a_minute()
+    assert queued() == 1 and cfg.get_state(conn, rebuild.NAMES_WAIT_KEY) is None
+    assert _read(conn, wire, chat_id) and set(_written_by(conn)) == {"local-reader"}
+    conn.execute("DELETE FROM jobs")
+    a_minute()
+    assert queued() == 0   # once
+    switch("stand_ins", confirmed="1")
+    assert "This waits" not in switch("names") and "being+written+again" in switch("names", confirmed="1")
 
 
 @needs_db

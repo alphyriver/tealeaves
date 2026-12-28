@@ -41,7 +41,7 @@ from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
 from ..api import guard
 from ..privacy import outbound
-from ..privacy.anonymiser import Anonymiser
+from ..privacy.anonymiser import Anonymiser, ExtraCheckNotRun
 from . import tokens
 
 log = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ class ScopedServer(MCPServer):
         args = dict(arguments or {})
         if not _allowed(name):
             if caller is not None and (name in tokens.TOOLS or name in tokens.RETIRED_TOOLS):
-                await anyio.to_thread.run_sync(_record, caller, name, args, "refused", "not in this token's scope")
+                await anyio.to_thread.run_sync(_record, caller, name, args, "refused", tokens.NOT_IN_SCOPE)
             raise ToolError(f"This token may not use {name}. Its scope is set on the Apps page.")
         _warn_retired(name)
         state: dict = {}
@@ -230,6 +230,8 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
         try:
             clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
+        except ExtraCheckNotRun as e:  # so that the app and its calls on the Apps page say why (#464)
+            raise Refused(str(e)) from None
         finally:
             if llm is not None:
                 llm.http.close()

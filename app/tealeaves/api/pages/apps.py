@@ -89,7 +89,7 @@ def _call_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
         if status == "ok":
             result = "Returned, " + (f"{max(1, round(size / 1024)):,} KB" if (size or 0) >= 512 else f"{size or 0:,} bytes")
         elif status == "refused":
-            result = "Refused: this token may not use that tool"
+            result = "Refused: " + (detail if detail and detail != tokens.NOT_IN_SCOPE else "this token may not use that tool")
         else:
             result = f"Failed: {detail or 'an error on this server'}"
         out.append({"when": f"{day}, {local:%H:%M}", "token": name if token_id else tokens.SERVER_TOKEN,
