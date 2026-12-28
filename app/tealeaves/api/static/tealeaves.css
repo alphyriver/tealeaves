@@ -758,6 +758,8 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   table.metrics td { display: block; order: 2; flex: 0 0 100%; border: 0; padding: 0; font-size: 0.85rem; color: var(--ink-soft); }
   table.metrics td:first-child { order: 0; flex: 0 1 auto; font-size: inherit; color: var(--ink); }
   table.metrics td.status { order: 1; flex: 0 0 auto; }  /* beside the metric where it fits, under it where it doesn't */
+  table.metrics td.status { max-width: 100%; }
+  table.metrics td.status .tag { white-space: normal; line-height: 1.3; }  /* a tag with its sample wraps on the narrowest phone (#431) */
   table.metrics td:empty { display: none; }
   th, td { padding-inline: 0.45rem; }  /* room for one more word in a table that doesn't stack */
   button, button.link, a.button-link { min-height: 44px; white-space: normal; }
@@ -920,7 +922,6 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
   border-radius: 999px; border: 1px solid var(--ink-soft); color: var(--ink-soft); white-space: nowrap; }
 /* The tag of a line, with the sample and the day behind it where two models were compared (#290). */
 .tagline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
-.basis { font: 400 0.8rem/1.35 var(--sans); color: var(--ink-soft); text-wrap: balance; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
 .tag.bad { border-color: var(--ume); color: var(--ume); }
 .tag.agree { border-color: var(--sencha); color: var(--sencha-deep); background: color-mix(in srgb, var(--sencha) 14%, var(--paper)); }

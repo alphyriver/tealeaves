@@ -690,16 +690,33 @@ SUMMARIES_READ = """CASE WHEN (input_ref->'fit'->>'notes_kept')::int < (input_re
                     ELSE coalesce((input_ref->'fit'->'summaries'->>0)::int, jsonb_array_length(input_ref->'session_ids')) END"""
 
 
-def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
+def _reviewer_row(conn, finding_id: int | None):
+    """(answer, model, when) of the newest trait rating the reviewing model gave of one reading, the local model's label
+    finding it was made for, or None. A rating of an older reading says nothing of a newer one (#431)."""
+    return conn.execute(
+        """SELECT i.answer, i.label_model, i.answered_at FROM check_items i JOIN check_batches b ON b.id = i.batch_id
+           WHERE b.kind = 'traits' AND i.answered_at IS NOT NULL AND i.finding_id = %s
+           ORDER BY i.answered_at DESC, i.id DESC LIMIT 1""", (finding_id,)).fetchone()
+
+
+def reviewer_rating(conn, finding_id: int | None) -> dict:
+    """The reviewing model's ratings of one reading, {} when it hasn't rated it."""
+    row = _reviewer_row(conn, finding_id)
+    return row[0] if row and isinstance(row[0], dict) else {}
+
+
+def rated_score(answer: dict, key: str, top: float) -> float | None:
+    """One score of a reviewer_rating(), held to its scale; None where it gave none."""
+    return _score(answer.get(key), top)
+
+
+def model_readings(conn, labels: dict | None, finding_id: int | None) -> dict | None:
     """The models' reading of a person for the top of their page (#39): the five traits and closeness from the
-    local model's current label finding, and the reviewing model's from the newest trait rating it gave through the MCP work
-    queue (#37), each naming its rater. None when neither model has read them yet."""
+    local model's current label finding (labels, finding_id), and the reviewing model's from the trait rating it gave of
+    that same finding through the MCP work queue (#37), each naming its rater. None when there is nothing to show."""
     labels = labels if isinstance(labels, dict) else {}
     five_local = labels.get("big_five") or {}
-    row = conn.execute(
-        """SELECT i.answer, i.label_model, i.answered_at FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-           WHERE b.kind = 'traits' AND i.answered_at IS NOT NULL AND %s = ANY(i.person_ids)
-           ORDER BY i.answered_at DESC, i.id DESC LIMIT 1""", (pid,)).fetchone()
+    row = _reviewer_row(conn, finding_id)
     reviewer = row[0] if row and isinstance(row[0], dict) else {}
     five = [{"key": k, "name": name, "local": _score(five_local.get(k), 5), "reviewer": _score(reviewer.get(k), 5),
              "quote": (five_local.get(k) or {}).get("quote") if isinstance(five_local.get(k), dict) else None}

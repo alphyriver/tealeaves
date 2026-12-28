@@ -156,44 +156,59 @@ def _st(**statuses):
     return out
 
 
-def test_a_sections_line_stands_on_its_own():
-    assert cs.line({}, ["messages", "rhythm"]) == {
-        "status": "descriptive", "text": "Counted exactly from the messages, with no model involved."}
-    assert cs.line({}, ["politeness_words"])["text"] == \
-        "Counted with published word lists, with no model involved."
-    assert cs.line({}, ["emotions"]) == {"status": "unchecked", "text": "Model, not checked: made by a classifier model, "
-                                                                        "with no second model's answers to compare yet."}
-    five = cs.line(_st(openness=("agree", 7), conscientiousness=("agree", 7), extraversion=("agree", 7),
-                       agreeableness=("agree", 7), emotional_stability=("disagree", 7)), cs.BIG_FIVE)
-    assert five == {"status": "disagree", "text": (
-        "Models agreed on sampled examples for 4 of 5; disagreed on emotional stability. The local model against the "
-        "reviewing model, via MCP "
-        "(example-reviewer-1, as the client reported it), over 7 people. Agreeing shows the two are consistent, "
-        "not that they are right.")}
-    assert cs.line(_st(closeness=("agree", 1)), ["closeness"])["text"].startswith("Models agreed on sampled examples. ")
-    assert "over 1 person." in cs.line(_st(closeness=("agree", 1)), ["closeness"])["text"]
-    mixed = cs.line(_st(directness=("agree", 6)), ["directness", "warmth"])["text"]
-    assert mixed.startswith("Models agreed on sampled examples for 1 of 2; not compared yet: warmth. ")
-    assert cs.line({}, ["no_such_metric"]) is None
+def test_a_tag_on_a_page_about_one_person_says_who_read_them_not_how_a_test_came_out():
+    """#431: "models agreed", over several people, was read as two models having checked this person."""
+    assert cs.person_tag(["messages", "rhythm"]) == ("Counted", "count")
+    assert cs.person_tag(["politeness_words"]) == ("Counted", "count")
+    assert cs.person_tag(cs.BIG_FIVE) == ("Model, not checked", "model")
+    assert cs.person_tag(cs.BIG_FIVE, two_models=True) == ("Read by two models", "model")
 
 
-def test_the_sample_and_the_day_of_the_last_check_stand_beside_models_agreed():
-    """#290: the status is over a sample, so how many it rests on and when are said with it."""
+def test_a_trait_that_fails_over_several_people_doesnt_mark_a_persons_section(monkeypatch):
+    st = _st(openness=("agree", 7), emotional_stability=("disagree", 7))
+    monkeypatch.setattr(cs, "latest", lambda conn, tz=None: st)
+    lines = cs.person_lines(None, {"five": [(4, None), (3, 3)], "closeness": [(None, 5)], "traits": [(2, None), (None, 4)]})
+    assert lines["closeness"]["text"] == ("Model, not checked: made by the reviewing model, with no score from the local "
+                                          "model to compare.")
+    assert lines["five"]["tag"] == ("Read by two models", "model") and lines["five"]["tested"]
+    assert lines["five"]["text"].startswith("The local model and the reviewing model each read this.")
+    assert lines["traits"]["tag"] == ("Model, not checked", "model") and not lines["traits"]["tested"]
+    assert lines["traits"]["text"] == ("Model, not checked: made by the local model and the reviewing model, with no score "
+                                       "both gave to compare.")
+    assert lines["emotions"]["text"] == ("Model, not checked: made by a classifier model, with no second model's answer "
+                                         "about this person here to compare.")
+    assert lines["together"]["text"] == "Counted exactly from the messages, with no model involved."
+    assert lines["politeness"]["text"] == "Counted with published word lists, with no model involved."
+    assert lines["words"]["status"] == "descriptive"
+    assert not any("agree" in line["tag"][0].lower() or "Tested" in line["text"] for line in lines.values())
+
+
+def test_a_status_says_it_is_a_test_over_several_people():
+    assert cs.status_words("openness", "agree", "7 people") == "Tested on 7 people: similar ranking"
+    assert cs.status_words("warmth", "disagree", "5 to 7 people") == "Tested on 5 to 7 people: different ranking"
+    assert cs.status_words("disagreement", "agree", "12 conversations") == "Tested on 12 conversations: similar answers"
+    assert cs.status_words("conflict_handling", "disagree") == "Tested: different answers"
+    assert cs.status_words("openness", "unchecked", "7 people") == "Model, not checked"
+
+
+def test_the_checks_page_table_gives_each_figure():
     from datetime import date
-    st = _st(directness=("agree", 5), warmth=("agree", 7), openness=("unchecked", 2))
-    st["openness"]["figure"]["checks"][0]["agree"] = None
-    for key, day in (("directness", 17), ("warmth", 18)):
-        st[key]["checked"] = date(2026, 12, day)
-    assert cs.tag(st, ["directness", "warmth"]) == (
-        "Models agreed on sampled examples", "agree", "over 5 to 7 people, last checked on 18 Dec 2026")
-    assert cs.basis(st, ["directness", "openness"]) == "over 5 people, last checked on 17 Dec 2026"  # one has no verdict yet
-    assert cs.tag(st, ["directness", "openness"]) == ("Model, not checked", "model", "")
-    assert cs.tag({**st, **_st(warmth=("disagree", 7))}, ["directness", "warmth"])[0] == "Models disagreed on sampled examples"
-    assert cs.tag({}, ["open_loops"]) == ("Model, not checked", "model", "") and cs.basis({}, ["open_loops"]) == ""
-    assert "via MCP (example-reviewer-1, as the client reported it), over 5 to 7 people, last checked on 18 Dec 2026. " \
-        in cs.line(st, ["directness", "warmth"])["text"]
-    assert {r["key"]: r for r in cs.table(st)}["warmth"]["figure"] == \
-        "rank agreement 0.70 over 7 people; last checked on 18 Dec 2026"
+    st = _st(openness=("agree", 7), warmth=("disagree", 1))
+    st["openness"]["checked"] = date(2026, 12, 18)
+    rows = {r["key"]: r for r in cs.table(st)}
+    assert rows["openness"]["status_name"] == "Tested on 7 people: similar ranking"
+    assert rows["openness"]["figure"] == "rank agreement 0.70 over 7 people; last checked on 18 Dec 2026"
+    assert rows["warmth"]["status_name"] == "Tested on 1 person: different ranking"
+    assert rows["directness"]["status_name"] == "Model, not checked" and rows["directness"]["figure"] is None
+    few = {"status": "unchecked", "figure": {"rater": cs.REVIEWER, "checks": [
+        {"n": 0, "rho": None, "agree": None, "unit": "conversations"},
+        {"n": 0, "rho": None, "agree": None, "unit": "conversations"}]}}
+    assert {r["key"]: r for r in cs.table({"follow_up_questions": few})}["follow_up_questions"]["figure"] == \
+        "0 conversations so far"
+    low = _st(emotional_stability=("disagree", 7))
+    low["emotional_stability"]["figure"]["checks"][0]["rho"] = -1.0
+    assert {r["key"]: r for r in cs.table(low)}["emotional_stability"]["figure"] == "rank agreement −1.00 over 7 people"
+    assert rows["messages"]["made"] == "Counted exactly from the messages"
 
 
 @needs_db
@@ -233,21 +248,6 @@ def test_the_last_check_is_the_day_the_reviewing_model_answered_not_the_day_the_
     assert day() == date(2026, 12, 20)
 
 
-def test_the_checks_page_table_gives_each_figure():
-    rows = {r["key"]: r for r in cs.table(_st(openness=("agree", 7)))}
-    assert rows["openness"]["status_name"] == "Models agreed on sampled examples" and rows["openness"]["figure"] == "rank agreement 0.70 over 7 people"
-    assert rows["warmth"]["status_name"] == "Model, not checked" and rows["warmth"]["figure"] is None
-    few = {"status": "unchecked", "figure": {"rater": cs.REVIEWER, "checks": [
-        {"n": 0, "rho": None, "agree": None, "unit": "conversations"},
-        {"n": 0, "rho": None, "agree": None, "unit": "conversations"}]}}
-    assert {r["key"]: r for r in cs.table({"follow_up_questions": few})}["follow_up_questions"]["figure"] == \
-        "0 conversations so far"
-    low = _st(emotional_stability=("disagree", 7))
-    low["emotional_stability"]["figure"]["checks"][0]["rho"] = -1.0
-    assert {r["key"]: r for r in cs.table(low)}["emotional_stability"]["figure"] == "rank agreement −1.00 over 7 people"
-    assert rows["messages"]["made"] == "Counted exactly from the messages"
-
-
 # ---------------------------------------------------------------- pages and the regression check
 
 @needs_db
@@ -259,20 +259,21 @@ def test_pages_show_the_status_of_what_they_show(seeded):  # noqa: F811
         mei = conn.execute("SELECT id FROM persons WHERE display_name = 'Mei Ling Tan'").fetchone()[0]
     c = TestClient(app)
     page = c.get(f"/people/{mei}").text
-    assert '<p class="muted checked" data-status="disagree">Models agreed on sampled examples for 4 of 5; disagreed on emotional stability.' in page
-    # the demo's politeness batch (#38): Claude follows the word list on your messages, less on theirs
-    assert ('<p class="muted checked" data-status="disagree">Models disagreed on sampled examples. '
-            'The word list against the reviewing model, via MCP') in page
+    readings = page.split('id="readings"')[1].split("</section>")[0]
+    assert '<p class="muted checked" data-status="two">The local model and the reviewing model each read this.' in readings
+    assert '<a href="/checks#tested">See how the models were tested over several people</a>' in readings
     assert ('<p class="muted checked" data-status="unchecked">Model, not checked: made by a classifier model' in page)
+    # how a test over several people came out stays on Checks (#431)
+    assert "Tested on" not in page and "Models agreed" not in page and "Models disagreed" not in page
     assert "haven't been checked" not in page
     checks_page = c.get(f"/checks/{seeded['checks']['traits']}").text
     assert 'data-key="status"' in checks_page and "How far each metric is checked" in checks_page
     assert ('<tr data-status="disagree"><td>Emotional stability</td><td>The local model</td><td class="status">'
-            '<span class="tag model">Models disagreed on sampled examples</span></td>') in checks_page
+            '<span class="tag model">Tested on 7 people: different ranking</span></td>') in checks_page
     assert "values words, what the words are about." in checks_page  # the descriptive ones, first letter lowered
     # politeness is checked by Claude in the demo (#38), so it has a row of its own, not a place in that list
     assert ('<tr data-status="disagree"><td>Politeness in English messages</td><td>Counted with published word lists'
-            '</td><td class="status"><span class="tag model">Models disagreed on sampled examples</span></td>') in checks_page
+            '</td><td class="status"><span class="tag model">Tested on 8 conversations: different ranking</span></td>') in checks_page
 
 
 @needs_db
@@ -286,12 +287,12 @@ def test_the_regression_check_reports_statuses_that_changed(conn):
     st = regression.compare_status(conn, [before], [after])
     assert st["metrics"] == len(cs.REGISTRY) and st["baseline"] == st["candidate"] == len(cs.REGISTRY)
     assert st["changed"] == [
-        {"metric": "openness", "name": "Openness", "before": "Model, not checked", "after": "Models agreed on sampled examples"},
-        {"metric": "warmth", "name": "Warmth", "before": "Model, not checked", "after": "Models disagreed on sampled examples"}]
+        {"metric": "openness", "name": "Openness", "before": "Model, not checked", "after": "Tested: similar ranking"},
+        {"metric": "warmth", "name": "Warmth", "before": "Model, not checked", "after": "Tested: different ranking"}]
     assert regression.compare_status(conn, [after], [after + 1])["changed"] == []
     report = regression.check(conn, str(before), str(after))
     text = regression.format_text(report)
-    assert f"Check status: 2 of {len(cs.REGISTRY)} metrics changed:\n  Openness: Model, not checked to Models agreed on sampled examples" in text
+    assert f"Check status: 2 of {len(cs.REGISTRY)} metrics changed:\n  Openness: Model, not checked to Tested: similar ranking" in text
 
 
 # ---------------------------------------------------------------- stability across halves (#38)
@@ -316,12 +317,8 @@ def test_style_matching_is_stable_or_not_by_its_halves_and_descriptive_without_t
     assert cs.refresh(conn, _run(conn, "rollups")) >= 1  # the migration lets the new status be stored
     row = next(r for r in cs.table(cs.latest(conn)) if r["key"] == "style_matching")
     assert (row["status_name"], row["figure"]) == ("Stable across halves", "rank agreement between halves 0.78 over 12 people")
-    assert cs.line(cs.latest(conn), ["style_matching"]) == {
-        "status": "stable", "text": "Counted, with no model involved. How it ranks people holds between the "
-                                    "earlier and later halves of each history (rank agreement 0.78 over 12 people)."}
     _halves(conn, 0.31)
     assert cs.compute(conn)["style_matching"]["status"] == "unstable"
     cs.refresh(conn, _run(conn, "rollups"))
-    assert "doesn't hold" in cs.line(cs.latest(conn), ["style_matching"])["text"]
     assert cs.STATUSES["unstable"] == "Not stable across halves"
     assert "rollups" in cs.REFRESH_KINDS  # a new rollups run moves the halves figure

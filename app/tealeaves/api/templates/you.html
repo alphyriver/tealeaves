@@ -63,8 +63,8 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <h3>How you write</h3>
 <div class="traitgrid mine">
 {% for t in traits %}<div>
-<div class="head"><span>{{ t.name }}</span><small>{{ t.score }} of 5</small></div>
-<div class="scale" aria-hidden="true"><i style="left:{{ (t.score - 1) * 25 }}%"></i></div>
+<div class="head"><span>{{ t.name }}</span><small>{{ '%g'|format(t.score) }} of 5</small></div>
+<div class="scale" aria-hidden="true"><i style="left:{{ ((t.score - 1) * 25)|round(1) }}%"></i></div>
 {% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
 </div>{% endfor %}</div>
 {% endif %}
