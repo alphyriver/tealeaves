@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch
+from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
@@ -255,6 +255,11 @@ def _marked(alias: str, stand_ins: bool) -> str:
     return alias + (STAND_INS_MARK if stand_ins else "")
 
 
+def from_stand_ins(alias: str) -> str:
+    """The name under which your own model's findings from stand-ins are stored."""
+    return _marked(alias, True)
+
+
 def _current(c: cfg.Config, alias: str) -> list[str]:
     """The names under which your own model's findings aren't made again. While its place isn't known, or it is only
     treated as outside, both what it wrote from names and what it wrote from stand-ins count: a gateway that doesn't say
@@ -378,30 +383,42 @@ def _last_try(ctx: Ctx) -> bool:
 
 
 def job_session_summary(ctx: Ctx, scope: dict) -> dict:
-    """Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
+    """_summarise, and what it means for a switch to real names (rebuild.write_from_names): whether this job took the
+    summaries from stand-ins as missing, and wrote none itself, as it does when the model's place changes meanwhile."""
+    stand_ins, current = from_stand_ins(ctx.llm.local_alias), ctx.current_models(ctx.route("session_summary"))
+    from_names = stand_ins not in current
+    rebuild.note_read(ctx.conn, scope["chat_id"], rebuild.TRIED if from_names else rebuild.AWAY)
+    ctx.conn.commit()
+    out, wrote, goes_on = _summarise(ctx, scope, current)
+    if from_names and stand_ins not in wrote and not goes_on:  # what isn't read yet has a job of its own
+        rebuild.note_read(ctx.conn, scope["chat_id"], rebuild.SETTLED)
+    return out
+
+
+def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str], bool]:
+    """What the job did, the models it wrote as, and whether the rest goes on in another job. Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
     is counted and passed over (#341); the job fails only when none could be. After two slow answers the conversations
     not read yet get a job of their own (scope "rest"), and the later steps wait for the last of those."""
     chat_id = scope["chat_id"]
     version, template = load_prompt("session_summary")
-    current = ctx.current_models(ctx.route("session_summary"))
     chat = ctx.conn.execute("SELECT kind, counterpart_person_id, excluded, skipped_reason FROM chats WHERE id = %s",
                             (chat_id,)).fetchone()
     if not chat or chat[2] or chat[3]:
-        return {"skipped": "chat excluded or skipped"}
+        return {"skipped": "chat excluded or skipped"}, set(), False
     if chat[0] == "direct" and chat[1] and not _allowed_person(ctx, chat[1]):
-        return {"skipped": "not tracked or excluded"}  # untracked or excluded after this job was queued
+        return {"skipped": "not tracked or excluded"}, set(), False  # untracked or excluded after this job was queued
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, current, tiny.skipped_sql(ctx.c))
     again = {"again": scope["again"]} if scope.get("again") else {}
     if again:  # and those by an earlier model, which you asked for (#411)
         more = model_switch.with_earlier(ctx.conn, ctx.c, ctx.run_id, scope, todo)
         if more is None and not todo and not _summarised_before(ctx, scope):
-            return {"skipped": "another model is in place than the one this was asked for"}
+            return {"skipped": "another model is in place than the one this was asked for"}, set(), False
         todo, again = (todo, {}) if more is None else (more, again)
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
-    done, reads = 0, []
+    done, reads, wrote = 0, [], set()
     failed: Counter[str] = Counter()  # why conversations weren't summarised, in counts only
     not_asked, unread = 0, False
     for n, (sid, started, chash, failed_before) in enumerate(todo):
@@ -444,6 +461,7 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
         reads.append(read)
+        wrote.add(model)
     errors = [f"{n} conversation{'s' if n != 1 else ''}: {why}" for why, n in failed.items()]
     if not_asked:
         errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {len(ctx.slow)} slow answers")
@@ -468,7 +486,7 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
     if errors:
         out |= {"not_summarised": failed.total() + not_asked, "errors": errors}
-    return out
+    return out, wrote, goes_on
 
 
 # ---------------------------------------------------------------- reduce helpers

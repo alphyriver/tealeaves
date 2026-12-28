@@ -873,13 +873,133 @@ def test_a_switch_to_real_names_waits_until_your_own_model_is_on_your_network(co
     assert waiting in switch("names", confirmed="1")
     _now(conn, wire)
     a_minute()
-    assert queued() == 1 and cfg.get_state(conn, rebuild.NAMES_WAIT_KEY) is None
+    a_minute()
+    assert queued() == 1   # once
     assert _read(conn, wire, chat_id) and set(_written_by(conn)) == {"local-reader"}
     conn.execute("DELETE FROM jobs")
     a_minute()
-    assert queued() == 0   # once
+    assert queued() == 0 and cfg.get_state(conn, rebuild.NAMES_WAIT_KEY) is None
     switch("stand_ins", confirmed="1")
     assert "This waits" not in switch("names") and "being+written+again" in switch("names", confirmed="1")
+
+
+class Switched:
+    """A chat with four summaries from stand-ins, and the switch to real names while your own model is at home."""
+
+    def __init__(self, conn, wire):
+        from tealeaves import rebuild
+        self.conn, self.wire, self.key = conn, wire, rebuild.NAMES_WAIT_KEY
+        self.chat_id, self.pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+        _now(conn, wire, says=NO_LIST)
+        _read(conn, wire, self.chat_id)
+        assert _written_by(conn) == ["local-reader+stand-ins"] * 4
+        conn.execute("DELETE FROM jobs")
+        _now(conn, wire)
+        assert rebuild.after_reads(conn, _cfg()) == 1
+        conn.commit()
+
+    def minute(self):
+        """The worker's minute; the summary jobs that wait now."""
+        from tealeaves import worker
+        self.conn.commit()
+        worker._pass("cpu", self.conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
+        return self.conn.execute("SELECT count(*) FROM jobs WHERE type = 'session_summary' AND status = 'pending'"
+                                 ).fetchone()[0]
+
+    def work(self):
+        """The summary job that is next, run as the worker does; how it ended."""
+        from tealeaves import jobs, worker
+        self.conn.execute("UPDATE jobs SET run_after = now()")
+        row = jobs.claim(self.conn, "gpu", tuple(jobs.GPU_TYPES - {"session_summary"}))
+        worker._run("gpu", self.conn, _cfg(), *row)
+        return self.conn.execute("SELECT status FROM jobs WHERE id = %s", (row[0],)).fetchone()[0]
+
+    def finished(self):
+        return cfg.get_state(self.conn, self.key) is None
+
+
+@pytest.fixture()
+def switched(conn, wire):
+    return Switched(conn, wire)
+
+
+@needs_db
+@pytest.mark.parametrize("now", [
+    {"says": NO_LIST}, {"at": AWAY}, {"says": httpx.ConnectError("no"), "age": gate.RECORD_MAX_SECONDS + 60}])
+def test_a_switch_to_real_names_isnt_lost_while_the_place_isnt_known(conn, wire, switched, now):
+    """The jobs that the switch queued find nothing to do then, and end."""
+    s = switched
+    assert s.minute() == 1   # its job waits: no second one
+    _now(conn, wire, **now)
+    assert s.work() == "done" and _written_by(conn) == ["local-reader+stand-ins"] * 4
+    assert s.minute() == 0 and not s.finished()
+    _now(conn, wire)
+    assert s.minute() == 1 and s.minute() == 1
+    assert s.work() == "done" and _written_by(conn) == ["local-reader"] * 4
+    assert s.minute() == 0 and s.finished()
+    # Without a switch, a summary from stand-ins waits for the chat's next import
+    conn.execute("DELETE FROM findings WHERE id = (SELECT max(id) FROM findings WHERE kind = 'summary')")
+    _now(conn, wire, says=NO_LIST)
+    _read(conn, wire, s.chat_id)
+    _now(conn, wire)
+    assert "local-reader+stand-ins" in _written_by(conn) and s.minute() == 0
+
+
+@needs_db
+def test_a_switch_to_real_names_goes_on_when_the_place_changes_during_its_job(conn, wire, switched, monkeypatch):
+    s, asked, real = switched, [], gate.reader_place
+    monkeypatch.setattr(gate, "reader_place", lambda c: real(c) if len(asked) < 2 else "unknown")
+    answer = Wire.__call__
+    monkeypatch.setattr(Wire, "__call__", lambda self, r: (
+        asked.append(1) if r.url.path == "/v1/chat/completions" else None, answer(self, r))[1])
+    s.work()
+    assert set(_written_by(conn)) == {"local-reader", "local-reader+stand-ins"}
+    monkeypatch.setattr(gate, "reader_place", real)
+    _now(conn, wire)
+    assert s.minute() == 1
+    s.work()
+    assert _written_by(conn) == ["local-reader"] * 4 and s.minute() == 0 and s.finished()
+
+
+@needs_db
+@pytest.mark.parametrize("fail", ["every one", "one", "before it asks"])
+def test_a_chat_whose_summaries_cant_be_made_ends_the_switch(conn, wire, switched, monkeypatch, fail):
+    from tealeaves import jobs
+    from tealeaves.analysis import llm_jobs
+    s, real, failed = switched, llm_jobs.Ctx.run, []
+
+    def run(self, job_type, *a, **k):
+        if fail == "every one" or not failed or failed == k["session_ids"]:
+            failed[:] = k["session_ids"]
+            raise llm_mod.LLMError("the model gave no JSON")
+        return real(self, job_type, *a, **k)
+
+    if fail == "before it asks":
+        monkeypatch.setattr(llm_jobs, "load_prompt", lambda name: 1 / 0)
+    else:
+        monkeypatch.setattr(llm_jobs.Ctx, "run", run)
+    ended = [s.work() for _ in range(1 if fail == "one" else jobs.MAX_TRIES)]
+    assert ended[-1] == ("done" if fail == "one" else "failed")
+    assert "local-reader+stand-ins" in _written_by(conn)
+    assert s.minute() == 0 and s.finished()
+
+
+@needs_db
+@pytest.mark.parametrize("how", ["untracked", "kept out", "too short", "nothing to read"])
+def test_a_chat_that_gets_no_summary_doesnt_hold_the_switch(conn, wire, switched, how):
+    s = switched
+    _now(conn, wire, says=NO_LIST)
+    s.work()
+    conn.execute({"untracked": "UPDATE persons SET tracked = false", "kept out": "UPDATE chats SET excluded = true",
+                  "too short": "UPDATE sessions SET message_count = 1",
+                  "nothing to read": "UPDATE messages SET body = NULL"}[how])
+    if how == "too short":
+        conn.execute("UPDATE messages SET body = 'ok'")
+        conn.execute("INSERT INTO settings (key, value, source) VALUES ('analysis.summary_min_messages', '4', 'ui')")
+    _now(conn, wire)
+    for _ in range(s.minute()):
+        assert how == "nothing to read" and s.work() == "done"
+    assert s.minute() == 0 and s.finished()
 
 
 @needs_db
