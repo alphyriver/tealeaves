@@ -98,19 +98,42 @@ def test_where_you_left_off_is_the_newest_conversation_summarised_or_not(conn, a
 
 
 @needs_db
-def test_a_phone_can_jump_to_what_the_page_has(conn, ana):
-    def jumps(pid):
-        nav = re.search(r'<nav class="jump".*?</nav>', _client().get(f"/people/{pid}").text, re.S)
-        return re.findall(r'href="#([\w-]+)">([^<]+)</a>', nav[0]) if nav else []
-    page = _client().get(f"/people/{ana}").text
-    assert [name for _id, name in jumps(ana)] == ["Conversations", "Follow-ups", "Timeline"]
-    assert all(f'id="{i}"' in page for i, _name in jumps(ana))
+def test_on_this_page_lists_the_sections_the_page_has_and_forget_stays_last(conn, ana):
+    def listed(pid):
+        page = _client().get(f"/people/{pid}").text
+        nav = re.search(r'<nav class="onpage" aria-label="On this page">.*?</nav>', page, re.S)
+        found = re.findall(r'href="#([\w-]+)">([^<]+)</a>', nav[0]) if nav else []
+        assert all(f'<section class="wide" id="{i}">' in page or f'<section id="{i}">' in page for i, _ in found)
+        # every section of the page is listed, in the page's order
+        assert [i for i, _ in found] == (re.findall(r'<section(?: class="wide")? id="([\w-]+)">', page) if nav else [])
+        return [name for _id, name in found]
+    names = listed(ana)
+    assert names[:3] == ["Where you left off", "Follow-ups", "Recent conversations"]
+    assert names[-1] == "Names, merging and forgetting"
     conn.execute("DELETE FROM findings WHERE kind = 'open_loop'")
     conn.commit()
-    assert [name for _id, name in jumps(ana)] == ["Conversations", "Timeline"]
+    assert "Follow-ups" not in listed(ana)
+    conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (ana,))
+    conn.commit()
+    assert "How the models read them" not in listed(ana)
     alone = conn.execute("INSERT INTO persons (display_name) VALUES ('Nobody Yet') RETURNING id").fetchone()[0]
     conn.commit()
-    assert jumps(alone) == []
+    assert listed(alone) == []  # one section: nothing to choose between
+
+
+@needs_db
+def test_the_list_and_the_models_readings_are_open_without_javascript_and_say_what_folds(seeded):  # noqa: F811
+    from fastapi.testclient import TestClient
+    from tealeaves import db
+    from tealeaves.api.app import app
+    with db.connect() as conn:
+        mei = conn.execute("SELECT id FROM persons WHERE display_name = 'Mei Ling Tan'").fetchone()[0]
+    page = TestClient(app).get(f"/people/{mei}").text
+    assert '<details class="folded" open data-fold-below="1199"><summary>On this page</summary>' in page
+    said = re.search(r'<details class="phonefold" open data-fold-below="760"><summary>([^<]+)</summary>', page)[1]
+    assert re.fullmatch(r"Show closeness \(\d of 7\), tie strength, five traits, how they come across, "
+                        r"interests and values, emotions", said)
+    assert 'src="/static/onpage.js?v=' in page
 
 
 @needs_db

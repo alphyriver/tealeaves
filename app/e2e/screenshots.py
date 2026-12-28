@@ -705,10 +705,17 @@ def _oidc(on: bool) -> None:
         conn.execute("UPDATE auth_config SET oidc_enabled = %s", (on,))
 
 
+def _person_id(name: str) -> int:
+    from tealeaves import db
+    with db.connect() as conn:
+        return conn.execute("SELECT id FROM persons WHERE display_name = %s", (name,)).fetchone()[0]
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     from tealeaves.metrics import push
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    little = _person_id("Hannah Lee")  # someone with little on their page (#225)
     tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
     return [
@@ -744,6 +751,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
+        ("person-little", f"/people/{little}", {}),  # someone with little on their page (#225)
+        ("person-little-dark", f"/people/{little}", {"dark": True}),
         ("person-how-made", f"/people/{mei}", {"open": ".closeness .howmade summary"}),  # the model's own number (#402)
         ("you-how-made", "/you", {"open": ".howmade summary"}),
         ("person-long-names", f"/people/{mei}", {"long_names": True}),
@@ -1040,8 +1049,11 @@ def arrange(page, setup: dict) -> None:
         page.locator(setup["choose"]).check()
     for field, value in setup.get("pick", {}).items():
         page.select_option(field, value)
-    if setup.get("open"):  # a fold on the page, opened (#226)
-        page.locator(setup["open"]).first.click()
+    if setup.get("open"):  # a fold on the page, opened (#226), and any fold it lies in (#225)
+        fold = page.locator(setup["open"]).first
+        fold.evaluate("""(el) => { for (let d = el.parentElement.parentElement.closest('details'); d;
+            d = d.parentElement.closest('details')) d.open = true; }""")
+        fold.click()
     for field, value in setup.get("fill", {}).items():
         page.fill(field, value)
     if setup.get("press"):  # a form sent, for the page that comes back
