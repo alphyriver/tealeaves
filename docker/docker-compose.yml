@@ -394,7 +394,7 @@ services:
   # name, and Status shows how far they are.
   ollama:
     profiles: [ollama]
-    image: ollama/ollama:0.40.25
+    image: ollama/ollama:0.40.26
     <<: *hardened
     restart: unless-stopped
     volumes: [ollama:/root/.ollama]
