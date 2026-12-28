@@ -55,7 +55,7 @@ Ports bind to `127.0.0.1` by default. In `docker/docker-compose.yml`, a one-off 
 | `privacy/` | Anonymiser, the name-detection model and its training (`names.py`, `names_train.py`), and the outbound gate (approvals, logging, budget) |
 | `metrics/` | Push to VictoriaMetrics |
 | `api/`, `mcp_server/` | Web UI and MCP server |
-| `follow_ups.py` | Follow-ups you decided about: kept, closed, snoozed or written by you, each linked to its messages. A new run matches its suggestions to them by those messages, never by similar text alone, and never changes them |
+| `follow_ups.py` | Follow-ups you decided about: kept, closed, snoozed or written by you, each linked to its messages. A new run matches its suggestions to them by those messages, never by similar text alone, and never changes them. Which later messages were read for each is kept one by one (`follow_up_reads`), so one that comes in late is still read, once |
 | `runs.py` | Analysis-run records: code version, settings hash, models, prompt and metric versions |
 | `migrations/` | Postgres schema, the read-only Grafana role and the run-record tables |
 

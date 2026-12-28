@@ -48,6 +48,27 @@ _FROM = f"""FROM follow_ups u JOIN persons p ON p.id = u.person_id
 # The conversation a message is in now: conversations are grouped again after an import, messages stay.
 _SESSION = """SELECT s.id FROM sessions s WHERE s.chat_id = m.chat_id AND m.sent_at BETWEEN s.started_at AND s.ended_at
               ORDER BY s.started_at DESC LIMIT 1"""
+# When the last message a follow-up u comes from was sent; the time kept when it was saved, should that message be gone.
+_FROM_WHEN = """coalesce((SELECT max(s.sent_at) FROM follow_up_messages l JOIN messages s ON s.id = l.message_id
+                          WHERE l.follow_up_id = u.id AND l.role = 'source' AND s.chat_id = u.chat_id), u.checked_to)"""
+# The messages m not read yet for each follow-up u of ids, the first ones sent and at most so many (most): those with its
+# person, one to one, from when the last message it comes from was sent. That second is read too: of two messages with the
+# same time, either can be the later one. Which ones were read is kept one by one (follow_up_reads), so it doesn't matter
+# when a message came in, or how: with a later import, in another chat, in a chat that is allowed again, or by a merge
+# (#484). One that isn't in a conversation yet waits. OFFSET 0 keeps the steps apart: when it starts is worked out once, and
+# a conversation is looked up only until there are enough.
+_UNREAD = f"""FROM (SELECT u.id, u.person_id, {_FROM_WHEN} AS start FROM follow_ups u WHERE u.id = ANY(%(ids)s) OFFSET 0) u
+    CROSS JOIN LATERAL (
+        SELECT m.id, m.sent_at FROM (
+            SELECT m.id, m.chat_id, m.sent_at FROM chats ch JOIN messages m ON m.chat_id = ch.id
+            WHERE ch.counterpart_person_id = u.person_id AND ch.kind = 'direct' AND {eligible.CHAT}
+              AND m.sent_at >= u.start AND coalesce(m.media_type, '') <> 'service'
+              AND (%(only)s::bigint[] IS NULL OR m.id = ANY(%(only)s))
+              AND NOT EXISTS (SELECT 1 FROM follow_up_reads r WHERE r.follow_up_id = u.id AND r.message_id = m.id)
+              AND NOT EXISTS (SELECT 1 FROM follow_up_messages l
+                              WHERE l.follow_up_id = u.id AND l.message_id = m.id AND l.role = 'source')
+            ORDER BY m.sent_at, m.id OFFSET 0) m
+        WHERE ({_SESSION}) IS NOT NULL ORDER BY m.sent_at, m.id LIMIT %(most)s) m"""
 
 
 def counts(conn, today: date, pid: int | None = None, mine: bool | None = None) -> dict[str, int]:
@@ -198,8 +219,11 @@ def set_due(conn, follow_up_id: int, due: date | None) -> None:
 
 
 def still_open(conn, follow_up_id: int, message_id: int) -> None:
-    """This later message didn't settle it: its link goes. It was read already, so it isn't brought up again. Another one
-    that may have shows in its place."""
+    """This later message didn't settle it: its link goes, and it counts as read, so it isn't brought up again. Another
+    one that may have shows in its place."""
+    conn.execute("""INSERT INTO follow_up_reads (follow_up_id, message_id) SELECT follow_up_id, message_id
+                    FROM follow_up_messages WHERE follow_up_id = %s AND message_id = %s AND role = 'later'
+                    ON CONFLICT DO NOTHING""", (follow_up_id, message_id))
     conn.execute("DELETE FROM follow_up_messages WHERE follow_up_id = %s AND message_id = %s AND role = 'later'",
                  (follow_up_id, message_id))
 
@@ -254,17 +278,18 @@ def decided(conn, pids: list[int]) -> dict[str, int]:
 def link_copies(conn, pid: int) -> int:
     """After a merge the same chat can be here twice, once from an export and once from a pull. Link each saved follow-up
     of this person to the same message in the other copy: sent at the same second by the same side, with the very same
-    text. Returns how many links were added."""
-    return conn.execute(
-        """INSERT INTO follow_up_messages (follow_up_id, message_id, role)
-           SELECT DISTINCT u.id, twin.id, 'source' FROM follow_ups u
-           JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
+    text. The copy of a message that was read for it counts as read too. Returns how many links were added."""
+    twins = """FROM follow_ups u JOIN {known} l ON l.follow_up_id = u.id
            JOIN messages m ON m.id = l.message_id
            JOIN chats ch ON ch.counterpart_person_id = u.person_id AND ch.kind = 'direct' AND ch.id <> m.chat_id
            JOIN messages twin ON twin.chat_id = ch.id AND twin.is_me = m.is_me AND twin.body = m.body
              AND date_trunc('second', twin.sent_at) = date_trunc('second', m.sent_at)
-           WHERE u.person_id = %s AND m.body <> ''
-           ON CONFLICT DO NOTHING""", (pid,)).rowcount
+           WHERE u.person_id = %s AND m.body <> ''"""
+    conn.execute("INSERT INTO follow_up_reads (follow_up_id, message_id) SELECT DISTINCT u.id, twin.id "
+                 + twins.format(known="follow_up_reads") + " ON CONFLICT DO NOTHING", (pid,))
+    return conn.execute("INSERT INTO follow_up_messages (follow_up_id, message_id, role) SELECT DISTINCT u.id, twin.id, 'source' "
+                        + twins.format(known="follow_up_messages") + " AND l.role = 'source' ON CONFLICT DO NOTHING",
+                        (pid,)).rowcount
 
 
 def to_check(conn, pid: int) -> list[dict]:
@@ -278,21 +303,38 @@ def to_check(conn, pid: int) -> list[dict]:
            WHERE u.person_id = %s AND u.state IN ('kept', 'snoozed') AND {_IN_CHAT} GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()]
 
 
+def first_unread(conn, ids: list[int]) -> dict[int, tuple[datetime, int]]:
+    """{follow-up: (when the first message not yet read for it was sent, that message's id)}, without those that have none."""
+    return {fid: (at, mid) for fid, at, mid in conn.execute(
+        f"SELECT u.id, m.sent_at, m.id {_UNREAD}", {"ids": ids, "only": None, "most": 1})}
+
+
+def unread(conn, ids: list[int], most: int) -> tuple[list[tuple[datetime, int]], bool]:
+    """The first messages not yet read for one or more of these follow-ups, at most so many: ([(when sent, id)], whether
+    there are more)."""
+    rows = conn.execute(f"SELECT DISTINCT m.sent_at, m.id {_UNREAD} ORDER BY m.sent_at, m.id LIMIT %(most)s",
+                        {"ids": ids, "only": None, "most": most + 1}).fetchall()
+    return rows[:most], len(rows) > most
+
+
 def possibly(conn, follow_up_id: int, message_id: int, says: str, model: str, version: str, run_id: int | None) -> bool:
-    """Link a later message that may have settled a saved follow-up. Only one sent after everything read before counts;
-    the message a follow-up comes from can't settle it."""
+    """Link a later message that may have settled a saved follow-up. One that was read for it before doesn't count, nor
+    does one from before it; the message a follow-up comes from can't settle it."""
     if says not in SAYS:
         return False
     return conn.execute(
-        """INSERT INTO follow_up_messages (follow_up_id, message_id, role, says, model, prompt_version, run_id)
+        f"""INSERT INTO follow_up_messages (follow_up_id, message_id, role, says, model, prompt_version, run_id)
            SELECT u.id, m.id, 'later', %s, %s, %s, %s FROM follow_ups u, messages m
-           WHERE u.id = %s AND m.id = %s AND m.sent_at > u.checked_to
+           WHERE u.id = %s AND m.id = %s
+             AND m.sent_at >= {_FROM_WHEN}
+             AND NOT EXISTS (SELECT 1 FROM follow_up_reads r WHERE r.follow_up_id = u.id AND r.message_id = m.id)
            ON CONFLICT DO NOTHING""", (says, model, version, run_id, follow_up_id, message_id)).rowcount > 0
 
 
-def checked(conn, ids: list[int], to: datetime) -> None:
-    """Note how far the messages were read for these follow-ups, so the next run starts there."""
-    conn.execute("UPDATE follow_ups SET checked_to = greatest(checked_to, %s) WHERE id = ANY(%s)", (to, ids))
+def was_read(conn, ids: list[int], message_ids: list[int]) -> None:
+    """Note that these messages were read for these follow-ups, so no later run reads them for those again."""
+    conn.execute(f"INSERT INTO follow_up_reads (follow_up_id, message_id) SELECT u.id, m.id {_UNREAD} ON CONFLICT DO NOTHING",
+                 {"ids": ids, "only": message_ids, "most": None})
 
 
 # ---------------------------------------------------------------- helpers

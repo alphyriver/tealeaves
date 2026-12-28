@@ -520,7 +520,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
         return {"skipped": "not tracked or excluded"}
-    before = _checked_to(ctx, pid)
+    before = _first_unread(ctx, pid)
     # A run of its own that waits for your OK holds the same messages: asking for them here would ask you twice.
     held = not scope.get("check") and ctx.conn.execute(
         "SELECT 1 FROM jobs WHERE type = 'open_loops' AND scope = %s AND status = 'awaiting_approval'",
@@ -532,7 +532,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         known = follow_ups.match(ctx.conn, pid)
     elif not later:
         return {"skipped": "nothing left to check"}
-    if later.get("still_reading") and "not_checked" not in later and _checked_to(ctx, pid) != before:
+    if later.get("still_reading") and "not_checked" not in later and _first_unread(ctx, pid) != before:
         jobs.enqueue(ctx.conn, "open_loops", {"person_id": pid, "check": True}, priority=90)
     return out | ({"known": known} if known else {}) | later
 
@@ -609,78 +609,61 @@ CHECK_AT_ONCE = 12  # saved follow-ups named in one prompt, so that a long list 
 CHECK_MESSAGES = 2000  # new messages one run reads for what settles a saved follow-up; the next run goes on from there
 
 
-def _read_to(ctx: Ctx, pid: int, since: datetime) -> tuple[datetime | None, int, bool]:
-    """How far the next CHECK_MESSAGES messages with this person go: (when the last of them was sent, how many they are,
-    whether there are later ones). None when there is none. Messages sent at the same time stay together."""
-    to, left = ctx.conn.execute(
-        f"""WITH new AS (SELECT m.sent_at FROM messages m
-                         JOIN chats ch ON ch.id = m.chat_id AND ch.kind = 'direct' AND ch.counterpart_person_id = %(pid)s
-                         WHERE m.sent_at > %(since)s AND coalesce(m.media_type, '') <> 'service' AND {eligible.CHAT}),
-                 upto AS (SELECT max(sent_at) AS at FROM (SELECT sent_at FROM new ORDER BY sent_at LIMIT %(most)s) x)
-            SELECT (SELECT at FROM upto), ARRAY[count(*) FILTER (WHERE sent_at <= (SELECT at FROM upto)),
-                                                count(*) FILTER (WHERE sent_at > (SELECT at FROM upto))] FROM new""",
-        {"pid": pid, "since": since, "most": CHECK_MESSAGES}).fetchone()
-    return to, left[0], left[1] > 0
-
-
-def _sessions_since(ctx: Ctx, pid: int, since: datetime, to: datetime) -> list[tuple]:
-    """This person's one-to-one conversations with a message after since and up to to, as _person_sessions gives them, but
-    those without a summary too: a short "done, paid you" may never get one, and it is what settles a follow-up."""
+def _sessions_with(ctx: Ctx, messages: list[int]) -> list[tuple]:
+    """The conversations these messages are in, as _person_sessions gives them, but those without a summary too: a short
+    "done, paid you" may never get one, and it is what settles a follow-up."""
     return ctx.conn.execute(
-        f"""SELECT s.id, s.started_at, NULL FROM sessions s
-            JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct' AND ch.counterpart_person_id = %s AND {eligible.CHAT}
-            WHERE s.ended_at > %s AND s.started_at <= %s ORDER BY s.started_at""", (pid, since, to)).fetchall()
+        """SELECT DISTINCT s.id, s.started_at, NULL FROM messages m
+           JOIN sessions s ON s.chat_id = m.chat_id AND m.sent_at BETWEEN s.started_at AND s.ended_at
+           WHERE m.id = ANY(%s) ORDER BY s.started_at, s.id""", (messages,)).fetchall()
 
 
-def _new_messages(ctx: Ctx, sessions, since: datetime, upto: datetime,
-                  bud: tb.Budget) -> tuple[dict, list, dict, datetime]:
-    """The messages of these conversations after since and up to upto, all of them: a long conversation is read in pieces,
-    as what settles a follow-up can be anywhere in it. Returns ({S-ref: session id}, [(the messages, the block)], {S-ref:
-    {number: message id}}, when the newest message in them was sent)."""
+def _new_messages(ctx: Ctx, sessions, new: set[int], bud: tb.Budget) -> tuple[dict, list, dict, set[int]]:
+    """The new messages of these conversations, all of them, each with the CHECK_BEFORE before it: a long conversation is
+    read in pieces, as what settles a follow-up can be anywhere in it. Returns ({S-ref: session id}, [(the messages, the
+    block)], {S-ref: {number: message id}}, the new messages in them)."""
     ref_map, lines = _refs(sessions)
-    blocks, messages, to = [], {}, since
+    blocks, messages, seen = [], {}, set()
     for ref, started, _p in lines:
         whole = session_messages(ctx.conn, ref_map[ref])
         numbers = {r[0]: n for n, r in enumerate(whole, 1)}
-        whole = [r for r in whole if r[1] <= upto]
-        new = next((i for i, r in enumerate(whole) if r[1] > since), None)
-        if new is None:
-            continue
-        rows = whole[max(0, new - CHECK_BEFORE):]
-        to = max([to, *(r[1] for r in rows)])
+        at = [i for i, r in enumerate(whole) if r[0] in new]
+        rows = [whole[i] for i in sorted({k for i in at for k in range(max(0, i - CHECK_BEFORE), i + 1)})]
+        seen |= {whole[i][0] for i in at}
         if not any(r[4] for r in rows):
             continue  # stickers and photos only: nothing to read
         head = f"=== {ref} ({_fmt_time(started, ctx, sessions[0][1])}) ===\n"
         blocks += tb.pieces(rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, sessions[0][1], numbers),
                             bud, OPEN_LOOPS_MESSAGES)
         messages[ref] = {numbers[r[0]]: r[0] for r in rows}
-    return ref_map, blocks, messages, to
+    return ref_map, blocks, messages, seen
 
 
-def _checked_to(ctx: Ctx, pid: int) -> dict[int, datetime]:
-    return {u["id"]: u["checked_to"] for u in follow_ups.to_check(ctx.conn, pid)}
+def _first_unread(ctx: Ctx, pid: int) -> dict[int, tuple[datetime, int]]:
+    return follow_ups.first_unread(ctx.conn, [u["id"] for u in follow_ups.to_check(ctx.conn, pid)])
 
 
 def _in_groups(ctx: Ctx, pid: int) -> list[list[dict]]:
-    """The saved follow-ups to check, those that can be asked about with the same messages together, and the ones that
-    were read furthest first: one written from an old message has a lot to catch up on, and the others mustn't wait."""
+    """The saved follow-ups with something to read, those that can be asked about with the same messages together, and the
+    ones that were read furthest first: one written from an old message has a lot to catch up on, and the others mustn't
+    wait."""
+    first = _first_unread(ctx, pid)
     groups: list[list[dict]] = []
     to = None
-    for u in sorted(follow_ups.to_check(ctx.conn, pid), key=lambda u: (u["checked_to"], u["id"])):
-        same = groups and (u["checked_to"] == groups[-1][0]["checked_to"] or (to and u["checked_to"] < to))
-        if same and len(groups[-1]) < CHECK_AT_ONCE:
+    for u in sorted((u for u in follow_ups.to_check(ctx.conn, pid) if u["id"] in first), key=lambda u: (first[u["id"]], u["id"])):
+        if groups and first[u["id"]] <= to and len(groups[-1]) < CHECK_AT_ONCE:
             groups[-1].append(u)
         else:
             groups.append([u])
-            to = _read_to(ctx, pid, u["checked_to"])[0]
-    return sorted(groups, key=lambda g: g[0]["checked_to"], reverse=True)
+            to = follow_ups.unread(ctx.conn, [u["id"]], CHECK_MESSAGES)[0][-1]
+    return sorted(groups, key=lambda g: first[g[0]["id"]], reverse=True)
 
 
 def _check_saved(ctx: Ctx, pid: int, alone: bool = False) -> dict:
-    """Read what was said since each saved follow-up of this person was last looked at, for a message that may have settled
-    it, which itself stays as the owner left it. What was found, and how far was read, is kept after every group, so a job
-    that is held or fails later doesn't read it again. A model server that is down holds the job, and so does the month's
-    budget where this is all the job does (alone), since nothing would start it again.
+    """Read what wasn't read yet for each saved follow-up of this person, for a message that may have settled it, which
+    itself stays as the owner left it. What was found, and what was read, is kept after every group, so a job that is
+    held or fails later doesn't read it again. A model server that is down holds the job, and so does the month's budget
+    where this is all the job does (alone), since nothing would start it again.
 
     One run starts no more groups once it has read CHECK_MESSAGES of them. A group's own share doesn't depend on the others,
     so that a request you approved is still the same one when the job goes on. Returns, for the job's result, how many were
@@ -700,7 +683,7 @@ def _check_saved(ctx: Ctx, pid: int, alone: bool = False) -> dict:
         _still_there(ctx, a["read"])
         settled |= {uid for uid, mid, says in a["found"]
                     if follow_ups.possibly(ctx.conn, uid, mid, says, *a["by"], ctx.run_id)}
-        follow_ups.checked(ctx.conn, a["asked"], a["to"])   # no further than was read: more can have come in since
+        follow_ups.was_read(ctx.conn, a["asked"], a["seen"])   # only those: more can have come in since
         ctx.conn.commit()
         if alone and a["over"]:
             raise a["over"]
@@ -717,11 +700,9 @@ def _check_saved(ctx: Ctx, pid: int, alone: bool = False) -> dict:
 
 def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
     """One prompt's worth of them, over the next CHECK_MESSAGES messages. When a call fails, is declined or is over the
-    month's budget, what the calls before it read still counts, and the next run starts at the first message that wasn't
-    read. Writes nothing."""
-    since = saved[0]["checked_to"]
-    upto, count, behind = _read_to(ctx, pid, since)
-    sessions = _sessions_since(ctx, pid, since, upto) if upto else []
+    month's budget, what the calls before it read still counts, and the next run reads the others. Writes nothing."""
+    new, behind = follow_ups.unread(ctx.conn, [u["id"] for u in saved], CHECK_MESSAGES)
+    sessions = _sessions_with(ctx, [mid for _at, mid in new])
     if not sessions:
         return {}
     version, template = load_prompt("follow_up_check")
@@ -730,7 +711,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
         for n, u in enumerate(saved, 1)) + "\n\n"
     system = fill(template, owner=ctx.me_name, other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
     bud = ctx.budget("open_loops", system, "follow_up_check")
-    ref_map, blocks, messages, to = _new_messages(ctx, sessions, since, upto, bud)
+    ref_map, blocks, messages, seen = _new_messages(ctx, sessions, {mid for _at, mid in new}, bud)
     # The prompt holds the follow-ups' own words too, so it was made from the conversations they are from as well: when one
     # of those is deleted, a request held from this goes with it.
     read = sorted({*ref_map.values(), *(sid for u in saved for sid in u["sids"])})
@@ -744,8 +725,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
         except (LLMError, tb.PromptTooLong, outbound.Declined, outbound.OverBudget) as e:
             if isinstance(e, LLMError):
                 ctx.carry_on(e)
-            unread = min(r[1] for rows, _text in blocks[idx[0]:] for r in rows if r[1] > since)
-            to = max((r[1] for rows, _text in blocks[:idx[0]] for r in rows if r[1] < unread), default=since)
+            seen -= {r[0] for rows, _text in blocks[idx[0]:] for r in rows}
             over = e if isinstance(e, outbound.OverBudget) else None
             failed = "you declined the request" if isinstance(e, outbound.Declined) else str(e)
             break
@@ -754,8 +734,8 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
             mid = messages.get(str(f.get("session_ref", "")).strip(), {}).get(_message_no(f.get("message")))
             if mid is not None and ref[:1] == "F" and ref[1:].isdigit() and 1 <= int(ref[1:]) <= len(saved):
                 found.append((saved[int(ref[1:]) - 1]["id"], mid, str(f.get("says"))))
-    return {"asked": [u["id"] for u in saved], "found": found, "read": read, "to": to, "by": (model, version),
-            "failed": failed, "over": over, "count": count, "behind": behind}
+    return {"asked": [u["id"] for u in saved], "found": found, "read": read, "seen": sorted(seen), "by": (model, version),
+            "failed": failed, "over": over, "count": len(new), "behind": behind}
 
 
 # ---------------------------------------------------------------- topics

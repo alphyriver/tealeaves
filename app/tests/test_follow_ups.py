@@ -183,7 +183,6 @@ def test_a_saved_one_outlives_the_days_a_run_reads_and_is_never_called_done_for_
     follow_ups.save(conn, finding, "kept", _today(conn))
     conn.execute("UPDATE messages SET sent_at = sent_at - interval '200 days'")
     conn.execute("UPDATE sessions SET started_at = started_at - interval '200 days', ended_at = ended_at - interval '200 days'")
-    conn.execute("UPDATE follow_ups SET checked_to = checked_to - interval '200 days'")
     assert _run(conn, pid, _model())["loops"] == 0
     assert _suggested(conn) == [] and follow_ups.counts(conn, _today(conn))["kept"] == 1
     assert follow_ups.listed(conn, "kept", _today(conn))[0]["later"] is None
@@ -199,7 +198,7 @@ def test_a_later_message_may_have_settled_it_and_the_choice_stays_yours(conn):
     # an answer about the message it comes from, an unknown follow-up, an unknown message or another word is dropped
     llm = _model(later=[("F1", "done", TABLE), ("F9", "done", BOOKED), ("F1", "perhaps", BOOKED), ("F1", "done", "not said")])
     assert _run(conn, pid, llm)["possibly_settled"] == 0
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=8),))
+    conn.execute("DELETE FROM follow_up_reads")
     res = _run(conn, pid, _model(later=[("F1", "done", BOOKED)]))
     assert (res["checked"], res["possibly_settled"]) == (1, 1)
     [o] = follow_ups.listed(conn, "kept", _today(conn))
@@ -234,7 +233,6 @@ def test_a_check_that_fails_keeps_the_new_suggestions_and_reads_the_same_message
         first.answers["open_loops"] = answer
         return first
 
-    before = conn.execute("SELECT checked_to FROM follow_ups").fetchone()
     with pytest.raises(llm.ModelServerDown):  # holds the job, which runs again whole
         _run(conn, pid, fails(llm.ModelServerDown("the model server is down")))
     conn.rollback()
@@ -243,7 +241,7 @@ def test_a_check_that_fails_keeps_the_new_suggestions_and_reads_the_same_message
         res = _run(conn, pid, fails(error))
         assert (res["loops"], res["not_checked"], res["check_error"]) == (1, 1, str(error)) and "checked" not in res
         assert _suggested(conn) == ["Book a table for the party"]
-        assert conn.execute("SELECT checked_to FROM follow_ups").fetchone() == before
+        assert _furthest(conn) == {}
     assert _run(conn, pid, _model(later=[("F1", "done", BOOKED)]))["possibly_settled"] == 1
 
 
@@ -258,7 +256,7 @@ def test_a_long_conversation_is_read_whole_for_what_settles_a_follow_up(conn, mo
     fid = follow_ups.save(conn, conn.execute("SELECT id FROM findings WHERE kind = 'open_loop'").fetchone()[0],
                           "kept", _today(conn))["id"]
     # read up to the end of the first conversation: what came after is read whole, and what came before isn't read again
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=9) + timedelta(minutes=25),))
+    _have_read(conn, NOW - timedelta(days=9) + timedelta(minutes=25))
     llm = _model(later=[("F1", "done", BOOKED)])
     assert _run(conn, pid, llm)["possibly_settled"] == 1
     checks = [m["content"] for c in llm.calls if "Follow-ups:" in c["messages"][0]["content"] for m in c["messages"] if m["role"] == "user"]
@@ -275,6 +273,25 @@ def _saved(conn, pid, text="Book a table for Friday", said=TABLE, state="kept", 
         "SELECT id FROM findings WHERE kind = 'open_loop' AND superseded_by IS NULL").fetchone()[0], state, _today(conn))["id"]
 
 
+def _have_read(conn, to):
+    """As if a run had read everything sent up to then for every follow-up."""
+    conn.execute("""INSERT INTO follow_up_reads (follow_up_id, message_id)
+                    SELECT u.id, m.id FROM follow_ups u, messages m WHERE m.sent_at <= %s ON CONFLICT DO NOTHING""", (to,))
+
+
+def _furthest(conn):
+    """{follow-up: the newest message that was read for it}."""
+    return dict(conn.execute("""SELECT DISTINCT ON (r.follow_up_id) r.follow_up_id, m.body FROM follow_up_reads r
+                                JOIN messages m ON m.id = r.message_id
+                                ORDER BY r.follow_up_id, m.sent_at DESC, m.id DESC""").fetchall())
+
+
+def _later(conn):
+    """The messages that may have settled a follow-up, in the order they were sent."""
+    return [r[0] for r in conn.execute("""SELECT m.body FROM follow_up_messages l JOIN messages m ON m.id = l.message_id
+                                          WHERE l.role = 'later' ORDER BY m.sent_at, m.id""")]
+
+
 def _checks(llm):
     return [c for c in llm.calls if "Follow-ups:" in c["messages"][0]["content"]]
 
@@ -283,7 +300,6 @@ def test_nothing_is_written_while_the_model_is_asked(conn, ana):
     """A row written before a call stays locked for as long as the model takes, and your Keep or Done waits for it."""
     _chat_id, pid, _ = ana
     _saved(conn, pid)
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=60),))
     conn.commit()
     llm = _model([(TABLE, "Book a table for Friday", {})])
     ask, written = llm.complete_json, []
@@ -302,13 +318,12 @@ def test_nothing_is_written_while_the_model_is_asked(conn, ana):
 def test_what_is_in_a_chat_you_keep_out_is_never_read_for_what_settles_it(conn, ana):
     chat, pid, _ = ana
     _saved(conn, pid)
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=60),))
     llm = _model()
     _run(conn, pid, llm)
     assert _checks(llm)
     other, _ = _chat(conn, 88, "Ana's work", [(1, ["hello there", "hi"])])
     conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s", (pid, other))  # the same person, elsewhere
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=60),))
+    conn.execute("DELETE FROM follow_up_reads")
     conn.execute("UPDATE chats SET excluded = true WHERE id = %s", (chat,))
     llm = _model()
     _run(conn, pid, llm)
@@ -320,7 +335,7 @@ def test_a_check_counts_as_made_from_the_conversations_its_follow_ups_are_from(c
     from tealeaves.analysis import llm_jobs
     _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, "nice"])])
     _saved(conn, pid)
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=5),))
+    _have_read(conn, NOW - timedelta(days=5))
     of, run = {}, llm_jobs.Ctx.run
 
     def noted(self, job, *args, **kwargs):
@@ -335,7 +350,7 @@ def test_a_conversation_without_a_summary_can_settle_one_and_only_what_was_read_
     from tealeaves import follow_ups
     _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, "nice"])])
     fid = _saved(conn, pid)
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=5),))
+    _have_read(conn, NOW - timedelta(days=5))
     sid = conn.execute("SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1").fetchone()[0]
     conn.execute("DELETE FROM findings WHERE kind = 'summary' AND session_id = %s", (sid,))
     llm = _model(later=[("F1", "done", BOOKED)])
@@ -348,8 +363,7 @@ def test_a_conversation_without_a_summary_can_settle_one_and_only_what_was_read_
     llm.complete_json = asked
     assert _run(conn, pid, llm)["possibly_settled"] == 1
     assert follow_ups.listed(conn, "kept", _today(conn))[0]["later"]
-    assert conn.execute("SELECT checked_to FROM follow_ups WHERE id = %s", (fid,)).fetchone()[0] == \
-        conn.execute("SELECT sent_at FROM messages WHERE body = 'nice'").fetchone()[0]
+    assert _furthest(conn) == {fid: "nice"}
 
 
 @pytest.mark.parametrize("dates, given, due", [
@@ -467,8 +481,7 @@ def test_a_check_that_stops_halfway_keeps_what_it_had_read(conn, monkeypatch):
     res = _run(conn, pid, model)
     assert (res["possibly_settled"], res["not_checked"], res["check_error"]) == (1, 1, "not JSON")
     assert follow_ups.listed(conn, "kept", _today(conn))[0]["later"]["text"] == BOOKED
-    assert conn.execute("SELECT checked_to FROM follow_ups").fetchone()[0] == \
-        conn.execute("SELECT max(sent_at) FROM messages WHERE body = 'b'").fetchone()[0]   # the next run starts after it
+    assert _furthest(conn) == {o["id"]: "b" for o in follow_ups.listed(conn, "kept", _today(conn))}   # the next run starts after it
 
 
 def test_a_long_list_of_saved_ones_is_checked_a_few_at_a_time(conn, monkeypatch):
@@ -477,7 +490,7 @@ def test_a_long_list_of_saved_ones_is_checked_a_few_at_a_time(conn, monkeypatch)
     monkeypatch.setattr(llm_jobs, "CHECK_AT_ONCE", 2)
     _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, "nice"])])
     ids = [follow_ups.write(conn, _mid(conn, TABLE), f"Thing number {n}", "me", "promise") for n in range(5)]
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=5),))
+    _have_read(conn, NOW - timedelta(days=5))
     model = _model(later=[("F2", "done", BOOKED)])
     res = _run(conn, pid, model)
     assert (res["checked"], res["possibly_settled"]) == (5, 2)   # the second of each full pair
@@ -519,14 +532,12 @@ def test_one_from_an_old_message_is_caught_up_with_over_several_runs(conn, monke
     monkeypatch.setattr(llm_jobs, "CHECK_MESSAGES", 6)
     pid, fid = _long_wait(conn, 10)
     new = follow_ups.write(conn, _mid(conn, "day 9"), "Ask about the wine", "me", "question")
-    read = lambda: conn.execute("SELECT id, checked_to FROM follow_ups ORDER BY id").fetchall()  # noqa: E731
-    at = lambda text: conn.execute("SELECT sent_at FROM messages WHERE body = %s", (text,)).fetchone()[0]  # noqa: E731
     model = _model([("day 9", "Bring the wine", {})])
     res = _run(conn, pid, model)
     # the newest first, which has one message to read; the old one has its share after it
     assert ["Ask about" in c["messages"][0]["content"] for c in _checks(model)] == [True, False]
     assert (res["checked"], res["still_reading"], res["loops"]) == (1, 1, 1)
-    assert read() == [(fid, at("day 3")), (new, at("so 9"))]
+    assert _furthest(conn) == {fid: "day 3", new: "so 9"}
     # the rest is read by runs of its own, which look for nothing new, until there is none left
     runs = 0
     while job := conn.execute("DELETE FROM jobs WHERE type = 'open_loops' RETURNING scope").fetchone():
@@ -536,21 +547,23 @@ def test_one_from_an_old_message_is_caught_up_with_over_several_runs(conn, monke
         assert len(_checks(model)) == len(model.calls) == 1 and "loops" not in res
         runs += 1
     assert runs == 3 and res == {"checked": 1, "possibly_settled": 0} and _suggested(conn) == ["Bring the wine"]
-    assert read() == [(fid, at("so 9")), (new, at("so 9"))]
+    assert _furthest(conn) == {fid: "so 9", new: "so 9"}
     assert {o["id"]: o["later"] and o["later"]["text"] for o in follow_ups.listed(conn, "kept", _today(conn))} == {fid: "so 7", new: None}
     assert "skipped" in llm_jobs.job_open_loops(_ctx(conn, llm=_model()), {"person_id": pid, "check": True})
 
 
-def test_messages_sent_at_one_time_are_read_in_one_run(conn, monkeypatch):
-    """Some exports give times to the minute: a run that stopped between two of them would never read the second."""
+def test_a_run_that_stops_between_two_messages_with_one_time_reads_the_second_next(conn, monkeypatch):
+    """Some exports give times to the minute, so any number of messages can have the same one."""
     from tealeaves.analysis import llm_jobs
     monkeypatch.setattr(llm_jobs, "CHECK_MESSAGES", 4)
     pid, fid = _long_wait(conn, 4)
     conn.execute("UPDATE messages SET sent_at = (SELECT sent_at FROM messages WHERE body = 'day 2') WHERE body = 'so 2'")
+    check = {"person_id": pid, "check": True}
     model = _model(later=[("F1", "done", "so 2")])
-    assert llm_jobs.job_open_loops(_ctx(conn, llm=model), {"person_id": pid, "check": True})["still_reading"] == 1
-    assert conn.execute("SELECT m.body FROM follow_up_messages l JOIN messages m ON m.id = l.message_id WHERE l.role = 'later'"
-                        ).fetchall() == [("so 2",)]
+    assert llm_jobs.job_open_loops(_ctx(conn, llm=model), check)["still_reading"] == 1
+    assert _furthest(conn) == {fid: "day 2"} and _later(conn) == []
+    assert llm_jobs.job_open_loops(_ctx(conn, llm=model), check) == {"checked": 1, "possibly_settled": 1}
+    assert _later(conn) == ["so 2"]
 
 
 def test_a_group_that_fails_leaves_the_others_their_share(conn, monkeypatch):
@@ -558,7 +571,7 @@ def test_a_group_that_fails_leaves_the_others_their_share(conn, monkeypatch):
     from tealeaves.analysis import llm_jobs
     monkeypatch.setattr(llm_jobs, "CHECK_MESSAGES", 4)
     pid, fid = _long_wait(conn, 8)
-    new = follow_ups.write(conn, _mid(conn, "day 5"), "Ask about the wine", "me", "question")
+    follow_ups.write(conn, _mid(conn, "day 5"), "Ask about the wine", "me", "question")
     model = _model()
 
     def answer(user):
@@ -568,21 +581,20 @@ def test_a_group_that_fails_leaves_the_others_their_share(conn, monkeypatch):
     model.answers["open_loops"] = answer
     res = llm_jobs.job_open_loops(_ctx(conn, llm=model), {"person_id": pid, "check": True})
     assert res == {"not_checked": 1, "check_error": "not JSON", "still_reading": 1} and len(_checks(model)) == 2
-    assert dict(conn.execute("SELECT u.id, m.body FROM follow_ups u JOIN messages m ON m.sent_at = u.checked_to")) == {
-        fid: "day 2", new: "day 5"}
+    assert _furthest(conn) == {fid: "day 2"}   # nothing for the other one
 
 
 def test_a_run_that_gets_no_further_doesnt_ask_for_another(conn, monkeypatch):
     """Calls and joins aren't read, so they don't count. And where a run is stuck all the same, it ends there."""
     from tealeaves.analysis import llm_jobs
     monkeypatch.setattr(llm_jobs, "CHECK_MESSAGES", 2)
-    pid, _fid = _long_wait(conn, 4)
+    pid, fid = _long_wait(conn, 4)
     conn.execute("UPDATE messages SET media_type = 'service', body = NULL WHERE body IN ('so 0', 'day 1')")
     check = {"person_id": pid, "check": True}
     assert llm_jobs.job_open_loops(_ctx(conn, llm=_model()), check)["still_reading"] == 1
-    assert conn.execute("SELECT m.body FROM follow_ups u JOIN messages m ON m.sent_at = u.checked_to").fetchone()[0] == "day 2"
+    assert _furthest(conn) == {fid: "day 2"}
     assert conn.execute("DELETE FROM jobs RETURNING scope").fetchall() == [(check,)]
-    monkeypatch.setattr(llm_jobs, "_sessions_since", lambda *a: [])
+    monkeypatch.setattr(llm_jobs, "_sessions_with", lambda *a: [])
     llm_jobs.job_open_loops(_ctx(conn, llm=_model()), check)
     assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
     # while one waits for your OK, a full run doesn't ask for the same messages again
@@ -598,7 +610,6 @@ def test_what_a_check_read_is_kept_when_the_search_after_it_fails(conn, ana):
     _chat_id, pid, _ = ana
     _saved(conn, pid)
     _chat(conn, 78, "Ben", [(1, ["hi", "hello"])])
-    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=60),))
     conn.commit()
     model = _model()
 
@@ -610,7 +621,7 @@ def test_what_a_check_read_is_kept_when_the_search_after_it_fails(conn, ana):
     with pytest.raises(llm.LLMError):
         _run(conn, pid, model)
     conn.rollback()
-    assert conn.execute("SELECT checked_to = (SELECT max(sent_at) FROM messages WHERE body = 'great') FROM follow_ups").fetchone()[0]
+    assert list(_furthest(conn).values()) == ["great"]
 
 
 def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_path, monkeypatch, gate_open):
@@ -638,7 +649,6 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
         return page, conn.execute("SELECT status FROM jobs WHERE id = %s", (job,)).fetchone()[0]
 
     model.calls.clear()
-    before = conn.execute("SELECT checked_to FROM follow_ups").fetchone()
     with pytest.raises(outbound.HeldForApproval):
         run()
     [(held,)] = conn.execute("SELECT payload->'holds' FROM outbound_pending").fetchall()
@@ -654,7 +664,7 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
     assert (res["not_checked"], res["check_error"], res["loops"]) == (1, "you declined the request", 1)
     # one request went out; the check for names in it runs on your own model
     assert [x["route"] for x in model.calls if x["job_type"] != "anonymiser_sweep"] == ["outside"] and not _checks(model)
-    assert conn.execute("SELECT checked_to FROM follow_ups").fetchone() == before
+    assert _furthest(conn) == {}
     # nor when messages that came in since make it another request
     _chat(conn, 77, "Ana", [(1, ["one more", "yes"])], after=4, keep=job)
     with pytest.raises(outbound.HeldForApproval):   # the search, with the new messages
@@ -970,3 +980,175 @@ def test_a_link_to_a_message_opens_the_page_it_is_on(conn):
     conv = ask.conversation(conn, sid, 1, per_page=10, message=_mid(conn, "line 25"))
     assert conv["page"] == 3 and _mid(conn, "line 25") in [x["id"] for x in conv["lines"]]
     assert ask.conversation(conn, sid, 1, per_page=10, message=10**9)["page"] == 1
+
+
+# ---------------------------------------------------------------- messages that come in late (#484)
+
+def _read_for(llm):
+    """What the checks were sent to read, in order, without the days."""
+    return [line.split(": ", 1)[1] for c in _checks(llm) for m in c["messages"] if m["role"] == "user"
+            for line in m["content"].splitlines() if line.startswith("#")]
+
+
+def _kept(conn):
+    """Ana's chat, with a follow-up from nine days ago that was checked up to yesterday: (chat, person, follow-up)."""
+    chat, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (1, ["morning", "hello"])])
+    fid = _saved(conn, pid)
+    assert _run(conn, pid, _model())["checked"] == 1 and _furthest(conn) == {fid: "hello"}
+    return chat, pid, fid
+
+
+def _never_again(conn, pid, fid, text):
+    """Still open takes the message off, and no later run reads it again."""
+    from tealeaves import follow_ups
+    assert _later(conn) == [text]
+    mid = conn.execute("SELECT message_id FROM follow_up_messages WHERE role = 'later'").fetchone()[0]
+    follow_ups.still_open(conn, fid, mid)
+    model = _model(later=[("F1", "done", text)])
+    assert "checked" not in _run(conn, pid, model) and not _checks(model) and _later(conn) == []
+
+
+def test_a_message_imported_later_but_sent_earlier_is_read_once(conn):
+    """An older export of the same chat, with a message from between the follow-up and what was read already."""
+    _chat_id, pid, fid = _kept(conn)
+    _chat(conn, 77, "Ana", [(12, ["long before", "indeed"]), (4, [BOOKED, "nice"])], after=4)
+    model = _model(later=[("F1", "done", BOOKED)])
+    assert _run(conn, pid, model)["possibly_settled"] == 1
+    assert _read_for(model) == [BOOKED, "nice"]   # not what was read, nor what was said before the follow-up
+    _never_again(conn, pid, fid, BOOKED)
+
+
+def test_a_late_message_in_a_conversation_that_was_read_brings_only_what_is_before_it(conn, monkeypatch):
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.analysis.sessions import build_sessions
+    monkeypatch.setattr(llm_jobs, "CHECK_BEFORE", 2)
+    chat, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (3, [f"line {n}" for n in range(12)])])
+    fid = _saved(conn, pid)
+    _run(conn, pid, _model())
+    conn.execute("""INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body)
+                    SELECT chat_id, 'late', true, sent_at + interval '10 seconds', %s FROM messages WHERE body = 'line 5'""", (BOOKED,))
+    build_sessions(conn, chat, 3)
+    model = _model(later=[("F1", "done", BOOKED), ("F1", "done", "line 5")])
+    assert _run(conn, pid, model)["possibly_settled"] == 1
+    assert _read_for(model) == ["line 4", "line 5", BOOKED]
+    _never_again(conn, pid, fid, BOOKED)   # and "line 5" was read before, so naming it now changes nothing
+
+
+def test_a_second_chat_with_the_same_person_added_later_is_read(conn):
+    _chat_id, pid, fid = _kept(conn)
+    other, _ = _chat(conn, 88, "Ana's work", [(12, ["long before", "indeed"]), (4, [BOOKED, "nice"])])
+    conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s", (pid, other))
+    model = _model(later=[("F1", "done", BOOKED)])
+    assert _run(conn, pid, model)["possibly_settled"] == 1 and _read_for(model) == [BOOKED, "nice"]
+    _never_again(conn, pid, fid, BOOKED)
+
+
+def test_a_chat_that_is_allowed_again_is_read_for_what_was_missed_only(conn):
+    from tealeaves import chats
+    _chat_id, pid, fid = _kept(conn)
+    other, _ = _chat(conn, 88, "Ana's work", [(6, ["seen before", "yes"])])
+    conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s", (pid, other))
+    _run(conn, pid, _model())
+    _chat(conn, 88, "Ana's work", [(4, [BOOKED, "nice"])], after=2)
+    assert chats.keep_out(conn, other)
+    _chat(conn, 77, "Ana", [(0.5, ["evening", "bye"])], after=4)
+    model = _model(later=[("F1", "done", BOOKED)])
+    assert _run(conn, pid, model)["checked"] == 1 and _read_for(model) == ["evening", "bye"]
+    assert chats.let_in(conn, other)
+    model = _model(later=[("F1", "done", BOOKED)])
+    assert _run(conn, pid, model)["possibly_settled"] == 1 and _read_for(model) == [BOOKED, "nice"]
+    _never_again(conn, pid, fid, BOOKED)
+
+
+def test_a_message_with_the_same_time_as_one_that_was_read_is_read(conn):
+    """The comment on #484: also one with the very time of the message the follow-up comes from."""
+    from tealeaves.analysis.sessions import build_sessions
+    chat, pid, fid = _kept(conn)
+    for n, (body, same) in enumerate(((BOOKED, "hello"), ("Friday then", TABLE))):
+        conn.execute("""INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body)
+                        SELECT chat_id, %s, true, sent_at, %s FROM messages WHERE body = %s""", (f"same{n}", body, same))
+    build_sessions(conn, chat, 3)
+    model = _model(later=[("F1", "done", BOOKED), ("F1", "done", TABLE)])
+    assert _run(conn, pid, model)["possibly_settled"] == 1
+    assert {BOOKED, "Friday then"} <= set(_read_for(model))
+    _never_again(conn, pid, fid, BOOKED)
+
+
+def test_an_edited_message_is_read_with_its_new_text_unless_it_was_read_before(conn):
+    from test_chat_delete import _import
+    from tealeaves.analysis.sessions import build_sessions
+    from tealeaves.importers.common import ParsedChat, ParsedMessage
+    chat, pid, fid = _kept(conn)
+
+    def edit(number, body):
+        sent = conn.execute("SELECT sent_at FROM messages WHERE platform_message_id = %s", (number,)).fetchone()[0]
+        _iid, stats = _import(conn, "api", [ParsedChat(
+            platform_chat_id="77", kind="direct", title="Ana", member_count=2, member_count_source="api",
+            counterpart_platform_id="user77", counterpart_name="Ana", messages=[ParsedMessage(
+                platform_message_id=number, sent_at=sent, edited_at=NOW, sender_platform_id="user1", sender_name="Me", body=body)])])
+        assert stats.messages_updated == 1
+        build_sessions(conn, chat, 3)
+
+    edit("3", "morning, all")   # it was read as "morning"
+    model = _model()
+    assert "checked" not in _run(conn, pid, model) and not _checks(model)
+    _chat(conn, 77, "Ana", [(4, ["Boked", "nice"])], after=4)
+    edit("5", BOOKED)
+    model = _model(later=[("F1", "done", BOOKED)])
+    assert _run(conn, pid, model)["possibly_settled"] == 1 and _read_for(model) == [BOOKED, "nice"]
+    _never_again(conn, pid, fid, BOOKED)
+
+
+def test_a_merge_brings_the_other_ones_messages_but_not_a_copy_of_what_was_read(conn):
+    """The same chat is in the other entry too, with one message more. Still open holds for the copy of a message."""
+    from tealeaves import people_merge
+    _chat_id, keep = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (4, [BOOKED, "nice"])])
+    fid = _saved(conn, keep)
+    assert _run(conn, keep, _model(later=[("F1", "done", BOOKED)]))["possibly_settled"] == 1
+    _never_again(conn, keep, fid, BOOKED)
+    _copy, gone = _chat(conn, 78, "Ana", [(9, [TABLE, "great"]), (4, [BOOKED, "nice", "It's booked for seven"])])
+    people_merge.merge_all(conn, (keep, gone), keep)
+    model = _model(later=[("F1", "done", BOOKED), ("F1", "done", "It's booked for seven")])
+    assert _run(conn, keep, model)["possibly_settled"] == 1
+    assert _read_for(model) == [BOOKED, "nice", "It's booked for seven"]   # the first two for what the last one answers
+    _never_again(conn, keep, fid, "It's booked for seven")
+
+
+def test_a_large_late_import_is_read_over_several_runs_each_with_its_share(conn, monkeypatch):
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "CHECK_MESSAGES", 6)
+    monkeypatch.setattr(llm_jobs, "CHECK_BEFORE", 0)
+    _chat_id, pid, fid = _kept(conn)
+    late = [f"late {n}" for n in range(20)]
+    _chat(conn, 77, "Ana", [(4, late)], after=4)
+    model = _model(later=[("F1", "done", "late 13")])
+    assert _run(conn, pid, model)["still_reading"] == 1
+    runs = [_read_for(model)]
+    while job := conn.execute("DELETE FROM jobs WHERE type = 'open_loops' RETURNING scope").fetchone():
+        model = _model(later=[("F1", "done", "late 13")])
+        llm_jobs.job_open_loops(_ctx(conn, llm=model), job[0])
+        runs.append(_read_for(model))
+    assert [len(r) for r in runs] == [6, 6, 6, 2] and sum(runs, []) == late   # each once
+    _never_again(conn, pid, fid, "late 13")
+
+
+def test_an_update_keeps_what_was_read_and_goes_on_from_there(conn):
+    """As migration 057 finds follow-ups from before it: only how far each was read is known."""
+    from pathlib import Path
+    import tealeaves.migrations
+    from tealeaves import follow_ups
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (4, [BOOKED, "nice"]), (1, ["morning", "hello"])])
+    old = follow_ups.write(conn, _mid(conn, TABLE), "Book a table", "me", "promise")
+    new = follow_ups.write(conn, _mid(conn, "morning"), "Say good morning", "me", "promise")
+    lost = follow_ups.write(conn, _mid(conn, TABLE), "Find a babysitter", "me", "promise")
+    conn.execute("DELETE FROM follow_up_messages WHERE follow_up_id = %s", (lost,))
+    conn.execute("UPDATE follow_ups SET checked_to = (SELECT sent_at FROM messages WHERE body = 'nice') WHERE id = ANY(%s)",
+                 ([old, lost],))
+    before = conn.execute("SELECT * FROM follow_ups ORDER BY id").fetchall()
+    conn.execute("DROP TABLE follow_up_reads")
+    conn.execute((Path(tealeaves.migrations.__file__).parent / "057_follow_up_reads.sql").read_text())
+    assert conn.execute("SELECT * FROM follow_ups ORDER BY id").fetchall() == before
+    assert _furthest(conn) == {old: "nice", lost: "nice"}   # the one never checked has nothing read
+    first = {fid: mid for fid, (_at, mid) in follow_ups.first_unread(conn, [old, new, lost]).items()}
+    assert first == {old: _mid(conn, "morning"), new: _mid(conn, "hello"), lost: _mid(conn, "morning")}
+    assert conn.execute("SELECT has_table_privilege('grafana_ro', 'follow_up_reads', 'SELECT')").fetchone()[0] is False
