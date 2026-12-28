@@ -442,7 +442,7 @@ def cmd_model_bakeoff(a):
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
     from .analysis.text import language
-    from .llm import LLM, NotOnYourNetwork, PlaceUnknown, _strip_fences
+    from .llm import LLM, NotOnYourNetwork, PlaceUnknown, _strip_fences, busy
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
@@ -509,7 +509,7 @@ def cmd_model_bakeoff(a):
             llm.unload_models()
             for sid, user in prompts:
                 sides[side]["calls"] += 1
-                t0 = time.time()
+                before = len(llm.requests)
                 try:
                     # which asks each time where the model runs, as this can run for hours (#408, #480)
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
@@ -524,7 +524,7 @@ def cmd_model_bakeoff(a):
                     sys.exit(f"model-bakeoff: {e}. {NAMES_READ}")
                 except Exception:
                     sides[side]["failed"] += 1
-                took = time.time() - t0
+                took = busy(llm.requests[before:])
                 if sides[side]["load_seconds"] is None:
                     sides[side]["load_seconds"] = round(took, 1)
                 else:
@@ -685,7 +685,7 @@ def cmd_slots_check(a):
     from .analysis import budget as tb
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
-    from .llm import LLM, ModelServerDown, NotOnYourNetwork
+    from .llm import LLM, ModelServerDown, NotOnYourNetwork, busy
     from .worker import model_slots
 
     with db.connect() as conn:
@@ -722,14 +722,12 @@ def cmd_slots_check(a):
         return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema, max_tokens=bud.answer)[0]
 
     before = _gpu_memory()
-    t0 = time.time()
     try:
         one = [ask(m) for m in prompts]
-        serial = time.time() - t0
-        t0 = time.time()
+        serial, asked = busy(llm.requests), len(llm.requests)
         with ThreadPoolExecutor(max_workers=slots) as pool:
             many = list(pool.map(ask, prompts))
-        parallel = time.time() - t0
+        parallel = busy(llm.requests[asked:])
     except NotOnYourNetwork as e:
         sys.exit(f"slots-check: {e}. {NAMES_READ}")
     except ModelServerDown as e:

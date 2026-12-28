@@ -35,6 +35,7 @@ from cryptography.fernet import Fernet
 
 from .. import config as cfg
 from .. import logs
+from ..llm import PlaceUnsaid
 from . import names as name_model
 
 log = logging.getLogger(__name__)
@@ -1406,6 +1407,8 @@ def _sweep_piece(llm, text: str) -> list[dict]:
             ], schema={"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
                 route="local")
             raw = json.dumps(res.get("items", []))
+        except PlaceUnsaid:  # the gateway is only slow, and the job waits (#480)
+            raise
         except Exception as e:  # not cached: the next time this text comes up, the sweep is tried again
             log.warning("the extra check didn't answer: %s", logs.what(e))
             raise SweepFailed(logs.what(e)) from None

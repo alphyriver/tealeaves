@@ -68,6 +68,7 @@ def test_own_model_on_stand_ins_reads_and_records_them():
     for reads, mark in [("names", ""), ("stand_ins", "+stand-ins")]:
         ctx = llm_jobs.Ctx.__new__(llm_jobs.Ctx)
         ctx.c, ctx.llm, ctx._anon, ctx.conn, ctx.job_id = _cfg(own_model_reads=reads), Model(), Anon(), None, 1
+        ctx._counts, ctx.moved = {}, None
         res, route, model = ctx.run("session_summary", "You read chats.", "Ana: see you Saturday", [])
         assert route == "local" and model == "local-reader" + mark
         if reads == "stand_ins":

@@ -365,6 +365,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        health.gateway_answered(conn)
         conn.commit()
         log.warning("[%s] %s job %s waits: %s", queue, job_type, job_id, e)
     except ModelServerDown as e:

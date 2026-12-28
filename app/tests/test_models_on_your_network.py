@@ -1244,6 +1244,147 @@ def test_a_gateway_that_misses_an_answer_makes_the_job_wait(conn, wire, no_waits
     assert run()[0] == "done" and SECRET in wire.prompts()[0] and _written_by(conn) == ["local-reader"]
 
 
+@needs_db
+@pytest.mark.parametrize("says", SLOW_LIST)
+def test_a_job_for_the_outside_model_waits_too_when_its_extra_check_cant_ask(conn, wire, no_waits, monkeypatch, says):
+    """It used up its tries and failed for good, while only the gateway was slow."""
+    from conftest import FindsNothing
+
+    from tealeaves import health, jobs, worker
+    from tealeaves.privacy import names
+    c = _cfg(analysis__routes={"session_summary": "outside"}, analysis__outside={"enabled": True, "require_preview": "never"})
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: c))
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
+    monkeypatch.setattr(names, "for_anonymiser", lambda c: FindsNothing())
+    chat_id, _pid = _seed(conn, sessions=1, name=SECRET, body_me=f"hi {SECRET}")
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    _now(conn, wire)
+    assert gate.reader_place(c) == "lan"
+
+    def happens(path):  # each prompt of your own model is the extra check's here
+        if path == ASK and "local-reader" in wire.prompts()[-1]:
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"items": []}'}}]})
+    wire.happens = happens
+
+    def run():
+        gate._forget_place()
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.commit()
+        worker.loop("gpu", threading.Event(), once=True)
+        return conn.execute("SELECT status, attempts FROM jobs WHERE id = %s", (job,)).fetchone()
+    wire.info = says
+    for _ in range(4):  # more often than a job that fails is tried
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader",
+                                             "rules": gate.PLACE_RULES, "at": time.time()})
+        assert run() == ("pending", 0)
+    assert wire.prompts() == [] and not health.waiting(conn) and health.state(conn)["down_since"] is None
+    wire.info = None
+    assert run() == ("done", 1) and _written_by(conn) == ["outside-reader"]
+
+
+def test_a_slow_gateway_is_an_extra_check_that_didnt_run_for_a_call_that_cant_wait(wire, no_waits):
+    """A connected app's answer is refused, and a measurement counts the message without the check, as before."""
+    from tealeaves.privacy import anonymiser
+    client = llm_mod.LLM(_cfg())
+    wire.info = httpx.ReadTimeout("slow")
+    with pytest.raises(anonymiser.SweepFailed):
+        anonymiser._sweep_piece(client, "hello")
+    client.run_id = 1  # a job's
+    with pytest.raises(llm_mod.PlaceUnsaid):
+        anonymiser._sweep_piece(client, "hello")
+
+
+@needs_db
+def test_a_gateway_that_is_back_but_slow_isnt_shown_as_down(conn, wire, no_waits, monkeypatch):
+    from tealeaves import health, jobs, worker
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _cfg()))
+    chat_id, _pid = _seed(conn, sessions=1)
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    _now(conn, wire)
+    assert gate.reader_place(_cfg()) == "lan"
+    for wire.info, down in ((httpx.ConnectError("no"), True), (httpx.ReadTimeout("slow"), False)):
+        worker._run("gpu", conn, _cfg(), job, "session_summary", {"chat_id": chat_id}, 1)
+        assert bool(health.state(conn)["down_since"]) is down
+
+
+@needs_db
+def test_once_a_prompt_was_refused_the_whole_job_reads_stand_ins(conn, wire):
+    """The model is outside for one of three calls. What the job stores names the model of its last call, so that one may
+    not have read names while another read stand-ins."""
+    _seed(conn, name=SECRET)
+    ctx, models = _llm_ctx(conn), []
+    for wire.at["local-reader"] in (HOME, AWAY, HOME):
+        models.append(ctx.run("session_summary", "", f"{SECRET} said hello", [])[2])
+    assert models == ["local-reader", "local-reader+stand-ins", "local-reader+stand-ins"]
+    assert [SECRET in p for p in wire.prompts()] == [True, False, False]
+    assert _llm_ctx(conn).run("session_summary", "", f"{SECRET} said hello", [])[2] == "local-reader"  # another job
+
+
+def test_the_place_is_asked_without_using_up_the_tries_of_the_request(wire, no_waits):
+    misses = {"/model/info": [1, 1], ASK: [1, 1]}
+
+    def happens(path):
+        if misses[path]:
+            misses[path].pop()
+            raise httpx.ConnectError("no")
+    wire.happens = happens
+    client = llm_mod.LLM(_cfg())
+    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
+    assert len(wire.prompts()) == 3 and no_waits == [5, 10, 5, 10]
+
+
+@pytest.fixture()
+def clock(wire, monkeypatch):
+    """The gateway takes 10 seconds to say where a model runs, and the model 2 for an answer."""
+    now = [0.0]
+    monkeypatch.setattr(llm_mod, "time", SimpleNamespace(sleep=lambda s: None, monotonic=lambda: now[0]))
+    wire.happens = lambda path: now.__setitem__(0, now[0] + {"/model/info": 10, ASK: 2}.get(path, 0))
+    return now
+
+
+def test_a_models_time_is_that_of_its_requests(clock):
+    assert llm_mod.busy([]) == 0 and llm_mod.busy([(5, 6), (0, 2), (1, 3), (1, 2)]) == 4  # at once, and with a wait between
+    used = []
+    client = llm_mod.LLM(_cfg())
+    client._usage = lambda *a: used.append(a[-1])
+    client.complete_json("session_summary", [{"role": "user", "content": "hi"}], {"type": "object"})
+    assert used == [2] and clock == [12]
+
+
+@needs_db
+def test_the_commands_time_only_the_models(conn, wire, clock, monkeypatch, capsys):
+    from tealeaves.__main__ import main
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _served_at("http://192.168.1.20:8080")))
+    _seed(conn)
+    conn.execute("UPDATE sessions SET message_count = 6")
+    conn.commit()
+    main(["model-bakeoff", "-n", "3"])
+    assert capsys.readouterr().out.count("2 s a summary after a first call of 2 s") == 2
+    main(["slots-check", "-n", "3", "--slots", "1"])
+    assert "Time: 6.0 s one at a time, 6.0 s 1 at once" in capsys.readouterr().out
+
+
+def test_a_model_server_that_moved_outside_counts_no_more_text(wire, monkeypatch):
+    at = ["192.168.1.20"]
+    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda host, *a, **kw: [(2, 1, 6, "", (at[0], 0))])
+    wire.at["local-reader"] = "http://models.example:8080/v1"
+    client = llm_mod.LLM(_served_at("http://models.example:8080"))
+    counted = lambda: [url for _m, url, _b in wire.sent if url.endswith("/tokenize")]  # noqa: E731
+    assert client.count_tokens(SECRET) == 3 and len(counted()) == 1
+    at[0] = "8.8.8.8"
+    assert client.count_tokens(SECRET) == llm_mod.estimate_tokens(SECRET) and len(counted()) == 1
+    at[0] = "192.168.1.20"
+    assert client.count_tokens(SECRET) == 3 and len(counted()) == 2
+
+    def loading(path):  # and while it is waited for
+        if path == "/tokenize":
+            at[0] = "8.8.8.8"
+            return httpx.Response(503)
+    wire.happens = loading
+    monkeypatch.setattr(llm_mod, "time", SimpleNamespace(sleep=lambda s: None, monotonic=time.monotonic))
+    assert client.count_tokens(SECRET) == llm_mod.estimate_tokens(SECRET) and len(counted()) == 3
+
+
 def test_a_gateway_that_misses_one_answer_is_asked_again_and_given_time(wire, no_waits, monkeypatch):
     """Its list can take a while when it is busy (#390)."""
     client, waited, real = llm_mod.LLM(_cfg()), [], runs.read_routes
@@ -1485,7 +1626,8 @@ def test_the_outside_model_is_asked_once_when_the_gateway_is_slow_at_the_last_st
 
 def _stops():
     from tealeaves.privacy import anonymiser, names, outbound
-    return [(llm_mod.ModelServerDown("the model gateway isn't answering", gateway=True), True),
+    return [(llm_mod.PlaceUnsaid("the model gateway is too slow", alias="local-reader"), False),
+            (llm_mod.ModelServerDown("the model gateway isn't answering", gateway=True), True),
             (outbound.GateShut("the privacy checks don't pass"), False),
             (anonymiser.ExtraCheckUnavailable("the extra check"), False), (names.NameModelUnavailable("no answer"), False)]
 
@@ -1528,7 +1670,7 @@ def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wi
 
 
 @needs_db
-@pytest.mark.parametrize("error", [e for e, _ in _stops()[2:]], ids=lambda v: type(v).__name__)
+@pytest.mark.parametrize("error", [e for e, _ in _stops()[3:]], ids=lambda v: type(v).__name__)
 def test_grouping_later_waits_for_the_privacy_checks(conn, wire, monkeypatch, error):
     from tealeaves.privacy import outbound
     _chat_id, pid = _chat(conn)

@@ -27,13 +27,16 @@ DEFAULT_ANSWER = 2048
 class Budget:
     """The token budget of one kind of call, and a cached counter for the text packed into it."""
 
-    def __init__(self, llm, route: str, job_type: str, system: str, models: tuple[str, ...] | None = None):
+    def __init__(self, llm, route: str, job_type: str, system: str, models: tuple[str, ...] | None = None,
+                 counts: dict[str, int] | None = None):
         """models: the aliases the prompt will go to, when not just the route's usual model; the budget is the
         smallest of their windows, so each reads the same input (the bake-off's two models, #187). Text is counted
         with the first of them: counting with each in turn would make a GPU that holds one model at a time swap
-        models on every count, and the margin covers the difference between their tokenizers (#186)."""
+        models on every count, and the margin covers the difference between their tokenizers (#186).
+        counts: what the same job counted before for this route. A prompt keeps the count it was packed with, so it
+        isn't refused when the model server stops counting and the estimate is higher (#480)."""
         self.llm, self.route, self.job_type = llm, route, job_type
-        self._cache: dict[str, int] = {}
+        self._cache = {} if counts is None else counts
         self.model = models[0] if models else None  # counted with the route's usual model when None
         # A client without these (a stand-in in tests, an older client) gets the default window and the estimate.
         context = getattr(llm, "context_tokens", None)

@@ -783,6 +783,8 @@ def test_bakeoff_starts_reviewers_labels_says_they_are_unfinished_and_hands_over
     _archive(conn)
 
     class TwoModels:
+        requests = ()
+
         def __init__(self, c, conn=None):
             pass
 

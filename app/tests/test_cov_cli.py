@@ -803,6 +803,8 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
     seen = []
 
     class TwoModels:
+        requests = ()
+
         def __init__(self, c, conn=None):
             pass
 
@@ -839,6 +841,8 @@ def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
     _seed_sessions(conn)
 
     class Broken:
+        requests = ()
+
         def __init__(self, c, conn=None):
             pass
 
@@ -871,7 +875,7 @@ def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, 
     calls = []
 
     class Steady:
-        local_alias = "local-reader"
+        local_alias, requests = "local-reader", ()
 
         def __init__(self, c, conn=None):
             self.drift = False
