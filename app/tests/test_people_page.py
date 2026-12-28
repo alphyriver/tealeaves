@@ -134,9 +134,11 @@ def test_quieter_with_everyone_is_said_once():
 def test_quieter_with_everyone_leaves_out_chats_that_dont_count(conn, how):
     """#309: a chat still busy, but kept out or skipped after some of it was stored, doesn't hide that you went quiet."""
     from tealeaves.api import figures
-    _import(conn, [_direct("10", "Ana", 680, end=NOW - timedelta(days=21), every=timedelta(hours=12)),
-                   _direct("11", "Ben", 680, end=NOW, every=timedelta(hours=12))])
-    today = NOW.date()
+    # The last Sunday: weeks start on Monday, so early in a week the last two hold little more than one.
+    end = NOW - timedelta(days=(NOW.weekday() + 1) % 7)
+    _import(conn, [_direct("10", "Ana", 680, end=end - timedelta(days=21), every=timedelta(hours=12)),
+                   _direct("11", "Ben", 680, end=end, every=timedelta(hours=12))])
+    today = end.date()
     assert figures.everyone_quieter(conn, today, "UTC") is None
     conn.execute(f"UPDATE chats SET {how} WHERE platform_chat_id = '11'")
     assert figures.everyone_quieter(conn, today, "UTC").startswith("You have been quieter with everyone: 0 messages")
