@@ -78,11 +78,14 @@ def test_reviewers_ratings_show_beside_the_local_models(conn):
     _reviewer_rates(conn, pid, {**FIVE, "openness": 2, "closeness": 6})
     conn.commit()
     page = _client().get(f"/people/{pid}").text
-    assert "<span>Openness</span><small>local model 4, reviewing model 2 of 5</small>" in page
+    assert '<span>Openness</span><span class="tag model">Models differ: 4 and 2</span>' in page
+    assert '<span class="tag agree">Both models: ' in page
     assert '<i class="reviewer" style="left:25.0%"></i>' in page and "the diamond is the reviewing model" in page
-    assert "<b>4 of 7</b> by the local model, with 1 conversation as evidence. The reviewing model: 6 of 7." in page
+    assert ('<span class="tag model">Models differ: 4 and 6</span> The local model gave 1 conversation as evidence.'
+            in page)
     assert "(example-reviewer-1, as it reported itself)" in page
-    assert 'data-status="unchecked">Model, not checked' in page  # one person rated: nothing compared yet
+    assert 'data-status="two">The local model and the reviewing model' in page
+    assert "See how the models were tested" not in page  # one person rated: no test over several people yet
 
 
 @needs_db

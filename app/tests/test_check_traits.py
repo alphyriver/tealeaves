@@ -222,7 +222,7 @@ def test_the_conflict_style_is_set_against_the_local_models_by_kappa_with_how_of
     assert (fig["kappa"], fig["n"], fig["unclear"], fig["labelled"]) == (0.78, 6, 1, 7)
     cs.refresh(conn)
     row = next(r for r in cs.table(cs.latest(conn)) if r["key"] == "conflict_handling")
-    assert row["status_name"] == "Models agreed on sampled examples"
+    assert row["status_name"] == "Tested on 6 people: similar answers"
     assert row["figure"].startswith("kappa 0.78 over 6 people, unclear to the reviewing model for 1 of 7 people the model "
                                     "labelled; last checked on ")
 

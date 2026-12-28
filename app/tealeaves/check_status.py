@@ -3,12 +3,13 @@
 Every metric the app shows is in REGISTRY with how it is made:
 - an exact count or ratio, or a count of words from a published word list: **Counted** (stored as "descriptive");
 - a model's output (the local LLM, the mood and emotion classifiers): **Model, not checked** until a second model's
-  answers can be set against it, then **Models agreed on sampled examples** or **Models disagreed on sampled
-  examples** by a stated threshold.
+  answers can be set against it, then **Tested on 7 people: similar ranking** or **different ranking** by a stated
+  threshold ("similar answers" or "different answers" for a yes or no and for a choice).
 
 A status belongs to the metric, worked out over a sample, and says nothing of the one line or person it is shown
-beside. So the words say "sampled examples", and wherever they show, the size of the sample and the date of the last
-check are with them (basis, #290).
+beside. So it shows on Checks only, in words that say it is a test over several people (status_words), with the date
+of the last one. A page about a person compares that person only: the person page sets the two models' scores side
+by side, and its headings' tags say who read the section (person_tag, #431).
 
 The second model is the reviewing model through the MCP check tools (#41): its trait ratings (#37) against the local model's
 ratings of the same people, and its conversation labels against the counts in the local model's summaries. Its
@@ -34,8 +35,8 @@ log = logging.getLogger(__name__)
 STATUSES = {  # the one wording for every page, notebook and doc
     "descriptive": "Counted",
     "unchecked": "Model, not checked",
-    "agree": "Models agreed on sampled examples",
-    "disagree": "Models disagreed on sampled examples",
+    "agree": "Tested: similar ranking",
+    "disagree": "Tested: different ranking",
     "stable": "Stable across halves",
     "unstable": "Not stable across halves",
 }
@@ -133,6 +134,8 @@ REGISTRY: list[Metric] = [
 ]
 BY_KEY = {m.key: m for m in REGISTRY}
 TRAIT_KEYS = [key for key, _name, _top in checks.TRAIT_FIELDS]
+ANSWERS = ("disagreement", "conflict_handling")  # compared answer by answer (kappa), not as a ranking
+TWO_MODELS = "Read by two models"  # on a page about one person, where both models' answers about them show
 
 
 def metric_for(rollup: str) -> Metric | None:
@@ -357,21 +360,6 @@ def refresh_quietly(conn, run_id: int | None = None, batch_id: int | None = None
 
 # ---------------------------------------------------------------- words for the pages
 
-def _names(keys: list[str]) -> str:
-    lowered = [BY_KEY[k].name[0].lower() + BY_KEY[k].name[1:] for k in keys]
-    return lowered[0] if len(lowered) == 1 else ", ".join(lowered[:-1]) + " and " + lowered[-1]
-
-
-def _models(statuses: dict, keys: list[str]) -> list[str]:
-    seen: list[str] = []
-    for k in keys:
-        for c in ((statuses.get(k) or {}).get("figure") or {}).get("checks", []):
-            for m in c.get("models") or []:
-                if m not in seen:
-                    seen.append(m)
-    return seen
-
-
 def _sample(statuses: dict, keys: list[str]) -> str:
     """'7 people', '12 conversations' or '5 to 7 people': how many examples the comparisons of these metrics rest on."""
     found = [c for k in keys for c in ((statuses.get(k) or {}).get("figure") or {}).get("checks", [])]
@@ -384,81 +372,21 @@ def _sample(statuses: dict, keys: list[str]) -> str:
     return f"{f'{low} to {high}' if low != high else high} {unit if high != 1 else ONE[unit]}"
 
 
+def status_words(key: str, status: str, sample: str = "") -> str:
+    """A metric's status in words: 'Tested on 7 people: similar ranking'. A yes or no and a choice aren't ranked, so
+    theirs say "similar answers"."""
+    said = STATUSES[status]
+    if status not in ("agree", "disagree"):
+        return said
+    if key in ANSWERS:
+        said = said.replace("ranking", "answers")
+    return said.replace("Tested:", f"Tested on {sample}:") if sample else said
+
+
 def _checked(statuses: dict, keys: list[str]) -> str:
     """The day of the last check of these metrics, '18 Dec 2026'; empty when none is known."""
     days = [d for k in keys if (d := (statuses.get(k) or {}).get("checked"))]
     return f"{max(days):%-d %b %Y}" if days else ""
-
-
-def basis(statuses: dict, keys: list[str]) -> str:
-    """What stands beside a tag that says models agreed or disagreed: 'over 7 people, last checked on 18 Dec 2026'."""
-    sample, day = _sample(statuses, keys), _checked(statuses, keys)
-    return ", ".join(p for p in (f"over {sample}" if sample else "", f"last checked on {day}" if day else "") if p)
-
-
-def tag(statuses: dict, keys: list[str]) -> tuple[str, str, str]:
-    """(words, class, basis) of the tag for a line that rests on these metrics (the Overview, People)."""
-    got = [statuses.get(k, {}).get("status") for k in keys]
-    status = ("agree" if got and all(s == "agree" for s in got) else
-              "disagree" if any(s == "disagree" for s in got) else "unchecked")
-    return STATUSES[status], TAG_CLASS[status], basis(statuses, keys) if status != "unchecked" else ""
-
-
-def line(statuses: dict, keys: list[str]) -> dict | None:
-    """One line for a section of a page: its overall status and a sentence that stands on its own. statuses is
-    latest(); keys are the metrics the section shows."""
-    keys = [k for k in keys if k in BY_KEY]
-    if not keys:
-        return None
-    got = {k: (statuses.get(k) or {}).get("status") or ("descriptive" if BY_KEY[k].descriptive else "unchecked")
-           for k in keys}
-    groups: dict[str, list[str]] = {}
-    for k in keys:
-        groups.setdefault(got[k], []).append(k)
-    if set(groups) & {"stable", "unstable"} and set(groups) <= {"descriptive", "stable", "unstable"}:
-        held = [k for k in keys if got[k] in ("stable", "unstable")]
-        c = ((statuses.get(held[0]) or {}).get("figure") or {}).get("checks", [{}])[0]
-        how = "holds" if not groups.get("unstable") else "doesn't hold"
-        return {"status": "unstable" if groups.get("unstable") else "stable",
-                "text": f"Counted, with no model involved. How it ranks people {how} between the earlier and "
-                        f"later halves of each history" + (f" (rank agreement {c['rho']:.2f} over {c['n']} people)"
-                                                            .replace("-", "−") if c.get("rho") is not None else "")
-                        + "."}
-    if set(groups) == {"descriptive"}:
-        makers = {BY_KEY[k].made for k in keys}
-        how = MAKERS["words"] if makers == {"words"} else (MAKERS["count"] if makers == {"count"} else
-                                                           "counted from the messages and with published word lists")
-        return {"status": "descriptive", "text": f"{how[0].upper() + how[1:]}, with no model involved."}
-    makers = sorted({MAKERS[BY_KEY[k].made] for k in keys if not BY_KEY[k].descriptive})
-    maker = " and ".join(makers)
-    if set(groups) <= {"unchecked", "descriptive"}:
-        return {"status": "unchecked",
-                "text": f"{STATUSES['unchecked']}: made by {maker}, with no second model's answers to compare yet."}
-    models = _models(statuses, keys)
-    who = f"{REVIEWER}" + (f" ({', '.join(models)}, as the client reported it)" if models else "")
-    compared = [k for k in keys if got[k] != "descriptive"]
-    rests = basis(statuses, compared)
-    parts = []
-    n = len(compared)
-    mixed = n < len(keys)  # descriptive metrics beside them: name the compared ones
-    if groups.get("agree"):
-        a = len(groups["agree"])
-        on = _names(groups["agree"]) if mixed else "" if n == 1 else f"all {a}" if a == n else f"{a} of {n}"
-        parts.append(STATUSES["agree"] + (f" for {on}" if on else ""))
-    if groups.get("disagree"):
-        names = _names(groups["disagree"])
-        parts.append(f"disagreed on {names}" if groups.get("agree") else
-                     STATUSES["disagree"] + ("" if n == 1 and not mixed else f" for {names}"))
-    if groups.get("unchecked"):
-        parts.append(f"not compared yet: {_names(groups['unchecked'])}")
-    status = "disagree" if groups.get("disagree") else "agree"
-    first = "The local model" if any(BY_KEY[k].made in ("llm", "classifier") for k in compared) else "The word list"
-    text = "; ".join(parts) + f". {first} against {who}" + (f", {rests}" if rests else "") + \
-        ". Agreeing shows the two are consistent, not that they are right."
-    if mixed and groups.get("descriptive"):
-        rest = _names(groups["descriptive"])
-        text += f" {rest[0].upper() + rest[1:]} {'is' if len(groups['descriptive']) == 1 else 'are'} counted."
-    return {"status": status, "text": text[0].upper() + text[1:]}
 
 
 BIG_FIVE = ["openness", "conscientiousness", "extraversion", "agreeableness", "emotional_stability"]
@@ -472,21 +400,39 @@ PERSON_SECTIONS = {  # the metrics each section of a person's page shows
 }
 
 
-def person_lines(conn, tz=None) -> dict[str, dict]:
-    """{section: line} for a person's page, each with the "tag" its heading wears (#286), as tag() gives one. The
-    statuses are the same for everyone: they say how far a metric is checked across the people compared, not for one
-    person."""
-    statuses = latest(conn, tz)
+def person_tag(keys: list[str], two_models: bool = False) -> tuple[str, str]:
+    """(words, class) of the tag on a page about one person, for a section or a line that rests on these metrics.
+    It says who read it for this person, never how a test over several people came out (#431): two_models is whether
+    the reviewing model's own answer about them is shown there beside the local model's."""
+    if all(BY_KEY[k].descriptive for k in keys):
+        return STATUSES["descriptive"], TAG_CLASS["descriptive"]
+    return (TWO_MODELS if two_models else STATUSES["unchecked"]), TAG_CLASS["unchecked"]
+
+
+def person_lines(conn, two_models: frozenset[str] = frozenset()) -> dict[str, dict]:
+    """{section: line} for a person's page: the "tag" its heading wears (#286), the sentence folded under it, and
+    whether any of its metrics has been tested over several people (the page then links to Checks). two_models names
+    the sections where the reviewing model's answers about this person are shown."""
+    statuses = latest(conn)
     out = {}
     for section, keys in PERSON_SECTIONS.items():
-        said = line(statuses, keys)
-        assert said is not None  # every section names metrics of the registry
-        status = said["status"]
-        if status == "agree" and any(not BY_KEY[k].descriptive and (statuses.get(k) or {}).get("status")
-                                     in (None, "unchecked") for k in keys):
-            status = "unchecked"  # one the models agreed on doesn't speak for the rest; the line names each
-        rests = basis(statuses, keys) if status in ("agree", "disagree") else ""
-        out[section] = {**said, "tag": (STATUSES[status], TAG_CLASS[status], rests)}
+        two = section in two_models
+        makers = {BY_KEY[k].made for k in keys}
+        if all(BY_KEY[k].descriptive for k in keys):
+            how = MAKERS["words"] if makers == {"words"} else (
+                MAKERS["count"] if makers == {"count"} else "counted from the messages and with published word lists")
+            status, text = "descriptive", f"{how[0].upper() + how[1:]}, with no model involved."
+        elif two:
+            status, text = "two", (
+                "The local model and the reviewing model each read this. A score both gave is compared beside it. "
+                "Two models answering the same shows they are consistent, not that they are right.")
+        else:
+            made = " and ".join(sorted({MAKERS[BY_KEY[k].made] for k in keys if not BY_KEY[k].descriptive}))
+            status, text = "unchecked", (
+                f"{STATUSES['unchecked']}: made by {made}, with no second model's answer about this person here to "
+                "compare.")
+        tested = any((statuses.get(k) or {}).get("status") in ("agree", "disagree") for k in keys)
+        out[section] = {"status": status, "text": text, "tested": tested, "tag": person_tag(keys, two)}
     return out
 
 
@@ -498,6 +444,7 @@ def table(statuses: dict) -> list[dict]:
         status = s.get("status") or ("descriptive" if m.descriptive else "unchecked")
         checks_ = (s.get("figure") or {}).get("checks", [])
         figure = None
+        sample = _sample(statuses, [m.key])
         if checks_:
             parts: list[str] = []
             for c in checks_:
@@ -518,7 +465,7 @@ def table(statuses: dict) -> list[dict]:
                 figure += f"; last checked on {day}"
         out.append({"key": m.key, "name": m.name, "made": MAKERS[m.made][0].upper() + MAKERS[m.made][1:],
                     "status": status,
-                    "status_name": STATUSES[status], "tag": TAG_CLASS[status], "figure": figure})
+                    "status_name": status_words(m.key, status, sample), "tag": TAG_CLASS[status], "figure": figure})
     return out
 
 

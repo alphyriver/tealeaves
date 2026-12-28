@@ -66,9 +66,8 @@ def test_an_event_is_deleted_from_a_form_of_its_own(conn):
 
 def test_every_status_has_a_tag_and_the_overview_uses_the_same_ones():
     assert set(cs.TAG_CLASS) == set(cs.STATUSES)
-    for status in ("unchecked", "agree", "disagree"):
-        assert cs.tag({"openness": {"status": status}}, ["openness"])[:2] == (cs.STATUSES[status], cs.TAG_CLASS[status])
-    assert overview.COUNTED == ("Counted", cs.TAG_CLASS["descriptive"], "")
+    assert cs.person_tag(["openness"]) == (cs.STATUSES["unchecked"], cs.TAG_CLASS["unchecked"])
+    assert overview.COUNTED == cs.person_tag(["messages"]) == ("Counted", cs.TAG_CLASS["descriptive"])
     assert cs.TAG_CLASS["agree"] != cs.TAG_CLASS["disagree"] and cs.TAG_CLASS["stable"] != cs.TAG_CLASS["unstable"]
 
 
@@ -81,7 +80,10 @@ def test_the_metric_table_shows_each_status_as_a_tag_with_its_word(seeded):  # n
     rows = re.findall(r'<tr data-status="(\w+)">(.*?)</tr>', table, re.S)
     assert {s for s, _ in rows} >= {"unchecked", "agree", "disagree", "stable"}
     for status, row in rows:
-        assert f'<td class="status"><span class="tag {cs.TAG_CLASS[status]}">{cs.STATUSES[status]}</span></td>' in row
+        said = cs.STATUSES[status]
+        if status in ("agree", "disagree"):  # with how many it was tested on (#431)
+            said = said.replace("Tested:", r"Tested on [^<:]+:").replace("ranking", "(ranking|answers)")
+        assert re.search(f'<td class="status"><span class="tag {cs.TAG_CLASS[status]}">{said}</span></td>', row)
 
 
 def test_on_a_phone_the_metric_table_stacks_with_the_status_beside_the_name_or_under_it_where_it_doesnt_fit():

@@ -915,7 +915,6 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
   border-radius: 999px; border: 1px solid var(--ink-soft); color: var(--ink-soft); white-space: nowrap; }
 /* The tag of a line, with the sample and the day behind it where two models were compared (#290). */
 .tagline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
-.basis { font: 400 0.8rem/1.35 var(--sans); color: var(--ink-soft); text-wrap: balance; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
 .tag.bad { border-color: var(--ume); color: var(--ume); }
 .tag.agree { border-color: var(--sencha); color: var(--sencha-deep); background: color-mix(in srgb, var(--sencha) 14%, var(--paper)); }

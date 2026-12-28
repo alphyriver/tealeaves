@@ -292,7 +292,7 @@ def _traits(labels: dict) -> list[dict]:
     for group in groups:
         for key, r in group.items():
             if isinstance(r, dict) and isinstance(r.get("score"), (int, float)):
-                out.append({"name": TRAIT_NAMES.get(key, key.replace("_", " ").capitalize()),
+                out.append({"key": key, "name": TRAIT_NAMES.get(key, key.replace("_", " ").capitalize()),
                             "score": max(1, min(5, round(r["score"]))), "confidence": r.get("confidence"),
                             "quote": r.get("quote")})
     return out
@@ -398,11 +398,20 @@ def person(request: Request, pid: int):
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
-        checked = check_status.person_lines(conn, tz)
+        rated = figures.reviewer_rating(conn, pid)
         note = _people_note(conn, c, request)
         decision = decision_note(conn, request)
         merges = [{**m, "at": m["at"].astimezone(tz)} for m in people_merge.merges(conn, pid)]
     traits = _traits(label[0]) if label else []
+    for t in traits:  # the reviewing model's score for the same trait, where it rated this person (#431)
+        t["reviewer"] = figures.rated_score(rated, t["key"], 5)
+    compared = {"traits": any(t["reviewer"] is not None for t in traits),
+                "five": any(t["local"] is not None and t["reviewer"] is not None
+                            for t in (readings or {}).get("five", []))}
+    close = (readings or {}).get("closeness") or {}
+    compared["closeness"] = close.get("local") is not None and close.get("reviewer") is not None
+    with db.connect() as conn:
+        checked = check_status.person_lines(conn, frozenset(k for k, two in compared.items() if two))
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()

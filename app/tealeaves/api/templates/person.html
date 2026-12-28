@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import how_made, run_links, tagged, titled %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import said %}{% from "_coverage.html" import loop_read, summary_read %}{% from "_conversation.html" import read_it %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% block title %}{{ p.name }}{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import both, how_made, run_links, tagged, titled %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import said %}{% from "_coverage.html" import loop_read, summary_read %}{% from "_conversation.html" import read_it %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% block title %}{{ p.name }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{{ avatar(p.id, p.name, p.picture, 'large') }}{% endblock %}
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
@@ -35,7 +35,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="note"><b>Not tracked yet.</b> Track {{ p.name }} to summarise your conversations, find topics and follow-ups, and describe how they write. The figures below come from message counts alone.</div>
 {% endif %}
 
-{% if p.messages %}<p class="key">The tag beside a heading says how that part was made: counted from your messages, or read by a model. Where it says two models agreed or disagreed, they were compared on a sample, not on {{ p.name }} alone.</p>{% endif %}
+{% if p.messages %}<p class="key">The tag beside a heading says how that part was made: counted from your messages, or read by a model. Where a score says “Both models” or “Models differ”, it compares what two models answered about {{ p.name }} alone, the local model's score first.</p>{% endif %}
 {# Three places a phone reader goes to most, since the page is long there (#225, #286). A wide screen shows enough of it. #}
 {% if p.left_off or p.follow_ups or p.together %}
 <nav class="jump" aria-label="Jump to"><span aria-hidden="true">Jump to</span>
@@ -212,7 +212,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="closeness">
 {{ titled('h3', 'Closeness', p.checked.closeness if cl and (cl.local is not none or cl.reviewer is not none)) }}
 {% if cl and (cl.local is not none or cl.reviewer is not none) %}{% set shown = cl.local if cl.local is not none else cl.reviewer %}
-<div class="ios-picked">{{ fig.ios(shown|round|int, 'large') }}<p>{% if cl.local is not none %}<b>{{ '%g'|format(cl.local|round(1)) }} of 7</b> by the local model{% if cl.cites %}, with {{ cl.cites }} conversation{{ 's' if cl.cites != 1 }} as evidence{% endif %}.{% if cl.reviewer is not none %} The reviewing model: {{ '%g'|format(cl.reviewer|round(1)) }} of 7.{% endif %}{% else %}<b>{{ '%g'|format(cl.reviewer|round(1)) }} of 7</b> by the reviewing model. The local model hasn't read closeness yet.{% endif %}</p></div>
+<div class="ios-picked">{{ fig.ios(shown|round|int, 'large') }}<p>{% if cl.local is not none and cl.reviewer is not none %}{{ both(cl.local, cl.reviewer, 7) }}{% if cl.cites %} The local model gave {{ cl.cites }} conversation{{ 's' if cl.cites != 1 }} as evidence.{% endif %}{% elif cl.local is not none %}<b>{{ '%g'|format(cl.local|round(1)) }} of 7</b> by the local model{% if cl.cites %}, with {{ cl.cites }} conversation{{ 's' if cl.cites != 1 }} as evidence{% endif %}.{% else %}<b>{{ '%g'|format(cl.reviewer|round(1)) }} of 7</b> by the reviewing model. The local model hasn't read closeness yet.{% endif %}</p></div>
 <p class="key">The circles run from apart (1) to almost one (7), as on the Inclusion of Other in the Self scale (Aron, Aron and Smollan 1992); the green circle is you and the brown one {{ p.name }}. The models judge it from personal talk, sharing, reliance and plans in the summaries, not from how many messages there are.</p>
 {{ how_made('Closeness', p.made.label if cl.local is not none, p.checked.closeness, cl.confidence if cl.local is not none else none) }}
 {% else %}<p class="key">The local model hasn't read how close you and {{ p.name }} are yet. It does the next time it describes them.</p>{% endif %}
@@ -236,7 +236,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <details class="folded" data-fold="five"><summary>Show all {{ rd.five|length }}: {{ p.five_span }}</summary>
 <div class="cmpgrid">
 {% for t in rd.five %}<div>
-<div class="head"><span>{{ t.name }}</span><small>{% if t.local is not none %}local model {{ '%g'|format(t.local|round(1)) }}{% endif %}{% if t.reviewer is not none %}{{ ', ' if t.local is not none }}reviewing model {{ '%g'|format(t.reviewer|round(1)) }}{% endif %} of 5</small></div>
+<div class="head"><span>{{ t.name }}</span>{% if t.local is not none and t.reviewer is not none %}{{ both(t.local, t.reviewer, 5) }}{% else %}<small>{{ 'local' if t.local is not none else 'reviewing' }} model {{ '%g'|format((t.local if t.local is not none else t.reviewer)|round(1)) }} of 5</small>{% endif %}</div>
 <div class="scale readings-line" aria-hidden="true">{% if t.local is not none %}<i class="local" style="left:{{ ((t.local - 1) / 4 * 100)|round(1) }}%"></i>{% endif %}{% if t.reviewer is not none %}<i class="reviewer" style="left:{{ ((t.reviewer - 1) / 4 * 100)|round(1) }}%"></i>{% endif %}</div>
 {% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
 </div>
@@ -250,12 +250,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if p.traits %}
 <div id="across">
 {{ titled('h3', 'How they come across', p.checked.traits) }}
-<p class="key">Each line is a 1 to 5 scale{% if p.traits|selectattr('quote')|list %}, with a line they wrote that shows it{% endif %}.</p>
+<p class="key">Each line is a 1 to 5 scale{% if p.traits|selectattr('quote')|list %}, with a line they wrote that shows it{% endif %}.{% if p.traits|rejectattr('reviewer', 'none')|list %} The ring is the local model and the diamond is the reviewing model.{% endif %}</p>
 <details class="folded" data-fold="across"><summary>Show all {{ p.traits|length }}: {{ p.traits_span }}</summary>
 <div class="traitgrid">
 {% for t in p.traits %}<div>
-<div class="head"><span>{{ t.name }}</span><small>{{ t.score }} of 5</small></div>
-<div class="scale" aria-hidden="true"><i style="left:{{ (t.score - 1) * 25 }}%"></i></div>
+<div class="head"><span>{{ t.name }}</span>{% if t.reviewer is not none %}{{ both(t.score, t.reviewer, 5) }}{% else %}<small>{{ t.score }} of 5</small>{% endif %}</div>
+<div class="scale{{ ' readings-line' if t.reviewer is not none }}" aria-hidden="true"><i{% if t.reviewer is not none %} class="local"{% endif %} style="left:{{ (t.score - 1) * 25 }}%"></i>{% if t.reviewer is not none %}<i class="reviewer" style="left:{{ ((t.reviewer - 1) * 25)|round(1) }}%"></i>{% endif %}</div>
 {% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
 </div>
 {% endfor %}</div>

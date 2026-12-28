@@ -18,12 +18,14 @@ Each metric carries a status that says how far it has been checked, worked out f
 
 - **Counted**: an exact count or ratio, or a count of words from a published list. Nothing to check against another rater.
 - **Model, not checked**: made by a model, with no second model's answers to compare yet.
-- **Models agreed on sampled examples**: the local model and the reviewing model, through the MCP server, agreed on the people or conversations both had read. For ratings across people, the test is a rank agreement (Spearman) of 0.5 or more. For a yes or no, it is Cohen's kappa of 0.4 or more (moderate from 0.41, Landis and Koch 1977). Either way, over at least 5 people or conversations. The reviewing model is the one its MCP client reported, which the app can't verify.
-- **Models disagreed on sampled examples**: the same comparison falls short. The figure is shown either way.
+- **Tested on 7 people: similar ranking**: the local model and the reviewing model, through the MCP server, rank the people or conversations both had read alike: a rank agreement (Spearman) of 0.5 or more. A yes or no, and a choice, read **similar answers** instead, by a Cohen's kappa of 0.4 or more (moderate from 0.41, Landis and Koch 1977). Either way, over at least 5 people or conversations. The reviewing model is the one its MCP client reported, which the app can't verify.
+- **Tested on 7 people: different ranking** (or **different answers**): the same comparison falls short. The figure is shown either way.
 
-The status belongs to the metric over that sample, not to the one person or conversation it is shown beside, so the size of the sample and the date of the last check are shown with it. Two models agreeing shows they are consistent, not that they are right: models can share the same errors (Peters and Matz 2024). There is no status for the owner's own sample: the app's readings are checked between models, not against the owner's ratings (#39).
+The status belongs to the metric over that sample, not to any one person or conversation, so it shows on the Checks page only, with the size of the sample and the date of the last check. Two models coming out similar shows they are consistent, not that they are right: models can share the same errors (Peters and Matz 2024). There is no status for the owner's own sample: the app's readings are checked between models, not against the owner's ratings (#39).
 
-The status is worked out again after each conversation-summary or person-label run, and each time a batch the reviewing model answers finishes. A row is stored only when a metric's status or figure changes, with the run (and check batch) it came from. Each section of a person's page shows the status of what it shows in one line, the checks page lists every metric, and the regression check reports the statuses that changed between two runs.
+A page about a person compares that person only. Beside a score both models gave, the person page shows **Both models: 3 of 5** or **Models differ: 5 and 4**, the local model's score first. A heading there says who read the section: **Counted**, **Read by two models**, or **Model, not checked**.
+
+The status is worked out again after each conversation-summary or person-label run, and each time a batch the reviewing model answers finishes. A row is stored only when a metric's status or figure changes, with the run (and check batch) it came from. The checks page lists every metric, and the regression check reports the statuses that changed between two runs.
 
 ## Where reading people from chats is weak evidence
 
@@ -31,9 +33,9 @@ Every rating of a person in tealeaves is read from chats by a model, and checked
 
 - **The chats show a relationship, not a person.** People write differently to different people. What someone is like in their messages to you mixes who they are, how they are with you, and who is reading them (Kenny 1994: a judgement of a person carries the target's, the judge's and the relationship's share). So a rating says how a person comes across in their chats with you, not what they are like in general.
 - **Reading traits from text is modest at best.** Across studies, traits read from social-media traces correlate about 0.34 with people's own reports (Settanni et al. 2018). Language models with no training, from 200 posts each, reached about 0.29, and were biased in set ways (Peters and Matz 2024). Differences between people say more than any one person's number, and a single score is rough.
-- **Two models agreeing doesn't make them right.** Models can share errors (Peters and Matz 2024). How well a model labels also varies a lot from task to task, so each task needs its own check against a reference (Pangakis et al. 2023). That is why every metric below has its own status, and why a status says "agree", never "correct".
+- **Two models agreeing doesn't make them right.** Models can share errors (Peters and Matz 2024). How well a model labels also varies a lot from task to task, so each task needs its own check against a reference (Pangakis et al. 2023). That is why every metric below has its own status, and why a status says "similar", never "correct".
 - **There is no human reference.** Since #39 the app doesn't ask the owner for ratings, so nothing here is checked against how people see themselves or each other.
-- **The samples are small.** The checks compare from 5 people or conversations up. With 5, a rank agreement of 0.5 happens by chance about 22% of the time (13% with 7, 7% with 10). Treat an "agree" over a handful of people as a hint, and look at the number behind it.
+- **The samples are small.** The checks compare from 5 people or conversations up. With 5, a rank agreement of 0.5 happens by chance about 22% of the time (13% with 7, 7% with 10). Treat a "similar" over a handful of people as a hint, and look at the number behind it.
 
 <!-- check-status: made from tealeaves.check_status.REGISTRY; keep in step with reference_table() -->
 
