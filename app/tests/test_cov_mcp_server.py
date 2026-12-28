@@ -284,7 +284,7 @@ def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monke
         def __init__(self, c, conn=None):
             self.http = type("Http", (), {"close": lambda self: closed.append(1)})()
 
-        def complete_json(self, job_type, messages, schema=None, route=None):
+        def complete_json(self, job_type, messages, schema=None, route=None, with_names=True):
             text = messages[-1]["content"]
             return {"items": [{"text": "Zorvath Quillby", "kind": "person"}] if "Zorvath" in text else []}
 

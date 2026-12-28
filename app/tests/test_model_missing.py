@@ -80,7 +80,8 @@ def work(conn, gateway, monkeypatch):
         if job_type in ("embed_sessions", "ask") or scope.get("group"):
             llm.embed(["x"])
         if job_type != "embed_sessions":
-            llm.chat("local-reader", [{"role": "user", "content": "x"}])
+            # one that the gateway doesn't place gets stand-ins (#480)
+            llm.chat("local-reader", [{"role": "user", "content": "x"}], with_names=bool(gateway.at["local-reader"]))
         return {}
     monkeypatch.setattr(worker, "run_job", job)
     monkeypatch.setattr(worker, "start_run", lambda *a: None)

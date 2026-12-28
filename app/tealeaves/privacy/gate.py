@@ -21,7 +21,8 @@ measurement on your own chats (`anonymiser-eval --archive`).
   no list of models, an address can't be looked up, or nobody has been able to ask for RECORD_MAX_SECONDS.
 
 The embedding model reads summaries, questions and topic names with the names in them, and stand-ins would not find
-what you ask about, so nothing is sent to one outside your network at all (#408): require_on_network.
+what you ask about, so nothing is sent to one outside your network at all (#408): require_on_network. Your own model gets
+a prompt with names in it only after the same question, right before each request (LLM.chat, #480).
 
 Reading the gateway's routes takes its admin key, which the web app doesn't hold. So the worker records where your own
 model and the embedding model run (record_place, record_embedding, once a minute) and which model answers for your own
@@ -466,11 +467,11 @@ WHY = {"gateway": "the model gateway, which passes text on to the model {}, is a
        "unknown": "the address of the model {} can't be looked up from here, so it may be outside your network"}
 
 
-def network_place(c, alias: str) -> str:
+def network_place(c, alias: str, timeout: float = 3) -> str:
     """Where a model that would read names runs, asked of the gateway now: lan, outside, gateway (the gateway itself is
     outside), gateway_unknown (it answers, but its own address can't be looked up here, as behind a proxy), unlisted (it
     gives no address, or none that can be read) or unknown (it gives an address that can't be looked up here).
-    ModelServerDown when the gateway doesn't answer."""
+    ModelServerDown when the gateway doesn't answer in timeout seconds."""
     import httpx
 
     from .. import runs
@@ -479,7 +480,7 @@ def network_place(c, alias: str) -> str:
     if gateway_outside(c):
         return "gateway"
     try:
-        routes = runs.read_routes(c)
+        routes = runs.read_routes(c, timeout=timeout)
     except httpx.HTTPStatusError as e:
         if _may_say_soon(e):
             raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})", gateway=True) from e
@@ -495,14 +496,14 @@ def network_place(c, alias: str) -> str:
     return _place_from_routes(routes, alias)
 
 
-def require_on_network(c, alias: str) -> None:
+def require_on_network(c, alias: str, timeout: float = 3) -> None:
     """Return only when the model gateway says that alias runs on your network, asked now and never remembered, as a
     changed address must hold from the next call on. NotOnYourNetwork otherwise. For what may pass by itself the job
     waits, as it does for any model that can't be reached: PlaceUnknown when an address can't be looked up now, and
     ModelServerDown when the gateway doesn't answer."""
     from ..llm import NotOnYourNetwork, PlaceUnknown
 
-    if (place := network_place(c, alias)) != "lan":
+    if (place := network_place(c, alias, timeout)) != "lan":
         raise (PlaceUnknown if place in ("unknown", "gateway_unknown") else NotOnYourNetwork)(
             "nothing was sent, because " + WHY[place].format(alias))
 

@@ -336,7 +336,7 @@ class SweepModel:
     def __init__(self, items=None, fail=False, raw=None):
         self.items, self.fail, self.raw, self.calls = items or [], fail, raw, []
 
-    def complete_json(self, job_type, messages, schema, route):
+    def complete_json(self, job_type, messages, schema, route, with_names=True):
         self.calls.append((job_type, route, messages[1]["content"]))
         if self.fail:
             raise RuntimeError("model down")

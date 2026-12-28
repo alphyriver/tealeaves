@@ -17,7 +17,7 @@ import traceback
 from . import config as cfg
 from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_test, models, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, embed_alias
+from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -393,6 +393,13 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
             jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
         conn.commit()
         log.warning("[%s] %s job %s %s: %s", queue, job_type, job_id, "failed" if over else "waits", e)
+    except PlaceUnsaid as e:  # the gateway is there, only slow to say where the model runs: only this job waits (#480)
+        conn.rollback()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        health.gateway_answered(conn)
+        conn.commit()
+        log.warning("[%s] %s job %s waits: %s", queue, job_type, job_id, e)
     except ModelServerDown as e:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})

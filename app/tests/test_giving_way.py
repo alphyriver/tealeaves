@@ -19,13 +19,13 @@ def model(conn, monkeypatch):
     number of summaries asked for so far."""
     from tealeaves import embedding, runs, worker
     from tealeaves.privacy import gate
-    monkeypatch.setattr(gate, "network_place", lambda c, alias: "lan")
+    monkeypatch.setattr(gate, "network_place", lambda c, alias, *_a: "lan")
 
     class Model(FakeLLM):
         http, answered = _Http(), {"local-reader", "local-embed"}
         asked, prompts, during = [], [], staticmethod(lambda n: None)
 
-        def complete_json(self, job_type, messages, schema, route="local", gate=None):
+        def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
             Model.asked.append(job_type)
             if job_type == "session_summary":
                 Model.prompts.append(messages[1]["content"])
@@ -194,7 +194,7 @@ def test_nothing_stops_for_a_question_that_couldnt_run_now(conn, model, monkeypa
     from tealeaves.privacy import gate
     job, _chat, _pid = _summary_job(conn)
 
-    def away(c, alias):
+    def away(c, alias, *_a):
         if why == "gateway":
             raise ModelServerDown("away", gateway=True)
         return "unknown"

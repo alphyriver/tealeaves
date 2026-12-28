@@ -46,7 +46,7 @@ def topics(conn, tmp_path, monkeypatch):
         http = _Http()
         sent, before, gate_shut = [], staticmethod(lambda n: None), shut
 
-        def complete_json(self, job_type, messages, schema, route="local", gate=None):
+        def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
             if route != "outside":
                 return super().complete_json(job_type, messages, schema, route, gate)
             Model.before(len(Model.sent) + 1)

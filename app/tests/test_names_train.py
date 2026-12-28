@@ -809,7 +809,7 @@ def _group_run(monkeypatch, misses=(), sweep=None):
         def __init__(self, c, conn=None):
             pass
 
-        def complete_json(self, job_type, messages, schema=None, route=None):
+        def complete_json(self, job_type, messages, schema=None, route=None, with_names=True):
             log.steps.append("sweep")
             return sweep(messages[-1]["content"]) if sweep else {"items": []}
 

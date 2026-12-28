@@ -38,7 +38,7 @@ class Reader(FakeLLM):
         super().__init__()
         self.fails, self.read = fails or {}, []
 
-    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         if job_type == "session_summary":
             n = int(re.search(r"Lunch number (\d+)", messages[-1]["content"]).group(1))
             self.read.append(n)
