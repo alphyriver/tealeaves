@@ -180,3 +180,38 @@ def test_a_piece_of_another_word_isnt_a_given_name(conn, name, text):
     _person(conn, name)
     a = _anon(conn)
     assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+
+
+# ---------- forgotten names beside other letters (#537) ----------
+
+@pytest.mark.parametrize("name,text,found", [
+    ("さくら", "さくらさん", {"さくら"}), ("김민준", "김민준이 왔어, 민준아", {"김민준", "민준"}), ("สมชาย", "กับสมชายไป", {"สมชาย"}),
+    ("田中 ゆい", "昨日ゆいさんと田中さん", {"ゆい", "田中"}), ("田中ゆい", "と田中ゆいさん", {"田中ゆい"}), ("김 민준", "민준이랑", {"민준"}),
+    ("นก", "กับนกไป", {"นก"}), ("ジョン・スミス", "昨日ジョン・スミスさん", {"ジョン・スミス"}), ("陈美玲", "和陈美玲吃饭", {"陈美玲"}),
+    ("Zorblax さく", "さくとzorblaxさん", {"さく", "zorblax"}),
+])
+def test_a_forgotten_name_right_beside_other_letters(name, text, found):
+    key = b"k" * 32
+    gone = names_train.Forgotten(key, {names_train.form_hash(key, f) for f in names_train.person_forms(name, [], [], forgotten=True)})
+    assert {text[s:e] for s, e in gone.spans(text)} == found
+    assert not gone.spans("ok, なにもない, 아무도 없어, ไม่มี, 没有人在这里")
+
+
+def test_only_a_forgotten_persons_two_letter_names_are_kept():
+    assert names_train.person_forms("김민준", ["ゆい", "jo"], [], forgotten=True) == {"김민준", "민준", "ゆい"}
+    assert names_train.person_forms("김민준", ["ゆい", "jo"], []) == {"김민준"}  # what training learns from is as before
+    assert not names_train.person_forms("Unknown 12", [], [], forgotten=True)
+
+
+@needs_db
+def test_a_message_with_a_forgotten_name_isnt_an_example_of_one_without_names(conn, tmp_path, monkeypatch):
+    monkeypatch.setattr(names_train, "forgotten_key", lambda: b"k" * 32)
+    assert names_train.forget_names(conn, "田中 ゆい", [], []) == 3
+    chat = conn.execute("INSERT INTO chats (platform, platform_chat_id, kind) VALUES ('telegram', '1', 'direct') RETURNING id").fetchone()[0]
+    for i, body in enumerate(["ゆいさんが来た", "zorblax来た"]):
+        conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count) "
+                     "VALUES (%s, %s, true, now(), %s, 3)", (chat, str(i), body))
+    conn.commit()
+    flagger = names_train.Flagger(presidio=False)
+    _train, _test, counts = names_train.collect(conn, {"zorblax": {1}}, names_train.Settings(test_share=0), flagger)
+    assert counts["without_names_set_aside_forgotten"] == 1 and counts["train_messages"] == 1
