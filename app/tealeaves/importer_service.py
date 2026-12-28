@@ -2,7 +2,9 @@
 in JSON or HTML format, or a .zip of either) and, only if you turned it on,
 runs the nightly Telegram API pull on its schedule.
 
-An export dropped in the inbox is imported, then moved to inbox/done/ (or inbox/failed/ with a .error file).
+An export dropped in the inbox is imported, then moved to inbox/done/ (or inbox/failed/ with a .error file). They are
+read in the order they arrived. One that can't be moved stays, and isn't read again unless it changes: only the move is
+tried again each round (until a restart, which reads it once more).
 
 It stops cleanly on SIGTERM: between jobs it exits at once, and a Telegram pull in progress closes itself as
 stopped (importers/telegram_api.py). When it starts and finds the last pull stopped midway, it asks for another,
@@ -17,9 +19,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shutil
 import signal
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -52,7 +56,7 @@ def _size(path: Path) -> int:
 def import_path(path: Path, c: cfg.Config, work: Path) -> dict:
     """Import one inbox entry: a JSON file, a zip, or an export folder (JSON or HTML)."""
     if path.suffix.lower() == ".zip":
-        dest = work / path.stem
+        dest = work / inbox_files.fit(path.stem, room=inbox_files.NAME_MAX - len(".part"))  # unpacked in <dest>.part
         shutil.rmtree(dest, ignore_errors=True)
         try:
             _kind, root = export_archive.extract_export(path, dest, int(c.get("import.max_extract_bytes") or 2 * 1024 ** 3))
@@ -79,15 +83,22 @@ def _import_found(found: tuple[str, Path], c: cfg.Config) -> dict:
 
 
 def _candidates(inbox: Path) -> list[Path]:
+    """The exports waiting in the inbox, in the order they arrived: when each was last written, renamed or linked there
+    (ctime), not the time inside a copied file, which a copy can keep. Ties go by name, result before result-2."""
     out = []
-    for p in sorted(inbox.iterdir()):
+    for p in inbox.iterdir():
         if p.name.startswith(".") or p.name in ("done", "failed") or p.name.endswith(".part"):
             continue
-        if p.is_file() and p.suffix.lower() in (".json", ".zip"):
-            out.append(p)
-        elif p.is_dir() and _find_export(p) is not None:
-            out.append(p)
-    return out
+        try:
+            if p.is_file() and p.suffix.lower() in (".json", ".zip") or p.is_dir() and _find_export(p) is not None:
+                out.append((_arrived(p), p.stem, p.suffix, p))
+        except OSError as e:  # gone just now, or not to be looked at: the others are read all the same
+            log.warning("%s in the inbox can't be looked at: %s", p.name, logs.what(e))
+    return [p for *_, p in sorted(out)]
+
+
+def _arrived(path: Path) -> int:
+    return path.lstat().st_ctime_ns
 
 
 REFUSED = {"not_export": "not a Telegram export: no result.json or messages.html in it",
@@ -102,8 +113,8 @@ def _record_refused(path: Path, e: Exception) -> None:
     from .importers.common import finish_import, start_import
 
     why = REFUSED.get(getattr(e, "reason", ""), str(e)[:200])
-    source = "desktop_html" if path.is_dir() and telegram_html.chat_dirs(path) else "desktop_json"
     try:
+        source = "desktop_html" if path.is_dir() and telegram_html.chat_dirs(path) else "desktop_json"
         with db.tx() as conn:
             iid = start_import(conn, "telegram", source, path.name, None)
             finish_import(conn, iid, None, "failed", why)
@@ -111,33 +122,101 @@ def _record_refused(path: Path, e: Exception) -> None:
         log.error("could not record the refused import of %s: %s", path.name, logs.what(e))
 
 
+@dataclass
+class _Waiting:
+    """An export that has been read and is on its way to done/ or failed/."""
+    sub: str  # done or failed
+    name: str  # what it is to be called there, before it is cut to fit
+    note: str | None = None  # why it failed, for the .error file
+    copied: bool = False  # it is there already, and only has to leave the inbox
+    seen: tuple = ()  # what it looked like when it couldn't be moved
+
+
+_stuck: dict[Path, _Waiting] = {}  # read, but still in the inbox: not to be read again
+
+
+def _signature(path: Path) -> tuple:
+    """Changes when the entry is replaced or written to."""
+    try:
+        files = [p.stat() for p in path.rglob("*") if p.is_file()] if path.is_dir() else [path.stat()]
+        return path.lstat().st_ino, sum(s.st_size for s in files), max((s.st_mtime_ns for s in files), default=0)
+    except OSError:
+        return ()
+
+
+def _write_note(dest: Path, note: str | None) -> None:
+    if note is None:
+        return
+    try:
+        Path(str(dest) + inbox_files.NOTE).write_text(note)
+    except OSError as e:  # the list of imports says why too
+        log.warning("the note beside %s can't be written: %s", dest.name, logs.what(e))
+
+
+def _move_on(path: Path, inbox: Path, w: _Waiting) -> None:
+    """Move a read export to done/ or failed/. Where that fails, it is remembered, said once in the log."""
+    try:
+        if w.copied:
+            inbox_files.remove(path)
+        else:
+            try:
+                dest = inbox_files.set_aside(path, inbox / w.sub, w.name)
+            except inbox_files.NotRemoved as e:
+                w.copied = True
+                _write_note(e.dest, w.note)
+                raise
+            _write_note(dest, w.note)
+    except OSError as e:
+        if path not in _stuck:
+            log.error("%s was read but can't be moved to %s/: %s. It isn't read again unless it changes; the move is "
+                      "tried again each round", path.name, w.sub, e.strerror or logs.what(e.__cause__ or e))
+        w.seen = _signature(path)
+        _stuck[path] = w
+    else:
+        _stuck.pop(path, None)
+
+
+def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
+    """Import one entry and move it on. Returns the import's result, or None where there is none."""
+    if (w := _stuck.get(path)) is not None and w.seen == _signature(path):
+        _move_on(path, inbox, w)
+        return None
+    # Wait until it has stopped growing (still being copied in).
+    size = _size(path)
+    time.sleep(2)
+    if _size(path) != size:
+        return None
+    _stuck.pop(path, None)  # changed since it couldn't be moved: it is read afresh
+    log.info("importing %s", path)
+    w = _Waiting("done", f"{datetime.now():%Y%m%d-%H%M%S}-{path.name}")
+    res = None
+    try:
+        res = import_path(path, c, inbox / ".extract")
+        log.info("import result: %s", res)
+    except Exception as e:
+        log.error("import of %s failed: %s\n%s", path.name, logs.what(e), logs.where(e))
+        if isinstance(e, export_archive.ExportArchiveError):
+            _record_refused(path, e)
+        # As in the log: a database error quotes the row it refused, and the note stays when the export is deleted
+        w.sub, w.note = "failed", logs.what(e)
+    _move_on(path, inbox, w)
+    return res
+
+
 def scan_inbox(c: cfg.Config) -> list[dict]:
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     for sub in ("done", "failed", ".extract"):
         (inbox / sub).mkdir(parents=True, exist_ok=True)
     inbox_files.clear_uploads(inbox)
+    for path in [p for p in _stuck if not os.path.lexists(p)]:  # someone else moved or deleted it
+        del _stuck[path]
     results = []
     for path in _candidates(inbox):
-        # Wait until it has stopped growing (still being copied in).
-        size = _size(path)
-        time.sleep(2)
-        if _size(path) != size:
-            continue
-        log.info("importing %s", path)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         try:
-            res = import_path(path, c, inbox / ".extract")
-            results.append(res)
-            log.info("import result: %s", res)
-            shutil.move(str(path), str(inbox / "done" / f"{stamp}-{path.name}"))
-        except Exception as e:
-            log.error("import of %s failed: %s\n%s", path.name, logs.what(e), logs.where(e))
-            if isinstance(e, export_archive.ExportArchiveError):
-                _record_refused(path, e)
-            dest = inbox / "failed" / f"{stamp}-{path.name}"
-            shutil.move(str(path), str(dest))
-            # As in the log: a database error quotes the row it refused, and the note stays when the export is deleted
-            Path(str(dest) + ".error").write_text(logs.what(e))
+            if (res := _take(path, inbox, c)) is not None:
+                results.append(res)
+        except Exception as e:  # one entry never stops the ones after it
+            log.error("%s in the inbox couldn't be handled: %s\n%s", path.name, logs.what(e), logs.where(e))
     return results
 
 

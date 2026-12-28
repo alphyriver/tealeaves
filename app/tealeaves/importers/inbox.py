@@ -1,9 +1,11 @@
-"""An upload's way into the inbox, and what a stopped one leaves there (#459).
+"""An upload's way into the inbox, what a stopped one leaves there (#459), and an export's way on to done/ or failed/.
 
 The Import page writes an upload to a hidden file first, so that the importer never reads half an export or one that
 wasn't checked. When the web app or the importer is stopped midway, that copy of the export would stay for good: the
 importer skips it and no page shows it. So an upload holds a lock on its file for as long as it runs, which goes with the
 process however it ends, and the importer deletes the files that nobody holds.
+
+A name here can take 255 bytes, and each step adds to it, so names are cut to fit (fit).
 """
 from __future__ import annotations
 
@@ -30,6 +32,24 @@ UPLOAD = re.compile(r"^\.upload-\d{14}(-[0-9a-f]{8})?\.part$")  # a file; the la
 PAGES = re.compile(r"^\.\d{8}-\d{6}-.*\.part$")  # the folder of an uploaded messages.html
 SETTLED = 600  # seconds without a change before anything counts as left behind: an upload locks its file just after making it
 UNLOCKABLE = 86400  # the same on a disk that knows no locks, where only its age can tell
+NAME_MAX = 255  # bytes in one name, on the usual file systems
+NOTE = ".error"  # what the note beside a failed export adds to its name
+
+
+class NotRemoved(OSError):
+    """The export is at dest, on another disk than the inbox, but couldn't be removed from the inbox."""
+
+    def __init__(self, dest: Path):
+        super().__init__(f"copied, but not removed from the inbox: {dest.name}")
+        self.dest = dest
+
+
+def fit(stem: str, tail: str = "", room: int = NAME_MAX) -> str:
+    """stem + tail in at most room bytes: the end of stem is cut, between two characters, and tail stays whole."""
+    left = room - len(os.fsencode(tail))
+    while stem and len(os.fsencode(stem)) > left:
+        stem = stem[:-1]
+    return stem + tail
 
 
 @contextmanager
@@ -42,7 +62,16 @@ def uploading(inbox: Path) -> Iterator[tuple[Path, BinaryIO]]:
             _lock(f, fcntl.LOCK_EX)  # on some network disks a shared one would keep this very file from being written
             yield tmp, f
         finally:
-            tmp.unlink(missing_ok=True)
+            _drop(tmp)
+
+
+def _drop(tmp: Path) -> None:
+    """Delete an upload's hidden file, if it is still there. One that can't be deleted now is no error for the person
+    who uploaded it: clear_uploads tries again."""
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError as e:
+        log.warning("the hidden copy of an upload can't be deleted from the inbox: %s", logs.what(e))
 
 
 def written(f: BinaryIO) -> None:
@@ -64,7 +93,7 @@ def put(inbox: Path, tmp: Path, f: BinaryIO, name: str) -> None:
         _to_free_name(inbox, f"{stamp}-{stem}", suffix, lambda dest: _move_file(tmp, dest))
         return
     # an HTML export is read as a folder of messages*.html pages
-    folder = inbox / f".{stamp}-{stem}-{secrets.token_hex(4)}.part"
+    folder = inbox / fit(f".{stamp}-{stem}", f"-{secrets.token_hex(4)}.part")
     folder.mkdir()
     try:
         tmp.rename(folder / "messages.html")
@@ -74,15 +103,55 @@ def put(inbox: Path, tmp: Path, f: BinaryIO, name: str) -> None:
         raise
 
 
-def _to_free_name(inbox: Path, base: str, suffix: str, move: Callable[[Path], object]) -> None:
-    """Move an upload to base + suffix in the inbox, or to base-2, base-3 and on: whatever is there is never replaced."""
+def set_aside(src: Path, folder: Path, name: str) -> Path:
+    """Move an inbox entry into folder (done/ or failed/) under name, cut to fit. Returns where it is now."""
+    suffix = "" if src.is_dir() else Path(name).suffix
+    return _to_free_name(folder, name.removesuffix(suffix), suffix, lambda dest: _move_entry(src, dest))
+
+
+def remove(path: Path) -> None:
+    """Delete an inbox entry: a file, a folder, or a link (not what it points at)."""
+    shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+
+
+def _move_entry(src: Path, dest: Path) -> None:
+    """Rename src to dest. done/ or failed/ can be on another disk, where it is copied and then removed: a copy that
+    fails leaves nothing behind, so a full disk doesn't fill further with each try."""
+    try:
+        src.rename(dest)
+        return
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    part = dest.parent / f".moving-{secrets.token_hex(8)}.part"
+    try:
+        if src.is_symlink():
+            part.symlink_to(os.readlink(src))
+        elif src.is_dir():
+            shutil.copytree(src, part, symlinks=True)
+        else:
+            shutil.copy2(src, part)
+        part.rename(dest)
+    except BaseException:
+        if os.path.lexists(part):
+            remove(part)
+        raise
+    try:
+        remove(src)
+    except OSError as e:
+        raise NotRemoved(dest) from e
+
+
+def _to_free_name(folder: Path, base: str, suffix: str, move: Callable[[Path], object]) -> Path:
+    """Move to base + suffix in folder, or to base-2, base-3 and on: whatever is there is never replaced. base is cut
+    where the name, or that of a note beside it, would be too long."""
     for n in count(1):
-        dest = inbox / f"{base}{f'-{n}' if n > 1 else ''}{suffix}"
-        if dest.exists():
+        dest = folder / fit(base, f"{f'-{n}' if n > 1 else ''}{suffix}", NAME_MAX - len(NOTE))
+        if dest.exists() or dest.is_symlink():
             continue
         try:
             move(dest)
-            return
+            return dest
         except OSError as e:
             if e.errno not in (errno.EEXIST, errno.ENOTEMPTY):  # else: another upload took the name just now
                 raise
@@ -97,7 +166,7 @@ def _move_file(tmp: Path, dest: Path) -> None:
     except OSError:  # a disk that knows no hard links: the look before this one has to do
         tmp.rename(dest)
     else:
-        tmp.unlink()
+        _drop(tmp)  # the upload is in place under its own name, so this is no longer its failure
 
 
 def _lock(f: BinaryIO, how: int) -> bool | None:
