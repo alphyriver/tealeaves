@@ -94,11 +94,12 @@ class Checks:
             p.wait_for_timeout(100)
         raise SystemExit(f"never came true: {true}")
 
-    def slow_down(self, p) -> None:
-        """Everything that moves takes 50 times as long."""
+    def slow_down(self, p):
+        """Everything that moves takes 50 times as long. Returns the session with the browser that does it."""
         session = p.context.new_cdp_session(p)
         session.send("Animation.enable")
         session.send("Animation.setPlaybackRate", {"playbackRate": 0.02})
+        return session
 
     def picture(self, p, name: str, part: str) -> None:
         p.locator(part).screenshot(path=str(self.out / f"motion-{name}.png"), animations="allow")
@@ -358,9 +359,13 @@ class Checks:
         for name, width, scheme in (("fold-desktop", "desktop", "light"), ("fold-phone", "phone", "light"),
                                     ("fold-dark-desktop", "desktop", "dark"), ("fold-dark-phone", "phone", "dark")):
             p = self.page(width, self.person, color_scheme=scheme)
-            self.slow_down(p)  # document.getAnimations() leaves folds out, so they can't be stopped
+            browser, started = self.slow_down(p), []  # document.getAnimations() leaves folds out, so the browser stops them
+            browser.on("Animation.animationStarted", lambda e, started=started: started.append(e["animation"]["id"]))
             p.locator(f"{FOLD} > summary").click()
-            p.wait_for_timeout(2500)  # 50 ms in
+            p.wait_for_timeout(500)
+            self.check(f"an opening fold moves ({name})", bool(started))
+            browser.send("Animation.setPaused", {"animations": started, "paused": True})
+            browser.send("Animation.seekAnimations", {"animations": started, "currentTime": 50})
             self.picture(p, name, FOLD)
             wide = p.evaluate("document.querySelector('#add-event').scrollWidth > document.querySelector('#add-event').clientWidth + 1")
             self.check(f"an opening fold stays inside the page ({name})", not wide)
