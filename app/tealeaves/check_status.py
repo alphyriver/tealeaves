@@ -409,14 +409,17 @@ def person_tag(keys: list[str], two_models: bool = False) -> tuple[str, str]:
     return (TWO_MODELS if two_models else STATUSES["unchecked"]), TAG_CLASS["unchecked"]
 
 
-def person_lines(conn, two_models: frozenset[str] = frozenset()) -> dict[str, dict]:
+def person_lines(conn, scores: dict[str, list[tuple]] | None = None) -> dict[str, dict]:
     """{section: line} for a person's page: the "tag" its heading wears (#286), the sentence folded under it, and
-    whether any of its metrics has been tested over several people (the page then links to Checks). two_models names
-    the sections where the reviewing model's answers about this person are shown."""
+    whether any of its metrics has been tested over several people (the page then links to Checks). scores holds,
+    for the sections that show scores, the (local model's, reviewing model's) pair of each one shown, None where a
+    model gave none."""
     statuses = latest(conn)
     out = {}
     for section, keys in PERSON_SECTIONS.items():
-        two = section in two_models
+        pairs = (scores or {}).get(section, [])
+        two = any(a is not None and b is not None for a, b in pairs)
+        local, reviewer = (any(p[i] is not None for p in pairs) for i in (0, 1))
         makers = {BY_KEY[k].made for k in keys}
         if all(BY_KEY[k].descriptive for k in keys):
             how = MAKERS["words"] if makers == {"words"} else (
@@ -428,9 +431,11 @@ def person_lines(conn, two_models: frozenset[str] = frozenset()) -> dict[str, di
                 "Two models answering the same shows they are consistent, not that they are right.")
         else:
             made = " and ".join(sorted({MAKERS[BY_KEY[k].made] for k in keys if not BY_KEY[k].descriptive}))
-            status, text = "unchecked", (
-                f"{STATUSES['unchecked']}: made by {made}, with no second model's answer about this person here to "
-                "compare.")
+            without = "no second model's answer about this person here"
+            if reviewer:  # the reviewing model scored something here, and no score has both
+                made = f"{made} and the reviewing model" if local else "the reviewing model"
+                without = "no score both gave" if local else "no score from the local model"
+            status, text = "unchecked", f"{STATUSES['unchecked']}: made by {made}, with {without} to compare."
         tested = any((statuses.get(k) or {}).get("status") in ("agree", "disagree") for k in keys)
         out[section] = {"status": status, "text": text, "tested": tested, "tag": person_tag(keys, two)}
     return out

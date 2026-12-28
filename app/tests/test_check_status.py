@@ -167,10 +167,14 @@ def test_a_tag_on_a_page_about_one_person_says_who_read_them_not_how_a_test_came
 def test_a_trait_that_fails_over_several_people_doesnt_mark_a_persons_section(monkeypatch):
     st = _st(openness=("agree", 7), emotional_stability=("disagree", 7))
     monkeypatch.setattr(cs, "latest", lambda conn, tz=None: st)
-    lines = cs.person_lines(None, frozenset(["five"]))
+    lines = cs.person_lines(None, {"five": [(4, None), (3, 3)], "closeness": [(None, 5)], "traits": [(2, None), (None, 4)]})
+    assert lines["closeness"]["text"] == ("Model, not checked: made by the reviewing model, with no score from the local "
+                                          "model to compare.")
     assert lines["five"]["tag"] == ("Read by two models", "model") and lines["five"]["tested"]
     assert lines["five"]["text"].startswith("The local model and the reviewing model each read this.")
     assert lines["traits"]["tag"] == ("Model, not checked", "model") and not lines["traits"]["tested"]
+    assert lines["traits"]["text"] == ("Model, not checked: made by the local model and the reviewing model, with no score "
+                                       "both gave to compare.")
     assert lines["emotions"]["text"] == ("Model, not checked: made by a classifier model, with no second model's answer "
                                          "about this person here to compare.")
     assert lines["together"]["text"] == "Counted exactly from the messages, with no model involved."

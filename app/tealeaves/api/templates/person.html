@@ -254,8 +254,8 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <details class="folded" data-fold="across"><summary>Show all {{ p.traits|length }}: {{ p.traits_span }}</summary>
 <div class="traitgrid">
 {% for t in p.traits %}<div>
-<div class="head"><span>{{ t.name }}</span>{% if t.reviewer is not none %}{{ both(t.score, t.reviewer, 5) }}{% else %}<small>{{ t.score }} of 5</small>{% endif %}</div>
-<div class="scale{{ ' readings-line' if t.reviewer is not none }}" aria-hidden="true"><i{% if t.reviewer is not none %} class="local"{% endif %} style="left:{{ (t.score - 1) * 25 }}%"></i>{% if t.reviewer is not none %}<i class="reviewer" style="left:{{ ((t.reviewer - 1) * 25)|round(1) }}%"></i>{% endif %}</div>
+<div class="head"><span>{{ t.name }}</span>{% if t.reviewer is not none %}{{ both(t.score, t.reviewer, 5) }}{% else %}<small>{{ '%g'|format(t.score) }} of 5</small>{% endif %}</div>
+<div class="scale{{ ' readings-line' if t.reviewer is not none }}" aria-hidden="true"><i{% if t.reviewer is not none %} class="local"{% endif %} style="left:{{ ((t.score - 1) * 25)|round(1) }}%"></i>{% if t.reviewer is not none %}<i class="reviewer" style="left:{{ ((t.reviewer - 1) * 25)|round(1) }}%"></i>{% endif %}</div>
 {% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
 </div>
 {% endfor %}</div>
