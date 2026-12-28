@@ -129,7 +129,7 @@ For the ones made on the first start, a file the app reads at each use takes eff
 | `grafana_admin_password` | Grafana reads it only when it sets up its own database. Change the password in Grafana, under your profile, and write the new one here too, so that the two agree. |
 | `postgres_password` | Change the role's password in Postgres first (`ALTER ROLE`), then replace the file and restart every service that reads it. |
 | `mcp_token` | Takes effect at the next call. With `app/docker-compose.yml`, restart `mcp` and `api`: the old token works until then. Tokens made on the Apps page rotate there instead; the old value works for 10 more minutes. |
-| `litellm_master_key`, `model_server_api_key`, `outside_model_api_key` | Restart `litellm`, then the services that read them. |
+| `litellm_master_key`, `model_server_api_key`, `outside_model_api_key`, and a model's own key, such as `llm_reader_api_key` | Restart `litellm`, then the services that read them. |
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
 | `session.key` | The stored Telegram login and the stored single sign-on secret can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret again. |

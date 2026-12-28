@@ -98,12 +98,13 @@ def _key(name: str, title: str, older: bool, text: str) -> Item:
 
 
 def _keys_from_others(c, older: bool) -> list[str]:
-    """The keys that came from a service, by the name each has in .env, or as a file on an older install. The web app isn't given the two for models, so those go by the settings, which
-    can't tell whether there is a key."""
+    """The keys that came from a service, by the name each has in .env, or as a file on an older install. The web app
+    isn't given the ones for models, so those go by the settings, which can't tell whether there is a key."""
     # The kind of server only says who is asked about a model's weights: the gateway uses the key whatever it is.
     own_server = any((os.environ.get(x) or "").strip() for x in ("LLM_API_BASE", "LITELLM_CONFIG"))
     models = {"outside_model_api_key": cfg.outside_enabled(c),
               "model_server_api_key": own_server or c.get("llm.model_server.kind") in ("openai", "none")}
+    models |= {n: bool((os.environ.get(n.upper().replace("_KEY", "_BASE")) or "").strip()) for n in keys.MODELS}
 
     def there(name):   # single sign-on's setup can name a file of its own for its secret
         return auth.file_secret(auth.deploy_oidc()) if name == "oidc_client_secret" else cfg.read_secret(name, required=False)
