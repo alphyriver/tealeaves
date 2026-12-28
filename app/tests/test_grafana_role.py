@@ -174,8 +174,8 @@ def test_every_dashboard_query_runs_as_the_role(conn):
                     rows[(uid, where)] = conn.execute(_render(query).replace("p001", pid)).fetchall()
     finally:
         conn.execute("RESET ROLE")
-    assert rows[("tealeaves-person", "Ratings")] and rows[("tealeaves-person", "Open loops")]
-    [loops] = rows[("tealeaves-topics", "Open loops by person")]
+    assert rows[("tealeaves-person", "Ratings")] and rows[("tealeaves-person", "Follow-ups")]
+    [loops] = rows[("tealeaves-topics", "Follow-ups by person")]
     assert loops[:4] == ("Example Person", 1, 0, 0)
     assert MARKER not in json.dumps({str(k): v for k, v in rows.items()}, default=str)
 

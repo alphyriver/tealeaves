@@ -6,6 +6,7 @@ The cue and score tests need nothing; the rest need DATABASE_URL (see conftest.p
 """
 import json
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -153,22 +154,39 @@ def test_excluded_people_are_left_out(conn):
 
 @needs_db
 def test_the_figure_ranks_and_compares_with_the_middle(conn):
-    from tealeaves.api import figures
     _me, ids = _people(conn)
-    t = figures.tie_strength(conn, ids["Person 0"])
+    t = _tie(conn, ids["Person 0"])
     assert t["rank"] == "1st" and t["n"] == 4
     words = next(f for f in t["features"] if f["key"] == "words_all")
     assert words["value"] > words["middle"] and words["name"] == "Words exchanged, all time"
     assert next(f for f in t["features"] if f["key"] == "disclosure_share")["shown"] == "Too few summaries"
     assert t["agreement"] is None and t["rated"] == 0
-    assert figures.tie_strength(conn, 10**9) is None
+    assert _tie(conn, 10**9) is None
     conn.execute("UPDATE persons SET forgotten_at = now() WHERE id = %s", (ids["Person 3"],))
-    assert figures.tie_strength(conn, ids["Person 0"])["n"] == 3
+    assert _tie(conn, ids["Person 0"])["n"] == 3
+
+
+@needs_db
+def test_since_you_last_talked_counts_to_today_as_the_top_of_the_page_does(conn):
+    """#433: the newest message in the archive is another person's, so the two counts would differ."""
+    _me, ids = _people(conn)
+    pid = ids["Person 0"]
+    for person, days in ((ids["Person 0"], 30), (ids["Person 1"], 26)):
+        conn.execute("""UPDATE messages SET sent_at = now() - make_interval(days => %s, hours => 1) WHERE chat_id IN
+                        (SELECT id FROM chats WHERE counterpart_person_id = %s)""", (days, person))
+    conn.execute("""UPDATE messages SET sent_at = now() - interval '90 days' WHERE chat_id IN
+                    (SELECT id FROM chats WHERE counterpart_person_id = ANY(%s))""", ([ids["Person 2"], ids["Person 3"]],))
+    _rebuild(conn)
+    since = next(f for f in _tie(conn, pid)["features"] if f["key"] == "days_since_last")
+    assert since["shown"] == "30 days" and since["middle_shown"] == "2 months"  # the middle counts to today too
+    conn.commit()
+    html = _client().get(f"/people/{pid}").text
+    assert "The last was 30 days ago" in html
+    assert re.search(r"Since you last talked</th><td>30 days</td>", html)
 
 
 @needs_db
 def test_rank_agreement_with_the_models_closeness_once_ten_are_read(conn):
-    from tealeaves.api import figures
     _me, ids = _people(conn, n=4)
     pids = []
     for i in range(10):
@@ -178,10 +196,10 @@ def test_rank_agreement_with_the_models_closeness_once_ten_are_read(conn):
         pids.append(pid)
     for i, pid in enumerate(pids[:9]):
         _read_closeness(conn, pid, 1 + i % 7)
-    assert figures.tie_strength(conn, pids[0])["agreement"] is None  # nine read
+    assert _tie(conn, pids[0])["agreement"] is None  # nine read
     _read_closeness(conn, pids[9], 7)
     _read_closeness(conn, pids[0], 7)  # the newest reading counts
-    t = figures.tie_strength(conn, pids[0])
+    t = _tie(conn, pids[0])
     assert t["rated"] == 10 and -1 <= t["agreement"] <= 1
     from tealeaves.agreement import spearman
     latest = [7] + [1 + i % 7 for i in range(1, 9)] + [7]
@@ -217,6 +235,11 @@ def test_no_score_no_section(conn):
     pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Solo'").fetchone()[0]
     conn.commit()
     assert "Tie strength" not in _client().get(f"/people/{pid}").text  # one person: nothing to rank against
+
+
+def _tie(conn, pid, now=None):
+    from tealeaves.api import figures
+    return figures.tie_strength(conn, pid, figures.last_talked(conn), now or datetime.now(timezone.utc))
 
 
 def _read_closeness(conn, pid, score):

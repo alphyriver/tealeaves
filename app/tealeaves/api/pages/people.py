@@ -275,8 +275,6 @@ def merge_selected_now(id: list[str] = Form([]), keep: int = Form(0), name: str 
 
 
 TRAIT_NAMES = {
-    "openness": "Open to new ideas", "conscientiousness": "Conscientious", "extraversion": "Outgoing",
-    "agreeableness": "Agreeable", "emotional_stability": "Even-keeled",
     "directness": "Direct", "warmth": "Warm", "formality": "Formal", "verbosity": "Writes at length",
     "humour_frequency": "Jokes often", "question_asking": "Asks questions",
     "responsiveness": "Responsive", "politeness": "Polite", "self_disclosure": "Shares about themselves",
@@ -396,7 +394,9 @@ def person(request: Request, pid: int):
         made = runs.person_provenance(conn, pid, shown, tz)
         finding = label[4] if label else None  # the reading shown: only a rating of it is set beside it (#431)
         readings = figures.model_readings(conn, label[0] if label else None, finding)
-        tie = figures.tie_strength(conn, pid)
+        talked = figures.last_talked(conn)
+        now = datetime.now(tz)
+        tie = figures.tie_strength(conn, pid, talked, now)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
         rated = figures.reviewer_rating(conn, finding)
@@ -414,11 +414,10 @@ def person(request: Request, pid: int):
         checked = check_status.person_lines(conn, scores)
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
-    now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
-        "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
+        "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(talked.get(pid, last), now),
         "sessions": sess[0], "i_started": sess[1],
         "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
         "left_off": left_off, "recent": recent, "lists": lists,
