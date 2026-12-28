@@ -411,7 +411,12 @@ def person(request: Request, pid: int):
               "closeness": [(close.get("local"), close.get("reviewer"))],
               "traits": [(t["score"], t["reviewer"]) for t in traits]}
     with db.connect() as conn:
-        checked = check_status.person_lines(conn, scores)
+        # which model read each part, as its stored results say (#545); before the first reading, the one that will
+        read_by = {s: (made[k] or {}).get("routes") for s, k in (("recent", "summaries"), ("loops", "loops"),
+                                                                 ("topics", "topics"))}
+        label_route = (made["label"] or {}).get("routes") or [cfg.route(c, "person_labels")]
+        read_by.update(dict.fromkeys(("five", "closeness", "traits", "leanings"), label_route))
+        checked = check_status.person_lines(conn, scores, read_by)
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
     total, theirs, first, last = stats
@@ -426,7 +431,7 @@ def person(request: Request, pid: int):
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,
-        "emotions": emotions, "checked": checked, "merges": merges,
+        "emotions": emotions, "checked": checked, "reader": label_route[0], "merges": merges,
     }
     return render(request, "person.html", p=profile, note=note, decision=decision, left=left)
 

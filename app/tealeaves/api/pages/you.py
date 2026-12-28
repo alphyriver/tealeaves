@@ -45,8 +45,10 @@ def you(request: Request):
         decision = decision_note(conn, request)
     labels = prof[0] if prof else None
     big_five = [{"name": vocab.TRAITS[t], "score": v} for t, v in traits.model_big_five(labels).items()]
+    # which model read your profile (#545); before there is one, the one that will write it
+    reader = ((made or {}).get("routes") or [cfg.route(c, "self_profile")])[0]
     return render(request, "you.html", self_=self_, labels=labels, confidence=prof[1] if prof else None,
-                  made_at=prof[2] if prof else None, read=prof[3] if prof else None, made=made, summary=summary,
+                  made_at=prof[2] if prof else None, reader=reader, read=prof[3] if prof else None, made=made, summary=summary,
                   traits=_traits(labels) if labels else [], big_five=big_five,
                   by_contact=[x for x in (labels or {}).get("style_by_contact") or [] if isinstance(x, dict)][:8],
                   style=style, style_total=style_total, follow_ups=groups,

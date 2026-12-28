@@ -49,7 +49,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <section class="wide" id="profile">
 <h2>How you come across</h2>
 {% if labels %}
-<p class="key">How you write across your chats, as the local model read it from your own messages and the conversation summaries. It describes your writing, not who you are, and you write differently for different readers.</p>
+<p class="key">How you write across your chats, as the {{ reader }} model read it from your own messages and the conversation summaries. It describes your writing, not who you are, and you write differently for different readers.</p>
 {% if big_five %}
 <h3>Five traits</h3>
 <div class="traitgrid mine">
@@ -69,7 +69,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 </div>{% endfor %}</div>
 {% endif %}
 {% if labels.interests %}<p class="prose" style="margin-top: 1rem">Interests: {{ labels.interests|join(', ') }}.</p>{% endif %}
-{% if labels.get('values') %}<p class="prose">What seems to matter to you, as the local model read it: {{ labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
+{% if labels.get('values') %}<p class="prose">What seems to matter to you, as the {{ reader }} model read it: {{ labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
 {% if by_contact %}
 <h3>How you write differently to some people</h3>
 <ul class="loops">{% for x in by_contact %}<li><b>{{ x.person }}</b>: {{ x.note }}</li>{% endfor %}</ul>
@@ -77,7 +77,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <p class="muted">{% if labels.words_in_window %}Read from {{ '{:,}'.format(labels.words_in_window) }} words you wrote{% else %}Read from your messages{% endif %}{% if read %} and the summaries of {{ '{:,}'.format(read) }} conversation{{ 's' if read != 1 }}{% endif %}{% if made_at and not made %}, on {{ made_at.strftime('%-d %B %Y') }}{% endif %}. These figures describe; they haven't been checked against your labels yet.</p>
 {{ how_made('How you come across', made, none, confidence, true) }}
 {% else %}
-<p class="key">The local model hasn't written your profile yet. It does so after your conversations are summarised, once it has at least a couple of thousand words of yours to read.</p>
+<p class="key">The {{ reader }} model hasn't written your profile yet. It does so after your conversations are summarised, once it has at least a couple of thousand words of yours to read.</p>
 {% endif %}
 </section>
 {% endblock %}
