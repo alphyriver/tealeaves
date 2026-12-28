@@ -635,6 +635,93 @@ def test_your_own_model_outside_gets_nothing_while_a_saved_find_cant_be_read(con
     assert ctx.run("session_summary", "", f"{SECRET} said hello", [])[1] == "local" and asked()
 
 
+@pytest.fixture()
+def moving(conn, wire, monkeypatch):
+    """A summary job whose own model moves from one place to the other at a set moment of the call. Gives what the model
+    was sent, whether that was cleaned as text that leaves is, and the model and the summary that were stored."""
+    from test_cov_llm_jobs import FakeLLM
+
+    from tealeaves.privacy.anonymiser import Anonymiser
+
+    def run(before, after, moment, own_reads):
+        now, sent, strict = [before], [], []
+        monkeypatch.setattr(gate, "reader_place", lambda c: now[0])
+
+        def moves(at):
+            if at == moment:
+                now[0] = after
+
+        class Reader(FakeLLM):
+            def complete_json(self, job_type, messages, schema, route="local"):
+                sent.append(messages[1]["content"])
+                moves("while it reads")
+                return {"summary": messages[1]["content"], "mood": "warm", "topics": []}
+        clean, back = Anonymiser.pseudonymise, Anonymiser.detokenise
+
+        def pseudonymise(self, *a, **kw):
+            moves("before the text is cleaned")
+            out = clean(self, *a, **kw)
+            strict.append(self._leaves)
+            moves("once the text is cleaned")
+            return out
+
+        def detokenise(self, text):
+            moves("while names are put back")
+            return back(self, text)
+        monkeypatch.setattr(Anonymiser, "pseudonymise", pseudonymise)
+        monkeypatch.setattr(Anonymiser, "detokenise", detokenise)
+        chat_id, _pid = _seed(conn, sessions=1, name=SECRET, body_me=f"hi {SECRET}")
+        _summarise(conn, chat_id, llm=Reader(), c=_cfg(analysis__own_model_reads=own_reads))
+        model, summary = conn.execute("SELECT model, payload->>'summary' FROM findings WHERE kind = 'summary'").fetchone()
+        assert len(sent) == 1 and now == [after]
+        return sent[0], strict, model, summary
+    return run
+
+
+CLEANED = ["before the text is cleaned", "once the text is cleaned", "while it reads", "while names are put back"]
+
+
+@needs_db
+@pytest.mark.parametrize("before, after, own_reads, moment", [
+    *(("outside", "lan", reads, m) for reads in ("names", "stand_ins") for m in CLEANED),
+    *(("lan", "outside", "stand_ins", m) for m in CLEANED),
+    ("lan", "outside", "names", "while it reads")])  # nothing is cleaned then, nor put back
+def test_a_place_that_changes_during_the_call_changes_nothing_in_it(moving, before, after, own_reads, moment):
+    """#488: what was replaced is put back, and the model recorded is the one that read what was sent."""
+    sent, strict, model, summary = moving(before, after, moment, own_reads)
+    stand_ins = before == "outside" or own_reads == "stand_ins"
+    assert (SECRET in sent, "Person_" in sent) == (not stand_ins, stand_ins)
+    assert SECRET in summary and "Person_" not in summary
+    assert model == "local-reader" + ("+stand-ins" if stand_ins else "")
+    assert strict == ([before == "outside"] if stand_ins else [])  # cleaned for the place read at the start
+
+
+@needs_db
+def test_the_text_is_cleaned_for_the_place_read_at_the_start(conn, wire, monkeypatch):
+    """One answer decides whether a text is replaced and how strictly (#488): a check that can't be done stops a text for
+    a model that was outside, also when it is home by the time the text is cleaned."""
+    from tealeaves.privacy.anonymiser import Anonymiser, UnreadableFinds
+    _seed(conn)
+    conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
+                 "VALUES ('person', 'made with another key', 'x', 'Person_900', 'presidio')")
+    conn.commit()
+    ctx, asked = _llm_ctx(conn), []
+
+    def place(c):
+        asked.append(1)
+        return "outside" if len(asked) == 1 else "lan"
+    monkeypatch.setattr(gate, "reader_place", place)
+    with pytest.raises(UnreadableFinds, match="1 saved finds can't be decrypted"):
+        ctx.run("session_summary", "", f"{SECRET} said hello", [])
+    assert len(asked) == 1 and "/v1/chat/completions" not in wire.paths()
+    anon = Anonymiser(conn, _cfg())  # what goes to anyone else leaves, whatever the caller says of your own model
+    with pytest.raises(UnreadableFinds):
+        anon.pseudonymise("hello", purpose="outside:session_summary", leaves=False)
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    with pytest.raises(UnreadableFinds):  # and a caller that doesn't say has it asked
+        anon.pseudonymise("hello", purpose="local:session_summary")
+
+
 def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):
     import certifi
     monkeypatch.delenv("SSL_CERT_DIR", raising=False)
