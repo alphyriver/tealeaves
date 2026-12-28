@@ -519,6 +519,14 @@ def _read_in_part(seeded: dict, on: bool) -> None:
                      (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
 
 
+def _outside_summary(seeded: dict, on: bool) -> None:
+    """The summary of the conversation shown, as written by an outside model (#545), or by your own."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE findings SET route = %s WHERE kind = 'summary' AND session_id = %s",
+                     ("outside" if on else "local", seeded["conversation"]))
+
+
 def _merged(seeded: dict, on: bool) -> None:
     """The record of a merge of two entries into Mei (#406), or none."""
     from tealeaves import db
@@ -797,6 +805,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True, "reader": "unknown"}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
+        ("conversation-outside-summary", f"/conversations/{seeded['conversation']}", {"outside_summary": True}),
         ("chats", "/chats", {}),
         ("chats-dark", "/chats", {"dark": True}),
         ("chats-long-names", "/chats", {"long_names": True}),
@@ -1012,6 +1021,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
+    _outside_summary(seeded, setup.get("outside_summary", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _setup_list(setup.get("setup_list", False))
     _merged(seeded, setup.get("merged", False))
@@ -1061,6 +1071,18 @@ def arrange(page, setup: dict) -> None:
         page.wait_for_load_state("networkidle")
 
 
+def shoot(page, path: Path) -> None:
+    """The whole page in one picture, the same wherever opening a fold or following a link had scrolled it to (#558):
+    what stays in view while scrolling (the menu, the "On this page" list and its mark) is drawn at the top, and a bar
+    that stays at the foot of the screen goes where it rests."""
+    page.evaluate("""() => {
+        document.querySelectorAll('.savebar, #chats-said').forEach(b => b.style.position = 'static');
+        scrollTo({top: 0, left: 0, behavior: 'instant'});
+        return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));  // the mark follows
+    }""")
+    page.screenshot(path=str(path), full_page=True)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
@@ -1100,9 +1122,7 @@ def main(argv=None) -> int:
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
-                # A whole page in one picture has no scrolling, so a bar that stays in view goes where it rests.
-                page.evaluate("document.querySelectorAll('.savebar').forEach(b => b.style.position = 'static')")
-                page.screenshot(path=str(out / file), full_page=True)
+                shoot(page, out / file)
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()
