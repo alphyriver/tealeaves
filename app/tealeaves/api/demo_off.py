@@ -28,6 +28,7 @@ POSTS = [(re.compile(pattern), key) for pattern, key in (
     (r"/chats/new-chats", "telegram"),
     (r"/ask", "ask"),
     (r"/settings/models/test", "model"),
+    (r"/settings/models/again", "rewrite"),
     (r"/model-server/check", "model"),
     (r"/jobs/\d+/retry", "jobs"),
     (r"/apps/(tokens|tokens/\d+/rotate|server-token)", "apps"),

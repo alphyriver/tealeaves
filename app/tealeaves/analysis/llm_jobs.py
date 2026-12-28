@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, health, jobs
+from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
@@ -372,6 +372,12 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         return {"skipped": "not tracked or excluded"}  # untracked or excluded after this job was queued
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
+    again = {"again": scope["again"]} if scope.get("again") else {}
+    if again:  # and those by an earlier model, which you asked for (#411)
+        more = model_switch.with_earlier(ctx.conn, ctx.c, ctx.run_id, scope, todo)
+        if more is None and not todo and not _summarised_before(ctx, scope):
+            return {"skipped": "another model is in place than the one this was asked for"}
+        todo, again = (todo, {}) if more is None else (more, again)
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
@@ -428,13 +434,14 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
             raise ctx.none_worked("session_summary: no conversation could be summarised; " + "; ".join(errors))
     goes_on = unread and done > 0  # only while conversations are summarised, so it ends
     if goes_on:
-        jobs.enqueue(ctx.conn, "session_summary", {"chat_id": chat_id, "rest": True}, priority=55)
+        jobs.enqueue(ctx.conn, "session_summary", {"chat_id": chat_id, "rest": True, **again},
+                     priority=model_switch.PRIORITY if again else 55)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if not goes_on:
         if chat[0] == "direct" and chat[1]:
             for t in ("open_loops", "topics", "person_labels"):
-                jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=60)
-        jobs.enqueue(ctx.conn, "self_profile", {}, priority=80, delay_seconds=300)
+                jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=model_switch.READ_PRIORITY if again else 60)
+        jobs.enqueue(ctx.conn, "self_profile", {}, priority=model_switch.PROFILE_PRIORITY if again else 80, delay_seconds=300)
         jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
     out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo), "read": read_totals(reads)}
     if out["read"]["in_part"]:

@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
+from ... import config as cfg, db, jobs, model_switch, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
 from ...privacy import outbound
 from .. import demo_off, guard, settings_page, signin
@@ -29,7 +29,9 @@ def _settings(request: Request, section: str, index: bool):
                "signin_now": signin.summary(conn) if section == "account" else "",
                "at": _times(conn, c) if section == "schedules" else {},
                "roles": models.roles(conn, c) if section == "models" else [],
-               "timeouts": models.timeouts(c) if section == "models" else None}
+               "timeouts": models.timeouts(c) if section == "models" else None,
+               "switched": {"reader": model_switch.reading(conn, c), "embeddings": model_switch.search(conn, c)}
+               if section == "models" else {}}
         reader = models.reader_words(conn, c)
     ctx["wrong"] = models.needs_a_look(ctx["roles"])
     now = datetime.now(cfg.tz(c))
@@ -112,6 +114,44 @@ def test_model(role: str = Form("")):
     return RedirectResponse(f"/settings/models#{known[role].id}", status_code=303)
 
 
+@router.post("/settings/models/again")
+def make_again(request: Request, confirmed: str = Form("")):
+    """Make the summaries of an earlier reading model again (#411): what that does and how long it takes first."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        switch = model_switch.reading(conn, c)
+        if switch is None or switch["running"]:
+            return RedirectResponse("/settings/models?msg=" + quote_plus(
+                "They are being made again already." if switch else "No summary is left to make again."), status_code=303)
+        if confirmed != "1":
+            n, each = switch["left"], switch["each"]
+            lines = [f"{n:,} conversation{'s get' if n != 1 else ' gets'} a new summary, {switch['takes']} on your own model.",
+                     "Until each one is made again, its old summary stays. Topics, follow-ups and ratings follow for each person, "
+                     "and your own profile at the end."]
+            if not switch["own_pace"]:
+                lines.append(f"{switch['new']} may be faster or slower: it hasn't written enough summaries yet to time it.")
+            return render(request, "settings_confirm.html", sec=settings_page.BY_ID["models"], action="/settings/models/again",
+                          items=[{"title": f"Summaries by {' and '.join(switch['old'])}, made again with {switch['new']}", "lines": lines}],
+                          switch=switch, fields=[], window=_window(c, n * each), each=_each(each),
+                          measured=each != rebuild.FALLBACK_SECONDS, saves=False)
+        n = model_switch.make_again(conn, c)
+    return RedirectResponse("/settings/models?msg=" + quote_plus(
+        f"Summaries in {n:,} chat{'s' if n != 1 else ''} are being made again.") + "#reader", status_code=303)
+
+
+@router.post("/settings/models/keep")
+def keep_earlier():
+    """Leave the earlier model's summaries as they are, so that Status stops asking (#411)."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        if (switch := model_switch.reading(conn, c)) and switch["by_itself"]:  # a page from before that was so
+            return RedirectResponse("/status?msg=" + quote_plus("They can't all be kept: some are made again by themselves."),
+                                    status_code=303)
+        model_switch.keep(conn, c)
+    return RedirectResponse("/status?msg=" + quote_plus("The earlier summaries stay as they are. Settings, under Models, can "
+                                                        "still make them again."), status_code=303)
+
+
 @router.post("/settings/{section}")
 async def save_settings(request: Request, section: str):
     """Save one section. Nothing is stored unless every value in it is valid."""
@@ -155,7 +195,6 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
     """Before a change that rewrites summaries: what it does and how long it takes, with the form kept. action is
     where the answer goes when it isn't the section's own save."""
     secs = rebuild.seconds_per_summary(conn)
-    hours = rebuild.parse_hours(c.get("analysis.llm_hours"))
     items = []
     for key in rewrites:
         f = settings_page.FIELDS[key]
@@ -176,16 +215,26 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
                                     f"{rebuild.how_long(n * secs)} on your own model.",
                                     "Until each one is rewritten, its old summary stays."],
                           "seconds": n * secs})
-    total = sum(i["seconds"] for i in items)
-    window = None
-    if hours and hours[0] != hours[1]:  # the same time twice is the whole day
-        span = (datetime.combine(date.today(), hours[1]) - datetime.combine(date.today(), hours[0])).seconds
-        days = max(1, -(-int(total) // max(span, 1)))
-        window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, {cfg.tz_name(c)} time, so this takes about {days} "
-                  f"day{'s' if days != 1 else ''}.")
     fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
-    return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields, window=window,
-                  each=round(secs), measured=secs != rebuild.FALLBACK_SECONDS)
+    return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields,
+                  window=_window(c, sum(i["seconds"] for i in items)), each=_each(secs),
+                  measured=secs != rebuild.FALLBACK_SECONDS, saves=True)
+
+
+def _each(seconds: float) -> str:
+    n = round(seconds)
+    return f"about {n} second{'s' if n != 1 else ''}" if n else "less than a second"
+
+
+def _window(c, seconds: float) -> str | None:
+    """How many days that much work takes when model jobs have set hours."""
+    hours = rebuild.parse_hours(c.get("analysis.llm_hours"))
+    if not hours or hours[0] == hours[1]:  # the same time twice is the whole day
+        return None
+    span = (datetime.combine(date.today(), hours[1]) - datetime.combine(date.today(), hours[0])).seconds
+    days = max(1, -(-int(seconds) // max(span, 1)))
+    return (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, {cfg.tz_name(c)} time, so this takes about {days} "
+            f"day{'s' if days != 1 else ''}.")
 
 
 @router.post("/settings/{section}/reset")
