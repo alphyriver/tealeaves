@@ -241,13 +241,13 @@ def _pattern(forms) -> re.Pattern:
 
 def _inside_pattern(forms) -> re.Pattern:
     """Any of the forms wherever a model could still learn it: in a longer name ("ann" in "mei ann"), a username
-    ("ann_lee", "ann99"), beside Chinese characters and, from five letters, inside a longer word ("annabel" in
+    ("ann_lee", "ann99"), beside a script without spaces and, from five letters, inside a longer word ("annabel" in
     "annabellee"). Short names are in too many ordinary words for that."""
-    letter = r"[^\W\d_\u3400-\u9fff]"
+    letter = an._LETTER
     alts = []
     for f in sorted(forms, key=len, reverse=True):
         words = re.escape(f).replace(r"\ ", r"\s+")
-        alts.append(words if len(f) >= 5 or _CJK.search(f) else f"(?<!{letter}){words}(?!{letter})")
+        alts.append(words if len(f) >= 5 or an.UNSPACED.search(f) else f"(?<!{letter}){words}(?!{letter})")
     return re.compile("|".join(alts), re.IGNORECASE)
 
 

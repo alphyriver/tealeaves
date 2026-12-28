@@ -5,6 +5,7 @@ import os
 import random
 import re
 import sys
+from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
@@ -141,6 +142,84 @@ def test_what_was_replaced_along_with_a_capitalised_word_still_is(conn, text, ou
     assert _anon(conn).clean_text(text, False, caps=True)[0] == out
 
 
+@needs_db
+@pytest.mark.parametrize("text,out", [
+    ("KEVYN和Mary去", "[NAME]和[NAME]去"), ("KEVYN和Zorbina去", "[NAME]和Person_001去"), ("KEVYN和zorbina去", "[NAME]和Person_001去"),
+    ("KEVYN去, MRT站", "KEVYN去, MRT站"), ("Ottoline去bedok3点见", "[NAME]去[NAME]3点见"),
+    *((f"{first}和{word}去吃饭", f"{out}和[NAME]去吃饭") for first, out in (("Ottoline", "[NAME]"), ("Sorry", "Sorry"))
+      for word in ("grace", "mark", "will", "joy", "rose", "lim", "tan", "ng", "jun")),
+])
+def test_whatever_could_be_a_name_in_a_run_with_a_capital_goes(conn, text, out):
+    _person(conn, "Zorbina Quellmark")
+    assert _anon(conn).clean_text(text, False, caps=True)[0] == out
+
+
+@needs_db
+def test_words_of_such_a_run_stay_everywhere_else(conn):
+    texts = ["Ottolyne说pm我, will call", "at 3pm, pm me", "Dinner with Min", "10min walk", "Sorry我和will去", "he will"]
+    out = _anon(conn).pseudonymise(texts, "local:test", sweep=False, caps=True).payload
+    assert out == ["[NAME]说[NAME]我, will call", "at 3pm, pm me", "Dinner with [NAME]", "10min walk", "Sorry我和[NAME]去", "he will"]
+
+
+@needs_db
+@pytest.mark.parametrize("text,out", [
+    ("我和‘Zorbyna’吃饭", "我和‘[NAME]’吃饭"), ("he said 'Zorbyna' again", "he said '[NAME]' again"),
+    ("he said ‘Zorbyna’ again", "he said ‘[NAME]’ again"), ("the Zorbynas' house", "the [NAME]' house"),
+    ("‘Zorbyna’美玲", "‘[NAME]’Person_001"), ("O'Rourke and O’Rourke", "O'[NAME] and O’[NAME]"), ("Zorbyna's, Zorbyna'll", "[NAME], [NAME]"),
+    ("Zor'byna", "Zor'byna"),
+])
+def test_a_capitalised_name_in_single_quotes(conn, text, out):
+    """#524, and "O'Rourke" as before."""
+    _person(conn, "陈美玲")
+    assert _anon(conn).clean_text(text, False, caps=True)[0] == out
+
+
+@needs_db
+@pytest.mark.parametrize("before", ["看", "看 ", ""])
+@pytest.mark.parametrize("link,out", [
+    ("https://qzx.com[OK]", "[URL] [OK]"), ("www.qzx.com，很好玩[OK]", "[URL] [OK]"), ("https://qzx.dev/a，Self", "[URL]，Self"),
+    ("https://qzx.dev/Person_001/b", "[URL]/Person_001/[URL]"),
+])
+def test_a_link_that_runs_into_a_stand_in(conn, before, link, out):
+    assert _anon(conn).clean_text(before + link, False)[0] == before + out
+
+
+@needs_db
+def test_what_a_pattern_finds_inside_a_stand_in_or_a_line_header_stays(conn):
+    a = _anon(conn)
+    a.c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, "dates": "relative"}}))
+    text = "[2026-11-01 Sun 18:00] Self: [ABCDEFGH1]"
+    assert a.clean_text(text, False)[0] == text
+
+
+@needs_db
+def test_a_username_or_a_name_with_nothing_in_it_is_passed_over(conn):
+    from tealeaves.check_jobs import name_left
+    _person(conn, "Zorbina Quellmark", username="@")
+    _person(conn, "Vexley Marrow", username="")
+    a = _anon(conn)
+    assert a.clean_text("a @ b, zorbina", False)[0] == "a @ b, Person_001" and not a.known_left("a @ b")
+    assert not name_left("a b", [""]) and not name_left("a b", []) and name_left("和zorbina", ["", "Zorbina"])
+
+
+def test_a_name_is_found_by_its_own_pattern_as_by_whole_words():
+    rnd = random.Random(489)
+    names = ["zorb", "Zoë", "Иван", "@zorb", "zorb_9", "Zoë Иван", "mei ling", "美玲", "さくら", "Zorbel 小华", "zo."]
+    for _ in range(4000):
+        text = "".join(rnd.choice(PIECES + names) for _ in range(rnd.randint(1, 6)))
+        readings = an._readings(text)
+        assert all(len(r) == len(text) for r in readings.values())
+        for name in names:
+            pattern, reading = an._name_re(name, True)
+            whole = {m.span() for m in re.finditer(an.whole_words([name]), text, re.I)}
+            assert whole <= {m.span() for m in pattern.finditer(readings[reading])}, (name, text)
+
+
+@needs_db
+def test_a_word_of_such_a_run_after_a_digit_stays(conn):
+    assert _anon(conn).clean_text("Ottoline说pm我, 3pm去", False, caps=True)[0] == "[NAME]说[NAME]我, 3pm去"
+
+
 def test_the_last_check_before_a_task_goes_out():
     from tealeaves.check_jobs import name_left
     for before, after in BESIDE:
@@ -190,6 +269,19 @@ def test_the_rest_of_a_find_that_takes_in_a_stand_in_is_still_replaced(conn, whi
     assert a.clean_text(f"我和{find}吃", which == "extra check")[0] == "我和[NAME] Person_001吃"
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0  # who it is can't be said, so not saved
     assert a.clean_text("看zorb.com/Person_001说", False)[0] == "[URL]/Person_001 [URL]"
+
+
+@needs_db
+def test_what_presidio_finds_around_a_stand_in(conn, monkeypatch):
+    finds = {"李伟Person_001": "PERSON", "Person_002/x@zorb": "URL", "[OK]": "URL"}
+
+    def presidio(_engine, text, _entities):
+        return [SimpleNamespace(start=text.index(w), end=text.index(w) + len(w), entity_type=kind, score=0.9)
+                for w, kind in finds.items() if w in text]
+
+    monkeypatch.setattr(an, "presidio_finds", presidio)
+    a = _anon(conn)
+    assert a.clean_text("和李伟Person_001吃, Person_002/x@zorb [OK]", False)[0] == "和[NAME] Person_001吃, Person_002/[URL] [OK]"
 
 
 @needs_db
@@ -291,6 +383,11 @@ def test_training_learns_a_name_beside_chinese_characters_and_leaves_a_forgotten
     gone = names_train.Forgotten(key, {names_train.form_hash(key, f) for f in ("zorblax", "mei ling", "zorbel 小华")})
     text = "和Zorblax吃, 找mei ling玩, zorbel 小华, zorblaxes"
     assert [text[s:e] for s, e in gone.spans(text)] == ["Zorblax", "mei ling", "zorbel 小华"]
+
+
+def test_a_held_out_name_beside_any_script_without_spaces_is_seen():
+    inside = names_train._inside_pattern({"ann", "さく"})
+    assert all(inside.search(t) for t in ("mei annさん", "ann가", "กับannไป", "和ann99", "さくら")) and not inside.search("annex")
 
 
 def test_the_synthetic_measurement_counts_one_that_is_left():
