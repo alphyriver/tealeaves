@@ -469,6 +469,18 @@ def _indexing_again(on: bool) -> None:
                             WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
 
 
+def _held_run(on: bool) -> None:
+    """The newest summary run stopped for a question (#429), or as the seed left it."""
+    from tealeaves import db
+    with db.tx() as conn:
+        newest = "id = (SELECT max(id) FROM analysis_runs WHERE kind = 'session_summary')"
+        if on:
+            conn.execute(f"""UPDATE analysis_runs SET status = 'held', result = result || '{{"reason":
+                             "gave way to a question, and carries on after it"}}' WHERE {newest}""")
+        else:
+            conn.execute(f"UPDATE analysis_runs SET status = 'done', result = result - 'reason' WHERE {newest} AND status = 'held'")
+
+
 _ANSWER = []
 
 
@@ -984,6 +996,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("apps-calls", "/apps/calls", {}),
         ("apps-calls-dark", "/apps/calls", {"dark": True}),
         ("runs", "/runs", {}),
+        ("runs-held", "/runs", {"held_run": True}),
         ("run", f"/runs/{seeded['pinned_run']}", {}),
         ("run-checked", "/runs/2", {}),
         ("regression", "/regression/1", {}),
@@ -1068,6 +1081,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _nothing_read(setup.get("nothing_read", False))
+    _held_run(setup.get("held_run", False))
     _outside_summary(seeded, setup.get("outside_summary", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _setup_list(setup.get("setup_list", False))

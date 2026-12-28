@@ -34,7 +34,8 @@ def dedupe_key(job_type: str, scope: dict) -> str:
 def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
             delay_seconds: int = 0) -> int:
     """Queue a job, or raise the priority of the same job already waiting. What a waiting job needs of the outside
-    model budget is forgotten, since what it would send has changed. Returns the job's id either way."""
+    model budget is forgotten, since what it would send has changed, and so is which conversations failed before it gave
+    way: they are tried again. Returns the job's id either way."""
     scope = scope or {}
     key = dedupe_key(job_type, scope)
     run_after = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
@@ -43,7 +44,8 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
            VALUES (%s, %s, %s, %s, %s, %s)
            ON CONFLICT (dedupe_key)
              WHERE status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
-           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority), budget_tokens = NULL
+           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority), budget_tokens = NULL,
+             progress = jobs.progress - 'failed'
            RETURNING id""",
         (queue_for(job_type), job_type, Jsonb(scope), key, priority, run_after),
     ).fetchone()
@@ -95,28 +97,37 @@ def drop_answers(conn) -> None:
 def _copy_queued(conn, job_id: int, error: str) -> bool:
     """Close a running job that was to go back in the queue when the same work was queued again meanwhile: two
     waiting copies aren't allowed, and the newer one does the work (#307)."""
-    copy = conn.execute(
+    if (copy := _waiting_copy(conn, job_id)) is None:
+        return False
+    _hand_on(conn, job_id, copy)
+    finish(conn, job_id, "done", f"{logs.clean_addresses(error)[:3900]}; a newer copy is queued")
+    return True
+
+
+def _waiting_copy(conn, job_id: int) -> int | None:
+    row = conn.execute(
         """SELECT l.id FROM jobs j JOIN jobs l ON l.dedupe_key = j.dedupe_key AND l.id <> j.id
            WHERE j.id = %s AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
            LIMIT 1""",
         (job_id,)).fetchone()
-    if not copy:
-        return False
-    # It goes on from here: the outside model's answers so far (#477), and what was done. Not which conversations failed:
-    # the work was asked for again, so they are tried again.
-    conn.execute("""INSERT INTO outside_answers (job_id, key, answer, person_ids, session_ids)
-                    SELECT %s, key, answer, person_ids, session_ids FROM outside_answers WHERE job_id = %s
-                    ON CONFLICT DO NOTHING""", (copy[0], job_id))
+    return row[0] if row else None
+
+
+def _hand_on(conn, job_id: int, copy: int) -> None:
+    """The newer copy goes on from where this job got: with the outside model's answers so far (#477), and what was done.
+    Not which conversations failed: the work was asked for again, so they are tried again. The answers are moved and not
+    copied, so that a Forget at the same moment finds them under either job."""
+    conn.execute("""UPDATE outside_answers a SET job_id = %(copy)s WHERE job_id = %(job)s AND NOT EXISTS (
+                      SELECT 1 FROM outside_answers b WHERE b.job_id = %(copy)s AND b.key = a.key)""",
+                 {"copy": copy, "job": job_id})
     conn.execute("""UPDATE jobs l SET progress = j.progress - 'failed' FROM jobs j
-                    WHERE l.id = %s AND j.id = %s AND l.progress IS NULL""", (copy[0], job_id))
-    finish(conn, job_id, "done", f"{logs.clean_addresses(error)[:3900]}; a newer copy is queued")
-    return True
+                    WHERE l.id = %s AND j.id = %s AND l.progress IS NULL""", (copy, job_id))
 
 
 def again(conn, job_id: int, why: str) -> None:
     """Run a job's work again from the start, when what it read went away while it ran: not a failed try."""
     job_type, scope = conn.execute("SELECT type, scope FROM jobs WHERE id = %s", (job_id,)).fetchone()
-    enqueue(conn, job_type, scope)
+    _hand_on(conn, job_id, enqueue(conn, job_type, scope))
     finish(conn, job_id, "done", f"{why}; a newer copy is queued")
 
 
@@ -245,12 +256,16 @@ def recover_stale(conn, minutes: int | None = 120, max_attempts: int = MAX_TRIES
                 FROM jobs j WHERE j.status = 'running' {old})
             UPDATE jobs SET status = CASE WHEN o.spent OR o.queued THEN 'failed' ELSE 'pending' END,
                    finished_at = CASE WHEN o.spent OR o.queued THEN now() END,
-                   progress = CASE WHEN o.spent OR o.queued THEN NULL ELSE progress END,
                    last_error = %(err)s || CASE WHEN o.queued THEN '; a newer copy is queued' ELSE '' END,
                    run_after = now()
-            FROM orphan o WHERE jobs.id = o.id RETURNING jobs.id""",
+            FROM orphan o WHERE jobs.id = o.id RETURNING jobs.id, jobs.status""",
         {"minutes": minutes, "max": max_attempts, "err": ORPHAN_ERROR},
     ).fetchall()
+    for job_id, status in rows:
+        if status == "failed":
+            if (copy := _waiting_copy(conn, job_id)) is not None:
+                _hand_on(conn, job_id, copy)
+            conn.execute("UPDATE jobs SET progress = NULL WHERE id = %s", (job_id,))
     drop_answers(conn)
     return len(rows)
 

@@ -18,6 +18,8 @@ def model(conn, monkeypatch):
     """What the worker's model was asked, in order, and what happens while it writes a summary: model.during(n), with the
     number of summaries asked for so far."""
     from tealeaves import embedding, runs, worker
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "network_place", lambda c, alias: "lan")
 
     class Model(FakeLLM):
         http, answered = _Http(), {"local-reader", "local-embed"}
@@ -103,7 +105,7 @@ def test_a_job_that_gives_way_again_and_again_ends_and_asks_nothing_twice(conn, 
     assert _state(conn, job) == ("done", 1, None)
     result = conn.execute("SELECT result FROM analysis_runs WHERE job_id = %s ORDER BY id DESC LIMIT 1", (job,)).fetchone()[0]
     assert (result["summarised"], result["not_summarised"], result["pending_before"]) == (4, 2, 6)
-    assert sorted(result["errors"]) == ["1 conversation: no JSON", "1 conversation: slow"]
+    assert sorted(result["errors"]) == ["1 conversation: the model gave no usable answer", "1 conversation: the model was too slow"]
     assert all(q["state"] == "answered" for q in ask.recent(conn))
 
 
@@ -134,7 +136,7 @@ def test_a_job_whose_conversations_all_failed_fails_though_it_gave_way(conn, mod
     model.during = staticmethod(during)
     _run_once(conn, "gpu")
     assert _state(conn, job) == ("pending", 1, None)   # a try, and the next one starts with both again
-    assert "2 conversations: no JSON" in conn.execute("SELECT last_error FROM jobs WHERE id = %s", (job,)).fetchone()[0]
+    assert "1 conversation: the model gave no usable answer; 1 conversation: no JSON" in conn.execute("SELECT last_error FROM jobs WHERE id = %s", (job,)).fetchone()[0]
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'topics'").fetchone()[0] == 0
 
 
@@ -184,12 +186,18 @@ def test_a_long_index_that_waited_lets_the_summaries_go_on_after_each_part(conn,
     assert conn.execute("SELECT priority FROM jobs WHERE status = 'pending'").fetchall() == [(95,)]
 
 
-@pytest.mark.parametrize("why", ["hours", "search model", "held", "names", "later", "after it"])
+@pytest.mark.parametrize("why", ["hours", "search model", "held", "names", "later", "after it", "address", "gateway"])
 def test_nothing_stops_for_a_question_that_couldnt_run_now(conn, model, monkeypatch, why):
     """Otherwise the job would stop after each conversation, or wait itself, and no question would be answered sooner."""
     from tealeaves import ask, health, jobs
+    from tealeaves.llm import ModelServerDown
     from tealeaves.privacy import gate
     job, _chat, _pid = _summary_job(conn)
+
+    def away(c, alias):
+        if why == "gateway":
+            raise ModelServerDown("away", gateway=True)
+        return "unknown"
 
     def meanwhile(c):
         ask.ask(c, "anything?")
@@ -203,6 +211,8 @@ def test_nothing_stops_for_a_question_that_couldnt_run_now(conn, model, monkeypa
             jobs.hold_gpu(c, "x", "a training", 1)
         elif why == "names":
             monkeypatch.setattr(gate, "unchecked", lambda conn: True)
+        elif why in ("address", "gateway"):
+            monkeypatch.setattr(gate, "network_place", away)
         elif why == "later":
             c.execute("UPDATE jobs SET run_after = now() + interval '1 hour' WHERE type = 'ask'")
         else:
@@ -273,3 +283,100 @@ def test_an_answer_for_which_nothing_was_read_names_no_model(conn, model):
     page = _client().get(f"/ask/{qid}").text
     assert ask.get(conn, qid)["state"] == "answered" and "ask" not in model.asked
     assert "Answered" not in page and "local-reader" not in page and "your model wasn't asked" in page
+
+
+def _gave_way(conn, model, fails=(), sessions=5):
+    """A summary job stopped by hand after its second conversation, as pending with what it keeps."""
+    from tealeaves import jobs
+    from tealeaves.analysis import llm_jobs
+    from test_cov_llm_jobs import _ctx
+    from tealeaves.llm import LLMError
+    job, chat_id, _pid = _summary_job(conn, sessions=sessions)
+    jobs.claim(conn, "gpu")
+
+    def during(n):
+        if n in fails:
+            raise LLMError("LiteLLM 400: can't read 'Ana said'", status=400)
+    model.during = staticmethod(during)
+    ctx = _ctx(conn, llm=model())
+    ctx.job_id, ctx.goes_first = job, lambda: "ask" if len(model.prompts) == 2 else None
+    with pytest.raises(jobs.GaveWay) as e:
+        llm_jobs.job_session_summary(ctx, {"chat_id": chat_id})
+    jobs.give_way(conn, job, e.value)
+    conn.commit()
+    return job, chat_id
+
+
+def _last_result(conn, job):
+    return conn.execute("SELECT result FROM analysis_runs WHERE job_id = %s ORDER BY id DESC LIMIT 1", (job,)).fetchone()[0]
+
+
+def test_what_a_job_keeps_has_no_text_of_the_gateway_in_it(conn, model):
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.llm import LLMError, PromptTooLong
+    from tealeaves.privacy.anonymiser import PresidioFailed
+    job, _chat = _gave_way(conn, model, fails=(1,))
+    progress = _state(conn, job)[2]
+    assert list(progress["failed"].values()) == ["the model gateway answered 400"] and "Ana" not in str(progress)
+    unchecked = LLMError("Ana")
+    unchecked.__cause__ = PresidioFailed("Ana")
+    assert llm_jobs._kind(unchecked) == "it couldn't be checked for names, so it wasn't sent"
+    assert llm_jobs._kind(PromptTooLong("x")) == "too long for the model"
+
+
+def test_a_chat_asked_for_again_tries_the_failed_conversation_again(conn, model):
+    from tealeaves import jobs
+    job, chat_id = _gave_way(conn, model, fails=(1,))
+    assert jobs.enqueue(conn, "session_summary", {"chat_id": chat_id}) == job
+    assert "failed" not in _state(conn, job)[2]
+    _run_once(conn, "gpu")
+    assert len(model.prompts) == 6 and "not_summarised" not in _last_result(conn, job)
+    assert _last_result(conn, job)["summarised"] == 5
+
+
+def test_a_conversation_that_changed_and_is_summarised_later_doesnt_count_as_failed(conn, model):
+    job, _chat = _gave_way(conn, model, fails=(1,))
+    conn.execute("UPDATE sessions SET summary_failed_at = NULL")   # as after new messages in it
+    _run_once(conn, "gpu")
+    result = _last_result(conn, job)
+    assert result["summarised"] == 5 and "not_summarised" not in result
+
+
+def test_the_counts_survive_a_worker_that_is_killed(conn, model):
+    from tealeaves import jobs
+    job, _chat = _gave_way(conn, model)
+
+    class Killed(BaseException):
+        pass
+
+    def during(n):
+        if n == 4:
+            raise Killed
+    model.during = staticmethod(during)
+    with pytest.raises(Killed):
+        _run_once(conn, "gpu")
+    assert jobs.recover_stale(conn, None) == 1
+    model.during = staticmethod(lambda n: None)
+    _run_once(conn, "gpu")
+    result = _last_result(conn, job)
+    assert (result["summarised"], result["read"]["conversations"], result["pending_before"]) == (5, 5, 5)
+
+
+def test_vectors_are_written_in_the_order_of_the_conversations(conn, model):
+    """A question takes the newest first and the indexing the oldest: side by side they would wait for each other."""
+    from tealeaves.analysis import llm_jobs
+    from test_cov_llm_jobs import _ctx, _summarise
+    chat_id, _pid = _seed(conn, sessions=4)
+    _summarise(conn, chat_id)
+    llm_jobs._index_newest(_ctx(conn), llm_jobs.embedding.resolve(conn, _ctx(conn).llm))
+    wrote = [r for r, in conn.execute("SELECT ref_id FROM embeddings ORDER BY ctid")]
+    assert len(wrote) == 4 and wrote == sorted(wrote)
+
+
+def test_the_runs_page_says_why_a_run_was_held(conn, model):
+    from tealeaves import ask
+    from test_ask import _client
+    _summary_job(conn, sessions=2)
+    model.during = staticmethod(lambda n: n == 1 and _elsewhere(lambda c: ask.ask(c, "anything?")))
+    _run_once(conn, "gpu")
+    assert re.search(r"Held in \d+ s: gave way to a question, and carries on after it", _client().get("/runs").text)

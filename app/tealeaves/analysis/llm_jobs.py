@@ -389,6 +389,21 @@ def _progress(ctx: Ctx) -> dict:
     return (row[0] if row else None) or {}
 
 
+def _add_up(a: dict, b: dict) -> dict:
+    return {k: a.get(k, 0) + n for k, n in b.items()}
+
+
+def _kind(e: LLMError) -> str:
+    """What kept a conversation from being summarised, in our own words: the gateway's text may quote the prompt."""
+    if isinstance(e, ModelTooSlow):
+        return "the model was too slow"
+    if isinstance(e, tb.PromptTooLong):
+        return "too long for the model"
+    if isinstance(e.__cause__, (PresidioFailed, PresidioUnavailable, NameModelUnavailable)):
+        return "it couldn't be checked for names, so it wasn't sent"
+    return f"the model gateway answered {e.status}" if e.status else "the model gave no usable answer"
+
+
 def _last_try(ctx: Ctx) -> bool:
     row = ctx.conn.execute("SELECT attempts FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
     return row is None or row[0] >= jobs.MAX_TRIES
@@ -432,20 +447,32 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     before = _progress(ctx)
-    failures: dict[str, str] = before.get("failed", {})  # {conversation: why it wasn't summarised}
+    failures: dict[str, str] = before.get("failed", {})  # {conversation: what kind of error}, as kept with the job
+    why = dict(failures)  # and this run's own errors in full, for its result
     todo = [t for t in todo if not (t[3] and str(t[0]) in failures)]
     ctx.slow_before = before.get("slow", 0)
     pending_before = before.get("pending_before", len(todo))
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
-    done, reads, wrote = before.get("done", 0), before.get("reads", []), set(before.get("wrote", []))
+    done, wrote = before.get("done", 0), set(before.get("wrote", []))
+    read_before, reads = before.get("read", {}), []
     not_asked, unread, asked = 0, False, 0
+
+    def progress() -> dict:
+        return {"done": done, "read": _add_up(read_before, read_totals(reads)), "wrote": sorted(wrote), "failed": failures,
+                "slow": ctx.slow_answers, "pending_before": pending_before}
+
+    def checkpoint() -> None:
+        """A crash loses at most one conversation, also of the counts of a job that gave way before."""
+        if before:
+            ctx.conn.execute("UPDATE jobs SET progress = %s WHERE id = %s", (Jsonb(progress()), ctx.job_id))
+        ctx.conn.commit()
+
     for n, (sid, started, chash, failed_before) in enumerate(todo):
         if ctx.stop_asking:
             not_asked, unread = len(todo) - n, not failed_before  # the ones never asked about come first
             break
         if asked and (first := ctx.goes_first()):
-            raise jobs.GaveWay(first, {"done": done, "reads": reads, "wrote": sorted(wrote), "failed": failures,
-                                       "slow": ctx.slow_answers, "pending_before": pending_before})
+            raise jobs.GaveWay(first, progress())
         whole = session_messages(ctx.conn, sid)
         rows = ends(whole, limit)
         if not any(r[4] for r in rows):
@@ -463,9 +490,9 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
                                         holds={"messages": len(sent)})
         except LLMError as e:
             ctx.carry_on(e)
-            failures[str(sid)] = str(e)
+            failures[str(sid)], why[str(sid)] = _kind(e), str(e)
             ctx.conn.execute("UPDATE sessions SET summary_failed_at = now() WHERE id = %s", (sid,))
-            ctx.conn.commit()
+            checkpoint()
             continue
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
@@ -480,11 +507,13 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
             # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
             # they come first; otherwise indexing waits a few minutes for more of them (jobs.index_soon).
             jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
-        ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
         reads.append(read)
         wrote.add(model)
-    failed = Counter(failures.values())  # in counts only
+        failures.pop(str(sid), None)  # it changed since it failed, and was asked about again
+        why.pop(str(sid), None)
+        checkpoint()
+    failed = Counter(why.values())  # in counts only
     errors = [f"{n} conversation{'s' if n != 1 else ''}: {why}" for why, n in failed.items()]
     if not_asked:
         errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {ctx.slow_answers} slow answers")
@@ -504,7 +533,8 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
                 jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=model_switch.READ_PRIORITY if again else 60)
         jobs.enqueue(ctx.conn, "self_profile", {}, priority=model_switch.PROFILE_PRIORITY if again else 80, delay_seconds=300)
         jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
-    out = {"chat_id": chat_id, "summarised": done, "pending_before": pending_before, "read": read_totals(reads)}
+    out = {"chat_id": chat_id, "summarised": done, "pending_before": pending_before,
+           "read": _add_up(read_before, read_totals(reads))}
     if out["read"]["in_part"]:
         out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
     if errors:
@@ -1498,7 +1528,9 @@ def _unindexed(ctx: Ctx, model: int, limit: int, newest: bool = False) -> list[t
 
 
 def _index(ctx: Ctx, batch: list[tuple[int, int, str]]) -> int:
-    """Store a vector for each of these summaries that is still there, and commit. Returns how many."""
+    """Store a vector for each of these summaries that is still there, and commit. Returns how many. Always in the order of
+    the conversations: a question may index the same ones at that moment, and each waits for the other's rows."""
+    batch = sorted(batch, key=lambda b: b[1])
     made_by, vecs = embedding.vectors(ctx.conn, ctx.llm, [t or "" for _f, _s, t in batch])
     n = 0
     for (fid, sid, _t), v in zip(batch, vecs):

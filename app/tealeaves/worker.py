@@ -266,7 +266,13 @@ def _goes_first(conn, job_id: int, models_only: bool) -> str | None:
     if jobs.gpu_hold(conn) is not None:
         return None
     jobs.index_soon(conn)
-    return jobs.goes_first(conn, job_id, _leave(conn, cfg.Config.load(conn), models_only))
+    c = cfg.Config.load(conn)
+    if (first := jobs.goes_first(conn, job_id, _leave(conn, c, models_only))) is None:
+        return None
+    try:  # both begin with the search model, which gets nothing while its address can't be looked up (#408)
+        return first if gate.network_place(c, embed_alias(c)) not in ("unknown", "gateway_unknown") else None
+    except ModelServerDown:
+        return None
 
 
 def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:

@@ -266,3 +266,49 @@ def test_a_newer_copy_of_the_job_goes_on_with_the_answers(conn, gate_open):
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (job,)).fetchone()[0] == "done"
     conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (copy,))
     assert _send(conn, model, copy) == first and model.asked == 1
+
+
+@pytest.mark.parametrize("how", ["again", "killed", "killed twice"])
+def test_a_newer_copy_goes_on_with_them_also_after_a_deleted_source_or_a_killed_worker(conn, gate_open, how):
+    model, job = _Answers(), _running(conn)
+    _send(conn, model, job)
+    if how == "again":
+        jobs.again(conn, job, "a conversation went")
+    else:
+        copy = jobs.enqueue(conn, "topics", {"person_id": 1})
+        if how == "killed twice":   # the copy was running too: the older of the two goes on
+            conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (copy,))
+            conn.execute("UPDATE outside_answers SET job_id = %s", (copy,))
+        jobs.recover_stale(conn, None)
+    [(left,)] = conn.execute("SELECT id FROM jobs WHERE status = 'pending'").fetchall()
+    conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (left,))
+    _send(conn, model, left)
+    assert model.asked == 1 and [j for j, in conn.execute("SELECT job_id FROM outside_answers")] == [left]
+
+
+def test_a_forget_at_the_moment_a_copy_takes_over_leaves_no_answer(conn, gate_open):
+    import threading
+    import time
+
+    from tealeaves import db
+    _chat, pid = _seed(conn, sessions=1)
+    job = _running(conn, {"person_id": pid})
+    _send(conn, _Answers(), job, people=[pid])
+    jobs.enqueue(conn, "topics", {"person_id": pid})
+    conn.commit()
+    with db.connect() as other:
+        jobs.wait_for_model(other, job, "away", 60)   # not committed yet
+
+        def forget():
+            with db.tx() as third:
+                outbound.purge_previews(third, [pid])
+        t = threading.Thread(target=forget)
+        t.start()
+        for _ in range(100):   # until it waits for the row
+            if conn.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").fetchone()[0]:
+                break
+            conn.commit()
+            time.sleep(0.05)
+        other.commit()
+        t.join(10)
+    assert _kept(conn) == []
