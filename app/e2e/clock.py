@@ -99,7 +99,9 @@ def stop() -> None:
     os.environ["DATABASE_URL"] = make_conninfo(db.dsn(), options=options)
     _BEGAN.append(began)
 
-    for m in pkgutil.walk_packages(tealeaves.__path__, "tealeaves."):  # all of them, as some are only imported when a page asks
+    # All of them, as some are only imported when a page asks. A name imported inside a function isn't replaced: today those are
+    # config.claim_state, telegram_account.mark_signed_out and telegram_api.set_flood_wait, and no page shows what they write.
+    for m in pkgutil.walk_packages(tealeaves.__path__, "tealeaves."):
         importlib.import_module(m.name)
     stand_ins = {id(datetime): _Datetime, id(date): _Date, id(_time): _Time()}
     for name, module in list(sys.modules.items()):

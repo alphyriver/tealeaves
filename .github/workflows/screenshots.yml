@@ -73,10 +73,12 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          python -m e2e.screenshots --out screenshots
-          # Which commit of main these pages have in them, to say so when main's own pictures are of another one.
+          # Which commit of main these pages have in them, to say so when main's own pictures are of another one. Written
+          # first, as pictures are also saved when a page has a problem and this step fails.
+          mkdir -p screenshots
           if [ "$EVENT" = pull_request ]; then git cat-file -p HEAD | awk '$1 == "parent" { print $2; exit }'
           elif [ "$GITHUB_REF" = refs/heads/main ]; then echo "$GITHUB_SHA"; fi > screenshots/main-commit.txt
+          python -m e2e.screenshots --out screenshots
 
       - name: Check signing in with the password, and signing out
         if: matrix.part == 'behaviour'
@@ -171,7 +173,6 @@ jobs:
           DEPLOY_KEY: ${{ secrets.SCREENSHOTS_DEPLOY_KEY }}   # writes to that repository only
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.ref_name }}
-          PARTS: ${{ needs.parts.result }}
         run: |
           # The folder is replaced whole, so without the pictures' own part (its list is index.md) it stays as it was.
           [ -f screenshots/index.md ] || exit 0
@@ -189,6 +190,24 @@ jobs:
           export GIT_SSH_COMMAND="ssh -i $ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh/hosts"
           trap 'rm -rf "$ssh"' EXIT
           work=$(mktemp -d)
+          # The names come from the jobs that run the packages, and this job holds the key: any other name is left out.
+          plain='^[A-Za-z0-9._-]+\.png$'
+          files=() paths=()
+          for path in screenshots/*.png; do
+            if [[ ${path##*/} =~ $plain ]]; then files+=("${path##*/}") paths+=("$path"); fi
+          done
+          mapfile -t blobs < <(git hash-object -- "${paths[@]}")
+          # Each check writes its list once it has taken all its pictures. Without that list, one that is missing isn't gone.
+          list_of() {
+            case "$1" in
+              motion-*) echo motion.md ;; selection-*) echo selection.md ;; switches-*) echo switches.md ;;
+              docs-*) echo docs-site.md ;; *) echo index.md ;;
+            esac
+          }
+          early=""
+          for list in motion.md selection.md switches.md docs-site.md; do
+            [ -f "screenshots/$list" ] || early="A check stopped before it had taken its pictures, so some may be missing here."
+          done
           # Without the other folders' files, which take over a minute to fetch: another run would push meanwhile.
           for try in 1 2 3 4 5; do
             rm -rf "$work" && git clone -q --depth 1 --filter=blob:none --no-checkout --branch main "$remote" "$work"
@@ -197,16 +216,18 @@ jobs:
             # What differs from main's pictures, by the hash git already has of each: no picture of main's is fetched.
             unset was && declare -A was=()
             while read -r _ _ blob file; do
-              case "$file" in *.png) was[$file]=$blob ;; esac
+              if [[ $file =~ $plain ]]; then was[$file]=$blob; fi
             done < <(git -C "$work" ls-tree HEAD:main 2>/dev/null)
             changed=() new=() gone=()
-            while read -r blob file; do
+            for i in "${!files[@]}"; do
+              file=${files[i]}
               if [ -z "${was[$file]:-}" ]; then new+=("$file")
-              elif [ "${was[$file]}" != "$blob" ]; then changed+=("$file"); fi
-              unset "was[$file]"
-            done < <(paste -d ' ' <(git hash-object screenshots/*.png) <(basename -a screenshots/*.png))
-            # A part that stopped early took none of its pictures, so what is missing then says nothing.
-            if [ "$PARTS" = success ] && [ "${#was[@]}" -gt 0 ]; then mapfile -t gone < <(printf '%s\n' "${!was[@]}" | sort); fi
+              elif [ "${was[$file]}" != "${blobs[i]}" ]; then changed+=("$file"); fi
+              unset 'was[$file]'
+            done
+            while read -r file; do
+              if [ -n "$file" ] && [ -f "screenshots/$(list_of "$file")" ]; then gone+=("$file"); fi
+            done < <(printf '%s\n' "${!was[@]}" | sort)
             count="${#changed[@]} changed, ${#new[@]} new, ${#gone[@]} gone"
             # Main's pictures come some minutes after its commit, so what a page change on main did can be listed here too.
             mine=$(cat screenshots/main-commit.txt 2>/dev/null || true)
@@ -215,13 +236,14 @@ jobs:
             if [ "$name" != main ] && [ -n "$mine" ] && [ -n "$theirs" ] && [ "$mine" != "$theirs" ]; then
               note="Main's pictures are of ${theirs:0:8}, and this run has main at ${mine:0:8}: what changed on main in between is listed too."
             fi
-            [ "$PARTS" = success ] || note="$note A part of this run stopped early, so its pictures may be missing here."
+            note="$note${note:+${early:+ }}$early"
 
             git -C "$work" read-tree HEAD
             mkdir -p "$work/$name"
             if [ "$name" = main ]; then
-              [ "$PARTS" != success ] || git -C "$work" rm -rfq --cached --ignore-unmatch -- main
-              cp screenshots/* "$work/main/"
+              for file in "${gone[@]}"; do git -C "$work" rm -fq --cached -- "main/$file"; done
+              cp "${paths[@]}" screenshots/*.md "$work/main/"
+              if [ -f screenshots/main-commit.txt ]; then cp screenshots/main-commit.txt "$work/main/"; fi
             else
               if [ "$count" = "0 changed, 0 new, 0 gone" ] && ! git -C "$work" rev-parse -q --verify "HEAD:$name" > /dev/null; then
                 printf "Every picture that was taken is the same as main's, so none was saved. %s\n" "$note" >> "$GITHUB_STEP_SUMMARY"

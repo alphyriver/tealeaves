@@ -38,9 +38,15 @@ def _git(*args, given: bytes = b"") -> bytes:
     return subprocess.run(["git", *args], check=True, capture_output=True, input=given).stdout
 
 
+def of_main(repo: Path) -> dict[str, str]:
+    """The files in main's folder: name -> hash. Empty when there is no such folder yet."""
+    lines = _git("-C", str(repo), "ls-tree", "HEAD", "main/").decode().splitlines()  # <mode> blob <hash>\tmain/<name>
+    return {name.removeprefix("main/"): about.split(" ")[2] for about, name in (line.split("\t") for line in lines)}
+
+
 def differing(out: Path, repo: Path) -> dict[str, str]:
     """The pictures in out that main's folder has another file of: name -> the hash of main's."""
-    was = dict(reversed(line.split(" ")[2].split("\t")) for line in _git("-C", str(repo), "ls-tree", "HEAD:main").decode().splitlines())
+    was = of_main(repo)
     files = sorted(p for p in out.glob("*.png") if p.name in was)
     now = _git("hash-object", *map(str, files)).decode().split() if files else []
     return {p.name: was[p.name] for p, blob in zip(files, now) if was[p.name] != blob}
@@ -72,6 +78,9 @@ def main(argv=None) -> int:
                  f"https://github.com/{owner}/tealeaves-screenshots.git", tmp)
         except subprocess.CalledProcessError as e:
             print("Main's pictures can't be read, so every picture stays as it was taken:", e.stderr.decode().strip())
+            return 0
+        if not of_main(Path(tmp)):
+            print("There is no folder main with pictures yet, so every picture stays as it was taken.")
             return 0
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
