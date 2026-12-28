@@ -1,8 +1,40 @@
 # Privacy and anonymisation
 
-tealeaves holds years of private conversations, most of them half written by other people. The rule is simple: **message text stays on your server**. Everything below is how that rule is kept, and where it still depends on you.
+tealeaves holds years of private conversations, most of them half written by other people. This page starts with a summary. The rest says exactly how each part works, and where it still depends on you.
+
+## In short
+
+- **Your chats are kept on your own server.** Your own model reads them with the real names, there or on a model server that you choose on your network. Until you connect something, nothing from them leaves that network.
+- **You decide what is connected.** An AI client needs a token that you make. An outside model needs its key, and gets only the jobs that you give it. Neither is set up in a new install.
+- **What they get has stand-ins for names.** Names, phone numbers, addresses and places are replaced first. Conversations, and what a model wrote about them, go out only while every privacy check passes. Otherwise a connected AI client still gets figures and dates, and nothing else is sent. The first request of each kind to an outside model waits for your approval. The Requests page lists everything that was sent.
+- **Stand-ins hide who it is, not what happened.** A detailed story can still point to a person, and now and then a name is missed.
+- **The dashboards show figures and people's names**, never what anyone wrote.
+- **Forget and Delete can't be undone, but don't reach everything.** They clear this server, and for everyone who goes also the figures in your VictoriaMetrics and the pictures in your S3 server. Earlier backups, exported files, and what an outside model or an AI client already got stay as they are.
+- **Some things are left to you:** an encrypted disk, HTTPS before you open it to other devices, a safe place for the keys, and who can sign in. The [threat model](threat-model.md#what-is-left-to-you) has the list.
+
+## Every outside connection
+
+What tealeaves connects to outside your server, and what goes there. The web pages load nothing from another site. The services that you download from can send the large files from storage addresses of their own, so a firewall has to allow those too.
+
+| Connects to | When | What goes there |
+|---|---|---|
+| `ghcr.io` and Docker Hub | You install or update | Nothing of yours: Docker downloads the images |
+| PyPI, `download.pytorch.org`, GitHub, and the package servers of Debian and Postgres | You [build from source](../developer/build-from-source.md) | Nothing of yours: the build downloads what goes into the images |
+| GitHub (`raw.githubusercontent.com`) | The model gateway, LiteLLM, starts | Nothing of yours: it fetches a public list of models and their prices, and with some outside models one of request headers. It uses the copies it comes with when it can't |
+| Hugging Face (`huggingface.co`) | The worker starts to score moods with the mood model: with `GPU=nvidia`, with an `.env` from before 0.13.0 that has no `GPU` line, or with `app/docker-compose.yml`. Also when you train a name model or use GLiNER | The name of the model it downloads. The mood model is about 2 GB, once, as its library fetches it in two formats; after that it only asks whether there is a newer one |
+| Ollama (`registry.ollama.ai`, `ollama.com`) | With the bundled Ollama: a model is missing. Every few hours it also fetches a public list of suggested models | The name of the model it downloads |
+| Telegram | You connect your account to pull chats | Your login, and which chats to fetch. Nothing that tealeaves made |
+| Your model server | You set `LLM_API_BASE` | What your own model reads: real names at an address on your network, stand-ins at any other |
+| The outside model's provider | You switch it on for a job | Requests with stand-ins |
+| The sign-in provider | You set up single sign-on | What signing in needs |
+| Your S3 server | You keep profile pictures there | The pictures, encrypted |
+| Your VictoriaMetrics | You set its address for the dashboards | Figures, with a number in place of each name |
+
+An AI client isn't in the list because it connects to tealeaves, and not the other way round. The Grafana that comes with an install [built from source](../developer/build-from-source.md) or with `app/docker-compose.yml` is a program of its own that also downloads a plugin, checks for updates, and sends its maker anonymous usage statistics. `GF_ANALYTICS_REPORTING_ENABLED=false` in its environment stops the statistics.
 
 ## What can leave the server
+
+What each path carries from your chats, and whether it is on.
 
 | Path | What leaves | Default |
 |---|---|---|
@@ -10,7 +42,7 @@ tealeaves holds years of private conversations, most of them half written by oth
 | MCP server (AI clients) | Metrics, labels, open loops and summaries, with every name and identifier replaced by a token; each call is written to the outbound log | On, bound to 127.0.0.1 until you change `MCP_BIND` |
 | An outside model as an analysis route | Pseudonymised payloads for a job type you routed to the outside model, only while the privacy checks below pass and held for your approval the first time. It needs an API key in LiteLLM for that model; without one, an outside model reaches tealeaves only through the MCP server | Off for every job |
 | The reviewing model's checks, through the MCP server's check tools (#41) | The items of the reviewing model's checks, one task at a time: the conversations of the checks titled “The reviewing model's labels” (with the two summaries for a model comparison pair), for the reviewing model to label the way you would on the Checks page. `check_list` lists the open batches as counts, `check_next` serves tasks and `check_submit` takes an answer. Only to a token you gave "Checks by the reviewing model", which no other preset includes; the server token never gets them. Each task is built from a fixed list (the instructions, the answer's schema, the conversation and any summaries), never from the item's subject line or the person's name; the instructions name you as Self. It goes through the anonymiser with the local model's sweep and the capitalised-word pass, is refused if any name the app knows is left in it, and goes out only while the privacy checks pass (#3). People kept out or forgotten are never served. The first task of each kind waits for your approval on the Requests page, and every response is written to the outbound log. An answer is saved only for an open task, only if it matches the schema, and only on that item, as the reviewing model's (`labelled_by`, with the model it reported, the prompt version, its batch and the token); a refused answer is recorded in the token's calls with the reason. tealeaves never starts the reviewing model: you paste the prompt from the Checks page into your MCP client | Off until you switch a kind on under Settings, Sharing, Checks by the reviewing model (`analysis.routes.check_labels`, `check_short`, `check_pairs`), and only while the MCP server is on |
-| Anything else | Nothing. No telemetry, no live bridges, no logins to WhatsApp or Instagram | |
+| Anything else | Nothing from your chats. tealeaves has no telemetry, no live bridges and no logins to WhatsApp or Instagram | |
 
 ## How pseudonymising works
 

@@ -7,9 +7,9 @@ where that runs before you start [installing](install.md). You can change it lat
 | --- | --- | --- |
 | [Counts only](#counts-only) | No model and no graphics card | Who you talk to, when, who starts, how fast each of you answers, and how that changes |
 | [Your own model server](#your-own-model-server) | A server with an OpenAI-compatible API, here or on another machine | All of that, and summaries, topics, follow-ups, ratings, search and Ask |
-| [The bundled Ollama](#the-bundled-ollama) | An NVIDIA graphics card with 16 GB, or a lot of patience | The same, with nothing else to run |
+| [The bundled Ollama](#the-bundled-ollama) | An NVIDIA graphics card with 16 GB, or [8 GB](#a-card-with-8-gb) and a smaller model, or a lot of patience | The same, with nothing else to run |
 
-In all three, the first start downloads about 5 GB of images. Not sure? Start with counts only and add a model when you want
+The first start downloads about 5 GB of images, or about 9 GB with the bundled Ollama. Not sure? Start with counts only and add a model when you want
 one: whatever was imported by then is read afterwards.
 
 ## Counts only
@@ -61,7 +61,7 @@ server can't be reached, Status says so.
 ## The bundled Ollama
 
 **Hardware:** an NVIDIA graphics card with 16 GB, from the GTX 16 or RTX 20 series or newer, with driver 580 or later and
-[set up for Docker](local-models.md#the-graphics-card). It also runs without a card, but then one summary can take minutes, and a
+[set up for Docker](local-models.md#the-graphics-card). With 8 GB, use [a smaller model](#a-card-with-8-gb). It also runs without a card, but then one summary can take minutes, and a
 long conversation may never get one ([how slow](local-models.md#without-an-nvidia-gpu)).
 
 **What works:** everything.
@@ -77,8 +77,21 @@ Without a card, leave `GPU` empty.
 
 **Start:** `docker compose up -d`
 
-**Downloads:** the images, about 9 GB with Ollama's own, and then its models by themselves, about 10 GB. They need about
-20 GB of disk in all.
+**Downloads:** the images, about 9 GB with Ollama's own, and then its models by themselves, about 10 GB. Keep about 30 GB of
+disk free for them, as the images take roughly twice their download once unpacked.
 
 **It is ready when** Status no longer shows a model downloading. Summaries of the people you track start by themselves after
 that.
+
+### A card with 8 GB
+
+The default reading model, a 14B one, needs about 10 GB, so on a smaller card a part of it runs on the processor, which is much
+slower. Use a 7B model instead, with one more line in `.env`, and run `docker compose up -d`:
+
+```bash
+LLM_READER=ollama_chat/qwen2.5:7b
+```
+
+Ollama then downloads about 6 GB of models instead of 10. On a card with 8 GB, this model wrote about 10 summaries a minute in
+one trial. A smaller model can miss more. If you get a larger card later, take the line out and run `docker compose up -d` again:
+new summaries then come from the 14B model.
