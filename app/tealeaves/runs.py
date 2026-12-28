@@ -474,6 +474,7 @@ def describe(conn, row, tz) -> dict:
     return {
         "id": rid, "kind": kind, "what": RUN_KINDS.get(kind, kind.replace("_", " ").capitalize()),
         "who": _who(conn, scope), "status": status, "status_word": STATUS_WORDS.get(status, status.capitalize()),
+        "why": result.get("reason") if status == "held" and isinstance(result, dict) else None,
         "pinned": pinned, "note": notes, "started": started.astimezone(tz) if started else None,
         "finished": finished.astimezone(tz) if finished else None, "took": took(started, finished),
         "made_with": made_with(kind, models, versions), "models": models or {}, "versions": versions or {},

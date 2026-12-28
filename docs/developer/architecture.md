@@ -56,6 +56,7 @@ Ports bind to `127.0.0.1` by default. In `docker/docker-compose.yml`, a one-off 
 | `metrics/` | Push to VictoriaMetrics |
 | `api/`, `mcp_server/` | Web UI and MCP server |
 | `follow_ups.py` | Follow-ups you decided about: kept, closed, snoozed or written by you, each linked to its messages. A new run matches its suggestions to them by those messages, never by similar text alone, and never changes them. Which later messages were read for each is kept (`follow_up_read_to`, and `follow_up_reads` for those beyond it), so one that comes in late is still read. "Still open" is kept by what the message is, so it holds for a copy too (`follow_up_rejections`) |
+| `jobs.py` | The job queue, one queue for the CPU and one for the GPU. A summary job, which reads a whole chat, gives way between two conversations to a waiting question, and to indexing that has waited five minutes; it goes on from there (`jobs.progress`). A question indexes the newest summaries itself before it looks. The outside model's answers are kept until their job ends (`outside_answers`), so one that stops goes on without paying for them again |
 | `runs.py` | Analysis-run records: code version, settings hash, models, prompt and metric versions |
 | `migrations/` | Postgres schema, the read-only Grafana role and the run-record tables |
 

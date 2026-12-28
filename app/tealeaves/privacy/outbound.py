@@ -12,6 +12,8 @@ to call the outside model's alias.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -243,13 +245,17 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     if not clean.every_check:
         raise PermissionError("this payload didn't get every check that the measurement counts")
     check_gate(conn, c)  # before any lock: it asks the names service
-    if person_ids:
-        # Locked until this commits, so a Forget starting now waits and then finds the held row (#275).
-        if any(r[0] for r in conn.execute("SELECT excluded OR forgotten_at IS NOT NULL FROM persons WHERE id = ANY(%s) "
-                                          "ORDER BY id FOR SHARE", (list(person_ids),)).fetchall()):
-            raise PermissionError("job involves an excluded person; it never goes to the outside model")
+    if _kept_out(conn, person_ids):
+        raise PermissionError("job involves an excluded person; it never goes to the outside model")
     if not lock_sources(conn, session_ids):
         raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
+
+    # This job had it answered already, and stopped at a later call (#477). A summary is stored as it comes instead.
+    key = None if job_type == "session_summary" else _answer_key(conn, c, clean, schema)
+    if key and (kept := conn.execute("SELECT answer FROM outside_answers WHERE job_id = %s AND key = %s",
+                                     (job_id, key)).fetchone()):
+        conn.commit()  # let go of the locks: the job's next steps can take long
+        return kept[0]
 
     est_tokens = len(clean.json()) // 3 + 1500
     # Once you declined what a job can go on without, it isn't asked for again in that job, whatever is in it by then.
@@ -300,7 +306,39 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
 
     _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens, holds=holds)
     conn.commit()
-    return llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
+    answer = llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
+    if key:
+        _keep_answer(conn, job_id, key, answer, person_ids, session_ids)
+    return answer
+
+
+def _kept_out(conn, person_ids) -> bool:
+    """Whether one of these people is excluded or forgotten. They stay locked until this commits, so a Forget starting now
+    waits and then finds what was stored about them (#275)."""
+    return bool(person_ids) and any(r[0] for r in conn.execute(
+        "SELECT excluded OR forgotten_at IS NOT NULL FROM persons WHERE id = ANY(%s) ORDER BY id FOR SHARE",
+        (list(person_ids),)).fetchall())
+
+
+def _answer_key(conn, c: cfg.Config, clean: CleanPayload, schema: dict) -> str:
+    """What an answer is kept under: any other text, form of answer or model behind the gateway's name is another request."""
+    from .. import models
+
+    alias = c.get("analysis.models.outside") or "outside-reader"
+    model = (models.recorded(conn).get(alias) or {}).get("model")
+    return hashlib.sha256(json.dumps([clean.hash(), schema, alias, model], sort_keys=True).encode()).hexdigest()
+
+
+def _keep_answer(conn, job_id: int, key: str, answer: dict, person_ids, session_ids) -> None:
+    """Keep an answer until its job ends (#477), as it came: with stand-ins. Not when what it was made from went while the
+    model read it, nor when the job did."""
+    if not _kept_out(conn, person_ids) and lock_sources(conn, session_ids):
+        conn.execute("""INSERT INTO outside_answers (job_id, key, answer, person_ids, session_ids)
+                        SELECT id, %s, %s, %s, %s FROM jobs WHERE id = %s AND status = 'running' FOR KEY SHARE
+                        ON CONFLICT DO NOTHING""",
+                     (key, Jsonb(answer), [int(p) for p in person_ids or ()],
+                      sorted({int(x) for x in session_ids or ()}), job_id))
+    conn.commit()
 
 
 def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schema: dict) -> dict:
@@ -400,6 +438,14 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
                          JOIN pseudonyms ps ON ps.token = r->>'token'
                         WHERE ps.person_id = ANY(%(p)s::bigint[])))
            RETURNING o.job_id""", {"p": p, "s": s}).fetchall()
+    # And the answers kept for jobs that go on (#477), by what they were made from and whom they name.
+    conn.execute(
+        """DELETE FROM outside_answers a
+            WHERE a.person_ids && %(p)s::bigint[] OR a.session_ids && %(s)s::bigint[]
+               OR EXISTS (SELECT 1 FROM unnest(a.session_ids) u(id)
+                           WHERE NOT EXISTS (SELECT 1 FROM sessions g WHERE g.id = u.id))
+               OR EXISTS (SELECT 1 FROM pseudonyms ps WHERE ps.person_id = ANY(%(p)s::bigint[])
+                                                        AND strpos(a.answer::text, ps.token) > 0)""", {"p": p, "s": s})
     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", ([r[0] for r in gone if r[0]],))
     return len(gone)

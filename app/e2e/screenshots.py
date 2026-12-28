@@ -469,6 +469,35 @@ def _indexing_again(on: bool) -> None:
                             WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
 
 
+def _held_run(on: bool) -> None:
+    """The newest summary run stopped for a question (#429), or as the seed left it."""
+    from tealeaves import db
+    with db.tx() as conn:
+        newest = "id = (SELECT max(id) FROM analysis_runs WHERE kind = 'session_summary')"
+        if on:
+            conn.execute(f"""UPDATE analysis_runs SET status = 'held', result = result || '{{"reason":
+                             "gave way to a question, and carries on after it"}}' WHERE {newest}""")
+        else:
+            conn.execute(f"UPDATE analysis_runs SET status = 'done', result = result - 'reason' WHERE {newest} AND status = 'held'")
+
+
+_ANSWER = []
+
+
+def _nothing_read(on: bool) -> None:
+    """The first question answered with nothing to read (#429), or as the seed left it."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    with db.tx() as conn:
+        if not _ANSWER:
+            _ANSWER.extend(conn.execute("""SELECT f.payload, q.read_session_ids FROM questions q JOIN findings f ON f.id = q.finding_id
+                                           WHERE q.id = 1""").fetchone())
+        payload, read = ({"answer": None, "cited": []}, []) if on else _ANSWER
+        conn.execute("UPDATE findings SET payload = %s WHERE id = (SELECT finding_id FROM questions WHERE id = 1)", (Jsonb(payload),))
+        conn.execute("UPDATE questions SET read_session_ids = %s WHERE id = 1", (read,))
+
+
 def _reader_switched(state: str | None) -> None:
     """Another reading model in place (#411), with a third of the summaries by it: "offered", "running" once they are being
     made again, or None, as the seed left it."""
@@ -826,6 +855,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
                                           "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
                                  "press": ".askform button"}),
+        ("ask-nothing-read", "/ask/1", {"nothing_read": True}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -966,6 +996,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("apps-calls", "/apps/calls", {}),
         ("apps-calls-dark", "/apps/calls", {"dark": True}),
         ("runs", "/runs", {}),
+        ("runs-held", "/runs", {"held_run": True}),
         ("run", f"/runs/{seeded['pinned_run']}", {}),
         ("run-checked", "/runs/2", {}),
         ("regression", "/regression/1", {}),
@@ -1049,6 +1080,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
+    _nothing_read(setup.get("nothing_read", False))
+    _held_run(setup.get("held_run", False))
     _outside_summary(seeded, setup.get("outside_summary", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _setup_list(setup.get("setup_list", False))
