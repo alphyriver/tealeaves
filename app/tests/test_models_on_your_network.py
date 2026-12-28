@@ -1006,6 +1006,27 @@ def test_grouping_later_waits_for_the_privacy_checks(conn, wire, monkeypatch, er
 
 
 @needs_db
+@pytest.mark.parametrize("apart", [True, False])
+def test_your_own_models_topics_are_kept_while_only_the_search_models_server_is_down(conn, wire, monkeypatch, apart):
+    """#533: else each try would read every summary again. With one server the job waits, as before."""
+    from tealeaves import health, models
+    _chat_id, pid = _chat(conn)
+    cfg.set_state(conn, models.KEY, {"routes": [{"alias": a, "model": f"openai/{a}", "at": at} for a, at in (
+        ("local-reader", "one"), ("local-embed", "two" if apart else "one"))]})
+
+    def fails(self, texts):
+        raise llm_mod.ModelServerDown("the model server isn't answering", alias="local-embed")
+    monkeypatch.setattr(llm_mod.LLM, "embed", fails)
+    if not apart:
+        with pytest.raises(llm_mod.ModelServerDown):
+            _topics_run(conn, pid, route="local")
+        return
+    out, asked = _topics_run(conn, pid, route="local")
+    assert "left ungrouped: that waits" in out["grouped"] and asked == ["topics"] and out["topics"] == 4
+    assert cfg.get_state(conn, gate.SKIPPED_KEY) and health.waiting(conn, "local-embed") and not health.waiting(conn)
+
+
+@needs_db
 def test_topics_take_their_locks_in_one_order(conn, wire, monkeypatch):
     """A person's topics, the note, the model server: two job slots that took them in another order would stop each other."""
     from tealeaves import health

@@ -251,6 +251,16 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _failed_jobs(on: bool) -> None:
+    """Two jobs that failed for good, as Overview says at the top (#428), or none of these."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'screenshots-failed-%'")
+        for n in range(2 if on else 0):
+            conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, attempts, last_error, finished_at)
+                            VALUES ('gpu', 'open_loops', %s, 'failed', 3, 'the answer did not match', now())""", (f"screenshots-failed-{n}",))
+
+
 def _skip_group(title: str | None) -> None:
     """The group with this title skipped for its size, as when it grew after messages of it were stored (#312)."""
     from tealeaves import db
@@ -625,13 +635,16 @@ def _env(values: dict | None) -> None:
 def _models(state: str | None) -> None:
     """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
-    another embedding model waits for a restart, and the app waits longer than the gateway, or "downloading", where the
-    bundled Ollama has neither model yet. None: no record, as the seed left it."""
+    another embedding model waits for a restart, and the app waits longer than the gateway, "downloading", where the
+    bundled Ollama has neither model yet, "missing", where the reader's own Ollama doesn't have it (#428), or "one-down",
+    where the search model has a server of its own that isn't answering (#533). None: no record, as the seed left it."""
     from tealeaves import config as cfg
-    from tealeaves import db, models
+    from tealeaves import db, health, models
     for name in ("LLM_READER", "LLM_EMBED"):
         os.environ.pop(name, None)
     with db.tx() as conn:
+        health.found(conn, "local-reader")
+        health.forget_others(conn, ())
         conn.execute("DELETE FROM settings WHERE key IN (%s, 'llm.timeout_seconds') AND source <> 'yaml'",
                      (f"state.{models.KEY}",))
         conn.execute("DELETE FROM settings WHERE key = 'state.model_tests'")
@@ -657,7 +670,15 @@ def _models(state: str | None) -> None:
             for r in routes[:3]:
                 r |= {"has": False, "bundled": True}
             conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
+        if state in ("missing", "one-down"):
+            for r, mark in zip(routes, ("one", "one", "two")):
+                r["at"] = mark
+            routes[0]["has"] = state != "missing"
         cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": clock.time()})
+        if state == "missing":
+            health.mark_missing(conn, "local-reader", "qwen2.5:14b")
+        if state == "one-down":
+            health.mark_down(conn, "refused", False, "local-embed")
         if state in ("tested", "test-failed"):
             _model_tests(conn, routes, failed=state == "test-failed")
 
@@ -714,6 +735,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-models-downloading", "/status", {"download": "running"}),
         ("status-model-not-downloaded", "/status", {"download": "failed"}),
+        ("status-model-missing", "/status", {"models": "missing"}),
+        ("status-model-missing-dark", "/status", {"models": "missing", "dark": True}),
+        ("overview-model-missing", "/", {"models": "missing", "failed_jobs": True}),
+        ("overview-model-missing-dark", "/", {"models": "missing", "failed_jobs": True, "dark": True}),
+        ("status-model-server-down", "/status", {"models": "one-down"}),
+        ("settings-models-missing", "/settings/models", {"models": "missing"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
         ("status-names-unchecked", "/status", {"unchecked": True}),
@@ -978,6 +1005,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _tried(setup.get("tried_days_ago"))
     _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
+    _failed_jobs(setup.get("failed_jobs", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))

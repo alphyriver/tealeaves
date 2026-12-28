@@ -31,7 +31,20 @@ You need a machine with Docker and Compose. No graphics card is needed to start.
 
 4. **Open <http://127.0.0.1:8080>** and sign in as `admin`.
 
-[Installing](docs/install/install.md) says what you should see after each step, and [first steps](docs/install/first-steps.md) imports your chats. Everything that is counted works on any machine. Summaries and ratings need a [language model](docs/install/local-models.md), which `.env` can switch on. These steps are for release 0.13.0 and later.
+5. **Get a language model**, if you want summaries, ratings and answers to questions. Everything that is counted works without one.
+   Put `COMPOSE_PROFILES=ollama` in `.env`, and `GPU=nvidia` too if the machine has an NVIDIA card, then run
+   `docker compose up -d` again. Its two models, about 10 GB, download by themselves, and Status shows how far they are. To
+   download them yourself:
+
+   ```bash
+   docker compose exec ollama ollama pull qwen2.5:14b
+   docker compose exec ollama ollama pull bge-m3
+   ```
+
+   On [a model server of your own](docs/install/setups.md#your-own-model-server), put the models there first. While one is
+   missing, Overview and Status say which, and its jobs wait and then start by themselves.
+
+[Installing](docs/install/install.md) says what you should see after each step, and [first steps](docs/install/first-steps.md) imports your chats. [Local models](docs/install/local-models.md) says which machine a model needs. These steps are for release 0.13.0 and later.
 
 ## Try it with demo data
 

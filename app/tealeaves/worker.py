@@ -266,6 +266,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
         gate.record_reader(conn, c)  # and which model it is (#457)
         models.record(conn, c)  # which model each name goes to, for the Models page (#391)
+        conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own
         model_test.after_change(conn, c)  # a new or changed model is tested once (#392)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
@@ -282,9 +283,8 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["embedding_checked"] = time.time()
         embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
         conn.commit()
-    # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
-    leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
-    leave = tuple(set(leave) | model_download.held(conn))  # those whose own model isn't downloaded yet (#369)
+    # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model they need isn't there
+    leave = tuple((set() if rebuild.in_llm_hours(c) else jobs.MODEL_TYPES) | models.held(conn, c))
     if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
         state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
         gate.clear_unchecked(conn, c)
@@ -324,7 +324,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         # One that stopped early, or had nothing to index, may have asked no model, or none that answered
         if job_type in jobs.MODEL_TYPES and not {"skipped", "model_server"} & {*(res or {})} \
                 and (res or {}).get("embedded") != 0:
-            health.mark_ok(conn)
+            health.mark_ok(conn, *llm.answered)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
     except outbound.HeldForApproval as e:
@@ -363,8 +363,10 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-        if not isinstance(e, ModelMissing):  # its server is up, and may have the model that other jobs need (#369)
-            health.mark_down(conn, str(e), e.gateway)
+        if not isinstance(e, ModelMissing):
+            health.mark_down(conn, str(e), e.gateway, e.alias, llm.answered)
+        elif e.alias and not e.comes:  # its server is up, and may have the model that other jobs need (#428)
+            health.mark_missing(conn, e.alias, e.model)
         conn.commit()
         log.warning("[%s] %s waits: %s", queue, job_type, e)
     except outbound.SourceGone as e:  # deleted while the model read it: nothing was stored or sent (#307)
@@ -391,7 +393,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         finish_run(conn, run_id, "failed", {"error": logs.clean_addresses(str(e))[:500]})
         jobs.fail(conn, job_id, attempts, f"{e}\n{logs.clean_addresses(traceback.format_exc())[-1500:]}")
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
-            health.mark_ok(conn)
+            health.mark_ok(conn, *llm.answered)
         conn.commit()
         # the whole message is in jobs.last_error; the log gets its kind and where (#212)
         log.error("[%s] %s job %s failed (attempt %s): %s\n%s", queue, job_type, job_id, attempts,

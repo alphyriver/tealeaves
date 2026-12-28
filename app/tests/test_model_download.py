@@ -150,7 +150,7 @@ def test_the_worker_downloads_what_is_missing_and_the_jobs_that_need_it_wait_mea
 
 @needs_db
 @pytest.mark.parametrize("have, left, held", [
-    ("reader:14b", "embedder", {"embed_sessions", "ask"}), ("embedder:latest", "reader:14b", set(jobs.CHAT_TYPES))])
+    ("reader:14b", "embedder", {"embed_sessions", "ask", jobs.GROUPING}), ("embedder:latest", "reader:14b", set(jobs.CHAT_TYPES))])
 def test_a_model_that_cant_be_downloaded_holds_only_its_own_jobs(conn, ollama, monkeypatch, have, left, held):
     ollama.have, ollama.lines = [have], [{"error": "no internet"}]
     assert model_download.fetch_missing(_config()) == [] and ollama.pulled == [left]
@@ -252,17 +252,23 @@ def test_a_job_waits_for_a_model_the_bundled_ollama_does_not_have_yet(ollama):
     import httpx
     said = "OllamaException - {\"error\":\"model 'reader:14b' not found\"}"
     routes = ollama.routes
-    elsewhere = [(a, m.replace("ollama", "openai")) for a, m in routes]   # LLM_API_BASE without the MODEL_SERVER lines
-    for there, own, error in ((routes, set(), ModelMissing), (elsewhere, set(), LLMError),
-                              (routes, {"local-reader", "local-embed"}, LLMError)):   # an Ollama of your own
+    elsewhere = [(a, m.replace("ollama", "openai")) for a, m in routes]
+    for there, own, reader, search in (
+            (routes, set(), "it comes", "it comes"),
+            (elsewhere, set(), "missing", "missing"),   # LLM_API_BASE without the MODEL_SERVER lines
+            (routes, {"local-reader", "local-embed"}, "missing", LLMError)):   # an Ollama of your own, which can't be asked
         ollama.routes, ollama.elsewhere = there, own
         llm = LLM(_config())
         llm.http = httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(
             lambda request: httpx.Response(404, text=said)))
-        for call in (lambda: llm.chat("local-reader", [{"role": "user", "content": "x"}]), lambda: llm.embed(["x"])):
+        for call, expected in ((lambda: llm.chat("local-reader", [{"role": "user", "content": "x"}]), reader),
+                               (lambda: llm.embed(["x"]), search)):   # the answer names the reader, not the search model
             with pytest.raises(LLMError) as e:
                 call()
-            assert type(e.value) is error
+            if expected is LLMError:
+                assert type(e.value) is LLMError
+            else:
+                assert type(e.value) is ModelMissing and e.value.comes is (expected == "it comes")
 
 
 def test_without_a_graphics_card_mood_comes_from_the_word_list(monkeypatch, tmp_path):

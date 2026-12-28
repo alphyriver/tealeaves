@@ -864,9 +864,10 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         try:
             merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
         except NOT_NOW as e:
-            if ctx.route("topics") != "outside":
+            if ctx.route("topics") != "outside" and not _only_search_down(ctx, e):
                 raise
-            # The outside model was paid for these, so they are kept, and a job of their own groups them (#472)
+            # The outside model was paid for these, so they are kept, and a job of their own groups them (#472). So are
+            # those of your own model while only the search model's server is down: it goes on with other jobs (#533).
             grouped, not_grouped, stopped = {"grouping_failed": len(merged)}, f"that waits ({e})", e
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
@@ -879,7 +880,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     if stopped or ctx.group_later:
         gate.note_skipped(ctx.conn)
     if isinstance(stopped, ModelServerDown):
-        health.mark_down(ctx.conn, str(stopped), stopped.gateway)
+        health.mark_down(ctx.conn, str(stopped), stopped.gateway, stopped.alias)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
     if not_grouped:
         out["grouped"] = f"{len(rows)} topics left ungrouped: {not_grouped}"
@@ -895,6 +896,12 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
 # What an outage does to the call that names a group. The gate shuts too when the gateway doesn't say where a model runs.
 # A request that waits for your approval, or for the next month's budget, holds the whole job as before.
 NOT_NOW = (ModelServerDown, outbound.GateShut, ExtraCheckUnavailable, NameModelUnavailable)
+
+
+def _only_search_down(ctx: Ctx, e: Exception) -> bool:
+    """Whether what stopped the grouping is the search model's server, and your reading model runs on another one."""
+    return isinstance(e, ModelServerDown) and not e.gateway and e.alias == ctx.llm.embed_alias \
+        and health.server_of(ctx.conn, e.alias) != health.server_of(ctx.conn, ctx.llm.local_alias)
 
 
 def _topic_rows(pid: int, topics: dict[str, set[int]], started_of: dict, fit: dict, *, route, model, version) -> list[dict]:

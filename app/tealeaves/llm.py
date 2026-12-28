@@ -39,15 +39,21 @@ class LLMError(RuntimeError):
 
 class ModelServerDown(LLMError):
     """The model gateway, or the model server behind it, isn't answering. The job waits; it hasn't failed. gateway: it
-    was the gateway itself, so its next answer to anything shows that it is back."""
+    was the gateway itself, so its next answer to anything shows that it is back. alias: the gateway's name for the model
+    that was asked, whose server it is (#533)."""
 
-    def __init__(self, *args, gateway: bool = False):
+    def __init__(self, *args, gateway: bool = False, alias: str | None = None):
         super().__init__(*args)
-        self.gateway = gateway
+        self.gateway, self.alias = gateway, alias
 
 
 class ModelMissing(ModelServerDown):
-    """The bundled Ollama is up and hasn't downloaded this model yet (#369). The job waits; others go on."""
+    """The model server is up and doesn't have this model (#428). The job waits; others go on. comes: it is the bundled
+    Ollama, for which the worker downloads the model by itself (#369)."""
+
+    def __init__(self, *args, alias: str | None = None, model: str = "", comes: bool = False):
+        super().__init__(*args, alias=alias)
+        self.model, self.comes = model, comes
 
 
 class PromptTooLong(LLMError):
@@ -92,7 +98,17 @@ def _unreachable(status: int, text: str) -> bool:
     return status in (502, 503, 504) or (status == 500 and any(w.lower() in text.lower() for w in _UNREACHABLE))
 
 
-_NO_MODEL = re.compile(r"model .{1,200}? not found")  # Ollama's answer for a model it hasn't downloaded
+# How model servers word that they don't have a model: Ollama and llama-server's router "not found", vLLM "does not
+# exist", and others OpenAI's code. Any of these can also be about something else, so LLM._missing looks further.
+_NO_MODEL = re.compile(r"model .{1,200}? not found|model .{1,200}? does not exist|model_not_found", re.I)
+
+
+def _names_as_missing(text: str, model: str) -> bool:
+    """Whether the answer says it of this very model. An account that may not use a model is told so in one breath with
+    that it may not exist, which says nothing."""
+    return bool(model) and re.search(rf"model\W{{1,6}}{re.escape(model)}(:latest)?\W{{1,6}}(was )?(not found|does not exist)(?! or )",
+                                     text, re.I) is not None
+
 
 SLOW_SECONDS = 10  # a gateway that reports a timeout sooner than this didn't wait for a slow model
 
@@ -161,6 +177,7 @@ class LLM:
         self.local_alias = c.get("analysis.models.local") or "local-reader"
         self.outside_alias = c.get("analysis.models.outside") or "outside-reader"
         self.embed_alias = embed_alias(c)
+        self.answered: set[str] = set()  # the gateway's names for the models that gave an answer, or whose server did
         self.run_id: int | None = None  # the analysis run the calls belong to; the worker sets it (#86)
         # sampling and server settings (#82); see llm in config.DEFAULTS
         self.temperature = _number(c.get("llm.temperature"), 0.2)
@@ -426,21 +443,33 @@ class LLM:
         """What a request that was sent and not answered in time means: a slow model, unless its server is down."""
         up = self._server_up(alias) if local else None
         if up is False:
-            return ModelServerDown(f"the model server isn't answering: {type(e).__name__}")
+            return ModelServerDown(f"the model server isn't answering: {type(e).__name__}", alias=alias)
+        if up:
+            self.answered.add(alias)
         return ModelTooSlow(f"the model took longer than {self.timeout:g} seconds to answer (Model timeout in Settings)",
                             server_up=bool(up))
 
-    def _not_downloaded(self, alias: str, text: str) -> bool:
-        """Whether the answer says that the bundled Ollama doesn't have the model yet: the worker then downloads it
-        (model_download), and the job waits. Any other model, such as one on a server of your own, never comes by itself,
-        so there the job fails."""
-        from . import model_download
-        return bool(_NO_MODEL.search(text)) and alias in model_download.in_use(self.c) \
-            and bool(model_download.missing(self.c, [alias]))
+    def _missing(self, alias: str, status: int, text: str) -> ModelMissing | None:
+        """What to raise when the answer says that the server doesn't have the model, so the job waits for it (#428), else
+        None. Error texts differ, so the server's own list of models has to agree. Where that can't be asked, as only the
+        gateway has the server's key, or says nothing, the answer has to name this very model. Anything less sure is an
+        error like any other, whose job fails after its tries."""
+        from . import model_download, models
+        if status not in (400, 404, 500) or not _NO_MODEL.search(text):
+            return None
+        if alias in model_download.in_use(self.c) and (gone := model_download.missing(self.c, [alias])):
+            return ModelMissing("the model server doesn't have this model yet", alias=alias, model=next(iter(gone)), comes=True)
+        routes = [r for r in self._routes() if r.get("alias") == alias]
+        name = " and ".join(sorted({models.short(str(r.get("model") or "")) for r in routes}))
+        has = models.listed(self.c, routes)
+        if has is False or (has is None and _names_as_missing(text, name)):
+            return ModelMissing(f"the model server doesn't have the model {name}", alias=alias, model=name)
+        return None
 
     def _check_gave_up(self, r: httpx.Response, seconds: float, alias: str) -> None:
         """Raise ModelTooSlow when the gateway stopped waiting for a model server that is up."""
         if seconds >= SLOW_SECONDS and _gave_up(r.status_code, r.text) and self._server_up(alias):
+            self.answered.add(alias)
             raise ModelTooSlow(f"the model gateway stopped waiting for the model after {seconds:.0f} seconds "
                                "(request_timeout in its config)", server_up=True)
 
@@ -483,16 +512,17 @@ class LLM:
                 raise PromptTooLong(why, status=r.status_code)
             if local:
                 self._check_gave_up(r, time.monotonic() - t0, alias)
+                if gone := self._missing(alias, r.status_code, r.text):  # LiteLLM can word it as a lost connection
+                    raise gone
             if r.status_code >= 500 and attempt < 2:
                 time.sleep(5 * (attempt + 1))
                 continue
             if r.status_code != 200:
                 if local and _unreachable(r.status_code, r.text):
-                    raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
-                if local and self._not_downloaded(alias, r.text):
-                    raise ModelMissing("the model server doesn't have this model yet")
+                    raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})", alias=alias)
                 raise LLMError(f"LiteLLM {r.status_code}: {logs.clean_addresses(r.text)[:500]}", status=r.status_code)
             data = r.json()
+            self.answered.add(alias)
             self.last_finish_reason = data["choices"][0].get("finish_reason")
             self.last_text = data["choices"][0]["message"]["content"] or ""
             self.last_usage = data.get("usage") or {}
@@ -588,13 +618,14 @@ class LLM:
         except httpx.HTTPError as e:
             raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
         self._check_gave_up(r, time.monotonic() - t0, self.embed_alias)
+        if gone := self._missing(self.embed_alias, r.status_code, r.text):
+            raise gone
         if r.status_code != 200 and _unreachable(r.status_code, r.text):
-            raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
-        if r.status_code != 200 and self._not_downloaded(self.embed_alias, r.text):
-            raise ModelMissing("the model server doesn't have this model yet")
+            raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})", alias=self.embed_alias)
         if r.status_code != 200:
             raise LLMError(f"embeddings {r.status_code}: {logs.clean_addresses(r.text)[:300]}", status=r.status_code)
         data = r.json()
+        self.answered.add(self.embed_alias)
         self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
         return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
 
