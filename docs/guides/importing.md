@@ -43,7 +43,9 @@ upload instead.
 
 **HTML exports** work too, with less detail. They carry no ids for people, only names, so someone who also comes in through
 JSON or a pull can show up as two people, and edits aren't recorded. In a one-to-one chat the app works out which name is
-yours. For group chats, add your display name under Settings, Account, Your names.
+yours. For group chats, add your display name under Settings, Account, Your names, before uploading. Where tealeaves
+couldn't tell which messages are yours, the import's page says so: add the name, then upload a newer export of the chat,
+one with messages since the last.
 
 ### Without the web app
 
