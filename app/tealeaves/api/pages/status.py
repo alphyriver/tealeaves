@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, health, jobs, logs, model_download, model_switch, models, photos, readiness, recovery, schedules
 from ... import telegram_account as tg
+from ...analysis import retrieval
 from ... import words as vocab
 from ...metrics import push
 from ...privacy import gate
@@ -21,7 +22,7 @@ router = APIRouter()
 
 def _problems(conn, tz) -> list[dict]:
     """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
-    holding the GPU (#78), the model server not answering, your own model waiting for the names service (#467), an
+    holding the GPU (#78), a model that its server doesn't have or whose server isn't answering (#428, #533), your own model waiting for the names service (#467), an
     embedding model that isn't on your network (#408)."""
     out = []
     now = datetime.now(tz)
@@ -39,20 +40,18 @@ def _problems(conn, tz) -> list[dict]:
     hold = _gpu_paused(conn, tz)
     if hold:
         out.append(hold)
-    ms = health.state(conn)
+    c = cfg.Config.load(conn)
     download = model_download.state(conn)
     if download:
         def reads(name):
             return "reading" in download["for"].get(name, ())
-        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name)} for name, why in download["failed"].items()]
+        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name), "also": retrieval.on(c),
+                 "command": models.pull_command(name)} for name, why in download["failed"].items()]
         if download["model"]:
-            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]),
+            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]), "also": retrieval.on(c),
                         "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
-    # Not while the reading model is missing: the server is up, and has no model to answer with yet
-    if ms["down_since"] and not model_download.held_by(conn, "session_summary"):
-        out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
-                    "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
-    c = cfg.Config.load(conn)
+    out += [{**s, **({"last_ok": _since_day(s["last_ok"].astimezone(tz), now)} if s.get("last_ok") else {})}
+            for s in models.stops(conn, c)]
     if gate.unchecked(conn):
         out.append({"kind": "unchecked", "why": gate.why_stand_ins(c)})
     if c.get("analysis.embeddings", True) and (why := gate.embedding_refused(conn, c)):
@@ -145,6 +144,8 @@ def home(request: Request):
         for group in view["follow_ups"].values():
             local_days(group["rows"], tz)
         paused = _problems(conn, tz)
+        if (n := overview.failed_jobs(conn)) and not readiness.demo():  # it stands with what stops the work (#428)
+            paused.append({"kind": "failed", "text": overview.failed_words(n)})
         decision = decision_note(conn, request)
     return render(request, "overview.html", o=view, paused=paused, decision=decision)
 

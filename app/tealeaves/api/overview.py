@@ -257,15 +257,22 @@ def system_line(conn, now: datetime, budget: int) -> dict:
     return line
 
 
+def failed_jobs(conn) -> int:
+    """How many jobs failed for good and whose work hasn't been done since."""
+    return conn.execute("""SELECT count(*) FROM jobs f WHERE status = 'failed' AND NOT EXISTS (
+                               SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id AND d.status = 'done')
+                        """).fetchone()[0]
+
+
+def failed_words(n: int) -> str:
+    return f"{_plural(n, 'job')} failed and {'needs' if n == 1 else 'need'} a look."
+
+
 def _worker_line(conn) -> dict:
-    running, waiting_n, failed = conn.execute(
-        """SELECT count(*) FILTER (WHERE status = 'running'), count(*) FILTER (WHERE status = 'pending'),
-                  count(*) FILTER (WHERE status = 'failed' AND NOT EXISTS (
-                      SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id AND d.status = 'done'))
-           FROM jobs f""").fetchone()
-    if failed:
-        return {"ok": False, "busy": True, "text": f"{_plural(failed, 'job')} failed and {'needs' if failed == 1 else 'need'} "
-                                     f"a look."}
+    running, waiting_n = conn.execute("""SELECT count(*) FILTER (WHERE status = 'running'),
+                                                count(*) FILTER (WHERE status = 'pending') FROM jobs""").fetchone()
+    if failed := failed_jobs(conn):
+        return {"ok": False, "busy": True, "text": failed_words(failed)}
     if running:
         more = f", with {waiting_n:,} more waiting" if waiting_n else ""
         return {"ok": True, "busy": True, "text": f"The worker is running {_plural(running, 'job')}{more}."}

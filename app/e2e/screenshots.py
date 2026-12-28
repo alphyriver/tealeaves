@@ -264,6 +264,16 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _failed_jobs(on: bool) -> None:
+    """Two jobs that failed for good, as Overview says at the top (#428), or none of these."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'screenshots-failed-%'")
+        for n in range(2 if on else 0):
+            conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, attempts, last_error, finished_at)
+                            VALUES ('gpu', 'open_loops', %s, 'failed', 3, 'the answer did not match', now())""", (f"screenshots-failed-{n}",))
+
+
 def _skip_group(title: str | None) -> None:
     """The group with this title skipped for its size, as when it grew after messages of it were stored (#312)."""
     from tealeaves import db
@@ -519,6 +529,14 @@ def _read_in_part(seeded: dict, on: bool) -> None:
                      (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
 
 
+def _outside_summary(seeded: dict, on: bool) -> None:
+    """The summary of the conversation shown, as written by an outside model (#545), or by your own."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE findings SET route = %s WHERE kind = 'summary' AND session_id = %s",
+                     ("outside" if on else "local", seeded["conversation"]))
+
+
 def _merged(seeded: dict, on: bool) -> None:
     """The record of a merge of two entries into Mei (#406), or none."""
     from tealeaves import db
@@ -638,13 +656,16 @@ def _env(values: dict | None) -> None:
 def _models(state: str | None) -> None:
     """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
-    another embedding model waits for a restart, and the app waits longer than the gateway, or "downloading", where the
-    bundled Ollama has neither model yet. None: no record, as the seed left it."""
+    another embedding model waits for a restart, and the app waits longer than the gateway, "downloading", where the
+    bundled Ollama has neither model yet, "missing", where the reader's own Ollama doesn't have it (#428), or "one-down",
+    where the search model has a server of its own that isn't answering (#533). None: no record, as the seed left it."""
     from tealeaves import config as cfg
-    from tealeaves import db, models
+    from tealeaves import db, health, models
     for name in ("LLM_READER", "LLM_EMBED"):
         os.environ.pop(name, None)
     with db.tx() as conn:
+        health.found(conn, "local-reader")
+        health.forget_others(conn, ())
         conn.execute("DELETE FROM settings WHERE key IN (%s, 'llm.timeout_seconds') AND source <> 'yaml'",
                      (f"state.{models.KEY}",))
         conn.execute("DELETE FROM settings WHERE key = 'state.model_tests'")
@@ -670,7 +691,15 @@ def _models(state: str | None) -> None:
             for r in routes[:3]:
                 r |= {"has": False, "bundled": True}
             conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
+        if state in ("missing", "one-down"):
+            for r, mark in zip(routes, ("one", "one", "two")):
+                r["at"] = mark
+            routes[0]["has"] = state != "missing"
         cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": clock.time()})
+        if state == "missing":
+            health.mark_missing(conn, "local-reader", "qwen2.5:14b")
+        if state == "one-down":
+            health.mark_down(conn, "refused", False, "local-embed")
         if state in ("tested", "test-failed"):
             _model_tests(conn, routes, failed=state == "test-failed")
 
@@ -734,6 +763,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-models-downloading", "/status", {"download": "running"}),
         ("status-model-not-downloaded", "/status", {"download": "failed"}),
+        ("status-model-missing", "/status", {"models": "missing"}),
+        ("status-model-missing-dark", "/status", {"models": "missing", "dark": True}),
+        ("overview-model-missing", "/", {"models": "missing", "failed_jobs": True}),
+        ("overview-model-missing-dark", "/", {"models": "missing", "failed_jobs": True, "dark": True}),
+        ("status-model-server-down", "/status", {"models": "one-down"}),
+        ("settings-models-missing", "/settings/models", {"models": "missing"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
         ("status-names-unchecked", "/status", {"unchecked": True, "reader": "unknown"}),
@@ -797,6 +832,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True, "reader": "unknown"}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
+        ("conversation-outside-summary", f"/conversations/{seeded['conversation']}", {"outside_summary": True}),
         ("chats", "/chats", {}),
         ("chats-dark", "/chats", {"dark": True}),
         ("chats-long-names", "/chats", {"long_names": True}),
@@ -1006,12 +1042,14 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _tried(setup.get("tried_days_ago"))
     _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
+    _failed_jobs(setup.get("failed_jobs", False))
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     _own_reads(setup.get("own_reads"))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
+    _outside_summary(seeded, setup.get("outside_summary", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _setup_list(setup.get("setup_list", False))
     _merged(seeded, setup.get("merged", False))
@@ -1061,6 +1099,18 @@ def arrange(page, setup: dict) -> None:
         page.wait_for_load_state("networkidle")
 
 
+def shoot(page, path: Path) -> None:
+    """The whole page in one picture, the same wherever opening a fold or following a link had scrolled it to (#558):
+    what stays in view while scrolling (the menu, the "On this page" list and its mark) is drawn at the top, and a bar
+    that stays at the foot of the screen goes where it rests."""
+    page.evaluate("""() => {
+        document.querySelectorAll('.savebar, #chats-said').forEach(b => b.style.position = 'static');
+        scrollTo({top: 0, left: 0, behavior: 'instant'});
+        return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));  // the mark follows
+    }""")
+    page.screenshot(path=str(path), full_page=True)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
@@ -1100,9 +1150,7 @@ def main(argv=None) -> int:
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
-                # A whole page in one picture has no scrolling, so a bar that stays in view goes where it rests.
-                page.evaluate("document.querySelectorAll('.savebar').forEach(b => b.style.position = 'static')")
-                page.screenshot(path=str(out / file), full_page=True)
+                shoot(page, out / file)
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()
