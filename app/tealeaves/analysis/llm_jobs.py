@@ -208,6 +208,7 @@ class Ctx:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
+        # Only pseudonymise() asks again, and is stricter when it has moved outside by then.
         outside = gate.reader_outside(self.c)
         stand_ins = _reads_stand_ins(self.c, outside)
         if stand_ins:

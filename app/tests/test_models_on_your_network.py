@@ -693,33 +693,29 @@ def test_a_place_that_changes_during_the_call_changes_nothing_in_it(moving, befo
     assert (SECRET in sent, "Person_" in sent) == (not stand_ins, stand_ins)
     assert SECRET in summary and "Person_" not in summary
     assert model == "local-reader" + ("+stand-ins" if stand_ins else "")
-    assert strict == ([before == "outside"] if stand_ins else [])  # cleaned for the place read at the start
+    # Strictly when it was outside at the start, or is by the time the text is cleaned
+    assert strict == ([before == "outside" or moment == "before the text is cleaned"] if stand_ins else [])
 
 
 @needs_db
-def test_the_text_is_cleaned_for_the_place_read_at_the_start(conn, wire, monkeypatch):
-    """One answer decides whether a text is replaced and how strictly (#488): a check that can't be done stops a text for
-    a model that was outside, also when it is home by the time the text is cleaned."""
+@pytest.mark.parametrize("places, own_reads", [(["outside", "lan"], "names"), (["lan", "outside"], "stand_ins")])
+def test_a_text_is_cleaned_strictly_when_either_answer_says_outside(conn, wire, monkeypatch, places, own_reads):
+    """How strictly a text is cleaned only ever goes up (#488): a check that can't be done stops a text for a model that
+    was outside at the start of the call, or is by the time the text is cleaned."""
     from tealeaves.privacy.anonymiser import Anonymiser, UnreadableFinds
     _seed(conn)
     conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
                  "VALUES ('person', 'made with another key', 'x', 'Person_900', 'presidio')")
     conn.commit()
-    ctx, asked = _llm_ctx(conn), []
-
-    def place(c):
-        asked.append(1)
-        return "outside" if len(asked) == 1 else "lan"
-    monkeypatch.setattr(gate, "reader_place", place)
+    ctx, now = _llm_ctx(conn, analysis__own_model_reads=own_reads), list(places)
+    monkeypatch.setattr(gate, "reader_place", lambda c: now.pop(0) if len(now) > 1 else now[0])
     with pytest.raises(UnreadableFinds, match="1 saved finds can't be decrypted"):
         ctx.run("session_summary", "", f"{SECRET} said hello", [])
-    assert len(asked) == 1 and "/v1/chat/completions" not in wire.paths()
-    anon = Anonymiser(conn, _cfg())  # what goes to anyone else leaves, whatever the caller says of your own model
-    with pytest.raises(UnreadableFinds):
-        anon.pseudonymise("hello", purpose="outside:session_summary", leaves=False)
+    assert "/v1/chat/completions" not in wire.paths()
     monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
-    with pytest.raises(UnreadableFinds):  # and a caller that doesn't say has it asked
-        anon.pseudonymise("hello", purpose="local:session_summary")
+    for purpose in ("outside:session_summary", "local:session_summary"):  # a caller can't turn it off
+        with pytest.raises(UnreadableFinds):
+            Anonymiser(conn, _cfg()).pseudonymise("hello", purpose=purpose, leaves=False)
 
 
 def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):
