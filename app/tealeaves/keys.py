@@ -26,7 +26,8 @@ Files are written owner and group read only (0640) in a folder only they can ope
 --group when given. Values are never printed or logged; the output names the files. --writable DIR also lets that
 group write in DIR, for the backups folder the backup service writes in as its own user.
 
-tools/make_secrets.sh does the same on the host for app/docker-compose.yml; a test keeps their lists the same.
+tools/make_secrets.sh does the same on the host for app/docker-compose.yml; a test keeps their lists the same, apart
+from the keys of single models, which that file doesn't have.
 """
 from __future__ import annotations
 
@@ -63,9 +64,11 @@ GENERATED = {
     "admin_password": _token,     # the built-in admin's password for the web pages (#6)
 }
 
+MODELS = ("llm_reader_api_key", "llm_reader_alt_api_key", "llm_embed_api_key")  # the key of one model's own server (#397)
 OUTSIDE = (
     "outside_model_api_key",      # only if you choose an outside model
     "model_server_api_key",       # only if your own model server needs a key
+    *MODELS,
     "backup_age_recipient",       # the backups' age public key (docs/guides/backups.md)
     "telegram_api_id",            # the Telegram pull, from https://my.telegram.org
     "telegram_api_hash",

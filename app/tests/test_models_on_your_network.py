@@ -242,6 +242,26 @@ def _served_at(url):
     return _cfg(llm__model_server={"kind": "openai", "url": url, "ids": {}})
 
 
+def test_each_model_goes_by_its_own_address(wire, monkeypatch):
+    """With an address for each model (#397), one that is at home says nothing about the others."""
+    monkeypatch.setenv("READER_API_BASE", HOME)
+    monkeypatch.setenv("READER_MODEL", "openai/reader")
+    wire.at["local-embed"] = AWAY
+    client = llm_mod.LLM(_cfg())
+    assert gate.reader_place(_cfg()) == "lan" and client.count_tokens(SECRET) == 3
+    wire.sent.clear()
+    with pytest.raises(llm_mod.NotOnYourNetwork, match="local-embed runs at an address outside"):
+        client.embed([SECRET])
+    assert SECRET not in wire.bodies()
+    monkeypatch.setenv("READER_API_BASE", AWAY)
+    wire.at |= {"local-embed": HOME, "local-reader": AWAY}
+    gate._PLACE.clear()   # the reader's place is kept for a moment
+    client = llm_mod.LLM(_cfg())
+    assert gate.reader_place(_cfg()) == "outside"   # so it reads stand-ins only
+    assert client.count_tokens(SECRET) == llm_mod.estimate_tokens(SECRET) and SECRET not in wire.bodies()
+    assert client.embed([SECRET]) and SECRET in wire.bodies()
+
+
 def test_text_is_counted_by_the_model_server_only_on_your_network(wire, monkeypatch):
     here = llm_mod.LLM(_served_at("http://192.168.1.20:8080"))
     assert here.count_tokens(SECRET) == 3 and SECRET in wire.bodies()

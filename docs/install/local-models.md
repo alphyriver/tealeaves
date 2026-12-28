@@ -65,8 +65,6 @@ LLM_API_BASE=http://192.168.1.20:8080/v1
 LLM_READER=openai/qwen2.5-14b-instruct
 LLM_READER_ALT=openai/qwen3-14b
 LLM_EMBED=openai/bge-m3
-TEALEAVES__LLM__MODEL_SERVER__KIND=openai
-TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
 ```
 
 What the three model lines set, with the name the app asks the model gateway for:
@@ -82,13 +80,43 @@ About these lines:
 - The embedding model must give 1024-dimension vectors, as bge-m3 does, and be served with embeddings on
     (`--embeddings` for llama-server).
 - If the server needs a key, set it as `MODEL_SERVER_API_KEY`.
-- `TEALEAVES__LLM__MODEL_SERVER__URL` is the same server, with or without `/v1`. Each model job records which models it
-    had: llama-server in router mode gives the settings that pick the weights and shape the output, a single-model
-    llama-server gives size, parameter count and quantisation, and other servers may give only the model id.
-- Keep it on your own network, and the model gateway too. When the reader's address or the gateway's is outside it, the app treats that model as an outside one: it
-    reads stand-ins only, and nothing is sent to an outside model or the reviewing model. When the embedding model's address
-    or the gateway's is outside it, nothing is sent to that model, so questions and search by meaning are off
+- tealeaves also asks the reader's server which models it has, and each model job records them: llama-server in router
+    mode gives the settings that pick the weights and shape the output, a single-model llama-server gives size, parameter
+    count and quantisation, and other servers may give only the model id.
+- Keep it on your own network, and the model gateway too. When the reader's address or the gateway's is outside it, the app
+    treats that model as an outside one: it reads stand-ins only, and nothing is sent to an outside model or the reviewing
+    model. When the embedding model's address or the gateway's is outside it, nothing is sent to that model, so questions
+    and search by meaning are off
     ([privacy](../reference/privacy.md#how-pseudonymising-works)).
+
+### Each model on its own server
+
+A model that runs somewhere else gets a line with its own address, and one with its own key if that server needs one. The
+others stay at `LLM_API_BASE`. For example, with the reader on one machine and the embedding model on another:
+
+```bash
+LLM_API_BASE=http://192.168.1.20:8080/v1
+LLM_READER=openai/qwen2.5-14b-instruct
+LLM_EMBED=openai/bge-m3
+LLM_EMBED_API_BASE=http://192.168.1.22:8080/v1
+```
+
+| Model | Its address | Its key |
+| --- | --- | --- |
+| The reader | `LLM_READER_API_BASE` | `LLM_READER_API_KEY` |
+| The second reader | `LLM_READER_ALT_API_BASE` | `LLM_READER_ALT_API_KEY` |
+| The embedding model | `LLM_EMBED_API_BASE` | `LLM_EMBED_API_KEY` |
+
+- `MODEL_SERVER_API_KEY` goes only to models at `LLM_API_BASE`, so no server sees another one's key.
+- **To keep the embedding model in the bundled Ollama** and the reader on your own server, set `COMPOSE_PROFILES=ollama`,
+    and give only the reader an address: `LLM_READER` and `LLM_READER_API_BASE`. The embedding model then downloads by
+    itself, about 1 GB, and works without a graphics card.
+- **If `.env` has `TEALEAVES__LLM__MODEL_SERVER__URL` and `TEALEAVES__LLM__MODEL_SERVER__KIND`** from an earlier version,
+    remove both. They still win, so the app would go on asking the old address about the reader. It never sends that address
+    the reader's own key.
+- The app asks only the reader's server how much a model reads at once. If another reader has less than 16,384 tokens of
+    context, set `TEALEAVES__ANALYSIS__CONTEXT_TOKENS` to what it has.
+- When a model moves back to `LLM_API_BASE`, leave its key line there but empty. A line that is missing keeps the old key.
 
 ### With app/docker-compose.yml
 

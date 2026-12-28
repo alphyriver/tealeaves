@@ -75,8 +75,8 @@ model wait. It is tried again every minute. Only the bundled Ollama downloads by
 on a model server of your own, load the models the `LLM_*` lines name there.
 
 **"Summaries are paused: the model server isn't answering."** Nothing is lost, and they carry on by themselves once it
-answers. Check that Ollama runs (it starts only with `ollama` in `COMPOSE_PROFILES`), or that the server in `LLM_API_BASE` can be reached
-from a container. `127.0.0.1` there means the container itself: use the machine's own address.
+answers. Check that Ollama runs (it starts only with `ollama` in `COMPOSE_PROFILES`), or that the server in `LLM_API_BASE`, or in the model's
+own address line such as `LLM_READER_API_BASE`, can be reached from a container. `127.0.0.1` there means the container itself: use the machine's own address.
 
 **A job fails after three slow tries.** The model took over 10 minutes for one answer, which happens to long conversations
 [without a GPU](../install/local-models.md#without-an-nvidia-gpu). The timeout is under Settings, Server.

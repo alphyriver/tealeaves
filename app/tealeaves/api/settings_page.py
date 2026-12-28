@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from .. import config as cfg, rebuild, schedules
+from .. import config as cfg, logs, rebuild, runs, schedules
 from ..privacy import outbound
 
 
@@ -365,7 +365,10 @@ def _regions(c: cfg.Config) -> str:
 
 def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
     """Settings the server reads when it starts: (what, now, its config.yaml keys)."""
-    ms = c.get("llm.model_server") or {}
+    try:
+        kind, url = runs.model_server(c)
+    except ValueError as e:  # a kind it doesn't know: Settings says so instead of failing
+        kind, url = str(e), ""
     clf = c.get("analysis.classifier") or {}
     names = ("local", "outside", "embed")
     return [
@@ -375,7 +378,7 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
          tuple(f"analysis.models.{k}" for k in names)),
         ("Mood scoring", f"{clf.get('backend')}, device {clf.get('device')}", ("analysis.classifier",)),
         ("Model gateway", c.get("llm.base_url") or "", ("llm.base_url",)),
-        ("Model server", f"{ms.get('kind')}" + (f", {ms.get('url')}" if ms.get("url") else ""), ("llm.model_server",)),
+        ("Model server", kind + (f", {logs.plain_address(url)}" if url else ""), ("llm.model_server",)),
         ("How the model answers", _sampling(c),
          ("llm.temperature", "llm.rating_temperature", "llm.json_schema", "llm.cache_prompt", "llm.thinking")),
         ("Server for connected apps",
