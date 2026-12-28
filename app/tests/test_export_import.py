@@ -145,5 +145,5 @@ def test_inbox_candidates(tmp_path):
     (tmp_path / ".upload-1.part").write_text("")
     (tmp_path / "done").mkdir()
     (tmp_path / "notes.txt").write_text("")
-    names = [p.name for p in importer_service._candidates(tmp_path)]
+    names = sorted(p.name for p in importer_service._candidates(tmp_path))  # the order: test_inbox_names.py
     assert names == ["ChatExport_html", "export.zip", "result.json"]

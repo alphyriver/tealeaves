@@ -605,7 +605,7 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     assert trained[1] is True  # GLiNER was gone by the time training started
     assert (out / names.META_FILE).exists() and gliners == [("gliner", "cpu")] and freed == ["cpu"]
     again = json.loads((out / names.META_FILE).read_text())
-    assert again["version"] == "2" and again["archive_id"] == archive  # the same database, the same id
+    assert again["version"] == "3" and again["archive_id"] == archive  # the same database, the same id
     # the GPU is held from training on, entered after the data is built, its keep() given to train(); with GLiNER
     # flagging (on the GPU), from before the data is built
     steps = []

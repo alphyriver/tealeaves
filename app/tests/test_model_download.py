@@ -19,6 +19,7 @@ class Server:
         self.have = ["other:7b"]
         self.pulled, self.lines = [], None
         self.status = 200
+        self.elsewhere: set[str] = set()
         self.routes = [("local-reader", "ollama_chat/reader:14b"), ("local-reader-alt", "ollama_chat/second:14b"),
                        ("local-embed", "ollama/embedder"), ("outside-reader", "someone/model")]
         me = self
@@ -37,8 +38,8 @@ class Server:
                 if self.path == "/api/tags":
                     self.answer(json.dumps({"models": [{"name": n, "digest": "d"} for n in me.have]}).encode())
                 else:
-                    self.answer(json.dumps({"data": [{"model_name": a, "litellm_params": {"model": m, "api_base": me.url}}
-                                                     for a, m in me.routes]}).encode())
+                    self.answer(json.dumps({"data": [{"model_name": a, "litellm_params": {
+                        "model": m, "api_base": "http://127.0.0.1:9" if a in me.elsewhere else me.url}} for a, m in me.routes]}).encode())
 
             def do_POST(self):
                 name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
@@ -84,14 +85,19 @@ def test_only_the_models_in_use_that_the_bundled_ollama_lacks_are_missing(ollama
     assert models._has({"kind": "ollama", "models": {"embedder:latest": "d"}}, ollama.url,
                        {"model": "ollama/library/embedder", "api_base": ollama.url}) is True
     ollama.have = []
-    assert not model_download.missing(_config(kind="openai", url=ollama.url))
-    assert not model_download.missing(_config(url="http://127.0.0.1:9"))   # an Ollama of your own is left as it is
+    assert list(model_download.missing(_config(kind="openai", url="http://127.0.0.1:9"))) == [
+        "library/reader:14b", "library/embedder"]   # it goes by the routes, not by the server the app asks about the reader
+    ollama.elsewhere = {"local-reader"}   # on a server of your own, an Ollama included (#397): left as it is
+    assert model_download.missing(c) == {"library/embedder": ["local-embed"]}
     ollama.routes = []
     assert not model_download.missing(c)
 
 
-def test_nothing_is_missing_while_ollama_does_not_answer(monkeypatch):
+def test_nothing_is_missing_while_ollama_does_not_answer(ollama, monkeypatch):
+    ollama.elsewhere = {"local-reader", "local-embed"}   # the routes lead to a bundled Ollama that is down
     monkeypatch.setattr(runs, "BUNDLED_OLLAMA", "http://127.0.0.1:9")
+    assert not model_download.missing(_config())
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")   # and the gateway
     assert not model_download.missing(_config())
 
 
@@ -247,10 +253,10 @@ def test_a_job_waits_for_a_model_the_bundled_ollama_does_not_have_yet(ollama):
     said = "OllamaException - {\"error\":\"model 'reader:14b' not found\"}"
     routes = ollama.routes
     elsewhere = [(a, m.replace("ollama", "openai")) for a, m in routes]   # LLM_API_BASE without the MODEL_SERVER lines
-    for c, there, error in ((_config(), routes, ModelMissing), (_config(), elsewhere, LLMError),
-                            (_config(kind="openai", url="http://127.0.0.1:9"), routes, LLMError)):
-        ollama.routes = there
-        llm = LLM(c)
+    for there, own, error in ((routes, set(), ModelMissing), (elsewhere, set(), LLMError),
+                              (routes, {"local-reader", "local-embed"}, LLMError)):   # an Ollama of your own
+        ollama.routes, ollama.elsewhere = there, own
+        llm = LLM(_config())
         llm.http = httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(
             lambda request: httpx.Response(404, text=said)))
         for call in (lambda: llm.chat("local-reader", [{"role": "user", "content": "x"}]), lambda: llm.embed(["x"])):

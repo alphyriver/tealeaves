@@ -171,6 +171,11 @@ def test_a_model_server_of_your_own_may_have_a_key_whatever_kind_it_is(conn, sec
     assert "uses MODEL_SERVER_API_KEY (if you gave one)." in _items(conn)["secrets"].text
 
 
+def test_a_model_with_an_address_of_its_own_may_have_a_key_of_its_own(conn, secrets, monkeypatch):
+    monkeypatch.setenv("LLM_EMBED_API_BASE", "http://192.168.1.20:8000/v1")
+    assert "uses LLM_EMBED_API_KEY (if you gave one)." in _items(conn)["secrets"].text
+
+
 def test_a_sign_on_secret_in_a_file_needs_no_session_key(conn, secrets):
     conn.execute("INSERT INTO auth_config (id, client_secret_enc) VALUES (1, 'x') "
                  "ON CONFLICT (id) DO UPDATE SET client_secret_enc = 'x'")

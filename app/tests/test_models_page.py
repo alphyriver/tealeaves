@@ -9,6 +9,7 @@ import time
 from html import unescape
 from pathlib import Path
 
+import httpx
 import pytest
 import yaml
 
@@ -216,7 +217,8 @@ def test_where_a_model_runs_is_said_as_the_privacy_checks_say_it(conn, one_env, 
     def kept(*routes):
         conn.execute("DELETE FROM settings")
         _record(conn, _cfg(), list(routes))
-        return {k: v for k, v in models._routes(conn)[0]["local-reader"].items() if k != "server"}
+        got = models._routes(conn)[0]["local-reader"]
+        return {k: got[k] for k in ("alias", "model", "place", "has")}
     at = ["lan"]
     monkeypatch.setattr(gate, "gateway_place", lambda c: at[0])
     assert kept(here) == {"alias": "local-reader", "model": "openai/reader:14b", "place": "lan", "has": True}
@@ -271,6 +273,27 @@ def test_a_model_that_the_server_has_under_another_name_isnt_missing(conn, one_e
     assert _roles(conn)["reader"].note == "The model server doesn't have this model. Check the name, or add the model there."
     _used(conn, "local-reader", "session_summary")   # it answers to a name that it doesn't list
     assert _roles(conn)["reader"].state == "ready"
+
+
+@needs_db
+def test_a_model_on_the_bundled_ollama_is_looked_for_there_when_the_reader_is_elsewhere(conn, one_env, monkeypatch):
+    """#397: each model can have an address of its own."""
+    from tealeaves import runs
+    routes = [{**ROUTES[0], "model": "openai/reader", "api_base": "http://192.168.1.20:8080"}, *ROUTES[1:]]
+    monkeypatch.setattr(runs, "model_server", lambda c: ("openai", "http://192.168.1.20:8080"))
+    monkeypatch.setattr(runs, "bundled_models", lambda: {"second:14b": "d"})
+    _known(conn, monkeypatch, served=("reader",), kind="openai", routes=routes)
+    got = _roles(conn)
+    assert [got[i].state for i in ("reader", "embeddings", "comparison")] == ["ready", "downloading", "ready"]
+
+    def off():
+        raise httpx.ConnectError("off")
+    monkeypatch.setattr(runs, "bundled_models", off)
+    _record(conn, _cfg(), routes)
+    got = _roles(conn)
+    assert got["reader"].state == "ready"
+    assert (got["embeddings"].state, got["embeddings"].note) == (
+        "failing", "The model server isn't answering. Its jobs wait, and carry on once it does.")
 
 
 @needs_db
@@ -382,7 +405,6 @@ def test_the_steps_on_the_page_name_every_line(conn, monkeypatch, one_env):
 @needs_db
 def test_a_model_server_that_is_off_is_never_ready(conn, monkeypatch, one_env):
     """The worker finds out by itself, with no job queued, and one that is only slow or wants a key isn't off."""
-    import httpx
     from tealeaves import config as cfg, models, runs
     says: list = [None]
 
