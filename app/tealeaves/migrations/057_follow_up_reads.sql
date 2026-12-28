@@ -22,12 +22,13 @@ CREATE TABLE follow_up_reads (
 CREATE INDEX follow_up_reads_message ON follow_up_reads (message_id);
 
 -- The messages the owner said didn't settle a follow-up ("Still open"), by what they are and not by their id, so that it
--- holds for a copy in another chat and after a new import. No text is kept.
+-- holds for a copy in another chat and after a new import. No text is kept. With another pseudonym.key none of them match
+-- any more.
 CREATE TABLE follow_up_rejections (
     follow_up_id bigint NOT NULL REFERENCES follow_ups(id) ON DELETE CASCADE,
     sent_at      timestamptz NOT NULL,  -- to the second, as an export and a pull may differ below it
     is_me        boolean NOT NULL,
-    text_hash    bytea NOT NULL,        -- SHA-256
+    text_hash    text NOT NULL,         -- HMAC-SHA256 of the follow-up's id and the text, with a key from pseudonym.key
     PRIMARY KEY (follow_up_id, sent_at, is_me, text_hash)
 );
 

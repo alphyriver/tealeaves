@@ -102,6 +102,18 @@ def _suggested(conn):
 
 
 @pytest.fixture
+def key(tmp_path, monkeypatch):
+    """A pseudonym.key, as every install has: call it for another one."""
+    from cryptography.fernet import Fernet
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+
+    def new():
+        (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    new()
+    return new
+
+
+@pytest.fixture
 def ana(conn):
     """Ana's chat with one suggestion found in it: (chat, person, the suggestion's id)."""
     chat, pid = _chat(conn, 77, "Ana", [(5, [TABLE, "great"])])
@@ -1114,7 +1126,7 @@ def _copy_later(conn, keep, body="It's booked for seven"):
     return copy
 
 
-def test_a_merge_brings_the_other_ones_messages_and_still_open_holds_for_a_copy(conn):
+def test_a_merge_brings_the_other_ones_messages_and_still_open_holds_for_a_copy(conn, key):
     """The copy of a message is read once more, as it is another message here, but it can't come back."""
     _chat_id, keep = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (4, [BOOKED, "nice"])])
     fid = _saved(conn, keep)
@@ -1127,7 +1139,7 @@ def test_a_merge_brings_the_other_ones_messages_and_still_open_holds_for_a_copy(
     _never_again(conn, keep, fid, "It's booked for seven")
 
 
-def test_still_open_holds_for_a_copy_imported_after_the_merge(conn):
+def test_still_open_holds_for_a_copy_imported_after_the_merge(conn, key):
     from tealeaves import follow_ups, people_merge
     _chat_id, keep = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (4, [BOOKED, "nice"])])
     _copy, gone = _chat(conn, 78, "Ana", [(9, [TABLE, "great"])])
@@ -1170,7 +1182,7 @@ def test_a_copy_of_the_message_it_comes_from_cant_settle_it(conn):
         assert follow_ups.link_copies(conn, keep) == 1   # as a next merge does
 
 
-def test_still_open_holds_when_the_chat_is_deleted_and_imported_again(conn):
+def test_still_open_holds_when_the_chat_is_deleted_and_imported_again(conn, key):
     from tealeaves import chats
     from tealeaves.privacy import forget
     _chat_id, pid, fid = _kept(conn)
@@ -1193,6 +1205,92 @@ def test_still_open_holds_when_the_chat_is_deleted_and_imported_again(conn):
     forget.forget(conn, pid)
     for table in ("follow_ups", "follow_up_rejections", "follow_up_read_to", "follow_up_reads"):
         assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+
+
+def _rejected_and_copied(conn):
+    """"Still open" about a message that is also in another chat, not linked there: (follow-up, the copy)."""
+    from tealeaves import follow_ups
+    _chat_id, keep = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (4, [BOOKED, "nice"])])
+    fid = _saved(conn, keep)
+    first = _mid(conn, BOOKED)
+    _copy_later(conn, keep)
+    assert follow_ups.possibly(conn, fid, first, "done", "m", "v", None)
+    follow_ups.still_open(conn, fid, first)
+    assert _later(conn) == [] and not follow_ups.possibly(conn, fid, first, "done", "m", "v", None)   # it counts as read
+    return fid, conn.execute("SELECT max(id) FROM messages WHERE body = %s", (BOOKED,)).fetchone()[0]
+
+
+def test_a_rejection_is_hashed_with_the_key_and_for_its_follow_up(conn, key):
+    import hashlib
+    from tealeaves import follow_ups
+    fid, copy = _rejected_and_copied(conn)
+    other = follow_ups.write(conn, _mid(conn, "great"), "Thank them", "me", "promise")
+    assert follow_ups.possibly(conn, other, copy, "done", "m", "v", None)   # said of the one, not of the other
+    follow_ups.still_open(conn, other, copy)
+    hashes = {r[0] for r in conn.execute("SELECT text_hash FROM follow_up_rejections")}
+    assert len(hashes) == 2 and hashlib.sha256(BOOKED.encode()).hexdigest() not in hashes
+    assert not follow_ups.possibly(conn, fid, copy, "done", "m", "v", None)
+    # the same second and side with other words, also when only the case differs, is another message
+    conn.execute("UPDATE messages SET body = upper(body) WHERE id = %s", (copy,))
+    assert follow_ups.possibly(conn, fid, copy, "done", "m", "v", None)
+
+
+def test_rejections_stop_holding_when_the_key_is_replaced(conn, key):
+    from tealeaves import follow_ups
+    fid, copy = _rejected_and_copied(conn)
+    key()
+    assert follow_ups.possibly(conn, fid, copy, "done", "m", "v", None)
+
+
+@pytest.mark.parametrize("content", [None, "not a key"])
+def test_still_open_works_without_the_key(conn, tmp_path, monkeypatch, caplog, content):
+    """The link goes and the message counts as read; only what holds for a copy of it is left out, and the log says so."""
+    from tealeaves import follow_ups
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    if content:
+        (tmp_path / "pseudonym.key").write_text(content)
+    fid, copy = _rejected_and_copied(conn)
+    assert "pseudonym.key can't be read, so a copy of the message" in caplog.text and BOOKED not in caplog.text
+    assert conn.execute("SELECT count(*) FROM follow_up_rejections").fetchone()[0] == 0
+    assert follow_ups.possibly(conn, fid, copy, "done", "m", "v", None)
+
+
+def test_a_rejection_that_cant_be_compared_stops_no_run(conn, key, tmp_path, caplog):
+    from tealeaves import follow_ups
+    fid, copy = _rejected_and_copied(conn)
+    (tmp_path / "pseudonym.key").unlink()
+    assert follow_ups.possibly(conn, fid, copy, "done", "m", "v", None) and "can't be told from another" in caplog.text
+
+
+def test_a_slower_run_never_moves_the_mark_back(conn):
+    """It worked out how far the chat was read before another run went further, and writes that after it."""
+    import threading
+    import time
+    from tealeaves import db, follow_ups
+    _chat_id, _pid, fid = _kept(conn)
+    _chat(conn, 77, "Ana", [(0.5, ["one", "two", "three"])], after=4)
+    follow_ups.was_read(conn, [fid], [_mid(conn, "two")])   # past a gap: "one" isn't read
+    conn.commit()
+    mark = lambda: conn.execute("SELECT read_id FROM follow_up_read_to").fetchone()[0]  # noqa: E731
+    before = mark()
+    follow_ups.was_read(conn, [fid], [_mid(conn, "one"), _mid(conn, "three")])
+    further = mark()
+    assert before < _mid(conn, "one") < further == _mid(conn, "three")
+    with db.connect() as other:
+        slower = threading.Thread(target=lambda: (follow_ups.was_read(other, [fid], []), other.commit()))
+        slower.start()
+        with db.connect() as looks:
+            looks.autocommit = True
+            for _ in range(200):   # until it waits for the mark this one has written and not committed
+                if looks.execute("SELECT count(*) FROM pg_locks WHERE NOT granted AND pid = %s",
+                                 (other.info.backend_pid,)).fetchone()[0]:
+                    break
+                time.sleep(0.05)
+            else:
+                pytest.fail("the slower run never waited")
+        conn.commit()
+        slower.join(30)
+    assert not slower.is_alive() and mark() == further and follow_ups.first_unread(conn, [fid]) == {}
 
 
 def test_a_chat_kept_out_while_a_run_plans_its_reading_is_skipped(conn, monkeypatch):

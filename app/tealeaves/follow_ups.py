@@ -18,10 +18,15 @@ only that link.
 """
 from __future__ import annotations
 
+import hashlib
+import logging
 import re
 from datetime import date, datetime
 
 from . import db, eligible
+from .privacy.anonymiser import Keyring
+
+log = logging.getLogger(__name__)
 
 STATES = {"kept": "Kept", "done": "Done", "elsewhere": "Handled elsewhere", "snoozed": "Snoozed", "dismissed": "Dismissed"}
 KINDS = ("promise", "question", "plan")
@@ -80,11 +85,6 @@ _UNREAD = f"""FROM {_STARTS}
 # side, with the very same text (none, for a photo).
 _SAME = """date_trunc('second', {a}.sent_at) = date_trunc('second', {b}.sent_at) AND {a}.is_me = {b}.is_me
              AND coalesce({a}.body, '') = coalesce({b}.body, '')"""
-# The same, for a message m the owner said didn't settle u: kept by what it is, without its text, and not by its id.
-_TEXT_HASH = "sha256(convert_to(coalesce(m.body, ''), 'UTF8'))"
-_REJECTED = f"""EXISTS (SELECT 1 FROM follow_up_rejections x WHERE x.follow_up_id = u.id AND x.is_me = m.is_me
-                       AND x.sent_at = date_trunc('second', m.sent_at) AND x.text_hash = {_TEXT_HASH})"""
-
 
 def counts(conn, today: date, pid: int | None = None, mine: bool | None = None) -> dict[str, int]:
     """{list: how many} for every list of SHOWS, in its order."""
@@ -234,17 +234,47 @@ def set_due(conn, follow_up_id: int, due: date | None) -> None:
 
 
 def still_open(conn, follow_up_id: int, message_id: int) -> None:
-    """This later message didn't settle it: its link goes, and so does that of a copy of it in another chat. That is kept
-    by what the message is, so it isn't brought up again, nor is a copy that comes in later. Another one that may have
-    shows in its place."""
-    conn.execute(f"""INSERT INTO follow_up_rejections (follow_up_id, sent_at, is_me, text_hash)
-                     SELECT l.follow_up_id, date_trunc('second', m.sent_at), m.is_me, {_TEXT_HASH}
-                     FROM follow_up_messages l JOIN messages m ON m.id = l.message_id
-                     WHERE l.follow_up_id = %s AND l.message_id = %s AND l.role = 'later' ON CONFLICT DO NOTHING""",
-                 (follow_up_id, message_id))
-    conn.execute(f"""DELETE FROM follow_up_messages l USING follow_ups u, messages m
-                     WHERE u.id = %s AND l.follow_up_id = u.id AND l.role = 'later' AND m.id = l.message_id AND {_REJECTED}""",
-                 (follow_up_id,))
+    """This later message didn't settle it: its link goes, and so does that of a copy of it in another chat. They count as
+    read, so they aren't brought up again. What the message is is kept too (follow_up_rejections), for a copy that comes in
+    later; without pseudonym.key that is left out. Another one that may have shows in its place."""
+    gone = conn.execute(
+        f"""DELETE FROM follow_up_messages l USING messages m, messages shown, follow_up_messages its
+            WHERE its.follow_up_id = %s AND its.message_id = %s AND its.role = 'later' AND shown.id = its.message_id
+              AND l.follow_up_id = its.follow_up_id AND l.role = 'later' AND m.id = l.message_id
+              AND {_SAME.format(a="m", b="shown")}
+            RETURNING m.id, date_trunc('second', m.sent_at), m.is_me, m.body""", (follow_up_id, message_id)).fetchall()
+    if not gone:
+        return
+    conn.execute("""INSERT INTO follow_up_reads (follow_up_id, message_id) SELECT %s, unnest(%s::bigint[])
+                    ON CONFLICT DO NOTHING""", (follow_up_id, [r[0] for r in gone]))
+    _mid, at, mine, body = gone[0]
+    if keys := _keys("a copy of the message that is imported later can be brought up again"):
+        conn.execute("""INSERT INTO follow_up_rejections (follow_up_id, sent_at, is_me, text_hash) VALUES (%s, %s, %s, %s)
+                        ON CONFLICT DO NOTHING""", (follow_up_id, at, mine, _text_hash(keys, follow_up_id, body)))
+
+
+def _keys(without: str) -> Keyring | None:
+    """The key the owner's rejections are hashed with, or None, with a line in the log, when it can't be read."""
+    try:
+        return Keyring.load()
+    except Exception:  # none, one that isn't a key, or a secrets folder that can't be read
+        log.warning("pseudonym.key can't be read, so %s", without)
+        return None
+
+
+def _text_hash(keys: Keyring, follow_up_id: int, body: str | None) -> str:
+    """A message's text for follow_up_rejections. With the follow-up's id in it, so that the same text rejected for two of
+    them doesn't show as the same; hashed first, as Keyring.h takes upper and lower case as one."""
+    return keys.h(f"follow-up rejection|{follow_up_id}|{hashlib.sha256((body or '').encode()).hexdigest()}")
+
+
+def _rejected(conn, follow_up_id: int, message_id: int) -> bool:
+    """Whether the owner said of this message, or of the one it is a copy of, that it didn't settle the follow-up."""
+    rows = conn.execute("""SELECT x.text_hash, m.body FROM messages m JOIN follow_up_rejections x ON x.is_me = m.is_me
+                             AND x.sent_at = date_trunc('second', m.sent_at)
+                           WHERE m.id = %s AND x.follow_up_id = %s""", (message_id, follow_up_id)).fetchall()
+    keys = _keys("a message you said didn't settle a follow-up can't be told from another") if rows else None
+    return bool(keys) and _text_hash(keys, follow_up_id, rows[0][1]) in {r[0] for r in rows}
 
 
 # ---------------------------------------------------------------- what a run does with them
@@ -337,14 +367,14 @@ def possibly(conn, follow_up_id: int, message_id: int, says: str, model: str, ve
     """Link a later message that may have settled a saved follow-up. One from before it doesn't count, nor does one that
     was read for it already. The message a follow-up comes from can't settle it, and one the owner said didn't stays off:
     a copy of either is the same message."""
-    if says not in SAYS:
+    if says not in SAYS or _rejected(conn, follow_up_id, message_id):
         return False
     return conn.execute(
         f"""INSERT INTO follow_up_messages (follow_up_id, message_id, role, says, model, prompt_version, run_id)
            SELECT u.id, m.id, 'later', %(says)s, %(model)s, %(version)s, %(run)s
            FROM {_STARTS} JOIN messages m ON m.id = %(mid)s
            LEFT JOIN follow_up_read_to t ON t.follow_up_id = u.id AND t.chat_id = m.chat_id
-           WHERE {_TO_READ} AND NOT {_REJECTED}
+           WHERE {_TO_READ}
              AND NOT EXISTS (SELECT 1 FROM follow_up_messages l JOIN messages s ON s.id = l.message_id
                              WHERE l.follow_up_id = u.id AND l.role = 'source' AND {_SAME.format(a="s", b="m")})
            ON CONFLICT DO NOTHING""", {"ids": [follow_up_id], "mid": message_id, "says": says, "model": model,
@@ -356,7 +386,8 @@ def was_read(conn, ids: list[int], message_ids: list[int]) -> None:
     read without a gap up to some message, in the order they came in, needs only that one (follow_up_read_to)."""
     conn.execute(f"INSERT INTO follow_up_reads (follow_up_id, message_id) SELECT u.id, m.id {_UNREAD} ON CONFLICT DO NOTHING",
                  {"ids": ids, "only": message_ids, "most": None})
-    # Up to the message before the first unread one, or the last one read; never less than was known before.
+    # Up to the message before the first unread one, or the last one read; never less than was known before, also when
+    # another run went further while this one waited for it.
     conn.execute(
         f"""INSERT INTO follow_up_read_to (follow_up_id, chat_id, read_id)
             SELECT u.id, c.chat_id, gap.upto FROM {_STARTS}
@@ -366,7 +397,8 @@ def was_read(conn, ids: list[int], message_ids: list[int]) -> None:
             CROSS JOIN LATERAL (SELECT coalesce(min(m.id) - 1, c.last) AS upto FROM messages m
                                 WHERE m.chat_id = c.chat_id AND {_TO_READ}) gap
             WHERE t.read_id IS NULL OR gap.upto >= t.read_id
-            ON CONFLICT (follow_up_id, chat_id) DO UPDATE SET read_id = EXCLUDED.read_id, until = NULL""", {"ids": ids})
+            ON CONFLICT (follow_up_id, chat_id) DO UPDATE
+            SET read_id = greatest(follow_up_read_to.read_id, EXCLUDED.read_id), until = NULL""", {"ids": ids})
     conn.execute("""DELETE FROM follow_up_reads r USING messages m, follow_up_read_to t
                     WHERE r.follow_up_id = ANY(%s) AND m.id = r.message_id AND t.follow_up_id = r.follow_up_id
                       AND t.chat_id = m.chat_id AND m.id <= t.read_id AND (t.until IS NULL OR m.sent_at <= t.until)""", (ids,))
