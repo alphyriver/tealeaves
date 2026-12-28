@@ -88,6 +88,7 @@ def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
             "gone": _list([_count(not_pulled[k], SKIPPED[k][:2]) for k in ("deleted", "forgotten") if not_pulled.get(k)]),
             "before": left_out.get("before", 0), "since": _setting_day(since),
             "forgotten": left_out.get("forgotten", 0),
+            "owner": rep.get("owner"),
             "unread": [_count(n, words) for words, n in sorted(others.items(), key=lambda x: (-x[1], x[0]))],
             "same_name": _same_name(conn, rep.get("same_name") or [])}
 

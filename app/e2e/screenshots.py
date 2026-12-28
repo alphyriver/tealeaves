@@ -320,7 +320,8 @@ def _requests(on: bool) -> None:
 
 def _imported(seeded: dict, how: str | None) -> None:
     """The import a page is about (#404): the seed's own as one from before reasons were kept ("older"), or a first
-    Telegram pull with every kind of thing to say ("pull"), an upload that is still being read ("running"), or neither."""
+    Telegram pull with every kind of thing to say ("pull"), an upload that is still being read ("running"), one that didn't
+    say who you are ("own", #528), or neither."""
     from psycopg.types.json import Jsonb
 
     from tealeaves import db
@@ -330,7 +331,7 @@ def _imported(seeded: dict, how: str | None) -> None:
             conn.execute("UPDATE persons SET display_name = %s WHERE id = %s", (own, pid))
         first = conn.execute("SELECT min(id) FROM imports").fetchone()[0]
         kept = _REPORT.setdefault("seed", conn.execute("SELECT report FROM imports WHERE id = %s", (first,)).fetchone()[0])
-        conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept), first))
+        conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept | {"owner": "unknown"} if how == "own" else kept), first))
         _REPORT["shown"] = first
         if how == "running":
             _REPORT["shown"] = conn.execute(
@@ -755,6 +756,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
         ("import-one", "/import/history/shown", {}),
+        ("import-one-own-messages", "/import/history/shown", {"imported": "own"}),
         ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
         ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
         ("import-one-running", "/import/history/shown", {"imported": "running"}),
@@ -762,6 +764,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-one-older", "/import/history/shown", {"imported": "older"}),
         ("import", "/import", {"telegram": "logged_in"}),
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),
+        ("import-other-kinds", "/import", {"telegram": "logged_in", "open": "text=Other kinds of export"}),
         ("import-nightly", "/import", {"telegram": "logged_in", "new_chats": True}),
         ("import-not-connected", "/import", {"telegram": "logged_out"}),
         ("import-no-keys", "/import", {"telegram": "logged_out", "telegram_keys": {

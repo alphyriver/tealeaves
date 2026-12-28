@@ -15,6 +15,14 @@ If an upload breaks off, upload the export again. The half that was saved is del
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 
+**An export of one chat** (the chat's menu, Export chat history) doesn't say who you are. In a one-to-one chat the app
+works it out: the other sender is you. A group on its own doesn't show which messages are yours, and the import's page
+says so. Upload your account data with "Account information" ticked, connect Telegram and pull, or set your Telegram user
+id under Settings, Account: the messages become yours at that import or pull.
+
+If an earlier version already stored you as a second person, the same three join the two. Uploading the same file again
+does nothing, and a one-to-one export alone never joins people.
+
 **HTML exports** work too, with less detail. They carry no ids for people, only names, so someone who also comes in through
 JSON or a pull can show up as two people, and edits aren't recorded. In a one-to-one chat the app works out which name is
 yours. For group chats, add your display name under Settings, Account, Your names.

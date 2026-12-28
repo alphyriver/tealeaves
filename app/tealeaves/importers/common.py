@@ -74,6 +74,7 @@ class ImportStats:
     first: datetime | None = None                        # the oldest and the newest message it saw
     last: datetime | None = None
     history_from: str | None = None                      # the setting that left older messages out, as it was
+    owner: str | None = None                             # unknown or apart, where your messages may not count as yours
     new_people: set = field(default_factory=set)
 
     def skip(self, platform_chat_id: str, why: str) -> None:
@@ -109,7 +110,8 @@ class ImportStats:
                 "skipped": dict(Counter(why.partition(">")[0] for why in self.skipped.values())),
                 "group_limit": int(over[0].partition(">")[2]) if over else None,
                 "not_pulled": dict(self.not_pulled), "unread": dict(self.unread), "left_out": dict(self.left_out),
-                "history_from": self.history_from, "same_name": same_name(conn, self.new_people)}
+                "history_from": self.history_from, "owner": self.owner,
+                "same_name": same_name(conn, self.new_people)}
 
 
 def same_name(conn, new_people: set) -> list[list[int]]:
