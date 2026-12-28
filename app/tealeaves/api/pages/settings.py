@@ -91,7 +91,7 @@ def _after_settings(conn, section: str, changed) -> str:
     after, notes = cfg.Config.load(conn), ""
     if section in REBUILDS_FIGURES and set(changed) - LEAVES_FIGURES:
         jobs.enqueue(conn, "rollups", {}, priority=30)
-        notes += " The demo runs no worker, so the figures stay as they are." if readiness.demo() else " The figures are being rebuilt."
+        notes += " " + readiness.figures("The figures are being rebuilt.")
     if photos.SETTING in changed and not photos.on(after):
         photos.keep_only(conn, [])
     if "analysis.session_gap_hours" in changed:
@@ -210,6 +210,7 @@ async def reset_settings(request: Request, section: str, key: str = ""):
         changes = settings_page.changed_here(c, cfg.load_yaml(), sources, sec)
         if key:
             changes = {k: v for k, v in changes.items() if k == key}
+        changes = {k: v for k, v in changes.items() if not (k in settings_page.CONFIRM and demo_off.reason("rewrite"))}
         stays_off = not key and changes.get("analysis.outside.enabled") is True
         if stays_off:
             del changes["analysis.outside.enabled"]

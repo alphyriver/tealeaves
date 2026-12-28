@@ -13,7 +13,7 @@
 <form class="pulls" method="post" action="/chats/pulling" hx-post="/chats/pulling" hx-trigger="change" hx-swap="none" hx-select-oob="#chats-said:innerHTML,{{ words }}">
 {{ which(c) }}{{ kept(**kwargs) }}<input type="hidden" name="pull" value="no">
 <label class="switch"><input type="checkbox" role="switch" id="pull-{{ c.key }}" name="pull" value="night" autocomplete="off"{% if c.pull == 'night' %} checked{% endif %}{% if is_demo() %} disabled aria-describedby="demo-pull"{% endif %}> {{ caller() }}</label>
-<noscript><button>Save</button></noscript></form>
+<noscript><button{% if is_demo() %} disabled aria-describedby="demo-pull"{% endif %}>Save</button></noscript></form>
 {% endmacro %}
 
 {# A row's last cell on Chats: the switch, or why there is none. Include again brings back the whole row, with its

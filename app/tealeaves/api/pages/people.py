@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import check_status, config as cfg, db, eligible, leftovers, people_actions, people_merge, photos, runs
+from ... import check_status, config as cfg, db, eligible, leftovers, people_actions, people_merge, photos, readiness, runs
 from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
@@ -525,6 +525,7 @@ def merge_people(pid: int, other: int, name: str = Form("")):
         except (LookupError, ValueError):
             return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
     left = push.forget_people(c, [gone], "the merged person's old figures")
-    msg = f"Merged into {res['name']}. Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
+    again = f"Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
+    msg = f"Merged into {res['name']}. {readiness.figures(again)}"
     msg += left
     return RedirectResponse(f"/people/{keep}?msg=" + quote_plus(msg), status_code=303)

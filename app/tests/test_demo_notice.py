@@ -170,3 +170,75 @@ def test_a_failed_job_of_the_demo_cannot_be_tried_again(seeded, monkeypatch, con
     html = _client().get("/status").text
     assert "Needs a look" in html and "disabled" in html.split("/retry")[1].split("</form>")[0]
     assert "no worker runs." in html
+
+
+def test_the_demo_s_sign_in_page_leads_with_its_password_and_a_real_one_never_shows_it(seeded, monkeypatch):
+    c = _client()
+    _switch(monkeypatch, True)
+    said = _flat(c.get("/sign-in").text)
+    assert "the password is tealeaves-demo" in said and "ADMIN_PASSWORD" not in said
+    _switch(monkeypatch, False)
+    for older in (False, True):
+        monkeypatch.setenv("TEALEAVES_CONFIG", "config.yaml") if older else monkeypatch.delenv("TEALEAVES_CONFIG", raising=False)
+        assert "tealeaves-demo" not in c.get("/sign-in").text
+
+
+def test_each_reason_is_tied_to_its_control(seeded, monkeypatch, conn):
+    conn.execute("""INSERT INTO imports (source, platform, status, started_by, chats_total, chats_done, error, finished_at)
+                    VALUES ('api', 'telegram', 'failed', 'pull_now', 5, 2, 'interrupted by a restart', now())""")
+    conn.commit()
+    c = _client()
+    _switch(monkeypatch, True)
+    from tealeaves.api import settings_page
+    for name in settings_page.CONFIRM:
+        section = next(s.id for s in settings_page.SECTIONS for r in s.rows for f in r.fields if f.key == name)
+        html, key = c.get(f"/settings/{section}").text, name.replace(".", "-")
+        assert f'aria-describedby="demo-f-{key}"' in html and f'id="demo-f-{key}"' in html, key
+    html = c.get("/chats").text
+    assert 'aria-describedby="demo-resume"' in html
+    assert "Telegram" in html.split('id="demo-resume">')[1].split("</span>")[0]
+    assert '<noscript><button disabled aria-describedby="demo-pull">Save</button></noscript>' in html
+    _switch(monkeypatch, False)
+    html = c.get("/chats").text
+    assert "Resume now" in html and "demo-resume" not in html and "<noscript><button>Save</button></noscript>" in html
+
+
+def test_the_demo_promises_no_figures_it_will_not_count(seeded, monkeypatch, conn):
+    stay = "The demo runs no worker, so the figures stay as they are."
+    c = _client()
+    _switch(monkeypatch, True)
+    chat, person = str(seeded["chat"]), seeded["people"]["Mei Ling Tan"]
+    out = c.post("/chats/pulling", data={"pull": "out", "chat": chat, "back": "chat"}, follow_redirects=True).text
+    assert stay in _flat(out) and "next figures" not in out
+    back = c.post("/chats/pulling", data={"pull": "in", "chat": chat, "back": "chat"}, follow_redirects=True).text
+    assert stay in _flat(back) and "next figures" not in back
+    other = next(i for i in seeded["people"].values() if i != person)
+    conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (other,))
+    conn.commit()
+    for said in (c.post(f"/chats/people/{other}/include", follow_redirects=True).text,
+                 c.get(f"/people/{person}/merge/{other}").text,
+                 c.post(f"/people/{person}/merge/{other}", follow_redirects=True).text):
+        assert stay in _flat(said) and "from the next update" not in said and "re counted again" not in said
+
+
+def test_the_overview_s_route_skips_a_chat_that_is_kept_out(seeded, monkeypatch, conn):
+    c = _client()
+    _switch(monkeypatch, True)
+    assert "/conversations/" in c.get("/").text.split('class="demo-route"')[1].split("</section>")[0]
+    conn.execute("UPDATE chats SET excluded = true WHERE id IN (SELECT chat_id FROM findings WHERE kind = 'open_loop')")
+    conn.commit()
+    assert "/conversations/" not in c.get("/").text.split('class="demo-route"')[1].split("</section>")[0]
+
+
+def test_going_back_to_config_yaml_leaves_what_the_demo_keeps(seeded, monkeypatch, conn):
+    from tealeaves import config as cfg
+    c = _client()
+    _switch(monkeypatch, False)
+    c.post("/settings/analysis", data={"analysis.session_gap_hours": "9 hours", "analysis.summary_min_messages": "3 messages",
+                                       "confirmed": "1"})
+    _switch(monkeypatch, True)
+    for path in ("/settings/analysis/reset/analysis.session_gap_hours", "/settings/analysis/reset"):
+        assert c.post(path, data={"confirmed": "1"}, follow_redirects=False).status_code == 303
+    conn.rollback()
+    assert cfg.Config.load(conn).get("analysis.session_gap_hours") == 9
+    assert cfg.Config.load(conn).get("analysis.summary_min_messages") != 3

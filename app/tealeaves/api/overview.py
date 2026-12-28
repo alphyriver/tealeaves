@@ -280,8 +280,8 @@ def demo_route(conn) -> dict:
         """SELECT p.id, p.display_name, f.session_id,
                   (SELECT l.run_id FROM findings l WHERE l.person_id = p.id AND l.kind = 'label'
                      AND l.superseded_by IS NULL AND l.run_id IS NOT NULL ORDER BY l.id DESC LIMIT 1)
-           FROM findings f JOIN persons p ON p.id = f.person_id
-           WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.session_id IS NOT NULL
+           FROM findings f JOIN persons p ON p.id = f.person_id JOIN chats ch ON ch.id = f.chat_id
+           WHERE NOT ch.excluded AND f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.session_id IS NOT NULL
              AND p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL
            ORDER BY f.id LIMIT 1""").fetchone()
     return dict(zip(("pid", "name", "sid", "run"), found or (None,) * 4))
@@ -292,7 +292,7 @@ def build(conn, c, tz, since: datetime | None, now: datetime, backup: dict) -> d
     since = since or now - FIRST_LOOK
     lines, tracked = since_visit(conn, since, tz)
     return {"route": demo_route(conn) if readiness.demo() else None,
-            "setup": readiness.setup(conn, c, lambda: readiness.parts(conn, c, backup)),
+            "setup": None if readiness.demo() else readiness.setup(conn, c, lambda: readiness.parts(conn, c, backup)),
             "follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn, c, tz), "tomorrow": now.date() + timedelta(days=1),
             "checked": check_status.person_lines(conn, tz),
             "waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),

@@ -866,8 +866,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("not-found", "/no-such-page", {"answers": 404}),
         # the demo (#502): its notice, its examples marked, what can't work switched off, and where to start
         *[(f"demo-{name}", path, {**setup, "demo": True}) for name, path, setup in (
-            ("overview", "/", {"setup_list": True}),
-            ("overview-dark", "/", {"setup_list": True, "dark": True}),
+            ("overview", "/", {}),
+            ("overview-dark", "/", {"dark": True}),
             ("status", "/status", {}),
             ("import", "/import", {"telegram": "logged_out"}),
             ("ask", "/ask", {}),

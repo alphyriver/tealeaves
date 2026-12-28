@@ -28,7 +28,7 @@
 {% macro fid(f) %}f-{{ f.key|replace('.', '-') }}{% endmacro %}
 {% macro chip(f) %}{% if f.key in changed %} <span class="tag model">Changed here</span>{% endif %}{% endmacro %}
 {% macro control(f) -%}
-{% set v = values[f.key] %}{% set off = ' disabled' if f.key in env or (f.key in rewrites and demo_off('rewrite')) else '' %}
+{% set v = values[f.key] %}{% set locked = f.key in rewrites and demo_off('rewrite') %}{% set off %}{% if f.key in env or locked %} disabled{% endif %}{% if locked %} aria-describedby="demo-{{ fid(f) }}"{% endif %}{% endset %}
 {%- if f.kind in ('bool', 'tick') -%}
 <label class="tick"><input type="checkbox" name="{{ f.key }}"{{ ' checked' if (v == f.choices[0][0] if f.kind == 'tick' else v) }}{{ off }}> {{ f.label }}{{ chip(f) }}</label>
 {%- elif f.kind == 'radio' -%}
@@ -72,7 +72,7 @@
 {%- elif r.id == 'timeout' %} <a href="/settings/models#timeout">How the two limits work</a>{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
 {% for f in r.fields if f.key in env %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
-{% if demo_off('rewrite') and r.fields|selectattr('key', 'in', rewrites)|list %}<p>{{ demo_off('rewrite') }}</p>{% endif %}
+{% for f in r.fields if f.key in rewrites and demo_off('rewrite') %}<p id="demo-{{ fid(f) }}">{{ demo_off('rewrite') }}</p>{% endfor %}
 </div>
 <div class="how">
 {%- if r.id == 'telegram_id' -%}

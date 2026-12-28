@@ -96,7 +96,7 @@ def test_status_and_settings_say_where_a_key_goes_on_each_install(conn, secrets,
     status, server, signin = pages()
     assert "its two keys are lines in .env: S3_ACCESS_KEY and S3_SECRET_KEY." in status
     assert "Passwords and keys are lines of their own in .env and never show here." in server
-    assert "with ADMIN_PASSWORD from the server's .env," in signin and "If you run app/docker-compose.yml or the demo" in signin
+    assert "with ADMIN_PASSWORD from the server's .env," in signin and "If you run app/docker-compose.yml" in signin
     monkeypatch.setenv("TEALEAVES_CONFIG", str(secrets / "config.yaml"))   # app/docker-compose.yml, where such lines do nothing
     status, server, signin = pages()
     assert "its two keys are files: s3_access_key and s3_secret_key in app/secrets. Restart api and importer" in status
