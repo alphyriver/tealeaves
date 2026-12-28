@@ -41,7 +41,7 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         replaced = reachable < summarised and embedding.being_replaced(conn, alias)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
-        unchecked = gate.unchecked(conn)
+        unchecked = gate.unchecked(conn) and gate.why_stand_ins(c)
         refused = gate.embedding_refused(conn, c)  # nothing is sent to the embedding model (#408)
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
@@ -95,8 +95,8 @@ def ask_question(request: Request, qid: int):
         convs = ask_store.conversations(conn, q["read"])
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
-        unchecked = gate.unchecked(conn)
         c = cfg.Config.load(conn)
+        unchecked = gate.unchecked(conn) and gate.why_stand_ins(c)
         hours = schedules.analysis(c, datetime.now(tz)) if q["state"] == "waiting" else None
         indexing, refused = c.get("analysis.embeddings", True), gate.embedding_refused(conn, c)
     q["asked"] = q["asked"].astimezone(tz)

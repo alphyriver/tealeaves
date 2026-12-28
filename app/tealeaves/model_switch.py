@@ -76,7 +76,7 @@ def reading(conn, c) -> dict | None:
     """The switch of the reading model while summaries by an earlier one are left: {"old", "new", "left", "people" with
     topics, follow-ups or ratings by it, "running" once you asked for them, "by_itself" (how many the next summary job of their chat
     makes again unasked), "kept" (never with those), "outside" (what then goes to the outside model) for "of" people and
-    "profile" if yours does, "reader_outside", "each" (seconds), "own_pace" when that is the new model's, "takes"}. None when there are none, or when your own model doesn't write the summaries."""
+    "profile" if yours does, "place" (gate.reader_place) and "surely_outside", "each" (seconds), "own_pace" when that is the new model's, "takes"}. None when there are none, or when your own model doesn't write the summaries."""
     now = reader(conn, c)
     if now is None or cfg.route(c, "session_summary") != "local":
         return None
@@ -85,11 +85,11 @@ def reading(conn, c) -> dict | None:
     if not rows:
         return None
     from .analysis import llm_jobs
-    # Another name (stand-ins now, or no longer) or prompt: llm_jobs.sessions_needing_summary takes those as missing
+    # A name that isn't current (stand-ins now, or no longer) or another prompt: llm_jobs.sessions_needing_summary takes those as missing
     by_itself, of = conn.execute(
-        f"""SELECT count(*) FILTER (WHERE f.model <> %(current)s OR f.prompt_version <> %(version)s),
+        f"""SELECT count(*) FILTER (WHERE NOT f.model = ANY(%(current)s) OR f.prompt_version <> %(version)s),
                    count(DISTINCT f.person_id) {EARLIER} {_wanted(c)}""",
-        {**_args(c, now), "current": llm_jobs.current_model(c, "session_summary"),
+        {**_args(c, now), "current": llm_jobs.current_models(c, "session_summary"),
          "version": llm_jobs.load_prompt("session_summary")[0]}).fetchone()
     people = conn.execute(
         f"""SELECT count(DISTINCT f.person_id) FROM findings f JOIN analysis_runs r ON r.id = f.run_id
@@ -103,7 +103,8 @@ def reading(conn, c) -> dict | None:
     return out | {"people": people, "running": any(same(now, a) for (a,) in asked), "by_itself": by_itself,
                   "kept": not by_itself and same(now, cfg.get_state(conn, KEPT)), "of": of,
                   "outside": [words for job, words in FOLLOWING.items() if cfg.route(c, job) == "outside"],
-                  "profile": cfg.route(c, "self_profile") == "outside", "reader_outside": gate.reader_outside(c),
+                  "profile": cfg.route(c, "self_profile") == "outside", "place": gate.reader_place(c),
+                  "surely_outside": gate.reader_surely_outside(c),
                   "each": each, "own_pace": own is not None, "takes": rebuild.how_long(out["left"] * each)}
 
 

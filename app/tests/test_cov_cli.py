@@ -401,8 +401,8 @@ def test_anonymiser_eval_says_when_the_extra_check_didnt_answer(conn, secrets, n
     with pytest.raises(SystemExit):
         _run("anonymiser-eval", "--archive", "--name-model", "gliner" if model else "none")
     assert capsys.readouterr().out.splitlines()[1] == (
-        "  1 messages were measured without the extra check, as your model didn't answer; the shares caught may be higher "
-        "than these")
+        "  1 messages were measured without the extra check, as your model didn't answer or isn't known to be on your "
+        "network; the shares caught may be higher than these")
     assert cfg.get_state(conn, "anonymiser_archive_recall")["without_extra_check"] == 1
 
 

@@ -31,6 +31,7 @@ A new kind adds an entry to KINDS, its prompt and how its answer is stored.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -423,6 +424,18 @@ def _leave_out(conn, bid: int, iid: int, why: str) -> None:
 
 # ---------------------------------------------------------------- saving an answer
 
+NO_MATCH = "the answer doesn't match answer_schema"
+
+
+def _mismatch(e: jsonschema.ValidationError) -> str:
+    """The field and the rule, both from the schema, and nothing the reviewing model wrote: it is recorded with the call
+    and shown on the Apps page. jsonschema's own message repeats the answer."""
+    field, rule = ".".join(str(p) for p in e.absolute_path) or "the answer", e.validator_value
+    if e.validator == "required":
+        rule = [k for k in rule if k not in e.instance]
+    return f"{NO_MATCH} at {field}: {e.validator} {json.dumps(rule)}"
+
+
 def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: int | None) -> dict:
     """Save the reviewing model's answer to one task. Returns what was saved and how many tasks its batch has left."""
     m = TASK_RE.fullmatch(str(task or "").strip())
@@ -449,7 +462,7 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
     try:
         jsonschema.validate(answer, work.schema)
     except jsonschema.ValidationError as e:
-        raise TaskError(f"the answer doesn't match answer_schema: {e.message}") from None
+        raise TaskError(_mismatch(e)) from None
     version = llm_jobs.load_prompt(job)[0]
     model = " ".join(str(model or "").split())[:MODEL_MAX] or "not given"
     if work.looks != (None,):

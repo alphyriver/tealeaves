@@ -20,7 +20,7 @@ import pytest
 from tealeaves import config as cfg
 from tealeaves.privacy import anonymiser, gate, names, names_train
 
-pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+pytestmark = [pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)"), pytest.mark.real_reader_place]
 
 
 def _cfg(**anon):
@@ -137,7 +137,7 @@ def test_your_own_model_with_a_stored_credential_reads_no_name(conn, monkeypatch
 
 def test_reader_place_reads_the_gateway_once_a_minute(monkeypatch):
     c = _cfg()
-    monkeypatch.setattr(gate, "_recorded_place", lambda c: "unknown")  # not what another test's worker recorded
+    monkeypatch.setattr(gate, "_recorded_place", lambda c: ("unknown", False))  # not what another test's worker recorded
     calls = _routes(monkeypatch, [{"alias": "local-reader", "model": "openai/x", "api_base": "http://127.0.0.1:1"},
                                   {"alias": "local-embed", "model": "openai/e", "api_base": "https://8.8.8.8"}])
     assert gate.reader_place(c) == "lan" and gate.reader_place(c) == "lan" and len(calls) == 1
@@ -176,6 +176,26 @@ def test_an_outside_reader_reads_stand_ins_and_gets_no_extra_check(conn, monkeyp
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b"}])
     assert llm_jobs.Ctx.stand_ins.fget(ctx) is False
     assert a.clean_text("ask quintessa", True)[0] == "ask Person_001" and Sweep.calls == 1
+
+
+def test_the_extra_check_doesnt_run_while_the_place_isnt_known(conn, monkeypatch):
+    """It would show your own model what the other checks missed, wherever that is (#464)."""
+    from cryptography.fernet import Fernet
+
+    from tealeaves.privacy import anonymiser as an
+    _routes(monkeypatch, None)
+    c, asked = _cfg(presidio=False), []
+
+    class Sweep:
+        def complete_json(self, *a, **k):
+            asked.append(a)
+            return {"items": []}
+    a = an.Anonymiser(conn, c, keyring=an.Keyring(Fernet.generate_key().decode()), llm=Sweep(), name_detector=None)
+    assert gate.reader_place(c) == "unknown" and a.clean_text("ask quintessa", True)[0] == "ask quintessa"
+    a.name_detector = type("Finds", (), {"find": lambda self, texts: [[] for _ in texts]})()
+    with pytest.raises(an.ExtraCheckUnavailable):
+        a.pseudonymise("ask quintessa", "mcp:summaries", every_check=True)
+    assert not asked and not a.swept
 
 
 # ---------- the checks ----------
@@ -465,7 +485,9 @@ def test_the_name_model_extra_check_and_reader_checks(conn, monkeypatch):
         "your own model is at an outside address, or the model gateway doesn't list it or doesn't show its address"]
     gate._forget_place()
     _routes(monkeypatch, None)
-    assert gate.reasons(gate.status(conn, c)) == ["where your own model runs couldn't be checked"]
+    assert gate.reasons(gate.status(conn, c)) == [
+        "your own model is at an outside address, or its address isn't known, so the extra check doesn't run",
+        "where your own model runs couldn't be checked"]
 
 
 def test_remote_detector_health(monkeypatch):
@@ -568,7 +590,8 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     assert "Before free text goes out" in page and "they wait and nothing of them is sent" in page
     assert "Names caught on your own chats Not yet. Not measured yet" in page
     assert "Name model Not yet. Off. Train it" in page
-    assert "Your own model Not yet. Where it runs couldn't be checked" in page
+    assert "Your own model Not yet. The app can't tell where it runs" in page
+    assert "Until it can, your own model reads stand-ins only and the extra check doesn't run. List it in the model gateway" in page
     _all_good(monkeypatch)
     gate._forget_place()
     monkeypatch.setattr("tealeaves.api.pages.requests.gate.status", lambda conn, c: {"open": True, "checks": [
