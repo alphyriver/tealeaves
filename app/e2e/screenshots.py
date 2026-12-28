@@ -872,7 +872,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-sharing-yes-dark", "/settings/sharing",
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-sharing-names-unknown", "/settings/sharing", {
-            "own_reads": "stand_ins", "reader": "unknown", "choose": 'input[name="analysis.own_model_reads"][value=names]',
+            "own_reads": "stand_ins", "reader": "unknown", "pick": {'select[name="analysis.own_model_reads"]': "names"},
             "press": ".savebar button.primary"}),
         ("settings-models", "/settings/models", {"models": "ready"}),
         ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
@@ -1038,6 +1038,8 @@ def arrange(page, setup: dict) -> None:
         page.evaluate("document.getElementById('menu').open = true")
     if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
         page.locator(setup["choose"]).check()
+    for field, value in setup.get("pick", {}).items():
+        page.select_option(field, value)
     if setup.get("open"):  # a fold on the page, opened (#226)
         page.locator(setup["open"]).first.click()
     for field, value in setup.get("fill", {}).items():
