@@ -2,6 +2,7 @@
 keeps the old value for 10 minutes; revoking and expiry stop a token at once; each token lists and calls only
 the tools in its scope; every call is recorded with its token, and what it returned is on the Requests page.
 Needs DATABASE_URL (see conftest.py)."""
+import html
 import os
 import re
 
@@ -357,3 +358,15 @@ def test_the_page_shows_the_live_check(conn, monkeypatch, tmp_path):
     monkeypatch.setattr(httpx, "get", lambda u, timeout, follow_redirects: _Answer(503))
     page = _flat(c.get("/apps").text)
     assert "isn't answering" in page and "it answered HTTP 503, not the health check." in page
+
+
+def test_a_refused_answer_isnt_repeated_from_an_older_record(conn):
+    """Until 0.13.0 the record of an answer that didn't match its schema had words of that answer."""
+    from tealeaves.mcp_server import tokens
+    for detail in ("the answer doesn't match answer_schema: 'Wilhelmina Quaresma' is not of type 'boolean'",
+                   'the answer doesn\'t match answer_schema at plan: type "boolean"'):
+        tokens.record_call(conn, None, "check_submit", {}, "refused", detail)
+    conn.commit()
+    page = html.unescape(_client().get("/apps/calls").text)
+    assert "Wilhelmina" not in page and page.count("Refused: the answer doesn't match answer_schema") == 2
+    assert 'at plan: type "boolean"' in page

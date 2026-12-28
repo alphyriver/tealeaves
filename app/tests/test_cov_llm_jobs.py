@@ -279,7 +279,7 @@ def test_session_summary_does_not_redo_summarised_sessions_until_the_model_chang
     old = conn.execute("SELECT count(*) FROM findings WHERE kind = 'summary' AND superseded_by IS NOT NULL").fetchone()[0]
     assert live == [("bigger-reader",), ("bigger-reader",)] and old == 2
     version = llm_jobs.load_prompt("session_summary")[0]
-    assert llm_jobs.sessions_needing_summary(conn, chat_id, version, "bigger-reader") == []
+    assert llm_jobs.sessions_needing_summary(conn, chat_id, version, ["bigger-reader"]) == []
 
 
 @needs_db

@@ -786,7 +786,7 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
             # A name that wasn't there before is what is left of a longer one replaced by half: missed too.
             missed = sum(f in here or f not in before for f in map(str.lower, names_left(pattern, before, cleaned)))
             out["missed"] += min(missed, here.total())
-            out["without_extra_check"] += bool(anon.sweep_down)
+            out["without_extra_check"] += bool(anon.sweep_down) or not anon.swept
         conn.rollback()
     return out
 

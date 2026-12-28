@@ -22,6 +22,8 @@ HELD = {"awaiting_approval": "your OK", "waiting_budget": "the outside model bud
 ZONE = "If that isn't your time zone, set TEALEAVES__TIMEZONE in .env, or timezone in config.yaml."
 OWN_OUTSIDE = ("No job goes to the outside model. Your own model is at an address outside your network, so it gets stand-ins, "
                "never names.")
+OWN_UNKNOWN = ("No job goes to the outside model. The app can't tell where your own model runs, so it gets stand-ins, never names. "
+               "Settings, under Models, says what to check.")
 REFUSED = "The search model doesn't count as being on your network, so nothing is sent to it. The notice on Status says why."
 LEFT_OUT = "Left out of the demo on purpose: it shows invented data that was read beforehand."
 
@@ -64,7 +66,7 @@ def _held_up(conn, c, model: bool) -> str:
     if jobs.gpu_hold(conn):
         return "For another job that has the GPU to itself. Then it goes on by itself."
     if model and gate.unchecked(conn):
-        return "For the name check, which reads every text before it goes to your model outside your network."
+        return f"For the name check, which reads every text before it goes to your own model, as {gate.why_stand_ins(c)}."
     if model and not rebuild.in_llm_hours(c):
         return f"For the hours set for analysis, {c.get('analysis.llm_hours')}."
     return "For the worker, which takes one job at a time."
@@ -154,7 +156,8 @@ def parts(conn, c, backup: dict) -> list[dict]:
             conn, c, ("ask",), "Ask reads the summaries that fit a question." if summaries or asked else None,
             "For the first summaries.", _downloading(conn, "ask") or models.stopped(conn, c, "ask"), newest=True)))
     add("outside", "Outside model", *(("ready", "On for the jobs you chose. Each one still passes the privacy checks first.")
-                                      if cfg.outside_enabled(c) else ("off", OWN_OUTSIDE if gate.reader_outside(c) else "Nothing goes to an outside model.")),
+                                      if cfg.outside_enabled(c) else ("off", "Nothing goes to an outside model." if away or gate.reader_on_network(c) else
+                                            OWN_OUTSIDE if gate.reader_outside(c) else OWN_UNKNOWN)),
         "/settings/sharing", "See what may leave")
 
     if away:

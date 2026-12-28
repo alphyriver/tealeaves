@@ -111,12 +111,21 @@ def _presidio_as_on_a_server(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _fresh_reader_place():
-    """Where local-reader runs is remembered for a minute in a process (#3); no test inherits another's answer."""
+def _fresh_reader_place(request):
+    """Where local-reader runs is remembered for a minute in a process (#3); no test inherits another's answer. There is
+    no gateway to ask here, and a model whose place isn't known reads stand-ins (#464), so it is on your network unless
+    a test asks for the real answer: pytest.mark.real_reader_place."""
     from tealeaves.privacy import gate
     gate._forget_place()
-    yield
+    with pytest.MonkeyPatch.context() as patch:  # one of its own, which a test's monkeypatch.undo() leaves alone
+        if not request.node.get_closest_marker("real_reader_place"):
+            patch.setattr(gate, "reader_place", lambda c: "lan")
+        yield
     gate._forget_place()
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_reader_place: where your own model runs is asked, not taken as your network")
 
 
 @pytest.fixture()

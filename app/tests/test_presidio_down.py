@@ -121,7 +121,7 @@ def test_a_job_for_the_outside_model_waits_and_goes_on_by_itself(conn, fake_llm,
 def test_your_own_model_outside_your_network_waits_too(conn, fake_llm, secrets, monkeypatch, this_text):
     """Its text leaves the network as well (#467), so without Presidio nothing is sent. The job waits and uses up no try;
     a text that Presidio alone can't read fails, and holds nothing else back."""
-    monkeypatch.setattr(gate, "reader_outside", lambda c: True)
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
     monkeypatch.setattr(an.name_model, "for_anonymiser", lambda c: FindsNothing())
     monkeypatch.setattr(gate, "_name_model_check", lambda conn, c: ({"state": "ok"}, None))
     monkeypatch.setattr(FindsNothing, "reads", lambda self: True, raising=False)

@@ -3,6 +3,7 @@ models, and the model server's token counter. Every request the app makes is rec
 each test can say what left: with a model at an outside address, or one the gateway doesn't place, nothing that holds
 a word of the chats. Invented names only. The database tests need DATABASE_URL (see conftest.py).
 """
+import html
 import json
 import threading
 import time
@@ -17,6 +18,7 @@ from tealeaves import llm as llm_mod
 from tealeaves import runs
 from tealeaves.privacy import gate
 
+pytestmark = pytest.mark.real_reader_place
 HOME, AWAY = "http://192.168.1.20:8080/v1", "https://8.8.8.8/v1"
 SECRET = "Wilhelmina Quaresma"  # an invented name in every text that must stay here
 
@@ -684,22 +686,24 @@ CLEANED = ["before the text is cleaned", "once the text is cleaned", "while it r
 @needs_db
 @pytest.mark.parametrize("before, after, own_reads, moment", [
     *(("outside", "lan", reads, m) for reads in ("names", "stand_ins") for m in CLEANED),
-    *(("lan", "outside", "stand_ins", m) for m in CLEANED),
-    ("lan", "outside", "names", "while it reads")])  # nothing is cleaned then, nor put back
+    *(("unknown", "lan", reads, m) for reads in ("names", "stand_ins") for m in CLEANED),
+    *(("lan", away, "stand_ins", m) for away in ("outside", "unknown") for m in CLEANED),
+    *(("lan", away, "names", "while it reads") for away in ("outside", "unknown"))])  # nothing is cleaned then, nor put back
 def test_a_place_that_changes_during_the_call_changes_nothing_in_it(moving, before, after, own_reads, moment):
     """#488: what was replaced is put back, and the model recorded is the one that read what was sent."""
     sent, strict, model, summary = moving(before, after, moment, own_reads)
-    stand_ins = before == "outside" or own_reads == "stand_ins"
+    stand_ins = before != "lan" or own_reads == "stand_ins"
     assert (SECRET in sent, "Person_" in sent) == (not stand_ins, stand_ins)
     assert SECRET in summary and "Person_" not in summary
     assert model == "local-reader" + ("+stand-ins" if stand_ins else "")
-    # Strictly when it was outside at the start, or is by the time the text is cleaned
-    assert strict == ([before == "outside" or moment == "before the text is cleaned"] if stand_ins else [])
+    # Strictly when it wasn't known to be home at the start, or isn't by the time the text is cleaned
+    assert strict == ([before != "lan" or moment == "before the text is cleaned"] if stand_ins else [])
 
 
 @needs_db
-@pytest.mark.parametrize("places, own_reads", [(["outside", "lan"], "names"), (["lan", "outside"], "stand_ins")])
-def test_a_text_is_cleaned_strictly_when_either_answer_says_outside(conn, wire, monkeypatch, places, own_reads):
+@pytest.mark.parametrize("places, own_reads", [
+    (["outside", "lan"], "names"), (["unknown", "lan"], "names"), (["lan", "outside"], "stand_ins"), (["lan", "unknown"], "stand_ins")])
+def test_a_text_is_cleaned_strictly_unless_both_answers_say_home(conn, wire, monkeypatch, places, own_reads):
     """How strictly a text is cleaned only ever goes up (#488): a check that can't be done stops a text for a model that
     was outside at the start of the call, or is by the time the text is cleaned."""
     from tealeaves.privacy.anonymiser import Anonymiser, UnreadableFinds
@@ -716,6 +720,318 @@ def test_a_text_is_cleaned_strictly_when_either_answer_says_outside(conn, wire, 
     for purpose in ("outside:session_summary", "local:session_summary"):  # a caller can't turn it off
         with pytest.raises(UnreadableFinds):
             Anonymiser(conn, _cfg()).pseudonymise("hello", purpose=purpose, leaves=False)
+
+
+# ---------------------------------------------------------------- a place that isn't known (#464)
+
+NO_LIST = httpx.Response(404)
+
+
+def _now(conn, wire, says=None, at=HOME, age=None):
+    """What the gateway answers now about where the models are, recorded by the worker. age: of the last record, which
+    says that your own model is on your network, when the gateway gives no answer at all."""
+    wire.info, wire.at["local-reader"] = says, at
+    if age is not None:
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": _cfg().get("llm.base_url"), "alias": "local-reader",
+                                             "rules": gate.PLACE_RULES, "at": time.time() - age})
+    gate.record_place(conn, _cfg())
+    conn.commit()
+    gate._forget_place()
+
+
+def _read(conn, wire, chat_id):
+    """What a summary job of the chat sent to the model."""
+    from tealeaves.analysis import llm_jobs
+    wire.sent.clear()
+    llm_jobs.job_session_summary(_llm_ctx(conn), {"chat_id": chat_id})
+    conn.commit()
+    return [body for _method, url, body in wire.sent if url.endswith("/chat/completions")]
+
+
+def _written_by(conn):
+    return sorted(m for (m,) in conn.execute("SELECT model FROM findings WHERE kind = 'summary' AND superseded_by IS NULL"))
+
+
+@needs_db
+@pytest.mark.parametrize("case, now", [
+    ("no list", {"says": NO_LIST}), ("not a list", {"says": httpx.Response(200, text="<html>")}),
+    ("an address that can't be looked up", {"at": "http://reader.internal:8080/v1"}),
+    ("no answer, and an old record", {"says": httpx.ConnectError("no"), "age": gate.RECORD_MAX_SECONDS + 60})])
+def test_your_own_model_reads_stand_ins_while_its_place_isnt_known(conn, wire, case, now):
+    chat_id, _pid = _seed(conn, sessions=1, name=SECRET, body_me=f"hi {SECRET}")
+    _now(conn, wire, **now)
+    assert gate.reader_place(_cfg()) == "unknown"
+    [sent] = _read(conn, wire, chat_id)
+    assert "Person_" in sent and SECRET not in wire.bodies() and _written_by(conn) == ["local-reader+stand-ins"]
+    conn.execute("DELETE FROM findings")
+    _now(conn, wire)
+    [sent] = _read(conn, wire, chat_id)
+    assert SECRET in sent and _written_by(conn) == ["local-reader"]
+
+
+@needs_db
+def test_a_gateway_that_misses_an_answer_changes_nothing(conn, wire):
+    """The record of the last half hour still counts then."""
+    chat_id, _pid = _seed(conn, sessions=1, name=SECRET, body_me=f"hi {SECRET}")
+    _now(conn, wire, says=httpx.ConnectError("no"), age=60)
+    [sent] = _read(conn, wire, chat_id)
+    assert SECRET in sent and _written_by(conn) == ["local-reader"]
+
+
+@needs_db
+def test_a_place_unknown_for_a_moment_makes_no_summary_again(conn, wire):
+    chat_id, _pid = _seed(conn)
+    _now(conn, wire)
+    assert len(_read(conn, wire, chat_id)) == 4
+    for says in (NO_LIST, None):
+        _now(conn, wire, says=says)
+        assert _read(conn, wire, chat_id) == [] and _written_by(conn) == ["local-reader"] * 4
+
+
+@needs_db
+def test_only_summaries_from_stand_ins_are_made_again_back_home(conn, wire):
+    """And which summaries count as current never decides what is sent: both kinds do here, and names stay home."""
+    chat_id, _pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    _now(conn, wire)
+    _read(conn, wire, chat_id)
+    conn.execute("DELETE FROM findings WHERE id = (SELECT max(id) FROM findings WHERE kind = 'summary')")
+    _now(conn, wire, says=NO_LIST)
+    [sent] = _read(conn, wire, chat_id)
+    assert "Person_" in sent and SECRET not in wire.bodies()
+    assert _written_by(conn) == ["local-reader"] * 3 + ["local-reader+stand-ins"]
+    assert _read(conn, wire, chat_id) == []
+    _now(conn, wire)
+    [sent] = _read(conn, wire, chat_id)
+    assert SECRET in sent and _written_by(conn) == ["local-reader"] * 4
+
+
+@needs_db
+@pytest.mark.parametrize("case, now, again", [
+    ("no list", {"says": NO_LIST}, 0), ("a list without it", {"says": httpx.Response(200, json={"data": []})}, 0),
+    ("its address isn't shown", {"at": "", "says": httpx.Response(200, json={"data": [
+        {"model_name": "local-reader", "litellm_params": {"model": "openai/x", "litellm_credential_name": "mine"}}]})}, 0),
+    ("outside", {"at": AWAY}, 4)])
+def test_a_gateway_without_a_list_keeps_the_summaries_there_are(conn, wire, monkeypatch, case, now, again):
+    """Only one that says your own model is outside has the summaries made again, from stand-ins."""
+    from tealeaves.analysis import llm_jobs
+    chat_id, _pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    _now(conn, wire)
+    _read(conn, wire, chat_id)
+    _now(conn, wire, **now)
+    assert not gate.reader_on_network(_cfg()) and gate.reader_surely_outside(_cfg()) == bool(again)
+    marked = "local-reader+stand-ins"
+    assert llm_jobs.current_models(_cfg(), "session_summary") == ([marked] if again else ["local-reader", marked])
+    assert len(_read(conn, wire, chat_id)) == again and SECRET not in wire.bodies()
+    with monkeypatch.context() as m:  # and the web app goes by the worker's record of it
+        m.setattr(cfg, "read_secret", lambda name, required=True: None)
+        gate._forget_place()
+        assert gate.reader_surely_outside(_cfg()) == bool(again)
+    assert llm_jobs.current_models(_cfg(analysis__own_model_reads="stand_ins"), "session_summary") == [marked]
+    assert llm_jobs.current_models(_cfg(analysis__routes={"session_summary": "outside"}, analysis__outside={"enabled": True}),
+                                   "session_summary") == ["outside-reader"]
+
+
+@needs_db
+@pytest.mark.parametrize("now", [{"says": NO_LIST}, {"at": AWAY}])
+def test_a_switch_to_real_names_waits_until_your_own_model_is_on_your_network(conn, wire, now):
+    """The summaries from stand-ins still count until then, so nothing would be written again at the switch."""
+    from test_settings_behaviours import _client, _text
+    from tealeaves import rebuild, worker
+    chat_id, pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
+    _now(conn, wire, **now)
+    _read(conn, wire, chat_id)
+    assert set(_written_by(conn)) == {"local-reader+stand-ins"}
+    client, form = _client(), {"analysis.own_model_reads": "stand_ins"}
+
+    def switch(to, **more):
+        form["analysis.own_model_reads"] = to
+        res = client.post("/settings/sharing", data={**form, **more}, follow_redirects=False)
+        return res.headers.get("location", "") or _text(res.text)
+
+    def queued():
+        return conn.execute("SELECT count(*) FROM jobs WHERE type = 'session_summary'").fetchone()[0]
+
+    def a_minute():
+        conn.commit()
+        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
+
+    waiting = "once+the+app+knows+that+your+own+model+is+on+your+network"
+    assert "being+written+again" in switch("stand_ins", confirmed="1")
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    page = switch("names")
+    assert "This waits until the app knows that your own model is on your network" in page
+    assert gate.why_stand_ins(_cfg()) in html.unescape(page)
+    assert waiting in switch("names", confirmed="1") and queued() == 0
+    a_minute()
+    assert queued() == 0
+    switch("stand_ins", confirmed="1")   # back again: nothing is left to do later
+    assert cfg.get_state(conn, rebuild.NAMES_WAIT_KEY) is None
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    assert waiting in switch("names", confirmed="1")
+    _now(conn, wire)
+    a_minute()
+    a_minute()
+    assert queued() == 1   # once
+    assert _read(conn, wire, chat_id) and set(_written_by(conn)) == {"local-reader"}
+    conn.execute("DELETE FROM jobs")
+    a_minute()
+    assert queued() == 0 and cfg.get_state(conn, rebuild.NAMES_WAIT_KEY) is None
+    switch("stand_ins", confirmed="1")
+    assert "This waits" not in switch("names") and "being+written+again" in switch("names", confirmed="1")
+
+
+class Switched:
+    """A chat with four summaries from stand-ins, and the switch to real names while your own model is at home."""
+
+    def __init__(self, conn, wire):
+        from tealeaves import rebuild
+        self.conn, self.wire, self.key = conn, wire, rebuild.NAMES_WAIT_KEY
+        self.chat_id, self.pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+        _now(conn, wire, says=NO_LIST)
+        _read(conn, wire, self.chat_id)
+        assert _written_by(conn) == ["local-reader+stand-ins"] * 4
+        conn.execute("DELETE FROM jobs")
+        _now(conn, wire)
+        assert rebuild.after_reads(conn, _cfg()) == 1
+        conn.commit()
+
+    def minute(self):
+        """The worker's minute; the summary jobs that wait now."""
+        from tealeaves import worker
+        self.conn.commit()
+        worker._pass("cpu", self.conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
+        return self.conn.execute("SELECT count(*) FROM jobs WHERE type = 'session_summary' AND status = 'pending'"
+                                 ).fetchone()[0]
+
+    def work(self):
+        """The summary job that is next, run as the worker does; how it ended."""
+        from tealeaves import jobs, worker
+        self.conn.execute("UPDATE jobs SET run_after = now()")
+        row = jobs.claim(self.conn, "gpu", tuple(jobs.GPU_TYPES - {"session_summary"}))
+        worker._run("gpu", self.conn, _cfg(), *row)
+        return self.conn.execute("SELECT status FROM jobs WHERE id = %s", (row[0],)).fetchone()[0]
+
+    def finished(self):
+        return cfg.get_state(self.conn, self.key) is None
+
+
+@pytest.fixture()
+def switched(conn, wire):
+    return Switched(conn, wire)
+
+
+@needs_db
+@pytest.mark.parametrize("now", [
+    {"says": NO_LIST}, {"at": AWAY}, {"says": httpx.ConnectError("no"), "age": gate.RECORD_MAX_SECONDS + 60}])
+def test_a_switch_to_real_names_isnt_lost_while_the_place_isnt_known(conn, wire, switched, now):
+    """The jobs that the switch queued find nothing to do then, and end."""
+    s = switched
+    assert s.minute() == 1   # its job waits: no second one
+    _now(conn, wire, **now)
+    assert s.work() == "done" and _written_by(conn) == ["local-reader+stand-ins"] * 4
+    assert s.minute() == 0 and not s.finished()
+    _now(conn, wire)
+    assert s.minute() == 1 and s.minute() == 1
+    assert s.work() == "done" and _written_by(conn) == ["local-reader"] * 4
+    assert s.minute() == 0 and s.finished()
+    # Without a switch, a summary from stand-ins waits for the chat's next import
+    conn.execute("DELETE FROM findings WHERE id = (SELECT max(id) FROM findings WHERE kind = 'summary')")
+    _now(conn, wire, says=NO_LIST)
+    _read(conn, wire, s.chat_id)
+    _now(conn, wire)
+    assert "local-reader+stand-ins" in _written_by(conn) and s.minute() == 0
+
+
+@needs_db
+def test_a_switch_to_real_names_goes_on_when_the_place_changes_during_its_job(conn, wire, switched, monkeypatch):
+    s, asked, real = switched, [], gate.reader_place
+    monkeypatch.setattr(gate, "reader_place", lambda c: real(c) if len(asked) < 2 else "unknown")
+    answer = Wire.__call__
+    monkeypatch.setattr(Wire, "__call__", lambda self, r: (
+        asked.append(1) if r.url.path == "/v1/chat/completions" else None, answer(self, r))[1])
+    s.work()
+    assert set(_written_by(conn)) == {"local-reader", "local-reader+stand-ins"}
+    monkeypatch.setattr(gate, "reader_place", real)
+    _now(conn, wire)
+    assert s.minute() == 1
+    s.work()
+    assert _written_by(conn) == ["local-reader"] * 4 and s.minute() == 0 and s.finished()
+
+
+@needs_db
+@pytest.mark.parametrize("fail", ["every one", "one", "before it asks"])
+def test_a_chat_whose_summaries_cant_be_made_ends_the_switch(conn, wire, switched, monkeypatch, fail):
+    from tealeaves import jobs
+    from tealeaves.analysis import llm_jobs
+    s, real, failed = switched, llm_jobs.Ctx.run, []
+
+    def run(self, job_type, *a, **k):
+        if fail == "every one" or not failed or failed == k["session_ids"]:
+            failed[:] = k["session_ids"]
+            raise llm_mod.LLMError("the model gave no JSON")
+        return real(self, job_type, *a, **k)
+
+    if fail == "before it asks":
+        monkeypatch.setattr(llm_jobs, "load_prompt", lambda name: 1 / 0)
+    else:
+        monkeypatch.setattr(llm_jobs.Ctx, "run", run)
+    ended = [s.work() for _ in range(1 if fail == "one" else jobs.MAX_TRIES)]
+    assert ended[-1] == ("done" if fail == "one" else "failed")
+    assert "local-reader+stand-ins" in _written_by(conn)
+    assert s.minute() == 0 and s.finished()
+
+
+@needs_db
+@pytest.mark.parametrize("how", ["untracked", "kept out", "too short", "nothing to read"])
+def test_a_chat_that_gets_no_summary_doesnt_hold_the_switch(conn, wire, switched, how):
+    s = switched
+    _now(conn, wire, says=NO_LIST)
+    s.work()
+    conn.execute({"untracked": "UPDATE persons SET tracked = false", "kept out": "UPDATE chats SET excluded = true",
+                  "too short": "UPDATE sessions SET message_count = 1",
+                  "nothing to read": "UPDATE messages SET body = NULL"}[how])
+    if how == "too short":
+        conn.execute("UPDATE messages SET body = 'ok'")
+        conn.execute("INSERT INTO settings (key, value, source) VALUES ('analysis.summary_min_messages', '4', 'ui')")
+    _now(conn, wire)
+    for _ in range(s.minute()):
+        assert how == "nothing to read" and s.work() == "done"
+    assert s.minute() == 0 and s.finished()
+
+
+@needs_db
+def test_jobs_wait_for_the_name_check_while_the_place_isnt_known(conn, wire, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from tealeaves import ask, jobs, readiness
+    from tealeaves.api.app import app
+    from tealeaves.privacy import names
+    _seed(conn)
+    _now(conn, wire, says=NO_LIST)
+    for key, value in (("anonymiser.name_model.enabled", "true"), ("anonymiser.name_model.url", '"http://192.168.1.21:8082"')):
+        conn.execute("INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')", (key, value))
+    c = cfg.Config.load(conn)
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": False})
+    monkeypatch.setattr(names.RemoteDetector, "find", lambda self, texts: (_ for _ in ()).throw(names.NameModelUnavailable("down")))
+    with pytest.raises(llm_mod.NamesUnchecked, match="nothing was sent to your own model, as the app can't tell where it runs: down"):
+        _ctx(conn, llm=llm_mod.LLM(c, conn), c=c).run("session_summary", "", f"{SECRET} said hello", [])
+    assert "/v1/chat/completions" not in wire.paths()
+    gate.note_unchecked(conn)
+    gate.clear_unchecked(conn, c)
+    assert gate.unchecked(conn)  # still not known: the jobs would only be refused again
+    qid = ask.ask(conn, "When did we plan lunch?")
+    conn.commit()
+    client = TestClient(app)
+    assert "The app can&#39;t tell where your own model runs, so each text is read for names" in client.get("/status").text
+    assert "Waiting for the name check: the app can&#39;t tell where your own model runs" in client.get(f"/ask/{qid}").text
+    monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)
+    assert readiness._held_up(conn, c, True).endswith("as the app can't tell where your own model runs.")
+    _now(conn, wire)
+    gate.clear_unchecked(conn, c)
+    assert not gate.unchecked(conn)
 
 
 def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):
@@ -1339,6 +1655,7 @@ def test_the_worker_records_where_the_embedding_model_runs_and_indexes_once_it_i
 def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
+    monkeypatch.setattr(gate, "reader_place", lambda c: "lan")
     _chat(conn)
     _place(conn, **rec)
     client = TestClient(app)

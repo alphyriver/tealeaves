@@ -264,6 +264,8 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        if (n := rebuild.write_from_names(conn, c)):
+            log.info("summaries in %s chats are written again from names", n)
         gate.record_reader(conn, c)  # and which model it is (#457)
         models.record(conn, c)  # which model each name goes to, for the Models page (#391)
         conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own

@@ -17,17 +17,18 @@ measurement on your own chats (`anonymiser-eval --archive`).
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
   on a home network (HOME_NETWORKS), or the gateway itself is at such an address, the app treats it as outside: your own
   model reads stand-ins only, the extra check doesn't run (it would show that model what the other passes missed), and
-  the gate stays shut.
+  the gate stays shut. The same holds while the app can't tell where it runs (reader_on_network, #464): the gateway gives
+  no list of models, an address can't be looked up, or nobody has been able to ask for RECORD_MAX_SECONDS.
 
 The embedding model reads summaries, questions and topic names with the names in them, and stand-ins would not find
 what you ask about, so nothing is sent to one outside your network at all (#408): require_on_network.
 
-Reading the gateway's routes takes its admin key, which only the worker holds. So the worker records where your own
+Reading the gateway's routes takes its admin key, which the web app doesn't hold. So the worker records where your own
 model and the embedding model run (record_place, record_embedding, once a minute) and which model answers for your own
-(record_reader), and the web app and the MCP server, which can't ask the gateway, read those records (#102). A record
-older than RECORD_MAX_SECONDS counts as unknown, unless it says outside: only the gateway saying otherwise ends that
-(#467). One made for another gateway or model, or that says "on your network" by an earlier version's rules
-(PLACE_RULES), counts as unknown too.
+(record_reader), and the web app reads those records (#102). So does anything that has the key, such as the MCP server,
+when the gateway doesn't answer it. A record older than RECORD_MAX_SECONDS counts as unknown, unless it says outside: only
+the gateway saying otherwise ends that (#467). One made for another gateway or model, or that says "on your network" by an
+earlier version's rules (PLACE_RULES), counts as unknown too.
 """
 from __future__ import annotations
 
@@ -56,7 +57,7 @@ PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
-UNCHECKED_KEY = "own_model_unchecked"  # set while your own model, outside your network, waits for the names service (#467)
+UNCHECKED_KEY = "own_model_unchecked"  # set while your own model, not known to be on your network, waits for the names service (#467)
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
@@ -250,8 +251,8 @@ def _kept(conn, key: str, base: str, alias: str) -> str | None:
 
 
 def record_place(conn, c) -> str | None:
-    """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
-    the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
+    """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app,
+    which holds no key for the gateway, and for anyone it doesn't answer. None, and nothing written, when the gateway doesn't answer here
     either: the last record then ages out to unknown, unless it says outside."""
     base, alias = _whose(c)
     if gateway_outside(c):
@@ -268,16 +269,18 @@ def record_place(conn, c) -> str | None:
     return place
 
 
-def _recorded_place(c) -> str:
-    """Your own model's place in the worker's record, or unknown."""
+def _recorded_place(c) -> tuple[str, bool]:
+    """Your own model's place in the worker's record, or unknown, and whether that is sure (_keep)."""
+    from .. import config as cfg
     from .. import db
 
     try:
         with db.tx() as conn:
             place = _kept(conn, PLACE_KEY, *_whose(c))
+            sure = _surely_outside(cfg.get_state(conn, PLACE_KEY) or {})
     except Exception:
-        return "unknown"
-    return place if place in ("lan", "outside") else "unknown"
+        return "unknown", False
+    return (place, sure) if place in ("lan", "outside") else ("unknown", False)
 
 
 def reader_place(c) -> str:
@@ -291,21 +294,23 @@ def reader_place(c) -> str:
         hit = _PLACE.get(key)
         if hit and time.monotonic() - hit[1] < PLACE_SECONDS:
             return hit[0]
-    # Without the gateway's key (the web app and the MCP server) the gateway would only answer 401, once a minute in
-    # its log, so go straight to the worker's record. The worker asks with the key, or the default one without it.
+    sure = True  # whether one that is outside surely is (reader_surely_outside)
+    # Without the gateway's key (the web app) the gateway would only answer 401, once a minute in its log, so go straight
+    # to the worker's record. The worker asks with the key, or the default one without it.
     if gateway_outside(c):
         place = "outside"
     else:
         said = _reader_by_gateway(c, key[1]) if cfg.read_secret("litellm_master_key", required=False) else None
         if said == "lan" and gateway_place(c) != "lan":
             said = "unknown"
-        place = "outside" if said == "unlisted" else said
+        place, sure = "outside" if said == "unlisted" else said, said != "unlisted"
         if place in (None, "unknown"):  # as record_place has it
-            before = _recorded_place(c)
-            place = before if place is None or before == "outside" else place
+            before, before_sure = _recorded_place(c)
+            if place is None or before == "outside":
+                place, sure = before, before_sure
         place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
-        _PLACE[key] = (place, time.monotonic())
+        _PLACE[key] = (place, time.monotonic(), sure)
     return place
 
 
@@ -380,8 +385,30 @@ def reader_model(c) -> dict | None:
     return now
 
 
+def reader_on_network(c) -> bool:
+    """Whether your own model may read names. One whose place isn't known may not (#464)."""
+    return reader_place(c) == "lan"
+
+
 def reader_outside(c) -> bool:
+    """For what the pages say, and never for what is sent: reader_on_network decides that."""
     return reader_place(c) == "outside"
+
+
+def reader_surely_outside(c) -> bool:
+    """Whether the gateway says that your own model is outside, rather than not saying where it is. Only for which
+    summaries count as current (llm_jobs.current_models), and never for what is sent."""
+    if not reader_outside(c):
+        return False
+    with _PLACE_LOCK:
+        hit = _PLACE.get(_whose(c))
+    return hit is None or hit[2]
+
+
+def why_stand_ins(c) -> str:
+    """Why your own model reads stand-ins whatever the setting says, in words for the middle of a sentence."""
+    return "your own model counts as outside your network" if reader_outside(c) else \
+        "the app can't tell where your own model runs"
 
 
 def were_outside(conn, c) -> str | None:
@@ -409,7 +436,7 @@ def names_ready(conn, c) -> bool:
 
 
 def note_unchecked(conn) -> None:
-    """Your own model is outside your network and the names service can't read a text for it, so its jobs wait (#467)."""
+    """Your own model isn't known to be on your network, and the names service can't read a text for it, so its jobs wait (#467)."""
     from .. import config as cfg
 
     cfg.set_state(conn, UNCHECKED_KEY, time.time())
@@ -422,8 +449,9 @@ def unchecked(conn) -> bool:
 
 
 def clear_unchecked(conn, c) -> None:
-    """The worker's part, once a minute: those jobs go on once the service answers or your own model isn't outside."""
-    if unchecked(conn) and (not reader_outside(c) or names_ready(conn, c)):
+    """The worker's part, once a minute: those jobs go on once the service answers or your own model is on your
+    network."""
+    if unchecked(conn) and (reader_on_network(c) or names_ready(conn, c)):
         conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{UNCHECKED_KEY}",))
 
 
@@ -731,7 +759,7 @@ def _extra_check(conn, c, place: str) -> dict:
 
     if not c.get("anonymiser.llm_sweep"):
         return {"key": "extra_check", "ok": False, "state": "off"}
-    if place == "outside":
+    if place != "lan":  # the words for it cover an address that isn't known
         return {"key": "extra_check", "ok": False, "state": "outside"}
     if health.state(conn)["down_since"] or health.missing(conn, c.get("analysis.models.local") or "local-reader"):
         return {"key": "extra_check", "ok": False, "state": "down"}

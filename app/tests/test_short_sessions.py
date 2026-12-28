@@ -56,9 +56,9 @@ def test_only_plain_short_conversations_are_skipped(conn):
     from tealeaves.analysis import llm_jobs, tiny
     chat, s = _short_archive(conn)
     c = _cfg(summary_min_messages=4)
-    todo = {r[0] for r in llm_jobs.sessions_needing_summary(conn, chat, "1", "m", tiny.skipped_sql(c))}
+    todo = {r[0] for r in llm_jobs.sessions_needing_summary(conn, chat, "1", ["m"], tiny.skipped_sql(c))}
     assert todo == {s["long"], s["question"], s["time"], s["chinese"], s["day"]}
-    assert {r[0] for r in llm_jobs.sessions_needing_summary(conn, chat, "1", "m")} == set(s.values())
+    assert {r[0] for r in llm_jobs.sessions_needing_summary(conn, chat, "1", ["m"])} == set(s.values())
     e = tiny.effect(conn, c)
     assert (e["min"], e["total"], e["skipped"], e["seconds_each"]) == (4, 6, 1, 13.0)
     conn.execute("""INSERT INTO llm_usage (route, model, job_type, seconds) VALUES ('local', 'm', 'session_summary',

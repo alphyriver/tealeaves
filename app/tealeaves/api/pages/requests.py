@@ -216,8 +216,10 @@ def _gate_rows(st: dict, tz) -> list[dict]:
             detail = {"lan": "On this network.",
                       "outside": "At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is "
                                  "treated as outside: it reads stand-ins only and the extra check doesn't run.",
-                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer, refused to say or "
-                                 "gave no list of models, or an address can't be looked up."}[state]
+                      "unknown": "The app can't tell where it runs: the model gateway didn't answer, refused to say or "
+                                 "gave no list of models, or an address can't be looked up. Until it can, your own model reads "
+                                 "stand-ins only and the extra check doesn't run. List it in the model gateway with an "
+                                 "address on your network."}[state]
         rows.append({"ok": ch["ok"], "what": what, "detail": detail})
     return rows
 

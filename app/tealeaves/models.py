@@ -566,9 +566,13 @@ def _reader(conn, c, routes, server, fresh) -> Role:
         role.state, role.note = "failing", SERVER_DOWN
     elif role.state == "ready" and (why := _failed(conn, mine, role.last, unlike=_search_failed(c))):
         role.state, role.note = "failing", why
-    if gate.reader_outside(c):
+    here = gate.reader_place(c)
+    if here == "outside" or (here == "unknown" and os.environ.get("TEALEAVES_DEMO") != "1"):  # no model runs in the demo
         place = (routes.get(alias) or {}).get("place")
-        why = ("The model gateway is at an address outside your network." if gate.gateway_outside(c) else
+        if here == "unknown":
+            role.where = ""  # from the last list the gateway gave, which doesn't count any more
+        why = (_place_unknown(c, alias, place) if here == "unknown" else
+               "The model gateway is at an address outside your network." if gate.gateway_outside(c) else
                "It is at an address outside your network." if place == "outside" else
                "The model gateway doesn't show where it runs, so it counts as outside your network." if place == "unlisted" else
                "It counts as outside your network until the model gateway says where it runs.")
@@ -577,6 +581,18 @@ def _reader(conn, c, routes, server, fresh) -> Role:
         if gate.unchecked(conn):
             role.note += " Its jobs wait until the name model can read their text first."
     return role
+
+
+def _place_unknown(c, alias: str, place: str | None) -> str:
+    """What to check while the app can't tell where your own model runs (#464). place: as described() has it."""
+    if gate.gateway_place(c) != "lan":
+        what = f"The model gateway's address can't be looked up from here: check that the gateway runs, and " \
+               f"{setting_place('llm.base_url')}."
+    elif place == "unknown":
+        what = f"Its address can't be looked up from here: check {gateway_address(alias)}."
+    else:
+        what = "The model gateway has to answer and list it with an address on your network."
+    return f"The app can't tell where it runs. {what}"
 
 
 # Why nothing is sent to the search model (#408), by what gate.embedding_refused says.

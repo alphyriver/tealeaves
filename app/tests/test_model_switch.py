@@ -352,6 +352,31 @@ def test_summaries_a_reader_outside_makes_again_by_itself_are_not_said_to_stay(c
     assert "1 of them is made again without asking" in _page("/status")
 
 
+def test_a_place_that_isnt_known_makes_none_again_by_itself(conn, gateway, chat, monkeypatch):
+    """For a moment, or for good where the gateway gives no list (#464): the pages don't say that all are made again."""
+    from tealeaves.privacy import gate
+    gateway.put(OTHER)
+    for place, sure, by_itself in (("lan", False, 0), ("unknown", False, 0), ("outside", False, 0), ("outside", True, 4)):
+        monkeypatch.setattr(gate, "reader_place", lambda c, place=place: place)
+        monkeypatch.setattr(gate, "reader_surely_outside", lambda c, sure=sure: sure)
+        assert _switch(conn)["by_itself"] == by_itself, place
+        for path in ("/status", "/settings/models"):
+            assert ("None of them is made again unless you choose it" in _page(path)) == (not by_itself), place
+        if not by_itself:
+            assert gateway.work({"chat_id": chat}) == 0 and _by(conn) == {OLD: 4}
+    monkeypatch.setattr(gate, "reader_place", lambda c: "unknown")
+    monkeypatch.setattr(gate, "reader_surely_outside", lambda c: False)
+    said = _words(_client().post("/settings/models/again").text)
+    assert "The app can't tell where your own model runs, so it reads stand-ins, never names. If that is outside your " \
+           "network, each request can cost money." in said
+    assert "Keep the summaries as they are" in _page("/status")
+    conn.execute("UPDATE findings SET model = 'local-reader+stand-ins' WHERE id > (SELECT min(id) FROM findings)")
+    conn.commit()
+    assert _switch(conn)["by_itself"] == 0
+    monkeypatch.setattr(gate, "reader_place", lambda c: "lan")
+    assert _switch(conn)["by_itself"] == 3  # home again: those written from stand-ins
+
+
 def test_a_silent_model_server_doesnt_undo_keep(conn, gateway, chat):
     from tealeaves import model_switch
     gateway.put(OTHER, "bbbb")

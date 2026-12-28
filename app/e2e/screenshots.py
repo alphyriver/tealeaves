@@ -115,11 +115,24 @@ _REAL_READER_PLACE = []
 
 
 def _reader(place: str | None) -> None:
-    """Where your own model runs, as the privacy gate reads it (#3): as found (None), or the place given."""
+    """Where your own model runs, as the privacy gate reads it (#3): the place given, or as found (None), which isn't
+    known, as no worker runs here."""
     from tealeaves.privacy import gate
     if not _REAL_READER_PLACE:
         _REAL_READER_PLACE.append(gate.reader_place)
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
+
+
+def _own_reads(what: str | None) -> None:
+    """What your own model reads, as saved in Settings; None: as config.yaml has it."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = 'analysis.own_model_reads' AND source = 'ui'")
+        if what:
+            cfg.set_ui_setting(conn, "analysis.own_model_reads", what)
+        else:
+            cfg.sync_yaml_to_settings(conn)
 
 
 def _embedding(place: str | None) -> None:
@@ -750,7 +763,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-missing", "/settings/models", {"models": "missing"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
-        ("status-names-unchecked", "/status", {"unchecked": True}),
+        ("status-names-unchecked", "/status", {"unchecked": True, "reader": "unknown"}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -808,7 +821,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
-        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True}),
+        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True, "reader": "unknown"}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
@@ -870,6 +883,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-checks", "/requests/checks", {}),
         ("requests-checks-dark", "/requests/checks", {"dark": True}),
         ("requests-checks-outside", "/requests/checks", {"reader": "outside"}),
+        ("requests-checks-unknown", "/requests/checks", {"reader": "unknown"}),
         ("requests-checks-text", "/requests/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
         ("requests-names", "/requests/names", {}),
         ("requests-names-dark", "/requests/names", {"dark": True}),
@@ -893,10 +907,14 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-sharing-yes-dark", "/settings/sharing",
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
+        ("settings-sharing-names-unknown", "/settings/sharing", {
+            "own_reads": "stand_ins", "reader": "unknown", "pick": {'select[name="analysis.own_model_reads"]': "names"},
+            "press": ".savebar button.primary"}),
         ("settings-models", "/settings/models", {"models": "ready"}),
         ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
         ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
-        ("settings-models-new", "/settings/models", {}),
+        ("settings-models-new", "/settings/models", {"reader": "unknown"}),
+        ("settings-models-unknown", "/settings/models", {"models": "ready", "reader": "unknown"}),
         ("settings-models-downloading", "/settings/models", {"models": "downloading", "download": "running"}),
         ("settings-models-word-list", "/settings/models",
          {"models": "ready", "open": "#sentiment summary", "env": {"TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND": "lexicon",
@@ -915,6 +933,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
           "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANALYSIS__ROUTES__TOPICS": "outside",
                   "TEALEAVES__ANALYSIS__ROUTES__SELF_PROFILE": "outside"}}),
         ("status-models-switched-outside", "/status", {"reader_switched": "offered", "reader": "outside"}),
+        ("settings-models-switched-unknown", "/settings/models", {"models": "ready", "reader_switched": "offered", "reader": "unknown"}),
         ("status-models-switched", "/status", {"models": "ready", "reader_switched": "offered", "indexing_again": True}),
         ("status-models-switched-dark", "/status",
          {"models": "ready", "reader_switched": "offered", "indexing_again": True, "dark": True}),
@@ -1015,7 +1034,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
     _failed_jobs(setup.get("failed_jobs", False))
-    _reader(setup.get("reader"))
+    _reader(setup.get("reader", None if setup.get("demo") else "lan"))
+    _own_reads(setup.get("own_reads"))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
@@ -1055,6 +1075,8 @@ def arrange(page, setup: dict) -> None:
         page.evaluate("document.getElementById('menu').open = true")
     if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
         page.locator(setup["choose"]).check()
+    for field, value in setup.get("pick", {}).items():
+        page.select_option(field, value)
     if setup.get("open"):  # a fold on the page, opened (#226), and any fold it lies in (#225)
         fold = page.locator(setup["open"]).first
         fold.evaluate("""(el) => { for (let d = el.parentElement.parentElement.closest('details'); d;

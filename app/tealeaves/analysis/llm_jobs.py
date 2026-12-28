@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch
+from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
@@ -150,9 +150,9 @@ class Ctx:
 
     @property
     def stand_ins(self) -> bool:
-        """Your own model reads stand-ins too (analysis.own_model_reads), and always when the model gateway sends it
-        to an outside address (#3)."""
-        return _reads_stand_ins(self.c, gate.reader_outside(self.c))
+        """Your own model reads stand-ins too (analysis.own_model_reads), and always unless it is known to be on your
+        network (#3, #464)."""
+        return _reads_stand_ins(self.c, not gate.reader_on_network(self.c))
 
     def model_for(self, route: str) -> str:
         """The model a finding would record now, for a job's key and for what is still to do; a finding records the one
@@ -160,6 +160,10 @@ class Ctx:
         if route == "outside":
             return self.llm.outside_alias
         return _marked(self.llm.local_alias, self.stand_ins)
+
+    def current_models(self, route: str) -> list[str]:
+        """The models whose findings aren't made again (_current)."""
+        return [self.llm.outside_alias] if route == "outside" else _current(self.c, self.llm.local_alias)
 
     def budget(self, job_type: str, system: str, kind: str | None = None) -> tb.Budget:
         """The token budget of one call of this job on its route (#81); kind names the call when it isn't the
@@ -208,25 +212,26 @@ class Ctx:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
-        # Only pseudonymise() asks again, and is stricter when it has moved outside by then.
-        outside = gate.reader_outside(self.c)
-        stand_ins = _reads_stand_ins(self.c, outside)
+        # Only pseudonymise() asks again, and is stricter when it isn't known to be on your network any more.
+        place = gate.reader_place(self.c)
+        stand_ins = _reads_stand_ins(self.c, place != "lan")
         if stand_ins:
             # Same replacements as for the reviewing model, but with no preview, log or extra check.
             try:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                               sweep=False, numbered=True, leaves=outside)
-            except NameModelUnavailable as e:  # only for one outside your network
+                                               sweep=False, numbered=True, leaves=place != "lan")
+            except NameModelUnavailable as e:  # only for one that isn't known to be on your network
+                unsent = _unsent(place, e)
                 if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
                     # Slow, as the service may still be busy with it: a job of many texts then stops after two.
-                    raise ModelTooSlow(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+                    raise ModelTooSlow(unsent) from e
                 if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
-                    raise LLMError(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
-                raise NamesUnchecked(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+                    raise LLMError(unsent) from e
+                raise NamesUnchecked(unsent) from e
             except PresidioUnavailable as e:  # the same, for the other name finder (#454)
-                raise NamesUnchecked(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+                raise NamesUnchecked(_unsent(place, e)) from e
             except PresidioFailed as e:  # this text alone
-                raise LLMError(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+                raise LLMError(_unsent(place, e)) from e
             system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")
@@ -235,21 +240,41 @@ class Ctx:
         return res, route, _marked(self.llm.local_alias, stand_ins)
 
 
-def _reads_stand_ins(c: cfg.Config, outside: bool) -> bool:
-    """Whether your own model reads stand-ins, given whether it is outside your network."""
-    return outside or c.get("analysis.own_model_reads") == "stand_ins"
+def _unsent(place: str, e: Exception) -> str:
+    """The error of a job whose text couldn't be checked. place: your own model's when the call began."""
+    why = "as the app can't tell where it runs" if place == "unknown" else "which counts as outside your network"
+    return f"nothing was sent to your own model, {why}: {e}"
+
+
+def _reads_stand_ins(c: cfg.Config, away: bool) -> bool:
+    """Whether your own model reads stand-ins. away: it isn't known to be on your network."""
+    return away or c.get("analysis.own_model_reads") == "stand_ins"
 
 
 def _marked(alias: str, stand_ins: bool) -> str:
     return alias + (STAND_INS_MARK if stand_ins else "")
 
 
-def current_model(c: cfg.Config, job_type: str) -> str:
-    """The model a new finding of this job records now (Ctx.model_for, without a model client): findings that
-    record another one are from before a model change and are being, or will be, written again."""
+def from_stand_ins(alias: str) -> str:
+    """The name under which your own model's findings from stand-ins are stored."""
+    return _marked(alias, True)
+
+
+def _current(c: cfg.Config, alias: str) -> list[str]:
+    """The names under which your own model's findings aren't made again. While its place isn't known, or it is only
+    treated as outside, both what it wrote from names and what it wrote from stand-ins count: a gateway that doesn't say
+    for a moment, or never does, has no summary made again (#464). This never decides what a model reads."""
+    if c.get("analysis.own_model_reads") == "stand_ins" or gate.reader_surely_outside(c):
+        return [_marked(alias, True)]
+    return [alias] if gate.reader_on_network(c) else [alias, _marked(alias, True)]
+
+
+def current_models(c: cfg.Config, job_type: str) -> list[str]:
+    """Ctx.current_models without a model client: findings that record another model are from before a change and are
+    being, or will be, written again."""
     if cfg.route(c, job_type) == "outside":
-        return c.get("analysis.models.outside") or "outside-reader"
-    return _marked(c.get("analysis.models.local") or "local-reader", _reads_stand_ins(c, gate.reader_outside(c)))
+        return [c.get("analysis.models.outside") or "outside-reader"]
+    return _current(c, c.get("analysis.models.local") or "local-reader")
 
 
 def _map_strings(v, fn):
@@ -329,7 +354,7 @@ def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: li
 
 # ---------------------------------------------------------------- session summaries (map)
 
-def sessions_needing_summary(conn, chat_id: int, version: str, model: str, skipped: str = "false") -> list[tuple]:
+def sessions_needing_summary(conn, chat_id: int, version: str, models: list[str], skipped: str = "false") -> list[tuple]:
     """Sessions of a chat without a current summary: (id, start, content hash, whether the model couldn't summarise it
     last time), oldest first with those that failed last (#341). skipped is tiny.skipped_sql: sessions it is true for
     get none."""
@@ -337,10 +362,10 @@ def sessions_needing_summary(conn, chat_id: int, version: str, model: str, skipp
         f"""SELECT s.id, s.started_at, s.content_hash, s.summary_failed_at IS NOT NULL FROM sessions s
            WHERE s.chat_id = %s AND NOT {skipped} AND NOT EXISTS (
                SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
-                 AND f.superseded_by IS NULL AND f.prompt_version = %s AND f.model = %s
+                 AND f.superseded_by IS NULL AND f.prompt_version = %s AND f.model = ANY(%s)
                  AND f.input_ref->>'content_hash' = s.content_hash)
            ORDER BY s.summary_failed_at NULLS FIRST, s.started_at""",
-        (chat_id, version, model),
+        (chat_id, version, models),
     ).fetchall()
 
 
@@ -358,30 +383,42 @@ def _last_try(ctx: Ctx) -> bool:
 
 
 def job_session_summary(ctx: Ctx, scope: dict) -> dict:
-    """Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
+    """_summarise, and what it means for a switch to real names (rebuild.write_from_names): whether this job took the
+    summaries from stand-ins as missing, and wrote none itself, as it does when the model's place changes meanwhile."""
+    stand_ins, current = from_stand_ins(ctx.llm.local_alias), ctx.current_models(ctx.route("session_summary"))
+    from_names = stand_ins not in current
+    rebuild.note_read(ctx.conn, scope["chat_id"], rebuild.TRIED if from_names else rebuild.AWAY)
+    ctx.conn.commit()
+    out, wrote, goes_on = _summarise(ctx, scope, current)
+    if from_names and stand_ins not in wrote and not goes_on:  # what isn't read yet has a job of its own
+        rebuild.note_read(ctx.conn, scope["chat_id"], rebuild.SETTLED)
+    return out
+
+
+def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str], bool]:
+    """What the job did, the models it wrote as, and whether the rest goes on in another job. Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
     is counted and passed over (#341); the job fails only when none could be. After two slow answers the conversations
     not read yet get a job of their own (scope "rest"), and the later steps wait for the last of those."""
     chat_id = scope["chat_id"]
     version, template = load_prompt("session_summary")
-    model = ctx.model_for(ctx.route("session_summary"))
     chat = ctx.conn.execute("SELECT kind, counterpart_person_id, excluded, skipped_reason FROM chats WHERE id = %s",
                             (chat_id,)).fetchone()
     if not chat or chat[2] or chat[3]:
-        return {"skipped": "chat excluded or skipped"}
+        return {"skipped": "chat excluded or skipped"}, set(), False
     if chat[0] == "direct" and chat[1] and not _allowed_person(ctx, chat[1]):
-        return {"skipped": "not tracked or excluded"}  # untracked or excluded after this job was queued
+        return {"skipped": "not tracked or excluded"}, set(), False  # untracked or excluded after this job was queued
     person_ids = [chat[1]] if chat[1] else []
-    todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
+    todo = sessions_needing_summary(ctx.conn, chat_id, version, current, tiny.skipped_sql(ctx.c))
     again = {"again": scope["again"]} if scope.get("again") else {}
     if again:  # and those by an earlier model, which you asked for (#411)
         more = model_switch.with_earlier(ctx.conn, ctx.c, ctx.run_id, scope, todo)
         if more is None and not todo and not _summarised_before(ctx, scope):
-            return {"skipped": "another model is in place than the one this was asked for"}
+            return {"skipped": "another model is in place than the one this was asked for"}, set(), False
         todo, again = (todo, {}) if more is None else (more, again)
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
-    done, reads = 0, []
+    done, reads, wrote = 0, [], set()
     failed: Counter[str] = Counter()  # why conversations weren't summarised, in counts only
     not_asked, unread = 0, False
     for n, (sid, started, chash, failed_before) in enumerate(todo):
@@ -424,6 +461,7 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
         reads.append(read)
+        wrote.add(model)
     errors = [f"{n} conversation{'s' if n != 1 else ''}: {why}" for why, n in failed.items()]
     if not_asked:
         errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {len(ctx.slow)} slow answers")
@@ -448,7 +486,7 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
     if errors:
         out |= {"not_summarised": failed.total() + not_asked, "errors": errors}
-    return out
+    return out, wrote, goes_on
 
 
 # ---------------------------------------------------------------- reduce helpers

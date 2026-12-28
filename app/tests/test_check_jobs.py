@@ -544,8 +544,12 @@ def test_check_submit_refuses_what_isnt_an_open_task_of_the_reviewers(conn, keys
     assert err("C999999", {"plan": True}).startswith("unknown task")
     assert err(f"C{pair_item}", {"pick": "first"}).startswith("unknown task")  # a pair needs its look
     assert err(short_task["task"] + ".1", {"plan": True}).startswith("unknown task")
-    assert err(short_task["task"], {"plan": "yes"}).startswith("the answer doesn't match answer_schema")
-    assert err(f"C{pair_item}.1", {"pick": "maybe"}).startswith("the answer doesn't match answer_schema")
+    no_match = "the answer doesn't match answer_schema at "   # the field and the rule, and nothing of the answer
+    assert err(short_task["task"], {"plan": "Wilhelmina"}) in (
+        no_match + 'plan: type "boolean"', no_match + 'the answer: required ["personal", "disagreement"]')
+    assert err(short_task["task"], {"plan": True, "Wilhelmina": 1}) == \
+        no_match + 'the answer: required ["personal", "disagreement"]'
+    assert err(f"C{pair_item}.1", {"pick": "Wilhelmina"}) == no_match + 'pick: enum ["first", "second", "same"]'
     ok = _as(caller, server.check_submit, f"C{pair_item}.1", {"pick": "first"})
     assert ok == {"saved": f"C{pair_item}.1", "left": 1}
     assert err(f"C{pair_item}.1", {"pick": "first"}) == "this task is already answered"
