@@ -9,6 +9,22 @@
 <p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s and s.mood %}, {{ s.mood }}{% endif %}{% if s and s.topics %}. {{ s.topics|join(', ') }}{% endif %}. {% if s %}{{ summary_read(read) }}{% endif %} {{ read_it(sid, started) }}</p></div>
 </div>{% endmacro %}
 {% macro every() %}{% for id, title, last in p.lists %}<p><a href="/chats/{{ id }}#conversations">See every conversation{% if p.lists|length > 1 %} in the chat {{ title or '(no name)' }}, last on {{ last.strftime('%-d %b %Y') }}{% endif %}</a></p>{% endfor %}{% endmacro %}
+{# Which parts this person's page has, for the list and the sections below: one condition for both. #}
+{% set partly = p.loops_read if p.tracked and p.loops_read and p.loops_read.in_part %}
+{% set has_loops = p.follow_ups or partly %}
+{% set has_patterns = p.clock or p.give or (p.wording and not p.excluded) %}
+{% set has_readings = not p.excluded and (p.readings or p.tie or p.traits or p.emotions) %}
+{% set on_page = [('left-off', 'Where you left off', p.left_off), ('follow-ups', 'Follow-ups', has_loops),
+                  ('recent', 'Recent conversations', p.recent), ('together', 'The years together', p.together),
+                  ('topics', 'What you talk about', p.topics), ('patterns', 'Communication patterns', has_patterns),
+                  ('readings', 'How the models read them', has_readings)]|selectattr(2)|list %}
+<div class="withlist">
+{# The page is long, above all on a phone: its parts as plain links, beside the text on a wide screen and folded above it
+   on a narrower one (#225, #286). A link into a closed fold opens it (onpage.js). #}
+{% if on_page %}<nav class="onpage" aria-label="On this page"><details class="folded" open data-fold-below="1199"><summary>On this page</summary>
+<ul>{% for id, name, _ in on_page %}<li><a href="#{{ id }}">{{ name }}</a></li>{% endfor %}<li><a href="#names">Names, merging and forgetting</a></li></ul>
+</details></nav>{% endif %}
+<div class="withlist-body">
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {{ said(note, p.id) }}{{ decided(decision, '/people/' ~ p.id) }}
@@ -36,14 +52,6 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% endif %}
 
 {% if p.messages %}<p class="key">The tag beside a heading says how that part was made: counted from your messages, or read by a model. Where a score says “Both models” or “Models differ”, it compares what two models answered about {{ p.name }} alone, the local model's score first.</p>{% endif %}
-{# Three places a phone reader goes to most, since the page is long there (#225, #286). A wide screen shows enough of it. #}
-{% if p.left_off or p.follow_ups or p.together %}
-<nav class="jump" aria-label="Jump to"><span aria-hidden="true">Jump to</span>
-{% if p.recent or p.left_off %}<a href="#{{ 'recent' if p.recent else 'left-off' }}">Conversations</a>{% endif %}
-{% if p.follow_ups %}<a href="#follow-ups">Follow-ups</a>{% endif %}
-{% if p.together %}<a href="#together">Timeline</a>{% endif %}
-</nav>
-{% endif %}
 </article>
 
 {% if p.left_off %}
@@ -57,8 +65,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </section>
 {% endif %}
 
-{% set partly = p.loops_read if p.tracked and p.loops_read and p.loops_read.in_part %}
-{% if p.follow_ups or partly %}
+{% if has_loops %}
 <section class="wide" id="follow-ups">
 {% set rows = p.follow_ups|map(attribute='rows')|sum(start=[]) %}
 {{ titled('h2', 'Follow-ups', p.checked.loops if rows|rejectattr('id')|list or not rows) }}
@@ -136,7 +143,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </section>
 {% endif %}
 
-{% if p.clock or p.give or (p.wording and not p.excluded) %}
+{% if has_patterns %}
 <section class="wide" id="patterns">
 <h2>Communication patterns</h2>
 {% if p.clock or p.give %}
@@ -204,10 +211,16 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </section>
 {% endif %}
 
-{% if not p.excluded and (p.readings or p.tie or p.traits or p.emotions) %}{% set rd = p.readings %}{% set cl = rd.closeness if rd else none %}
+{% if has_readings %}{% set rd = p.readings %}{% set cl = rd.closeness if rd else none %}
 <section class="wide" id="readings">
 <h2>How the models read them</h2>
 <p class="key">How {{ p.name }} writes to you, as the models read it, not who they are.{% if rd or p.tie %} Closeness and the five traits are read from the summaries of your conversations. The local model reads every person you track{% if rd and rd.reviewer %}; the reviewing model read the same summaries through the MCP server, with stand-ins in place of every name ({{ rd.reviewer_model }}, as it reported itself){% endif %}.{% endif %}</p>
+{% set cl_shown = (cl.local if cl.local is not none else cl.reviewer) if cl else none %}
+<details class="phonefold" open data-fold-below="760"><summary>Show {{ [
+    ('closeness (%g of 7)'|format(cl_shown|round(1))) if cl_shown is not none else '',
+    'tie strength' if p.tie else '', 'five traits' if rd and rd.five else '',
+    'how they come across' if p.traits else '', 'interests and values' if p.traits and (p.labels.interests or p.labels.get('values')) else '',
+    'emotions' if p.emotions else '']|select|join(', ') }}</summary>
 {% if p.readings or p.tie %}<div class="ratings">
 <div class="closeness">
 {{ titled('h3', 'Closeness', p.checked.closeness if cl and (cl.local is not none or cl.reviewer is not none)) }}
@@ -285,6 +298,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {{ how_made('Emotions in the messages', none, p.checked.emotions) }}
 </div>
 {% endif %}
+</details>
 </section>
 {% endif %}
 
@@ -292,7 +306,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <p class="prose">Nothing to read yet. Summaries appear as the worker gets through your conversations; check the steps on the <a href="/status">Status</a> page.</p>
 {% endif %}
 
-<section>
+<section id="names">
 <h2>Names, merging and forgetting</h2>
 <form method="post" action="/people/{{ p.id }}/nicknames" class="stack">
 <label for="nicknames">Other names you use for {{ p.name }}, separated by commas. The anonymiser replaces these too.</label>
@@ -320,4 +334,6 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </details>
 </section>
 <p><a href="/people">Back to People</a></p>
+</div></div>
+<script src="{{ asset('onpage.js') }}"></script>
 {% endblock %}

@@ -153,7 +153,7 @@ def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
 
 
 # Widths used to keep life event labels apart on the years strip: the narrowest the strip gets at each of the
-# stylesheet's screen widths (1200px and up, 761px and up with the menu beside it, a phone), and a generous
+# stylesheet's screen widths (1440px and up, 761px and up with the menu beside it, a phone), and a generous
 # width per character of the italic label.
 EVENT_STRIPS = (("lane", 860), ("lane_mid", 460), ("lane_narrow", 280))
 EVENT_CHAR_PX = 7.5
