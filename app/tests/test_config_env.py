@@ -278,17 +278,17 @@ def test_keys_takes_secrets_from_the_environment_and_these_win(tmp_path, capsys)
     dest, src = tmp_path / "keys", tmp_path / "supplied"
     src.mkdir()
     (src / "s3_access_key").write_text("from the folder\n")
-    (src / "telegram_api_id").write_text("111")
+    (src / "telegram_api_id").write_text("7304958216")  # no temporary folder's number
     restored, another = keys.GENERATED["pseudonym.key"](), keys.GENERATED["pseudonym.key"]()
     env = {"S3_ACCESS_KEY": " from-env ", "PSEUDONYM_KEY": restored, "ADMIN_PASSWORD": "a long password",
            "S3_SECRET_KEY": "", "PATH": "/bin"}
     assert keys.main(str(dest), str(src), env=env) == 0
     out = capsys.readouterr().out
-    assert (dest / "s3_access_key").read_text() == "from-env" and (dest / "telegram_api_id").read_text() == "111"
+    assert (dest / "s3_access_key").read_text() == "from-env" and (dest / "telegram_api_id").read_text() == "7304958216"
     assert (dest / "pseudonym.key").read_text() == restored
     assert (dest / "admin_password").read_text() == "a long password"
     assert "set from the environment: pseudonym.key, admin_password, s3_access_key" in out
-    assert not any(v in out for v in ("from-env", restored, "a long password", "111"))
+    assert not any(v in out for v in ("from-env", restored, "a long password", "7304958216"))
     again = keys.prepare(dest, src, env=env)
     assert again == keys.Prepared(unused=["s3_access_key"])
 
