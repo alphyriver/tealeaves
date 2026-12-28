@@ -219,14 +219,14 @@ DOWNLOADS = {
 WORKER = []  # the connection that says a worker runs, while there is one
 
 
-def _download(kind: str | None) -> None:
-    """The bundled Ollama still downloading its models (#369), or a download that failed, on an install with a worker: the
-    demo has none, and downloads nothing."""
+def _download(kind: str | None, demo: bool = False) -> None:
+    """An install with a worker, whose bundled Ollama may still be downloading its models (#369) or have failed to; or the
+    demo (#502), which has no worker and downloads nothing."""
     from tealeaves import config as cfg, db, jobs, model_download
-    os.environ["TEALEAVES_DEMO"] = "0" if kind else "1"
-    if kind and not WORKER:
+    os.environ["TEALEAVES_DEMO"] = "1" if demo else "0"
+    if not demo and not WORKER:
         WORKER.append(jobs.take_worker_lock())
-    elif not kind and WORKER:
+    elif demo and WORKER:
         WORKER.pop().close()
     with db.tx() as conn:
         cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time(),
@@ -864,6 +864,24 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-signin-deploy", "/settings/signin", {"deploy": True}),
         ("people-read-only", "/people", {"session": "user", "deploy": True}),
         ("not-found", "/no-such-page", {"answers": 404}),
+        # the demo (#502): its notice, its examples marked, what can't work switched off, and where to start
+        *[(f"demo-{name}", path, {**setup, "demo": True}) for name, path, setup in (
+            ("overview", "/", {"setup_list": True}),
+            ("overview-dark", "/", {"setup_list": True, "dark": True}),
+            ("status", "/status", {}),
+            ("import", "/import", {"telegram": "logged_out"}),
+            ("ask", "/ask", {}),
+            ("ask-dark", "/ask", {"dark": True}),
+            ("ask-waiting", "/ask/2", {}),
+            ("chats", "/chats", {}),
+            ("apps", "/apps", {}),
+            ("settings-models", "/settings/models", {}),
+            ("settings-analysis", "/settings/analysis", {}),
+            ("settings-schedules", "/settings/schedules", {}),
+            ("person", f"/people/{seeded['people']['Mei Ling Tan']}", {}),
+            ("run", f"/runs/{seeded['pinned_run']}", {}),
+            ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
+            ("sign-in", "/sign-in", {"session": None}))],
     ]
 
 
@@ -873,7 +891,7 @@ def start() -> tuple:
     _secrets(secrets)
     os.environ["SECRETS_DIR"] = str(secrets)
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
-    os.environ.setdefault("TEALEAVES_DEMO", "1")  # so the pages show what an install with one .env sees
+    os.environ.setdefault("TEALEAVES_DEMO", "0")  # a real install, and its pages say what one with a .env is told
 
     from tealeaves.demo import seed
     seeded = seed()
@@ -894,7 +912,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _server_token(setup.get("server_token", True))
     _other_key(setup.get("other_key", False))
     _tried(setup.get("tried_days_ago"))
-    _download(setup.get("download"))
+    _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))

@@ -212,7 +212,7 @@ def chats_line(conn, tz, now: datetime) -> dict | None:
     source, at, new, chats = row
     at = at.astimezone(tz)
     when = f"at {at:%H:%M} today" if at.date() == now.date() else f"on {at:%-d %b} at {at:%H:%M}"
-    old = now - at > OLD_IMPORT
+    old = now - at > OLD_IMPORT and not readiness.demo()  # the demo's data stays as old as it was loaded
     since = f" That was {(now.date() - at.date()).days} days ago, so newer messages aren't here yet." if old else ""
     what = "The latest Telegram pull" if source == "api" else "The latest upload"
     where = f" from {_plural(chats, 'chat')}" if source == "api" and chats else ""
@@ -273,11 +273,26 @@ def _worker_line(conn) -> dict:
     return {"ok": True, "busy": False, "text": "Every job is done and the worker is idle."}
 
 
+def demo_route(conn) -> dict:
+    """The first route through the demo (#502), by what is stored: a tracked person with a follow-up, the conversation
+    it was found in, and the run that read how that person comes across. A step whose data a visitor deleted is left out."""
+    found = conn.execute(
+        """SELECT p.id, p.display_name, f.session_id,
+                  (SELECT l.run_id FROM findings l WHERE l.person_id = p.id AND l.kind = 'label'
+                     AND l.superseded_by IS NULL AND l.run_id IS NOT NULL ORDER BY l.id DESC LIMIT 1)
+           FROM findings f JOIN persons p ON p.id = f.person_id
+           WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.session_id IS NOT NULL
+             AND p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL
+           ORDER BY f.id LIMIT 1""").fetchone()
+    return dict(zip(("pid", "name", "sid", "run"), found or (None,) * 4))
+
+
 def build(conn, c, tz, since: datetime | None, now: datetime, backup: dict) -> dict:
     first = since is None
     since = since or now - FIRST_LOOK
     lines, tracked = since_visit(conn, since, tz)
-    return {"setup": readiness.setup(conn, c, lambda: readiness.parts(conn, c, backup)),
+    return {"route": demo_route(conn) if readiness.demo() else None,
+            "setup": readiness.setup(conn, c, lambda: readiness.parts(conn, c, backup)),
             "follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn, c, tz), "tomorrow": now.date() + timedelta(days=1),
             "checked": check_status.person_lines(conn, tz),
             "waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),

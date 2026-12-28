@@ -12,7 +12,7 @@
 {% macro pull_switch(c, words) %}
 <form class="pulls" method="post" action="/chats/pulling" hx-post="/chats/pulling" hx-trigger="change" hx-swap="none" hx-select-oob="#chats-said:innerHTML,{{ words }}">
 {{ which(c) }}{{ kept(**kwargs) }}<input type="hidden" name="pull" value="no">
-<label class="switch"><input type="checkbox" role="switch" id="pull-{{ c.key }}" name="pull" value="night" autocomplete="off"{% if c.pull == 'night' %} checked{% endif %}> {{ caller() }}</label>
+<label class="switch"><input type="checkbox" role="switch" id="pull-{{ c.key }}" name="pull" value="night" autocomplete="off"{% if c.pull == 'night' %} checked{% endif %}{% if is_demo() %} disabled aria-describedby="demo-pull"{% endif %}> {{ caller() }}</label>
 <noscript><button>Save</button></noscript></form>
 {% endmacro %}
 
@@ -37,7 +37,7 @@
 <p class="count" role="status" data-count></p>
 <div class="acts"><button type="button" class="link" data-clear>Clear</button>
 {% if show == 'out' %}<button class="primary" name="pull" value="in">Include again</button>
-{% else %}<button name="pull" value="out">Keep out</button> <button name="pull" value="no">Don't pull</button> <button class="primary" name="pull" value="night">Pull</button>{% endif %}</div>
+{% else %}<button name="pull" value="out">Keep out</button> <button name="pull" value="no"{% if is_demo() %} disabled aria-describedby="demo-pull"{% endif %}>Don't pull</button> <button class="primary" name="pull" value="night"{% if is_demo() %} disabled aria-describedby="demo-pull"{% endif %}>Pull</button>{% endif %}</div>
 </form>
 {% endmacro %}
 

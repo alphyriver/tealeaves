@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_notice.html" import notice, problems %}{% block title %}Status{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import notice, problems %}{% from "_demo.html" import example, examples, off, why %}{% block title %}Status{% endblock %}{% block body %}
 {% set st = steps %}{% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok" data-key="msg">{{msg}}</p>{% endif %}
 {% set fresh = not counts[0] and not imports_any %}
 {% if fresh %}
@@ -12,6 +12,8 @@ Telegram, or by uploading an export of one chat.</p>
 <p class="lede" data-key="lede">
 {%- if counts[0] -%}
 {{ "{:,}".format(counts[0]) }} messages in the {{counts[1]}} chat{{ 's' if counts[1] != 1 }} you analyse{% if counts[2] %}, with {{counts[2]}} more skipped{% endif %}.
+{% if is_demo() %}Everything shown was read beforehand: no worker runs in the demo.
+{%- else -%}
 {% if st.importing %}A {{ 'Telegram pull' if st.importing.what == 'Telegram pull' else 'new import' }} is running: {% if st.importing.chats_total %}{{ st.importing.chats_done }} of {{ st.importing.chats_total }} chat{{ 's' if st.importing.chats_total != 1 }} done, {% endif %}{{ "{:,}".format(st.importing.new) }} new message{{ 's' if st.importing.new != 1 }} so far.
 {% endif -%}
 {% if st.steps[3].busy and st.summaries_left > 0 %}The worker is writing conversation summaries: {{ "{:,}".format(st.summaries_done) }} of {{ "{:,}".format(st.summaries_want) }} done{% if st.eta %}, {{ st.eta }} to go at this pace{% endif %}.{% if st.summaries_older %} The model changed, so every summary is being written again; until then each conversation shows the earlier model's summary.{% endif %} Profiles are rebuilt once that finishes.
@@ -20,6 +22,7 @@ Telegram, or by uploading an export of one chat.</p>
 {%- elif st.steps[4].busy %}The worker is updating profiles.
 {%- elif st.running %}The worker is busy with background work.
 {%- else %}Everything imported so far has been read.{% endif %}
+{%- endif -%}
 {%- else -%}
 Nothing has been read yet. The first import is listed below as it runs.
 {%- endif -%}
@@ -38,23 +41,23 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% elif backup.kind == 'weekly' %}{{ notice("The last backup has no weekly copy.", "The backup service says: " ~ backup.error ~ ". The daily copy is from " ~ backup.last_ok ~ ", " ~ backup.size ~ ". The weekly one is tried again tonight.", '', 'backup') }}
 {% elif backup.kind == 'stale' %}{{ notice("The newest backup is " ~ backup.days ~ " days old.", "The last good one finished " ~ backup.last_ok ~ ", " ~ backup.size ~ ". Backups run every night, so check that the backup service is running.", 'bad', 'backup') }}
 {% endif %}
-{% set busy = st.importing or st.running or st.steps|selectattr('busy')|list %}
-<p class="key live-note" data-key="live-note" data-live-every="{{ 10 if busy else 60 }}">This page keeps itself up to date while it is open{{ ', checking every few seconds while the worker is busy' if busy }}.</p>
+{% set busy = not is_demo() and (st.importing or st.running or st.steps|selectattr('busy')|list) %}
+<p class="key live-note" data-key="live-note" data-live-every="{{ 'off' if is_demo() else 10 if busy else 60 }}"{% if is_demo() %} hidden{% endif %}>This page keeps itself up to date while it is open{{ ', checking every few seconds while the worker is busy' if busy }}.</p>
 <p class="visually-hidden" aria-live="polite" data-key="live-say" data-live-skip></p>
 {% if backup.kind != 'none' or not fresh %}<p class="key" data-key="{{ 'recovery' if backup.kind in ('failed', 'weekly', 'stale') else 'backup' }}">
 {%- if backup.kind == 'ok' %}Last database backup: {{ backup.last_ok }}, {{ backup.size }}, encrypted. 
 {%- elif backup.kind == 'running' %}The first database backup is running now. 
 {%- elif backup.kind == 'none' %}No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with. 
-{%- endif %} A backup holds the database only.{% if not (request.state.account and request.state.account.access == 'user') %} <a href="/status/recovery">See what else a recovery needs</a>{% endif %}</p>{% endif %}
+{%- endif %}{{ example() }} A backup holds the database only.{% if not (request.state.account and request.state.account.access == 'user') %} <a href="/status/recovery">See what else a recovery needs</a>{% endif %}</p>{% endif %}
 {% if not zone_set %}<p class="key" data-key="zone">Every date and time is in UTC, because no time zone is set. To use your own, such as <code>Europe/Berlin</code>, set <code>TEALEAVES__TIMEZONE</code> in <code>.env</code> and run <code>docker compose up -d</code>, or set <code>timezone</code> in <code>config.yaml</code> and restart tealeaves.</p>{% endif %}
 {% if not sends_figures and not fresh %}<p class="key" data-key="figures-off">Sending figures to Grafana is off, because no address is set for them. The pages here don't need it.</p>{% endif %}
 
 {% if failed %}
 <section class="wide" data-key="attention">
-<h2>Needs a look</h2>
+<h2>Needs a look{{ example() }}</h2>
 {% for f in failed %}<div class="attention" data-key="job-{{ f.id }}">
 <p style="margin:0"><b>{{ f.what }}</b>{% if f.who %} for {{ f.who }}{% endif %} failed after {{ f.tries }} tr{{ 'y' if f.tries == 1 else 'ies' }}.{% if f.error %} <span class="muted">{{ f.error }}</span>{% endif %}</p>
-<form class="inline" method="post" action="/jobs/{{f.id}}/retry"><button>Try again</button></form>
+<form class="inline" method="post" action="/jobs/{{f.id}}/retry"><button{{ off('jobs', 'demo-retry-' ~ f.id) }}>Try again</button></form>{{ why('jobs', 'demo-retry-' ~ f.id) }}
 </div>{% endfor %}
 </section>
 {% endif %}
@@ -70,10 +73,10 @@ Nothing has been read yet. The first import is listed below as it runs.
 
 {% if counts[0] %}
 <section class="wide" data-key="steps">
-<h2>Reading through your chats</h2>
-<p class="key">Each import passes through these steps in order. A shaded step is running now.</p>
+<h2>Reading through your chats{{ example() }}</h2>
+<p class="key">Each import passes through these steps in order. {% if is_demo() %}None runs in the demo.{% else %}A shaded step is running now.{% endif %}</p>
 <ol class="steps">
-{% for s in st.steps %}<li class="{{ 'busy' if s.busy }}" data-step="{{ s.name }}" data-done="{{ 'yes' if s.pct >= 100 and not s.busy else 'no' }}">
+{% for s in st.steps %}<li class="{{ 'busy' if s.busy and not is_demo() }}" data-step="{{ s.name }}" data-done="{{ 'yes' if s.pct >= 100 and not s.busy else 'no' }}">
 <p class="stepno">Step {{ loop.index }}</p>
 <p class="name">{{ s.name }}</p>
 <div class="bar" role="img" aria-label="{{ s.pct }}% done"><i style="width:{{ s.pct }}%"></i></div>
@@ -85,8 +88,8 @@ Nothing has been read yet. The first import is listed below as it runs.
 
 {% if cover.rows %}
 <section class="wide" data-key="coverage">
-<h2>What has been read</h2>
-<p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: waiting for the worker. Outlined: no messages that month.</p>
+<h2>What has been read{{ example() }}</h2>
+<p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: {{ 'not summarised' if is_demo() else 'waiting for the worker' }}. Outlined: no messages that month.</p>
 <div class="coverage" tabindex="0" role="region" aria-label="What has been read, month by month">
 {% for r in cover.rows %}<div class="row"><span>{{ r.name }}</span>
 <div class="squares" role="img" aria-label="{{ r.name }}: {{ r.squares|selectattr('state', 'equalto', 'done')|list|length }} of the last 48 months fully summarised">{% for q in r.squares %}<i class="{{ q.state }}" title="{{ q.title }}"></i>{% endfor %}</div></div>
@@ -98,7 +101,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 
 
 
-<details class="wide" style="margin-top:2rem" data-key="queue"><summary class="muted">Job queue detail</summary>
+<details class="wide" style="margin-top:2rem" data-key="queue"><summary class="muted">Job queue detail{{ example() }}</summary>
 <table aria-label="Job queue"><tr><th>Queue</th><th>Status</th><th>Jobs</th></tr>
 {% for q in queues %}<tr><td>{{q[0]}}</td><td>{{q[1]}}</td><td>{{q[2]}}</td></tr>{% endfor %}</table>
 <p class="muted">Counts include jobs that finished in the last day.</p>

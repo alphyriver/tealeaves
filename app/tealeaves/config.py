@@ -284,7 +284,7 @@ def config_path() -> Path:
 def older_install() -> bool:
     """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, and the model
     gateway's models are in a file of its own, so that pages can say where one goes. That file names a config.yaml,
-    whether or not there is one. So does the run that takes CI's screenshots, which says that it shows the demo."""
+    whether or not there is one. So does the run that takes CI's screenshots, which sets TEALEAVES_DEMO to 0 for a real install's pages, or to 1."""
     return "TEALEAVES_CONFIG" in os.environ and not os.environ.get("TEALEAVES_DEMO")
 
 

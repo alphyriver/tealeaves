@@ -7,10 +7,10 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, model_test, models, photos, rebuild, schedules, telegram_account as tg
+from ... import config as cfg, db, jobs, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
 from ...privacy import outbound
-from .. import guard, settings_page, signin
+from .. import demo_off, guard, settings_page, signin
 from .shared import _go, render
 from .status import _day_and_time
 
@@ -46,7 +46,7 @@ def _settings(request: Request, section: str, index: bool):
                summaries={s.id: settings_page.summary(s, c, telegram, reader) for s in settings_page.SECTIONS},
                signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
                server=settings_page.server_rows(c) if section == "server" else [], tz=cfg.tz_name(c),
-               env=c.env, **ctx)
+               env=c.env, rewrites=settings_page.CONFIRM, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
@@ -91,7 +91,7 @@ def _after_settings(conn, section: str, changed) -> str:
     after, notes = cfg.Config.load(conn), ""
     if section in REBUILDS_FIGURES and set(changed) - LEAVES_FIGURES:
         jobs.enqueue(conn, "rollups", {}, priority=30)
-        notes += " The figures are being rebuilt."
+        notes += " The demo runs no worker, so the figures stay as they are." if readiness.demo() else " The figures are being rebuilt."
     if photos.SETTING in changed and not photos.on(after):
         photos.keep_only(conn, [])
     if "analysis.session_gap_hours" in changed:
@@ -132,7 +132,8 @@ async def save_settings(request: Request, section: str):
             for row in sec.rows:
                 for f in row.fields:
                     now = settings_page.current(c, f)
-                    if f.key in c.env:  # set in the server's environment, which wins: its control is disabled
+                    # set in the server's environment, which wins, or switched off in the demo: its control is disabled
+                    if f.key in c.env or (f.key in settings_page.CONFIRM and demo_off.reason("rewrite")):
                         continue
                     if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
                         continue

@@ -1,10 +1,13 @@
-{% extends "base.html" %}{% from "_notice.html" import problems %}{% block title %}Import{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_demo.html" import off, why %}{% block title %}Import{% endblock %}{% block body %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Two ways to bring chats in: connect Telegram once for nightly pulls, or upload an export. Then <a href="/chats">choose which chats are pulled</a>.</p>
 
 <h2 id="telegram">Telegram</h2>
 {{ problems(paused, 'telegram') }}
-{% if not creds %}
+{% if is_demo() %}
+<button type="button" class="primary"{{ off('telegram', 'demo-telegram') }}>Connect Telegram</button>
+{{ why('telegram', 'demo-telegram') }}
+{% elif not creds %}
 <p><b>Telegram API access isn't set up.</b> Telegram gives each app that reads chats two keys of its own. Until this server has them, chats come in as uploaded exports only.</p>
 <p>{% for name, state in keys.items() %}<span class="named-tag"><code>{{ name }}</code> {% if state == 'found' %}<span class="tag agree">Found</span>{% elif state == 'wrong' %}<span class="tag">Not a number</span>{% else %}<span class="tag">Not found</span>{% endif %}</span>{{ ' ' if not loop.last }}{% endfor %}</p>
 <ol class="numbered">
@@ -76,7 +79,7 @@ TELEGRAM_API_HASH=your api_hash</pre></div></li>
 <li><div><p>Upload the result.json file it makes.</p>
 <form action="/import" method="post" enctype="multipart/form-data">
 <label for="export-file">Export file</label>
-<input id="export-file" type="file" name="file" accept=".json,.zip,.html" required> <button class="primary">Upload</button></form></div></li>
+<input id="export-file" type="file" name="file" accept=".json,.zip,.html" required{{ off('upload', 'demo-upload') }}> <button class="primary"{{ off('upload', 'demo-upload') }}>Upload</button></form>{{ why('upload', 'demo-upload') }}</div></li>
 </ol>
 <p class="key">Messages already imported are skipped, so uploading the same export twice changes nothing. <a href="/chats#imports">Follow an upload's progress</a></p>
 <details class="folded"><summary>Other kinds of export</summary>
@@ -86,7 +89,7 @@ TELEGRAM_API_HASH=your api_hash</pre></div></li>
 <p><b>A very large export.</b> Copying it straight into the inbox folder on the server is quicker than uploading it.</p></details>
 <p class="muted"><a href="/import/history?show=uploads">See past uploads</a></p>
 
-{% if creds and step == 'logged_in' %}
+{% if creds and step == 'logged_in' and not is_demo() %}
 <section class="danger-zone" aria-labelledby="disconnect">
 <h2 id="disconnect">Disconnect Telegram</h2>
 <p>Nightly pulls stop and the stored session is deleted. Chats already imported stay, with every summary.</p>

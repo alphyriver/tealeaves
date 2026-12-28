@@ -102,7 +102,7 @@ def _backup(conn, tz) -> dict:
     if good is None:
         return {**out, "kind": "running"}
     days = (now - good[2].astimezone(tz)).days
-    if days >= BACKUP_STALE_DAYS:
+    if days >= BACKUP_STALE_DAYS and not readiness.demo():  # no backup service runs there: the demo's is an example
         return {**out, "kind": "stale", "days": days}
     if good[0] == "failed":
         return {**out, "kind": "weekly", "error": good[4]}
