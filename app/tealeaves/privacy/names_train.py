@@ -58,7 +58,9 @@ log = logging.getLogger(__name__)
 
 BASE_MODEL = "xlm-roberta-base"
 LABELS = ("O", "B-PER", "I-PER")
-VERSION = "2"  # of how the training data is built; kept with the weights. 2: other detectors' names ignored (#77)
+# Of how the training data is built; kept with the weights. 2: other detectors' names ignored (#77). 3: names right beside
+# Chinese characters are seen (#489)
+VERSION = "3"
 # Words a name is never learned from: a contact called Joy or Will would teach the model that every "joy" and
 # "will" is a name.
 ORDINARY = (an.COMMON_WORDS | an.COMMON_ENGLISH | an.ORDINARY_ENGLISH | an.STOPWORDS | an.ALL_TOWNS | an.COUNTRIES
@@ -207,19 +209,21 @@ class Forgotten:
         if not self:
             return []
         out = []
-        words = []
-        for m in _WORD_RUN.finditer(text):
-            a, b = _trim(m.group(0))
-            if a < b:
-                words.append((m.start() + a, m.start() + b))
-        for i in range(len(words)):
-            for n in (1, 2, 3):
-                if i + n > len(words):
-                    break
-                s, e = words[i][0], words[i + n - 1][1]
-                run = " ".join(text[a:b] for a, b in words[i:i + n])
-                if _keep(run) and form_hash(self.key, run) in self.hashes:
-                    out.append((s, e))
+        # Also with Chinese characters read as spaces, for a name in Latin letters right beside one (#489)
+        for read in dict.fromkeys((text, an.UNSPACED.sub(" ", text))):
+            words = []
+            for m in _WORD_RUN.finditer(read):
+                a, b = _trim(m.group(0))
+                if a < b:
+                    words.append((m.start() + a, m.start() + b))
+            for i in range(len(words)):
+                for n in (1, 2, 3):
+                    if i + n > len(words):
+                        break
+                    s, e = words[i][0], words[i + n - 1][1]
+                    run = " ".join(read[a:b] for a, b in words[i:i + n])
+                    if _keep(run) and form_hash(self.key, run) in self.hashes:
+                        out.append((s, e))
         for m in _CJK_RUN.finditer(text):
             run = m.group(0)
             for n in (2, 3, 4):
@@ -230,16 +234,9 @@ class Forgotten:
 
 
 def _pattern(forms) -> re.Pattern:
-    """Any of the forms: a word-like one as whole words (with an @ before it for a username), a Chinese one
-    anywhere; case-insensitive, any run of spaces between words."""
-    latin = sorted((f for f in forms if not _CJK.search(f)), key=len, reverse=True)
-    cjk = sorted((f for f in forms if _CJK.search(f)), key=len, reverse=True)
-    alts = []
-    if latin:
-        alts.append(r"(?<![\w@])@?(?:" + "|".join(re.escape(f).replace(r"\ ", r"\s+") for f in latin) + r")(?!\w)")
-    if cjk:
-        alts.append("(?:" + "|".join(re.escape(f) for f in cjk) + ")")
-    return re.compile("|".join(alts), re.IGNORECASE)
+    """Any of the forms: a word-like one as whole words (with an @ before it for a username), one in a script without
+    spaces anywhere; case-insensitive, any run of spaces between words."""
+    return re.compile(an.whole_words(forms, spaces=True, before="@?"), re.IGNORECASE)
 
 
 def _inside_pattern(forms) -> re.Pattern:
@@ -602,8 +599,8 @@ def measured_names(conn) -> dict[str, set[int]]:
 
 def measured_pattern(words) -> re.Pattern:
     # ASCII inside, as the names are: otherwise "i" also finds a dotted capital I, which isn't one of words lower-cased
-    return re.compile(r"(?<![\w@])(?ai:" + "|".join(re.escape(x) for x in sorted(words, key=len, reverse=True))
-                      + r")(?!\w)")
+    return re.compile(an.WORD_START + "(?<!@)(?ai:" + "|".join(re.escape(x) for x in sorted(words, key=len, reverse=True))
+                      + ")" + an.WORD_END)
 
 
 # The messages training reads (collect), and so the ones a measurement reads (#337): no service lines, whose full,
@@ -625,7 +622,7 @@ def measured_messages(conn, words, n: int, seed: int) -> list[str]:
     with conn.cursor(name="measured_messages") as cur:  # on the server's side: only as many as needed are read
         cur.itersize = n
         cur.execute(f"SELECT m.body {_READ} AND m.body ~* %s ORDER BY md5(m.id::text || %s)",
-                    (r"\m(" + "|".join(re.escape(x) for x in words) + r")\M", str(seed)))
+                    (an.WORD_START + "(" + "|".join(re.escape(x) for x in words) + ")" + an.WORD_END, str(seed)))
         return list(islice((body for (body,) in cur if pattern.search(body)), n))
 
 
