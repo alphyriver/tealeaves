@@ -335,7 +335,7 @@ def test_a_request_to_the_outside_model_has_the_name_its_kind_has_everywhere(con
     for path in ("/requests", "/requests/sent"):
         page = _flat(_client().get(path).text)
         assert "Conversation summary" in page and "Topics: 2 messages" in page and "How someone comes across" in page
-        assert "Open loops" in page and "Your own profile" in page
+        assert "Follow-ups" in page and "Your own profile" in page
         assert "Outside:" not in page and "Claude:" not in page
 
 
@@ -355,7 +355,7 @@ def test_a_request_to_the_outside_model_says_how_much_it_holds(conn, key, gate_o
         getattr(llm_jobs, f"job_{kind}")(_ctx(conn, c=c), {"person_id": pid})
     said = [r[0] for r in conn.execute("SELECT what FROM outbound_log ORDER BY id")]
     assert said == ["Conversation summary: 4 messages"] * 4 + [
-        "Open loops: 4 conversations, 16 messages", "Topics: 4 summaries",
+        "Follow-ups: 4 conversations, 16 messages", "Topics: 4 summaries",
         "How someone comes across: 4 summaries, 8 messages", "Your own profile: 4 summaries, 8 messages"]
     # A history read in several calls: each says its own part, and together they hold it all.
     conn.execute("DELETE FROM outbound_log")
