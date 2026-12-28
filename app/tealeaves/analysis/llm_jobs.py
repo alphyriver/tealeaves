@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs
-from ..llm import LLMError, ModelChanged, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
+from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
@@ -964,7 +964,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     Returns the grouped topics and what to record in the fit note: how many topics there were, and how many group
     names the model couldn't give (those groups take their largest topic's name), and why the topics weren't grouped,
     if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
-    counts only. When the address of the embedding model can't be looked up, they are stored like that too and grouped
+    counts only. When the address of the embedding model can't be looked up, or it isn't downloaded yet, they are stored like that too and grouped
     later (_group_stored), as a job that waited would have every summary read again; with wait, for a job that read none,
     the job waits, or is tried again when the embedding call fails."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
@@ -976,8 +976,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
             made_by.add(model)
         if len(made_by) > 1:  # two models' vectors can't be compared (#390)
             raise ModelChanged("the embedding model changed between two calls")
-    except (NotOnYourNetwork, PlaceUnknown) as e:
-        if wait and isinstance(e, PlaceUnknown):
+    except (NotOnYourNetwork, PlaceUnknown, ModelMissing) as e:
+        if wait and not isinstance(e, NotOnYourNetwork):
             raise
         ctx.group_later = True  # the caller notes it once they are stored, and the worker groups them once it may (#408)
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"

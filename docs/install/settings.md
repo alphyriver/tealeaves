@@ -49,7 +49,7 @@ gateway's, and the app only shows them, under **Settings > Models**.
 | `POSTGRES_PUBLISH_PORT` | `5433` | Postgres' port |
 | `GPU` | empty | `nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used |
 | `COMPOSE_PROFILES` | empty | What else to run, with commas between: `ollama`, `obs`, and `names` for the [name-detection model](../guides/name-model.md) |
-| `WORKER_RUNTIME` | as GPU | `runc` runs the worker alone on the processor |
+| `WORKER_RUNTIME` | as GPU | `runc` runs the worker alone on the processor. Set `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon` with it, or the mood model runs there too, which takes days for a long history |
 | `OLLAMA_RUNTIME` | as GPU | `runc` runs the bundled Ollama alone on the processor, slowly |
 | `OLLAMA_NUM_PARALLEL` | `1` | Requests the bundled Ollama answers at once, to match `analysis.model_slots` |
 | `NAMES_JOB_MEMORY` | `10g` | The memory limit of the job that trains the [name-detection model](../guides/name-model.md) |

@@ -27,8 +27,9 @@ works, and the line that changes it.
 ## The bundled Ollama
 
 Set `COMPOSE_PROFILES=ollama` in `.env`, leave the `LLM_*` lines out, and run `docker compose up -d`. The reading
-model and the search model then download by themselves, about 10 GB. Status shows how far they are, and summaries start once they are
-there. If a download stops, it is tried again every minute and carries on from where it was.
+model and the search model then download by themselves, about 10 GB. Status shows how far they are. Summaries start once the reading
+model is there, and questions and search by meaning once both are. If a download stops, the other goes on, and it is tried
+again every minute and carries on from where it was.
 
 To use another model from Ollama's library, set `LLM_READER`, for example `LLM_READER=ollama_chat/qwen3:14b`, and run
 `docker compose up -d`. It is downloaded the same way.
@@ -112,8 +113,11 @@ Leave `GPU` empty in `.env`, as it is in a new one. Everything then runs on the 
 small word list instead of a model.
 
 If you add a card later, set `GPU=nvidia`, run `docker compose up -d`, and then score everything again with the mood model:
-`docker compose exec worker python -m tealeaves rescore`. To have only the worker or only Ollama use the processor, set
-`WORKER_RUNTIME=runc` or `OLLAMA_RUNTIME=runc`.
+`docker compose exec worker python -m tealeaves rescore`.
+
+To have only Ollama use the processor, set `OLLAMA_RUNTIME=runc`. For only the worker, set `WORKER_RUNTIME=runc` and
+`TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon`. The second line keeps the word list: with `GPU=nvidia` alone, the mood model
+would run on the processor, which takes days for a long history.
 
 What works then:
 

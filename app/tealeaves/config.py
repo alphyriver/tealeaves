@@ -435,10 +435,15 @@ def load_yaml() -> dict:
     return _deep_merge(_defaults_here(), data or {})
 
 
+def no_gpu() -> bool:
+    """Whether GPU in .env is empty. A compose file that doesn't pass it on is one for a graphics card."""
+    return not os.environ.get("TEALEAVES_GPU", "nvidia")
+
+
 def _defaults_here() -> dict:
     """DEFAULTS, with the word list in place of the mood model where the compose file says there is no graphics card
     (GPU in .env, #369): on a processor the model would take days for a long history. A backend you set wins."""
-    if os.environ.get("TEALEAVES_GPU", "nvidia"):
+    if not no_gpu():
         return DEFAULTS
     return _deep_merge(DEFAULTS, {"analysis": {"classifier": {"backend": "lexicon"}}})
 

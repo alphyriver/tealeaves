@@ -852,18 +852,18 @@ def cmd_keys(a):
 
 def cmd_demo(a):
     """Make the keys that are missing, then fill an empty database with the demo data (#369), for
-    docker/docker-compose.demo.yml. The seed empties the database first, so it never runs on one that holds anything."""
-    from . import db, keys
+    docker/docker-compose.demo.yml. The seed empties the database first, so it never runs on one that holds anything
+    but what a first start puts there: not even a token or a changed setting."""
+    from . import db, demo, keys
 
     if keys.main(str(_secrets_dir()), env=os.environ):
         raise SystemExit(1)
     db.wait_for_db()
     db.migrate()
     with db.tx() as conn:
-        if conn.execute("SELECT EXISTS (SELECT 1 FROM persons) OR EXISTS (SELECT 1 FROM chats)").fetchone()[0]:
-            print("the database already holds chats or people, so it was left as it is")
+        if not demo.nothing_stored(conn):
+            print("the database already holds something, so it was left as it is")
             return
-    from . import demo
     demo.seed()
     print("loaded the demo data: everyone in it is invented")
 

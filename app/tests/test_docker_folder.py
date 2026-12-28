@@ -158,6 +158,10 @@ def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
     for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
         assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=runc\b", ENV.read_text(), re.M), name
     assert "`GPU=nvidia`" in guide
+    # The word list is only chosen by an empty GPU, so the worker alone on the processor needs the line that names it
+    line = "TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon"
+    settings = (ROOT / "docs" / "install" / "settings.md").read_text()
+    assert line in guide and line in ENV.read_text() and line in re.search(r"^\| `WORKER_RUNTIME`.*$", settings, re.M)[0]
 
 
 def test_only_the_keys_service_gets_the_keys_from_env():

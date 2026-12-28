@@ -210,8 +210,9 @@ def _other_key(on: bool) -> None:
 
 
 DOWNLOADS = {
-    "running": {"model": "qwen2.5:14b", "next": ["bge-m3"], "done": 3_400_000_000, "total": 9_000_000_000, "error": None},
-    "failed": {"model": "qwen2.5:14b", "next": ["bge-m3"], "done": 0, "total": 0, "error": "no space left on device"},
+    "running": {"model": "qwen2.5:14b", "next": ["bge-m3"], "done": 3_400_000_000, "total": 9_000_000_000, "failed": {}},
+    "failed": {"model": None, "next": [], "done": 0, "total": 0,
+               "failed": dict.fromkeys(("qwen2.5:14b", "bge-m3"), "no space left on device")},
 }
 
 
@@ -228,7 +229,8 @@ def _download(kind: str | None) -> None:
     elif not kind and WORKER:
         WORKER.pop().close()
     with db.tx() as conn:
-        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time()} if kind else None)
+        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time(),
+                                                 "for": {"qwen2.5:14b": ["reading"], "bge-m3": ["search"]}} if kind else None)
 
 
 def _gpu_hold(on: bool) -> None:

@@ -40,10 +40,15 @@ def _problems(conn, tz) -> list[dict]:
         out.append(hold)
     ms = health.state(conn)
     download = model_download.state(conn)
-    if download:  # in place of the next one: the server is up, and has no model to answer with yet
-        out.append({"kind": "download", "model": download["model"], "next": download["next"], "error": download["error"],
-                    "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
-    elif ms["down_since"]:
+    if download:
+        def reads(name):
+            return "reading" in download["for"].get(name, ())
+        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name)} for name, why in download["failed"].items()]
+        if download["model"]:
+            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]),
+                        "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
+    # Not while the reading model is missing: the server is up, and has no model to answer with yet
+    if ms["down_since"] and not model_download.held_by(conn, "session_summary"):
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     c = cfg.Config.load(conn)

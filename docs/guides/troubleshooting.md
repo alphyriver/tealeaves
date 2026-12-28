@@ -36,8 +36,9 @@ header ([why](reverse-proxy.md#if-the-proxy-signs-people-in)).
 
 ## Summaries and other model jobs
 
-**Status says a language model couldn't be downloaded.** It gives Ollama's reason. The disk may be full (the models need about
-10 GB), or the server can't reach the internet. It is tried again every minute. Only the bundled Ollama downloads by itself:
+**Status says a model couldn't be downloaded.** It gives Ollama's reason. The disk may be full (the models need about
+10 GB), the server can't reach the internet, or the name in `LLM_READER` or `LLM_EMBED` is mistyped. Only the jobs that need that
+model wait. It is tried again every minute. Only the bundled Ollama downloads by itself:
 on a model server of your own, load the models the `LLM_*` lines name there.
 
 **"Summaries are paused: the model server isn't answering."** Nothing is lost, and they carry on by themselves once it

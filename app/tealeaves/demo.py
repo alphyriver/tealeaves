@@ -15,6 +15,8 @@ import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from psycopg import sql
+
 from . import config as cfg
 from . import db, demo_conversations, follow_ups, runs, schedules, synth
 from .analysis.sessions import build_sessions
@@ -117,6 +119,21 @@ def _saved_follow_ups(conn, people: dict, today: date) -> dict:
     message = newest("Mei Ling Tan", "A small one. He'll complain and then eat two slices")
     own = follow_ups.write(conn, message, "Order a small cake for the birthday dinner", "me", "promise", today + timedelta(days=9))
     return {"message": message, "later": later, "kept": [kept, own]}
+
+
+def nothing_stored(conn) -> bool:
+    """Whether the database holds only what db.migrate() puts into a new one, so that seed() can empty it. Anything else, in
+    whichever table, is taken for an owner's: a person, a token, an account, or a setting or app state of any other kind."""
+    sign_in = {"oidc_enabled": False, "issuer": "", "client_id": "", "client_secret_enc": None, "allow_kind": "group",
+               "allow_value": "", "builtin_enabled": True, "last_test": None}  # as migration 031 makes it
+    tables = [r[0] for r in conn.execute(
+        """SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+             AND tablename NOT IN ('schema_migrations', 'settings', 'auth_config')""")]
+    return not any(conn.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(sql.Identifier(t))).fetchone()[0] for t in tables) \
+        and not conn.execute(
+            """SELECT EXISTS (SELECT 1 FROM settings WHERE source <> 'yaml' AND key NOT IN ('state.archive_id', %s))
+                   OR EXISTS (SELECT 1 FROM auth_config a WHERE to_jsonb(a) - 'id' - 'updated_at' <> %s::jsonb)""",
+            (f"state.{db.SETUP_LIST}", json.dumps(sign_in))).fetchone()[0]
 
 
 def _empty(conn) -> None:

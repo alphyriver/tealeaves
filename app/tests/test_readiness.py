@@ -111,18 +111,24 @@ def test_each_state_says_what_it_waits_for_or_what_to_do(conn):
 
 
 def test_a_model_that_is_being_downloaded_is_what_its_jobs_wait_for(conn):
-    """#369: the bundled Ollama has no model yet on a first start, and the worker holds the jobs back."""
+    """#369: the bundled Ollama has no model yet on a first start, and the worker holds back the jobs that need it."""
     from tealeaves import config as cfg
     from tealeaves import model_download, readiness
-    now = {"model": "reader:14b", "next": [], "done": 1, "total": 9, "error": None}
+    now = {"model": "reader:14b", "next": [], "done": 1, "total": 9, "for": {"reader:14b": ["reading"], "embedder": ["search"]}}
     for error, words in ((None, "For a model that is being downloaded. The notice on Status says how far it is."),
                          ("no space left", "For a model that couldn't be downloaded. The notice on Status says why, and the worker "
                                            "tries again every minute.")):
-        cfg.set_state(conn, model_download.KEY, {**now, "error": error, "at": time.time()})
+        cfg.set_state(conn, model_download.KEY, {**now, "failed": dict.fromkeys(now["for"], error) if error else {}, "at": time.time()})
         got = _parts(conn)
         assert got["readings"] == got["search"] == got["ask"] == ("Waiting", words) and words not in got["mood"]
         steps = readiness.setup(conn, cfg.Config.load(conn), lambda: readiness.parts(conn, cfg.Config.load(conn), NONE))["steps"]
         assert {s["key"]: s["text"] for s in steps}["models"] == words
+    # Only the search model is missing: summaries don't wait for it, and the reading model can answer
+    cfg.set_state(conn, model_download.KEY, {**now, "for": {"embedder": ["search"]}, "failed": {"embedder": "no space left"}, "at": time.time()})
+    got = _parts(conn)
+    assert got["search"] == got["ask"] == ("Waiting", words) and words not in got["readings"]
+    steps = readiness.setup(conn, cfg.Config.load(conn), lambda: readiness.parts(conn, cfg.Config.load(conn), NONE))["steps"]
+    assert not any(s["text"] == words for s in steps)
 
 
 def test_a_waiting_job_says_what_really_holds_it(conn, monkeypatch):
