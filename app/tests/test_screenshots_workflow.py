@@ -58,7 +58,8 @@ class Shots:
     def __init__(self, tmp: Path):
         self.tmp, self.repo = tmp, tmp / "owner" / "tealeaves-screenshots.git"
         self.git("init", "-q", "--bare", "-b", "main", str(self.repo))
-        self.git("-C", str(self.repo), "config", "uploadpack.allowFilter", "true")
+        for allowed in ("allowFilter", "allowAnySHA1InWant"):  # as on GitHub
+            self.git("-C", str(self.repo), "config", f"uploadpack.{allowed}", "true")
         empty = self.git("-C", str(self.repo), "hash-object", "-t", "tree", "-w", "/dev/null")
         first = self.git("-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
                          "commit-tree", empty, "-m", "Start")
@@ -67,18 +68,21 @@ class Shots:
     def git(self, *args) -> str:
         return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
-    def save(self, pictures: dict, pr: str = "", branch: str = "main", parts: str = "success") -> str:
+    def save(self, pictures: dict, pr: str = "", branch: str = "main", parts: str = "success", main: str = "") -> str:
         """Runs the job on these pictures, and returns what it says in the run's summary."""
         run = Path(tempfile.mkdtemp(dir=self.tmp))
         (run / "screenshots").mkdir()
         (run / "screenshots" / "index.md").write_text("the list")
         for name, what in pictures.items():
             (run / "screenshots" / f"{name}.png").write_text(what)
+        if main:
+            (run / "screenshots" / "main-commit.txt").write_text(main + "\n")
         summary = run / "summary.md"
         summary.touch()
         done = subprocess.run(["bash", "-e", "-c", SAVE], cwd=run, capture_output=True, text=True, env={
             **os.environ, "DEPLOY_KEY": "none", "PR_NUMBER": pr, "BRANCH": branch, "PARTS": parts, "GITHUB_SHA": "abc",
             "GITHUB_REPOSITORY_OWNER": "owner", "GITHUB_STEP_SUMMARY": str(summary), "GIT_CONFIG_COUNT": "1",
+            "GIT_ALLOW_PROTOCOL": "file",
             "GIT_CONFIG_KEY_0": f"url.file://{self.tmp}/.insteadOf", "GIT_CONFIG_VALUE_0": "git@github.com:"})
         assert done.returncode == 0, done.stderr
         return summary.read_text()
@@ -134,6 +138,22 @@ def test_the_next_push_of_a_pull_request_replaces_what_the_last_one_saved(shots)
 
 def test_a_part_that_stopped_early_makes_no_picture_gone(shots):
     said = shots.save({"people": "2"}, pr="7", parts="failure")
-    assert "1 changed, 0 new, 0 gone" in said
+    assert "1 changed, 0 new, 0 gone" in said and "stopped early" in said
+    assert "stopped early" in shots.save({"people": "1"}, pr="8", parts="failure")
     shots.save({"people": "3"}, parts="failure")
     assert shots.folder("main") == ["chats.png", "index.md", "people.png", "you.png"]
+
+
+def test_a_push_that_changes_no_picture_still_lists_what_the_pull_request_changed(shots):
+    first = shots.save({"people": "2", "chats": "1", "you": "1"}, pr="7")
+    before = shots.commits()
+    again = shots.save({"people": "2", "chats": "1", "you": "1"}, pr="7")
+    assert shots.commits() == before and "1 changed" in first and "- people: [before](" in again and "/pr-7/people.png)" in again
+
+
+def test_it_says_when_mains_pictures_are_of_another_commit(shots):
+    shots.save({"people": "1"}, main="a" * 40)
+    said = shots.save({"people": "2"}, pr="7", main="b" * 40)
+    assert "of aaaaaaaa, and this run has main at bbbbbbbb" in said
+    assert "aaaaaaaa" in shots.git("-C", str(shots.repo), "show", "main:pr-7/README.md")
+    assert "aaaaaaaa" not in shots.save({"people": "2"}, pr="7", main="a" * 40)

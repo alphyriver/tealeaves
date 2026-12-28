@@ -70,7 +70,13 @@ jobs:
 
       - name: Take the screenshots
         if: matrix.part == 'pictures'
-        run: python -m e2e.screenshots --out screenshots
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          python -m e2e.screenshots --out screenshots
+          # Which commit of main these pages have in them, to say so when main's own pictures are of another one.
+          if [ "$EVENT" = pull_request ]; then git cat-file -p HEAD | awk '$1 == "parent" { print $2; exit }'
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then echo "$GITHUB_SHA"; fi > screenshots/main-commit.txt
 
       - name: Check signing in with the password, and signing out
         if: matrix.part == 'behaviour'
@@ -197,6 +203,14 @@ jobs:
             # A part that stopped early took none of its pictures, so what is missing then says nothing.
             if [ "$PARTS" = success ] && [ "${#was[@]}" -gt 0 ]; then mapfile -t gone < <(printf '%s\n' "${!was[@]}" | sort); fi
             count="${#changed[@]} changed, ${#new[@]} new, ${#gone[@]} gone"
+            # Main's pictures come some minutes after its commit, so what a page change on main did can be listed here too.
+            mine=$(cat screenshots/main-commit.txt 2>/dev/null || true)
+            theirs=$(git -C "$work" show HEAD:main/main-commit.txt 2>/dev/null || true)
+            note=""
+            if [ "$name" != main ] && [ -n "$mine" ] && [ -n "$theirs" ] && [ "$mine" != "$theirs" ]; then
+              note="Main's pictures are of ${theirs:0:8}, and this run has main at ${mine:0:8}: what changed on main in between is listed too."
+            fi
+            [ "$PARTS" = success ] || note="$note A part of this run stopped early, so its pictures may be missing here."
 
             git -C "$work" read-tree HEAD
             mkdir -p "$work/$name"
@@ -205,12 +219,12 @@ jobs:
               cp screenshots/* "$work/main/"
             else
               if [ "$count" = "0 changed, 0 new, 0 gone" ] && ! git -C "$work" rev-parse -q --verify "HEAD:$name" > /dev/null; then
-                echo "Every picture is the same as main's, so none was saved." >> "$GITHUB_STEP_SUMMARY"
+                printf "Every picture that was taken is the same as main's, so none was saved. %s\n" "$note" >> "$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
               git -C "$work" rm -rfq --cached --ignore-unmatch -- "$name"
               for file in "${changed[@]}" "${new[@]}"; do cp "screenshots/$file" "$work/$name/"; done
-              { printf '# %s against main: %s\n\n| Picture | Before | After |\n|---|---|---|\n' "$name" "$count"
+              { printf '# %s against main: %s\n\n%s\n\n| Picture | Before | After |\n|---|---|---|\n' "$name" "$count" "$note"
                 for file in "${changed[@]}"; do
                   printf '| %s | <img src="../main/%s" width="400"> | <img src="%s" width="400"> |\n' "${file%.png}" "$file" "$file"
                 done
@@ -220,14 +234,11 @@ jobs:
             fi
             git -C "$work" add --ignore-removal -- "$name"   # what is no longer there was taken out above
             tree=$(git -C "$work" write-tree --missing-ok)
-            if [ "$tree" = "$(git -C "$work" rev-parse 'HEAD^{tree}')" ]; then
-              echo "Nothing to save: the same pictures are there already ($count against main's)." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            sha=$(git -C "$work" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            sha=$before   # as it is, when the same pictures are there already
+            [ "$tree" = "$(git -C "$work" rev-parse 'HEAD^{tree}')" ] || sha=$(git -C "$work" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit-tree "$tree" -p HEAD -m "Screenshots for $name at $GITHUB_SHA (demo seed)")
-            if git -C "$work" push -q origin "$sha:refs/heads/main"; then
-              { printf '### Pictures against main: %s\n\n' "$count"
+            if [ "$sha" = "$before" ] || git -C "$work" push -q origin "$sha:refs/heads/main"; then
+              { printf '### Pictures against main: %s\n\n%s\n\n' "$count" "$note"
                 printf '[The folder](https://github.com/%s/tree/%s/%s)\n\n' "$repo" "$sha" "$name"
                 was_at="https://github.com/$repo/blob/$before/main" is_at="https://github.com/$repo/blob/$sha/$name"
                 for file in "${changed[@]}"; do printf -- '- %s: [before](%s), [after](%s)\n' "${file%.png}" "$was_at/$file" "$is_at/$file"; done
