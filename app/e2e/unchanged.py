@@ -17,25 +17,25 @@ from pathlib import Path
 
 SHADES = 2    # of 255, the most a pixel may differ in any colour
 PIXELS = 100  # that may differ at all: a wide, faint change is one somebody made
-MANY = 60     # pictures that differ: then the change is real, and fetching all of main's takes minutes
 
-COMPARE = """async (pair) => {
+COMPARE = """async ([pair, shades, most]) => {
     const [a, b] = await Promise.all(pair.map(async (png) => {
         const picture = new Image(); picture.src = 'data:image/png;base64,' + png; await picture.decode();
         const canvas = document.createElement('canvas'); canvas.width = picture.width; canvas.height = picture.height;
         const on = canvas.getContext('2d'); on.drawImage(picture, 0, 0);
         return on.getImageData(0, 0, canvas.width, canvas.height); }));
-    if (a.width !== b.width || a.height !== b.height) return null;
-    let most = 0, pixels = 0;
-    for (let i = 0; i < a.data.length; i += 4) {
-        const by = Math.max(...[0, 1, 2, 3].map((c) => Math.abs(a.data[i + c] - b.data[i + c])));
-        if (by) { pixels++; most = Math.max(most, by); }
+    if (a.width !== b.width || a.height !== b.height) return false;
+    let pixels = 0, last = -1;  // the pixel counted last, as each has four numbers
+    for (let i = 0; i < a.data.length; i++) {
+        const by = Math.abs(a.data[i] - b.data[i]);
+        if (by > shades) return false;
+        if (by && last !== i >> 2) { last = i >> 2; if (++pixels > most) return false; }
     }
-    return [most, pixels]; }"""
+    return true; }"""
 
 
-def _git(*args) -> bytes:
-    return subprocess.run(["git", *args], check=True, capture_output=True).stdout
+def _git(*args, given: bytes = b"") -> bytes:
+    return subprocess.run(["git", *args], check=True, capture_output=True, input=given).stdout
 
 
 def differing(out: Path, repo: Path) -> dict[str, str]:
@@ -46,16 +46,16 @@ def differing(out: Path, repo: Path) -> dict[str, str]:
     return {p.name: was[p.name] for p, blob in zip(files, now) if was[p.name] != blob}
 
 
-def put_back(out: Path, repo: Path, compare) -> list[str]:
-    """Replaces the pictures that compare() says differ by no more than a shade, and returns their names. compare() takes two
-    PNGs and returns (the most a pixel differs, how many do), or None when their sizes differ."""
+def put_back(out: Path, repo: Path, alike) -> list[str]:
+    """Replaces the pictures that differ by no more than a shade from main's, as alike(main's PNG, this run's) says, and
+    returns their names."""
     pictures, same = differing(out, repo), []
-    if len(pictures) > MANY:
-        return []
+    if pictures:  # all of them in one request, as git itself fetches what a clone left out: one by one takes minutes
+        _git("-C", str(repo), "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "origin", "--no-tags", "--no-write-fetch-head",
+             "--filter=blob:none", "--stdin", given="\n".join(pictures.values()).encode())
     for name, blob in pictures.items():
         main = _git("-C", str(repo), "cat-file", "blob", blob)
-        seen = compare(main, (out / name).read_bytes())
-        if seen and seen[0] <= SHADES and seen[1] <= PIXELS:
+        if alike(main, (out / name).read_bytes()):
             (out / name).write_bytes(main)
             same.append(name)
     return same
@@ -77,7 +77,8 @@ def main(argv=None) -> int:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page()
-            same = put_back(out, Path(tmp), lambda *pair: page.evaluate(COMPARE, [base64.b64encode(x).decode() for x in pair]))
+            same = put_back(out, Path(tmp), lambda *pair: page.evaluate(
+                COMPARE, [[base64.b64encode(x).decode() for x in pair], SHADES, PIXELS]))
             browser.close()
     print(f"{len(same)} pictures differ from main's by a shade only, so main's are kept: {', '.join(same) or 'none'}")
     return 0

@@ -170,12 +170,10 @@ def test_a_picture_that_differs_by_a_shade_only_is_mains(shots, tmp_path):
         (out / f"{name}.png").write_text(what)
     asked = []
 
-    def compare(was, now):
+    def alike(was, now):
         asked.append((was, now))
-        return {b"a shade": (2, 34), b"wide": (1, 5000)}[now]
+        return now == b"a shade"
 
-    assert unchanged.put_back(out, main, compare) == ["people.png"]
+    assert unchanged.put_back(out, main, alike) == ["people.png"]
     assert asked == [(b"1", b"a shade"), (b"1", b"wide")]  # not the one that is the same, nor the new one
     assert [(out / f"{n}.png").read_text() for n in ("people", "chats", "you", "events")] == ["1", "1", "wide", "new"]
-    (out / "people.png").write_text("another size")
-    assert unchanged.put_back(out, main, lambda was, now: None) == []
