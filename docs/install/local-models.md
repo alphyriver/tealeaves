@@ -143,7 +143,8 @@ It sends invented text only, and says which step failed and what to change:
     when that is on; a request as long as the app may send; and for the search model, 1,024 dimensions.
 
 The long request is there because some servers, Ollama for one, cut a request that is longer than the model's context
-and say nothing. On a processor that step can take minutes.
+and say nothing. On a processor that step can take minutes. A server that reports its context isn't sent one: the app
+goes by what it reports, which has to be at least 8,192 tokens.
 
 The worker runs the test once the model has finished the job it is doing. It also tests the reading and the search model
 by itself when they are new or have changed, and Status says when one failed. It never does that for an address outside

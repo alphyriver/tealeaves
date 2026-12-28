@@ -352,7 +352,8 @@ def roles(conn, c) -> list[Role]:
 
 
 def _tests(conn, c, out: list[Role], routes: dict) -> None:
-    """Each role's last test (#392). One that failed says so in the row, until a test of the same model passes."""
+    """Each role's last test (#392). One that failed says so in the row, until a test of the same model passes. One that got
+    no answer from the server is left out once the model has worked for a job since."""
     from . import model_test
     done, now = model_test.results(conn), model_test.running(conn)
     for role in out:
@@ -362,6 +363,8 @@ def _tests(conn, c, out: list[Role], routes: dict) -> None:
         if not role.can_test or not last:
             continue
         if last["of"] and last["of"] != model_test.about(c, role.id, routes):
+            continue
+        if not last["server"] and role.last and role.last.timestamp() > last["at"]:
             continue
         role.test = last
         if not last["ok"] and role.state in ("ready", "unknown"):

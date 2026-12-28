@@ -4,9 +4,10 @@ A test sends invented text only, one step after the other, and stops where the n
 what was found and, when it failed, what to change. That the server answers and that the model did the job are two
 results: a model can answer every request and still write nothing a summary can be made of.
 
-Tests run in the worker, which holds the model gateway's key, as a job on the GPU queue, so one never runs beside
-another model. The worker also tests the reading and the search model by itself when it first sees them or they have
-changed, and only at an address on your own network: nothing goes to an outside model unless you ask for its test.
+Tests run in the worker, which holds the model gateway's key, as a job on the GPU queue, one at a time. With
+analysis.model_slots above 1, jobs that chat with a model can run beside one. The worker also tests the reading and the
+search model by itself when it first sees them or they have changed, and only at an address on your own network, which it
+checks again when the test runs: nothing goes to an outside model unless you ask for its test.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import config as cfg, jobs, models, rebuild, runs
+from . import config as cfg, jobs, logs, models, rebuild, runs
 from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelServerDown, ModelTooSlow, PromptTooLong
 from .privacy import gate, names, outbound
 
@@ -26,9 +27,10 @@ JOB = "model_test"
 PRIORITY = 26              # after a question (25), before background work
 DIMENSIONS = 1024          # what the search index holds (embeddings.vector)
 FULL = 0.85                # how much of the context the full-size request fills
+LEAST_CONTEXT = 8_192      # what the jobs need at least: with half of it, topics and profiles have no room for their answer
 READ = 0.9                 # of the full-size request the server must say it read
 PROBE_SECONDS = 5
-RETRY_SECONDS = 600        # how long after a test that found nothing at the address the worker tries it again
+RETRY_SECONDS = 600        # how long after a test that got no answer at the address the worker tries it again
 ODD = (KeyError, IndexError, TypeError, ValueError, AttributeError)  # what an answer of another shape raises
 
 # The roles that can be tested, by the id the Models page uses, with their name on the command line.
@@ -57,6 +59,10 @@ class _Stop(Exception):
     """A step failed, so the ones after it can't work."""
 
 
+class NotNow(Exception):
+    """A test that nobody asked for may not run now, so nothing was sent to the model."""
+
+
 class Test:
     """The steps of one test, in the order they ran."""
 
@@ -79,8 +85,9 @@ class Test:
 
 # ---------------------------------------------------------------- the steps
 
-def run(conn, c, role: str, job_id: int = 0) -> dict:
-    """Test one role and return its result. It raises nothing for what is wrong with a model."""
+def run(conn, c, role: str, job_id: int = 0, auto: bool = False) -> dict:
+    """Test one role and return its result. It raises nothing for what is wrong with a model. auto: nobody asked for
+    it, so it raises NotNow unless the model is surely on your own network."""
     t = Test()
     try:
         if role == "names":
@@ -88,7 +95,7 @@ def run(conn, c, role: str, job_id: int = 0) -> dict:
         elif role == "sentiment":
             _mood(t, c)
         else:
-            _gateway_model(t, conn, c, role, job_id)
+            _gateway_model(t, conn, c, role, job_id, auto)
     except _Stop:
         pass
     return t.result(about(c, role, t.routes))
@@ -105,7 +112,8 @@ def about(c, role: str, routes: dict[str, dict]) -> str:
     """The model a test is about and where it runs, so that a result for another one isn't taken for this one's. routes:
     the gateway's, as models.by_name has them. "" when the gateway has no such name."""
     if role == "names":
-        return " ".join(str(c.get(f"anonymiser.name_model.{k}") or "") for k in ("kind", "gliner_model", "url"))
+        return " ".join(str(c.get(f"anonymiser.name_model.{k}") or "") for k in ("kind", "gliner_model"))\
+            + f" {logs.plain_address(str(c.get('anonymiser.name_model.url') or ''))}"
     if role == "sentiment":
         return " ".join(str(c.get(f"analysis.classifier.{k}") or "") for k in (
             "backend", "sentiment_model", "emotion_model", "formality_model"))
@@ -113,14 +121,18 @@ def about(c, role: str, routes: dict[str, dict]) -> str:
     return f"{route.get('model')} {route.get('server')}" if route else ""
 
 
-def _gateway_model(t: Test, conn, c, role: str, job_id: int) -> None:
+def _gateway_model(t: Test, conn, c, role: str, job_id: int, auto: bool) -> None:
     """The steps for a model behind the gateway."""
     name = alias(c, role)
+    if auto and gate.gateway_place(c) != "lan":
+        raise NotNow
     routes = _gateway(t, c)
     where = models.model_place(name)
     mine = [r for r in routes if r.get("alias") == name]
     if not mine:
         t.add("model", False, f"The model gateway has no model named {name}. Set one with {where}.")
+    if auto and t.routes[name]["place"] != "lan":  # before its server is asked anything
+        raise NotNow
     model = models.short(str(mine[0].get("model") or ""))
     if len(mine) > 1:
         t.add("model", None, f"The model gateway shares {name} between {len(mine)} models, and this tests only the one that "
@@ -136,9 +148,22 @@ def _gateway_model(t: Test, conn, c, role: str, job_id: int) -> None:
             llm.local_alias = name if role != "outside" else llm.local_alias
             _summary(t, conn, c, llm, role, model, where, job_id)
             if role != "outside":
-                _context(t, c, llm, name)
+                if auto and not _on_your_network(c, name):  # the summary can take minutes, and the route may have moved
+                    t.add("context", None, "The model gateway no longer says that the model is on your own network, so "
+                                           "this wasn't checked.")
+                    return
+                _context(t, c, llm, name, model, where, role, mine)
     finally:
         llm.http.close()
+
+
+def _on_your_network(c, name: str) -> bool:
+    """Whether the model gateway says now that a model is on your own network. False when that can't be told."""
+    try:
+        route = models.by_name(models.described(c, runs.read_routes(c, timeout=PROBE_SECONDS) or [])).get(name)
+    except (httpx.HTTPError, ValueError):
+        return False
+    return bool(route) and route["place"] == "lan"
 
 
 def _place(t: Test, c, role: str, place: str, host: str) -> None:
@@ -230,8 +255,9 @@ def _server(t: Test, c, route: dict, model: str, where: str) -> None:
 
 
 def _host(route: dict) -> str:
+    """The host and port of a route's address, without a name and password in it, as this is kept and shown."""
     try:
-        return urlparse(str(route.get("api_base") or "")).netloc or "the address it is given"
+        return urlparse(logs.plain_address(str(route.get("api_base") or ""))).netloc or "the address it is given"
     except ValueError:  # such as an IPv6 address with a bracket missing
         return "the address it is given"
 
@@ -309,16 +335,20 @@ def _embed(t: Test, llm, model: str, where: str) -> None:
     t.add("job", True, f"Its answer has the {DIMENSIONS:,} dimensions the search index needs.")
 
 
-def _context(t: Test, c, llm, name: str) -> None:
-    """Whether a request as long as the app may send fits. A server that says how much it takes is believed. Another,
-    such as Ollama, cuts a longer request without a word, so it gets one that long and says how much it read."""
+def _context(t: Test, c, llm, name: str, model: str, where: str, role: str, mine: list[dict]) -> None:
+    """Whether a request as long as the app may send fits. A server that says how much it takes is believed, and the
+    jobs then send no more than that, so it only has to be enough for them. Another, such as Ollama, cuts a longer
+    request without a word, so it gets one that long and says how much it read. mine: the model's routes; only the server
+    the app knows (llm.model_server) is asked how much it takes, and only about a model of its own."""
     needed = int(c.get("analysis.context_tokens") or 0) or DEFAULT_CONTEXT_TOKENS
     fix = (f"Give the model a context of {needed:,} tokens on its server, or set "
            f"{models.setting_place('analysis.context_tokens')} to what it has, so that the app sends less.")
-    if (has := llm.reported_context(name)) is not None:
-        if has < needed:
-            t.add("context", False, f"It takes {has:,} tokens at once, and the app is set to use {needed:,}. {fix}")
-        t.add("context", True, f"It takes {has:,} tokens at once, enough for the {needed:,} the app is set to use.")
+    _kind, url = runs.model_server(c)
+    if all(models.same_server(url, r) for r in mine) and (has := llm.reported_context(name)) is not None:
+        if has < LEAST_CONTEXT:
+            t.add("context", False, f"It takes {has:,} tokens at once, and the jobs need at least {LEAST_CONTEXT:,}. Give the "
+                                    "model a larger context on its server.")
+        t.add("context", True, f"It takes {has:,} tokens at once, which is enough, and the app sends no more than that.")
         return
     words = int(needed * FULL)
     started = time.monotonic()  # the first words differ each time, so nothing is answered from the server's cache
@@ -328,6 +358,8 @@ def _context(t: Test, c, llm, name: str) -> None:
     except ModelTooSlow as e:
         t.add("context", False, f"A request of {words:,} words was too slow: {e}. A smaller model reads faster, or allow "
                                 "more time.")
+    except ModelServerDown as e:
+        _refused(t, e, model, where, role)
     except ODD:
         usage = None
     except LLMError as e:
@@ -379,6 +411,10 @@ def _mood(t: Test, c) -> None:
     except Exception as e:
         t.add("answers", False, f"The models couldn't be loaded or used ({type(e).__name__}). The worker's log says more: "
                                 "docker compose logs worker")
+    if c.get("analysis.classifier.backend") == "transformers" and isinstance(scorer, classifier.LexiconClassifier):
+        t.add("job", False, "The worker's image has no PyTorch or transformers, so it scores with a short word list instead of "
+                            "the model. Use the GPU image for the worker, or set "
+                            f"{models.setting_place('analysis.classifier.backend')} to lexicon if you want the word list.")
     t.add("answers", True, "The models are loaded, and answer.")
     if not good["sentiment"] > bad["sentiment"]:
         t.add("job", False, "It didn't score a glad message above an upset one. Try another mood model.")
@@ -391,15 +427,22 @@ def _seconds(s: float) -> str:
 
 # ---------------------------------------------------------------- asking for a test, and its result
 
-def ask(conn, role: str) -> int:
-    """Queue a test of one role; the job's id."""
-    return jobs.enqueue(conn, JOB, {"role": role}, priority=PRIORITY)
+def ask(conn, role: str, auto: bool = False) -> int:
+    """Queue a test of one role; the job's id. auto: the worker queues it by itself."""
+    return jobs.enqueue(conn, JOB, {"role": role, **({"auto": True} if auto else {})}, priority=PRIORITY)
 
 
 def handle(conn, c, job_id: int, scope: dict) -> dict:
-    """The worker's part: run the test and keep its result."""
-    role = scope["role"]
-    got = run(conn, c, role, job_id)
+    """The worker's part: run the test and keep its result. One that nobody asked for may have waited since after_change
+    queued it, so the hours and the model's place are checked again. When it may not run it ends without a result, and
+    after_change queues it again once it may."""
+    role, auto = scope["role"], bool(scope.get("auto"))
+    try:
+        if auto and not rebuild.in_llm_hours(c):
+            raise NotNow
+        got = run(conn, c, role, job_id, auto)
+    except NotNow:
+        return {"role": role, "skipped": "an automatic test may not run now"}
     cfg.set_state(conn, KEY, {**results(conn), role: got})
     return {"role": role, "ok": got["ok"], "steps": len(got["steps"])}
 
@@ -417,8 +460,9 @@ def running(conn) -> set[str]:
 def after_change(conn, c) -> None:
     """The worker's part, once a minute, after models.record: test the reading and the search model by itself when it
     hasn't yet, when the model or its address changed, once more when one that was missing has been added, and every
-    RETRY_SECONDS while nothing answered at its address, as when the model server starts later than the worker. Never
-    at an address outside your network, and not outside the hours model jobs may run."""
+    RETRY_SECONDS while nothing answered at its address, as when the model server starts later than the worker, or the
+    gateway didn't say which model it is. Never at an address outside your network, and not outside the hours model jobs
+    may run; handle checks both again."""
     if not rebuild.in_llm_hours(c):
         return
     done, routes = results(conn), models.recorded(conn)
@@ -431,13 +475,14 @@ def after_change(conn, c) -> None:
             continue
         last = done.get(role) or {}
         wrong = next((s["key"] for s in last.get("steps") or [] if s["ok"] is False), "")
-        if (last.get("of") != about(c, role, routes) or (wrong == "model" and route.get("has") is True)
-                or (wrong == "address" and time.time() - last["at"] > RETRY_SECONDS)):
+        late = time.time() - last.get("at", 0) > RETRY_SECONDS
+        if late if not last.get("of") else (last["of"] != about(c, role, routes) or (wrong == "address" and late)
+                                            or (wrong == "model" and route.get("has") is True)):
             wanted.append(role)
     busy = running(conn) if wanted else set()
     for role in wanted:
         if role not in busy:
-            ask(conn, role)
+            ask(conn, role, auto=True)
 
 
 def failure(result: dict | None) -> str:

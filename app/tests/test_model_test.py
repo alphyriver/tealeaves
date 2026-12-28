@@ -266,11 +266,34 @@ def test_a_context_that_is_too_small_is_found_whether_the_server_says_so_or_not(
     assert _run(conn, stack, analysis__context_tokens=4096)["ok"]
     stack.reads = 0
     assert _run(conn, stack)["steps"][-1]["ok"] is None
-    stack.says["/v1/models"] = (200, {"data": [{"id": "reader:14b", "context_length": 8192}]})
+    stack.says["/v1/models"] = (200, {"data": [{"id": "reader:14b", "context_length": 4096}]})
     n = len(stack.asked)
     key, text = _failed(_run(conn, stack, llm__model_server__kind="openai"))
-    assert text.startswith("It takes 8,192 tokens at once, and the app is set to use 16,384.") and len(stack.asked) == n + 1
-    assert _run(conn, stack, llm__model_server__kind="openai", analysis__context_tokens=8192)["ok"]
+    assert text.startswith("It takes 4,096 tokens at once, and the jobs need at least 8,192.") and len(stack.asked) == n + 1
+    stack.says["/v1/models"][1]["data"][0]["context_length"] = 8192   # less than the setting, and the jobs send less then
+    got = _run(conn, stack, llm__model_server__kind="openai")
+    assert got["ok"] and got["steps"][-1]["text"].startswith("It takes 8,192 tokens at once, which is enough")
+
+
+def test_the_context_of_a_model_on_another_server_isnt_read_from_the_one_the_app_knows(conn, stack):
+    stack.says["/v1/models"] = (200, {"data": [{"id": "another", "context_length": 4096}]})
+    stack.says["/model/info"][1]["data"][0]["litellm_params"]["api_base"] = stack.url.replace("127.0.0.1", "127.0.0.2")
+    got = _run(conn, stack, llm__model_server__kind="openai")
+    assert got["ok"] and got["steps"][-1]["text"].startswith("It read a request of 13,9")
+
+
+def test_a_password_in_an_address_isnt_kept_or_shown(conn, stack, monkeypatch):
+    from tealeaves import model_test
+    data = stack.says["/model/info"][1]["data"]
+    at = stack.url.replace("//", "//me:hunter2@")
+    data[0]["litellm_params"]["api_base"] = at
+    got = _run(conn, stack, llm__model_server__url=at)
+    assert got["ok"] and got["steps"][0]["text"] == f"The model server at {stack.url[7:]} answers."
+    assert "hunter2" not in json.dumps(got)
+    assert "hunter2" not in model_test.about(_c(stack, anonymiser__name_model__url="http://me:hunter2@names:8082"), "names", {})
+    monkeypatch.setenv("LLM_BASE_URL", "http://me:hunter2@127.0.0.1:9/v1")
+    text = _failed(_run(conn, stack))[1]
+    assert "The model gateway at 127.0.0.1:9 isn't answering" in text and "hunter2" not in text
 
 
 def test_a_full_size_request_that_is_refused(conn, stack, monkeypatch):
@@ -282,6 +305,14 @@ def test_a_full_size_request_that_is_refused(conn, stack, monkeypatch):
     monkeypatch.setattr(llm.LLM, "chat", chat)
     key, text = _failed(_run(conn, stack))
     assert key == "context" and "It couldn't read a request of 13,926 words (400)." in text
+
+    def gone(self, a, m, json_mode=True, **k):
+        if json_mode:
+            return json.dumps(GOOD), {}
+        raise llm.ModelServerDown("no")
+    monkeypatch.setattr(llm.LLM, "chat", gone)
+    got = _run(conn, stack)   # the server went away: that says nothing about the context, and it is tried again
+    assert _failed(got)[0] == "address" and not got["server"]
 
 
 def test_the_search_model_needs_1024_dimensions(conn, stack):
@@ -392,7 +423,16 @@ def test_the_name_model(conn, stack, monkeypatch):
 
 def test_the_mood_models(conn, stack, monkeypatch):
     from tealeaves.analysis import classifier
-    good = classifier.LexiconClassifier()
+    words = classifier.LexiconClassifier()
+
+    class Good:
+        def score(self, texts):
+            return words.score(texts)
+    good = Good()
+    monkeypatch.setattr(classifier, "get_classifier", lambda c: words)
+    key, text = _failed(_run(conn, stack, "sentiment"))   # no torch, so the worker fell back to the word list
+    assert key == "job" and "short word list instead of the model" in text
+    assert _run(conn, stack, "sentiment", analysis__classifier__backend="lexicon")["ok"]
     monkeypatch.setattr(classifier, "get_classifier", lambda c: good)
     got = _run(conn, stack, "sentiment")
     assert got["ok"] and got["of"].startswith("transformers ")
@@ -415,8 +455,8 @@ def _waiting(conn):
 def _drain(conn, stack):
     """Run what waits, as the worker does."""
     from tealeaves import model_test
-    for role in _waiting(conn):
-        model_test.handle(conn, _c(stack), 0, {"role": role})
+    for (scope,) in conn.execute("SELECT scope FROM jobs WHERE type = 'model_test' AND status = 'pending' ORDER BY id").fetchall():
+        model_test.handle(conn, _c(stack), 0, scope)
     conn.execute("UPDATE jobs SET status = 'done' WHERE type = 'model_test'")
 
 
@@ -468,6 +508,90 @@ def test_the_worker_tests_a_new_or_changed_model_once(conn, stack, monkeypatch):
     models.record(conn, c)
     model_test.after_change(conn, _c(stack, analysis__embeddings=False))
     assert _waiting(conn) == []   # nothing goes to an address outside your network by itself
+
+
+def test_a_test_nobody_asked_for_checks_the_place_and_the_hours_again_when_it_runs(conn, stack, monkeypatch):
+    from tealeaves import model_test, models, rebuild
+    from tealeaves.privacy import gate
+    c = _c(stack)
+    models.record(conn, c)
+    model_test.after_change(conn, c)
+    assert _waiting(conn) == ["reader", "embeddings"]
+    asked_server = []
+    monkeypatch.setitem(stack.says, "/api/tags", (200, lambda body: asked_server.append(1) or {"models": [{"name": "reader:14b"}]}))
+    auto = {"role": "reader", "auto": True}
+
+    def nothing(scope=auto):
+        assert "skipped" in model_test.handle(conn, c, 0, scope)
+        assert stack.asked == [] and asked_server == [] and model_test.results(conn) == {}
+    with monkeypatch.context() as m:
+        m.setattr(rebuild, "in_llm_hours", lambda c: False)
+        nothing()
+    for place in ("outside", "unlisted", "unknown"):
+        with monkeypatch.context() as m:
+            m.setattr(gate, "route_place", lambda route, place=place: place)
+            nothing()
+            nothing({"role": "embeddings", "auto": True})
+    for place in ("outside", "unknown"):
+        with monkeypatch.context() as m:
+            m.setattr(gate, "gateway_place", lambda c, place=place: place)
+            nothing()
+
+    # the route moves while the summary is written: the long request isn't sent
+    chat = stack.chat
+
+    def moves(body):
+        stack.says["/model/info"][1]["data"][0]["litellm_params"]["api_base"] = "http://203.0.113.9"
+        return chat(body)
+    stack.says["/v1/chat/completions"] = (200, moves)
+    model_test.handle(conn, c, 0, auto)
+    last = model_test.results(conn)["reader"]["steps"][-1]
+    assert len(stack.asked) == 1 and last["key"] == "context" and last["ok"] is None
+
+    with monkeypatch.context() as m:   # one that you asked for runs at any hour
+        m.setattr(rebuild, "in_llm_hours", lambda c: False)
+        assert "skipped" not in model_test.handle(conn, c, 0, {"role": "reader"})
+
+
+def test_a_gateway_that_is_down_is_tried_again_every_ten_minutes_only(conn, stack, monkeypatch):
+    from tealeaves import model_test, models
+    c = _c(stack, analysis__embeddings=False)
+    models.record(conn, c)
+    model_test.after_change(conn, c)
+    stack.says["/model/info"] = (503, {})
+    _drain(conn, stack)
+    assert model_test.results(conn)["reader"]["of"] == ""
+    model_test.after_change(conn, c)
+    assert _waiting(conn) == []
+    monkeypatch.setattr(model_test, "RETRY_SECONDS", -1)
+    model_test.after_change(conn, c)
+    assert _waiting(conn) == ["reader"]
+
+
+def test_a_failure_to_answer_is_over_once_the_model_has_worked_since(conn, stack):
+    from tealeaves import model_test, models
+    c = _c(stack)
+    models.record(conn, c)
+    reader = lambda: next(r for r in models.roles(conn, c) if r.id == "reader")  # noqa: E731
+    worked = lambda: conn.execute("INSERT INTO llm_usage (route, model, job_type, valid) VALUES "  # noqa: E731
+                                  "('local', 'local-reader', 'session_summary', true)")
+    works = stack.says["/v1/chat/completions"]
+    worked()
+    conn.commit()
+    for status in (429, 401):
+        stack.says["/v1/chat/completions"] = (status, {})
+        model_test.handle(conn, c, 0, {"role": "reader"})
+        conn.commit()
+        assert reader().state == "failing" and "failed its test" in _client().get("/status").text
+        worked()
+        conn.commit()
+        assert reader().state == "ready" and reader().test is None
+        assert "failed its test" not in _client().get("/status").text
+    stack.says["/v1/chat/completions"], stack.reads = works, 4096
+    model_test.handle(conn, c, 0, {"role": "reader"})
+    worked()
+    conn.commit()
+    assert reader().state == "failing"   # a short job that went well doesn't make the context larger
 
 
 def _client():
