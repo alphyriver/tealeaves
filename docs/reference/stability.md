@@ -1,10 +1,35 @@
-# What 1.x keeps stable
+# Versions, and what 1.x keeps stable
 
 From 1.0.0, tealeaves promises to keep its config keys, its database migrations and its MCP tools. Within 1.x, an
 upgrade never needs you to edit `config.yaml`, never loses data without a release note, and never breaks an app
 connected to the MCP server. This page lists what is covered and how anything in it is retired. Tests in
 `app/tests/test_stability.py` fail when the code and this page disagree, so a change to the list is always a
 deliberate one.
+
+## What each kind of release may change
+
+Versions are numbered major.minor.patch, as in 1.4.2. From 1.0.0:
+
+| | Patch: 1.4.1 to 1.4.2 | Minor: 1.4 to 1.5 | Major: 1.x to 2.0 |
+| --- | --- | --- | --- |
+| **What it brings** | Fixes, security updates and docs | New features as well | Removals and other changes that ask something of you |
+| **Settings and MCP tools** | None added, removed or renamed | May be added, or retired with the old name still working. A default may change, and the notes say so | A name retired in an earlier release may stop working |
+| **Database** | No migration | May have migrations, which run by themselves. One that deletes data is named in the notes | The same, and may need a step of its own, such as a new major version of Postgres |
+| **What it needs to run** | The same | May need a newer Docker, Compose or graphics driver, and the notes say so | May need something new |
+| **What you do to update** | [The usual steps](../install/updating.md), backup included | The same | The same, and any step the notes name |
+
+For a minor or patch release, no setting has to be added or changed in `config.yaml` or `.env`, apart from the version
+itself if you set it there. A new version may come with a newer `docker-compose.yml`. [Updating](../install/updating.md) has
+the steps: read the notes, take a backup, get the new file, then start it.
+
+**Before 1.0.0** there is no such promise. Until then there are minor releases only, and one such as 0.13.0 may change
+anything, except as [the deprecation rule](#the-deprecation-rule) says. Its notes say what to do. The last patch releases were
+0.10.1 and 0.10.2, and they didn't follow this table: both brought features and migrations, and 0.10.2 renamed settings.
+
+Pages, their addresses and wording, the database's tables, the Python code and what a model writes are not covered. They can
+change in any minor release.
+
+Fixes are made for [the newest release only, as the policy on GitHub says](https://github.com/kissahq/tealeaves/blob/main/SECURITY.md).
 
 ## The deprecation rule
 
