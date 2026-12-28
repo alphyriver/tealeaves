@@ -82,9 +82,9 @@ def wire(monkeypatch, tmp_path):
 
 @pytest.fixture()
 def no_waits(monkeypatch):
-    """The waits between tries, noted in place of waited for."""
-    waits = []
-    monkeypatch.setattr(llm_mod.time, "sleep", waits.append)
+    """The waits between tries, noted in place of waited for. A thread that another test left behind still sleeps."""
+    waits, me, sleep = [], threading.get_ident(), time.sleep
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: waits.append(s) if threading.get_ident() == me else sleep(s))
     return waits
 
 
