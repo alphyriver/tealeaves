@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from . import gate
-from .anonymiser import CleanPayload
+from .anonymiser import Anonymiser, CleanPayload
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ APPROVAL_DAYS = 30  # approving a whole kind of request lasts this long, then it
 PURPOSES = {
     "session_summary": "Conversation summary", "open_loops": "Open loops", "topics": "Topics",
     "person_labels": "How someone comes across", "self_profile": "Your own profile", "ask": "A question you asked",
-    "preview": "Privacy check preview",
+    "preview": "Privacy check preview", "model_test": "A test of the outside model, with an invented conversation",
     "check_labels": "The reviewing model's labels for a conversation",
     "check_short": "The reviewing model's labels for a short conversation",
     "check_pairs": "The reviewing model's pick between two summaries",
@@ -296,6 +296,24 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens, holds=holds)
     conn.commit()
     return llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
+
+
+def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schema: dict) -> dict:
+    """Send the outside model the app's own test (#392): fixed, invented text, with nothing read from the database, so
+    the privacy gate and the preview have nothing to check. It goes only while sending is allowed, counts towards the
+    month's budget and is in the log like every request."""
+    if not cfg.outside_enabled(c):
+        raise PermissionError("nothing is sent to an outside model while that is off")
+    # keep: the app's own fixed text, which has no names in it
+    clean = Anonymiser(conn, c, name_detector=None).pseudonymise(
+        {"messages": messages}, purpose="outside:model_test", sweep=False, keep=frozenset({"messages"}))
+    est_tokens = len(clean.json()) // 3 + 1500
+    budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
+    if budget and (used := month_tokens(conn)) + est_tokens > budget:
+        raise OverBudget(est_tokens, used, budget)
+    _log(conn, "outside", clean, job_id, "test", False, est_tokens)
+    conn.commit()
+    return llm.complete_json("model_test", clean.payload["messages"], schema, route="outside", gate=GATE)
 
 
 def lock_sources(conn, session_ids) -> bool:

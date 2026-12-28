@@ -19,7 +19,8 @@ log = logging.getLogger(__name__)
 GPU_TYPES = {"classify", "session_summary", "open_loops", "topics", "person_labels", "self_profile",
              "embed_sessions", "ask",
              # The reviewing model's Checks labels (#176): sent to the reviewing model, but the anonymiser's sweep reads them with the local model
-             "check_labels", "check_short", "check_pairs", "check_traits", "check_politeness"}
+             "check_labels", "check_short", "check_pairs", "check_traits", "check_politeness",
+             "model_test"}  # asked for on the Models page (#392)
 
 
 def queue_for(job_type: str) -> str:
@@ -49,8 +50,9 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
     return row[0]
 
 
-# Jobs that run a language model. Outside analysis.llm_hours they wait; classification still runs.
-MODEL_TYPES = GPU_TYPES - {"classify"}
+# Jobs that run a language model. Outside analysis.llm_hours they wait, and while the model server is down; classification
+# still runs, and so does a model's test, which says what is wrong with it.
+MODEL_TYPES = GPU_TYPES - {"classify", "model_test"}
 CHAT_TYPES = MODEL_TYPES - {"embed_sessions"}  # chat calls to the reader model; extra model slots take only these
 
 

@@ -7,6 +7,7 @@ nothing: models are set in files, and each role names the line and the command t
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import time
@@ -60,6 +61,9 @@ class Role:
     line: str = ""
     commands: list[str] = field(default_factory=list)
     effect: str = ""
+    test: dict | None = None   # its last test (model_test.py), when that was of this model
+    testing: bool = False
+    can_test: bool = False
 
     @property
     def words(self) -> str:
@@ -79,7 +83,7 @@ def record(conn, c) -> None:
     from . import runs
     if (routes := runs.litellm_routes(c)) is None:
         return
-    mine = [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, gate.gateway_place(c))} for r in routes]
+    mine = described(c, routes)
     old = cfg.get_state(conn, KEY) or {}
     age = time.time() - float(old.get("at") or 0)
     known = old.get("routes") or []
@@ -110,6 +114,18 @@ def _place(route: dict, gateway: str) -> str:
     return place if gateway == "lan" or place == "outside" else gateway if gateway == "outside" else "unknown"
 
 
+def described(c, routes: list[dict]) -> list[dict]:
+    """What the record keeps of each route: the gateway's name, the model, where it runs and server_mark."""
+    at = gate.gateway_place(c)
+    return [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, at), "server": server_mark(r)}
+            for r in routes]
+
+
+def server_mark(route: dict) -> str:
+    """A short mark that changes with a route's address, which itself isn't kept."""
+    return hashlib.sha256(f"{route.get('api_base') or ''} {route.get('base_url') or ''}".encode()).hexdigest()[:8]
+
+
 BUSY = "busy"
 
 
@@ -134,14 +150,19 @@ def _served(c) -> dict | str | None:
         return None
 
 
+def same_server(url: str, route: dict) -> bool:
+    """Whether a route goes to the model server the app knows (llm.model_server)."""
+    try:
+        return urlparse(str(route.get("api_base") or "")).netloc == urlparse(url).netloc
+    except ValueError:  # not an address, such as an IPv6 one with a bracket missing: the worker's pass goes on
+        return False
+
+
 def _has(served: dict | str | None, url: str, route: dict, own_id: str | None = None) -> bool | str | None:
     """Whether the model server lists the model a route goes to, under own_id (llm.model_server.ids) where that is set.
     DOWN when it didn't answer, and None when it isn't that server's, or it didn't say: one with a single model may list
     it under a name of its own and answer to any."""
-    try:
-        if served is None or urlparse(str(route.get("api_base") or "")).netloc != urlparse(url).netloc:
-            return None
-    except ValueError:  # not an address, such as an IPv6 one with a bracket missing: the worker's pass goes on
+    if served is None or not same_server(url, route):
         return None
     if served == DOWN:
         return DOWN
@@ -151,20 +172,31 @@ def _has(served: dict | str | None, url: str, route: dict, own_id: str | None = 
     return None if served.get("kind") != "ollama" and len(there) == 1 else False
 
 
+def recorded(conn) -> dict[str, dict]:
+    """{gateway name: what the worker last recorded of its route}."""
+    return _routes(conn)[0]
+
+
 def _routes(conn) -> tuple[dict[str, dict], str, bool]:
-    """({alias: its route}, the kind of model server, whether the record is current). A name that goes to several models
-    counts as outside when one of them is, as the gate has it, and as missing when one of them is."""
+    """({alias: its route}, the kind of model server, whether the record is current)."""
     rec = cfg.get_state(conn, KEY) or {}
     fresh = 0 <= time.time() - float(rec.get("at") or 0) <= gate.RECORD_MAX_SECONDS
+    return by_name(rec.get("routes") or []), rec.get("server") or "", fresh
+
+
+def by_name(records: list[dict]) -> dict[str, dict]:
+    """{alias: its route}. A name that goes to several models counts as outside when one of them is, as the gate has it,
+    and as missing when one of them is."""
     out: dict[str, dict] = {}
-    for r in rec.get("routes") or []:
+    for r in records:
         if (one := out.get(r["alias"])) is None:
             out[r["alias"]] = dict(r)
             continue
         one["model"] = " and ".join(sorted({*str(one["model"]).split(" and "), str(r["model"])}))
+        one["server"] = " ".join(sorted({*str(one.get("server")).split(), str(r.get("server"))}))
         one["place"] = gate._strictest([one["place"], r["place"]])
-        one["has"] = next((h for h in (DOWN, False, None) if h in (one["has"], r["has"])), True)
-    return out, rec.get("server") or "", fresh
+        one["has"] = next((h for h in (DOWN, False, None) if h in (one.get("has"), r.get("has"))), True)
+    return out
 
 
 # ---------------------------------------------------------------- where a model is set
@@ -180,6 +212,29 @@ def _gateway_line(alias: str, model: str) -> dict:
     return {"source": f"{name} sets it." if os.environ.get(name) else f"It is the default, as {name} isn't set.",
             "file": ".env", "line": f"{name}={os.environ.get(name) or model or shipped}",
             "commands": [COMMAND]}
+
+
+def model_place(alias: str) -> str:
+    """Where a name of the gateway is set, in a few words."""
+    if cfg.older_install() or alias not in LINES:
+        return f"the {alias} entry in {os.environ.get('LITELLM_CONFIG') or './litellm/config.yaml'}"
+    return f"{LINES[alias][0]} in .env"
+
+
+def gateway_address() -> str:
+    """Where the address of your model server is set, in a few words."""
+    return f"api_base in {os.environ.get('LITELLM_CONFIG') or './litellm/config.yaml'}" if cfg.older_install() else \
+        "LLM_API_BASE in .env"
+
+
+def key_place(secret: str) -> str:
+    """Where a key for a model is set, in a few words."""
+    return f"app/secrets/{secret}" if cfg.older_install() else f"{secret.upper()} in .env"
+
+
+def setting_place(key: str) -> str:
+    """The line that sets a setting, in a few words: it wins over config.yaml on an install that has one."""
+    return f"{cfg.env_name(key)} in .env"
 
 
 def _config_line(c, key: str, value: Any, command: str = COMMAND) -> dict:
@@ -263,11 +318,15 @@ def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str,
         role.state, role.note = "failing", SERVER_DOWN
     elif route.get("has") is False and not (server not in (BUNDLED, "ollama") and _worked_today(role)):
         role.state = "failing"
-        role.note = "The model server doesn't have this model. " + (
-            f"Download it with docker compose exec ollama ollama pull {short(model)}" if server == BUNDLED else
-            f"Download it there with ollama pull {short(model)}" if server == "ollama" else
-            "Check the name, or add the model there.")
+        role.note = f"The model server doesn't have this model. {get_it(server, short(model))}"
     return role
+
+
+def get_it(server: str, model: str) -> str:
+    """What puts a missing model on a model server, by the record's word for its kind."""
+    return (f"Download it with docker compose exec ollama ollama pull {model}" if server == BUNDLED else
+            f"Download it there with ollama pull {model}" if server == "ollama" else
+            "Check the name, or add the model there.")
 
 
 def _shipped(alias: str) -> str:
@@ -285,9 +344,32 @@ def short(model: str) -> str:
 def roles(conn, c) -> list[Role]:
     """Every role a model has, in the order the page shows them."""
     routes, server, fresh = _routes(conn)
-    return [_reader(conn, c, routes, server, fresh), _embeddings(conn, c, routes, server, fresh),
-            _comparison(conn, c, routes, server, fresh), _outside(conn, c, routes, server, fresh), *_scoring(conn, c),
-            _names(c), _reviewer(conn, c)]
+    out = [_reader(conn, c, routes, server, fresh), _embeddings(conn, c, routes, server, fresh),
+           _comparison(conn, c, routes, server, fresh), _outside(conn, c, routes, server, fresh), *_scoring(conn, c),
+           _names(c), _reviewer(conn, c)]
+    _tests(conn, c, out, routes)
+    return out
+
+
+def _tests(conn, c, out: list[Role], routes: dict) -> None:
+    """Each role's last test (#392). One that failed says so in the row, until a test of the same model passes. One that got
+    no answer from the server is left out once the model has worked for a job since."""
+    from . import model_test
+    done, now = model_test.results(conn), model_test.running(conn)
+    for role in out:
+        role.can_test = role.id in model_test.ROLES and role.state not in ("off", "unset")
+        role.testing = role.id in now
+        last = done.get(role.id)
+        if not role.can_test or not last:
+            continue
+        if last["of"] and last["of"] != model_test.about(c, role.id, routes):
+            continue
+        if not last["server"] and role.last and role.last.timestamp() > last["at"]:
+            continue
+        role.test = last
+        if not last["ok"] and role.state in ("ready", "unknown"):
+            role.state = "failing"
+            role.note = (f"{role.note} " if role.note else "") + model_test.failure(last)
 
 
 def _reader(conn, c, routes, server, fresh) -> Role:

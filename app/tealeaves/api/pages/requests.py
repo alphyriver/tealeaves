@@ -38,7 +38,8 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
         out.append({"when": f"{day} {local:%H:%M}",
                     "to": "Outside model" if dest == "outside" else "Connected app", "token": token_name,
                     "what": what or outbound.purpose_label(purpose),
-                    "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days"}.get(approved_by or "", ""),
+                    "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days",
+                           "test": "You asked for the test"}.get(approved_by or "", ""),
                     "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
     return out
 
