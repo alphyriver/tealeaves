@@ -96,6 +96,10 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'behaviour' }}
         run: python -m e2e.switches --out screenshots
 
+      - name: Check the list of a person page's parts, and its folds
+        if: ${{ !cancelled() && matrix.part == 'behaviour' }}
+        run: python -m e2e.onpage --out screenshots
+
       - name: Get axe-core, the accessibility rules the next check runs in each page
         if: matrix.part == 'accessibility'
         working-directory: ${{ runner.temp }}
