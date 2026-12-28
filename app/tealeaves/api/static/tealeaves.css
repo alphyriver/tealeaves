@@ -60,7 +60,7 @@ main > * { max-width: var(--measure); }
 main > .pg { max-width: var(--page); }  /* page numbers are as wide as their list (#384) */
 main > .transcript + .pg { max-width: var(--measure); }
 main > section.wide:has(.sent) + .pg { max-width: 60rem; }
-main > table, main > form:has(table), main > .wide, main > .masthead { max-width: var(--page); }
+main > table, main > form:has(table), main > .wide, main > .masthead, main > .withlist { max-width: var(--page); }
 
 /* The masthead: a breadcrumb where there is a way back, the title, and the page's own switches beside it. */
 .masthead { margin: 0 0 0.75rem; }
@@ -216,7 +216,24 @@ section.wide > .pair, #wording > .pair { margin-top: 1rem; }
 .pair > div > h3:first-child, .pair > div > .titled:first-child, .ratings .titled:first-child { margin-top: 0; }
 #wording { margin-top: 2.5rem; }
 .howmade { margin-top: 0.5rem; }
-.jump { display: none; }
+/* On this page (#225): a folded list above the text, and beside it where there is room, staying in view. The models'
+   readings fold on a phone; their one line is for there only. */
+.onpage { border-block: 1px solid var(--vein); margin: 0.75rem 0 1.25rem; }
+.onpage > .folded { margin: 0; }
+.onpage summary { padding: 0.6rem 0; }
+.onpage ul { list-style: none; margin: 0 0 0.6rem; padding: 0; border-left: 1px solid var(--vein); font-size: 0.9rem; }
+.onpage li { margin: 0; }
+.onpage a { display: block; padding: 0.3rem 0 0.3rem 0.75rem; margin-left: -1px; border-left: 2px solid transparent; }
+.onpage a[aria-current] { border-left-color: var(--sencha); color: var(--ink); font-weight: 600; }
+.withlist-body > * { max-width: var(--measure); }
+.withlist-body > .wide, .withlist-body > table, .withlist-body > form:has(table) { max-width: var(--page); }
+.withlist [id] { scroll-margin-top: 1rem; }
+@media (min-width: 761px) { .phonefold > summary { display: none; } }
+@media (min-width: 1200px) {
+  main > .withlist:has(> .onpage) { display: grid; grid-template-columns: minmax(0, 1fr) 11rem; column-gap: 2.5rem; align-items: start; max-width: calc(var(--page) + 13.5rem); }
+  .onpage { grid-column: 2; grid-row: 1; position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); overflow-y: auto; margin: 1.5rem 0 0; border: 0; }
+  .withlist:has(> .onpage) > .withlist-body { grid-column: 1; grid-row: 1; }
+}
 table.wording { table-layout: fixed; font-size: 0.9rem; margin: 0.25rem 0 0.75rem; }
 table.wording th:first-child { width: 52%; }
 table.wording th[scope=row] { font-weight: normal; font-size: inherit; color: var(--ink); border-bottom: 1px solid var(--vein); }
@@ -280,7 +297,7 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .everyone-table .circle { white-space: nowrap; padding-right: 1rem; }
 .everyone-table td.circle { color: var(--ink-soft); font-size: 0.9rem; }
 
-@media (max-width: 1199px) {
+@media (max-width: 1439px) {  /* the list beside the text (On this page) takes room from the strip until here */
   .events { height: calc(0.3rem + var(--rows-mid, 1) * 1.9rem); }
   .events span { height: calc(1.9rem + var(--row-mid, 0) * 1.9rem); }
 }
@@ -690,10 +707,9 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   h1 { font-size: 2.5rem; }
   h2 { font-size: 1.5rem; margin-top: 2.5rem; }
   .titled:has(> h2) { margin-top: 2.5rem; }
+  .onpage a { padding-block: 0.65rem; }
   .lede { font-size: 1.0625rem; line-height: 1.5; margin-bottom: 1.75rem; }
   .profile .standfirst { font-size: 1.2rem; }
-  .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.85rem; font-size: 0.9rem; color: var(--ink-soft); border-block: 1px solid var(--vein); }
-  .jump a { display: inline-flex; align-items: center; min-height: 44px; }
   .timeline .day { grid-template-columns: 1fr; gap: 0; }
   .register li:has(.strip) { grid-template-columns: 1fr; }
   .register .strip { grid-column: 1; grid-row: auto; }
