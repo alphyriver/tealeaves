@@ -50,8 +50,8 @@ def test_own_model_on_stand_ins_reads_and_records_them():
     from tealeaves.analysis import llm_jobs
 
     class Anon:
-        def pseudonymise(self, payload, purpose, sweep=None, numbered=False):
-            self.call = (purpose, sweep)
+        def pseudonymise(self, payload, purpose, sweep=None, numbered=False, leaves=False):
+            self.call = (purpose, sweep, leaves)
             return SimpleNamespace(payload={k: v.replace("Ana", "Person_001") for k, v in payload.items()},
                                    put_back=lambda text: text)
 
@@ -72,7 +72,7 @@ def test_own_model_on_stand_ins_reads_and_records_them():
         assert route == "local" and model == "local-reader" + mark
         if reads == "stand_ins":
             assert ctx.llm.seen[1]["content"] == "Person_001: see you Saturday"
-            assert ctx._anon.call == ("local:session_summary", False)  # nothing leaves: no extra check
+            assert ctx._anon.call == ("local:session_summary", False, False)  # nothing leaves: no extra check
             assert res["summary"] == "Ana asked about Saturday"
         else:
             assert ctx.llm.seen[1]["content"] == "Ana: see you Saturday" and not hasattr(ctx._anon, "call")
