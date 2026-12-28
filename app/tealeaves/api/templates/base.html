@@ -53,6 +53,7 @@
 </nav>
 <script src="{{ asset('page.js') }}"></script>
 <main id="main" tabindex="-1">
+{% from "_demo.html" import notice as demo_line %}{{ demo_line() }}
 <header class="masthead" data-key="masthead">
 {% block crumb %}{% endblock %}
 <div class="titlerow"><h1>{% block title %}tealeaves{% endblock %}</h1>{% block actions %}{% endblock %}</div>

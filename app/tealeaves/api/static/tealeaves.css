@@ -1059,3 +1059,11 @@ td.pick { width: 3rem; padding-right: 0; }
   .tracked-table td.when { display: none; }
   table.tracked-table td.name { min-height: 2.75rem; align-content: center; }
 }
+
+/* The demo (#502): one slim line above every page, the reason beside what is switched off, and its examples marked. */
+.demo-note { margin: 0 0 1rem; padding: 0.375rem 0.75rem; font-size: 0.875rem; line-height: 1.45; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
+.demo-why { margin: 0.5rem 0 1rem; font-size: 0.875rem; color: var(--ink-soft); }
+.demo-route { margin-bottom: 2.75rem; }
+.demo-route ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
+.demo-route li { padding: 0.2rem 0; }
+.tag.example { border-style: dashed; vertical-align: 1px; white-space: nowrap; }

@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from .. import chats as chat_store
-from .. import telegram_account as tg
+from .. import readiness, telegram_account as tg
 
 # What can happen to a chat, as the forms send it: the pull's switch on or off, Keep out (chats.excluded), Include again.
 CHOICES = ("night", "no", "out", "in")
@@ -180,12 +180,13 @@ def said(row: dict | None, done: str, nightly: bool) -> str | None:
     name, n = row["title"] or "That chat", row["messages"]
     kept = f"Its {n:,} message{'s stay' if n != 1 else ' stays'} stored" if n else ""
     if done == "out":
-        return (f"Kept out {name}. {kept} but left out of analysis, and no pull or upload adds to it." if n
+        said = (f"Kept out {name}. {kept} but left out of analysis, and no pull or upload adds to it." if n
                 else f"Kept out {name}. No pull or upload brings it in.")
+        return f"{said} {readiness.figures('')}".rstrip()
     if done == "night":
         return f"{name} is pulled {'each night, ' if nightly else ''}from the next pull on."
     if done == "in":
-        counts = f" Its {n:,} message{'s count' if n != 1 else ' counts'} from the next figures on." if n else ""
+        counts = " " + readiness.figures(f"Its {n:,} message{'s count' if n != 1 else ' counts'} from the next figures on.") if n else ""
         off = " It isn't pulled until you switch it on." if row["switch"] and row["pull"] == "no" else ""
         return f"{name} is included again.{counts}{off}"
     return f"{name} isn't pulled. {kept}." if n else f"{name} isn't pulled."
@@ -198,8 +199,11 @@ def said_many(done: str, n: int, nightly: bool, out: int = 0, fixed: int = 0, lo
     did = {"night": f"{chats} {are} pulled {'each night, ' if nightly else ''}from the next pull on.",
            "no": f"{chats} {are}n't pulled. What is stored stays.",
            "out": f"{chats} {are} kept out. What is stored stays, left out of analysis, and no pull or upload adds to it.",
-           "in": f"{chats} {are} included again, and count{'s' if n == 1 else ''} from the next figures on."}[done]
+           "in": (f"{chats} {are} included again. {readiness.figures('')}" if readiness.demo() else
+                  f"{chats} {are} included again, and count{'s' if n == 1 else ''} from the next figures on.")}[done]
     said = [did if n else "Nothing changed."]
+    if n and done == "out" and readiness.figures(""):
+        said.append(readiness.figures(""))
     if out:
         said.append(f"{out:,} {'is' if out == 1 else 'are'} kept out, so not pulled. Include {'it' if out == 1 else 'them'} "
                     "again first.")
