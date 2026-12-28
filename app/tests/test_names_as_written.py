@@ -127,3 +127,26 @@ def test_a_number_that_is_a_word_of_a_name_isnt_another_number(conn):
 def test_an_address_with_a_username_after_the_at_goes_whole(conn):
     _person(conn, "Vexmar Quellmark", username="zorb")
     assert _anon(conn).clean_text("ok quill3@zorb.com", False)[0] == "ok [EMAIL]"
+
+
+# ---------- a prefix written onto a number (#535) ----------
+
+@needs_db
+@pytest.mark.parametrize("before,after", [("", ""), ("call ", " now"), ("打", "给我"), ("(", ", ok)"), ("at ", ".")])
+@pytest.mark.parametrize("value,out", [
+    ("6591234567", "[PHONE]"), ("659123 4567", "[PHONE]"), ("+6591234567", "[PHONE]"), ("65 91234567", "[PHONE]"),
+    ("S560123", "[POSTCODE]"), ("s560123", "[POSTCODE]"), ("singapore560123", "[POSTCODE]"),
+    ("Singapore 560123", "[POSTCODE]"), ("S(560123)", "[POSTCODE]"),
+])
+def test_a_number_with_its_prefix_written_on(conn, before, after, value, out):
+    cleaned = _anon(conn).clean_text(before + value + after, False)[0]
+    assert cleaned == before + out + after
+
+
+@needs_db
+@pytest.mark.parametrize("text", [
+    "16591234567", "65912345678", "6512345678", "x6591234567", "6591234567a", "s5601234", "s56012", "xs560123", "S560123x",
+    "singapores560123", "1singapore560123",
+])
+def test_a_longer_number_that_holds_one_isnt_taken_for_it(conn, text):
+    assert _anon(conn).clean_text(text, False)[0] == text

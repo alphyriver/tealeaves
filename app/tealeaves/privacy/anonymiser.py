@@ -370,7 +370,8 @@ PATTERNS: list[tuple[str, re.Pattern, str | None]] = [
     ("URL", re.compile(rf"{WORD_START}https?://\S+|{WORD_START}www\.\S+|{WORD_START}[\w-]+\.(?:com|sg|net|org|io|me|co)"
                        rf"(?:(?:/\S*)?\b|{WORD_END})", re.I), None),
     ("ID", re.compile(rf"{WORD_START}[STFGM]\d{{7}}[A-Z]{WORD_END}", re.I), "sg"),                 # NRIC and FIN shapes
-    ("PHONE", re.compile(rf"(?:\+?65[\s-]?)?{WORD_START}[3689]\d{{3}}[\s-]?\d{{4}}{WORD_END}"), "sg"),  # mobiles and landlines
+    # mobiles and landlines, the country code also written onto them (#535)
+    ("PHONE", re.compile(rf"(?:(?:\+?65[\s-]?)?{WORD_START}|(?:{WORD_START}|\+)65)[3689]\d{{3}}[\s-]?\d{{4}}{WORD_END}"), "sg"),
     ("PHONE", re.compile(rf"\+\d{{1,3}}[\s-]?\d{{2,4}}[\s-]?\d{{3,4}}[\s-]?\d{{3,4}}{WORD_END}"), None),
     ("ADDRESS", re.compile(rf"{WORD_START}\d{{1,4}}[a-z]?\s+(?:[A-Z][a-z]+\s+){{1,4}}(?:Avenue|Ave|Street|St|Road|Rd|Drive|Dr|"
                            r"Crescent|Cres|Lane|Ln|Way|Walk|Close|Link|Central|Rise|Place|Pl|Terrace|Ter|Grove|View)"
@@ -378,7 +379,7 @@ PATTERNS: list[tuple[str, re.Pattern, str | None]] = [
     ("ADDRESS", re.compile(rf"{WORD_START}(?:blk|block)\s*\d{{1,4}}[a-z]?{WORD_END}(?:[^\n,.]{{0,30}}#\d{{1,3}}-\d{{1,5}}[a-z]?)?",
                            re.I), "sg"),
     ("ADDRESS", re.compile(rf"#\d{{1,3}}-\d{{1,5}}[a-z]?{WORD_END}", re.I), "sg"),
-    ("POSTCODE", re.compile(rf"{WORD_START}(?:singapore\s*|s\(?)?{WORD_START}\d{{6}}{WORD_END}\)?", re.I), "sg"),
+    ("POSTCODE", re.compile(rf"{WORD_START}(?:singapore\s*|s\(?)?\d{{6}}{WORD_END}\)?", re.I), "sg"),
     # booking refs, OTP-like codes
     ("CODE", re.compile(rf"{WORD_START}(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{{8,}}{WORD_END}"), None),
     ("DATE", re.compile(rf"{WORD_START}(?:\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|\d{{4}}-\d{{2}}-\d{{2}}){WORD_END}"), None),
