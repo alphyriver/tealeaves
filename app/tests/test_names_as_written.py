@@ -4,6 +4,7 @@ only. The tests with conn need DATABASE_URL (see conftest.py)."""
 import re
 import sys
 import unicodedata
+from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
@@ -360,3 +361,58 @@ def test_what_is_found_with_accents_apart_covers_whole_letters():
     at = view.text.index("jose")
     (span,) = view.composed_spans([(at, at + 4)])
     assert an.composed(text)[slice(*span)] == "josé" and view.composed_spans([(0, 1)]) == [(0, 2)]
+
+
+@needs_db
+@pytest.mark.parametrize("name,nicknames,text,out", [
+    ("Quell", ["De Vries"], "3De Vries came, later vries left", "3 Person_001 came, later [NAME] left"),
+    (nfd("Åsa"), [], "Åsa came, later åsa3 left", "Person_001 came, later [NAME]3 left"),
+])
+def test_a_capitalised_word_in_a_known_name_goes_later_on_its_own(conn, name, nicknames, text, out):
+    _person(conn, name, nicknames=nicknames)
+    assert _anon(conn).clean_text(text, False, caps=True)[0] == out
+
+
+@needs_db
+def test_a_word_of_a_find_saved_with_its_accents_apart_goes_later_on_its_own(conn):
+    a = _anon(conn)
+    old = nfd("Zorbín Quell")
+    conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
+                 "VALUES ('person', %s, %s, 'Person_010', 'presidio')", (a.keys.enc(old), a.keys.hash_as_written(old)))
+    assert a.clean_text("Zorbín Quell came, later quell left", False, caps=True)[0] == "Person_010 came, later [NAME] left"
+
+
+@needs_db
+def test_an_accent_that_no_letter_takes_is_a_loose_one(conn):
+    pid = _person(conn, nfd("İpek"))
+    a = _anon(conn)
+    text = "met i\u0307pek today"  # what lower() makes of it, which is composed already
+    assert unicodedata.is_normalized("NFC", text) and a.known_left(text) and name_left(text, ["İpek"])
+    assert a.clean_text(text, False)[0] == f"met {a.person_token(pid)} today"
+
+
+def test_marks_of_other_scripts_are_no_loose_accents():
+    assert not any(map(an.has_loose_accents, ("วันนี้ไปกินข้าวที่บ้าน", "आज मैं घर पर हूँ", "မင်္ဂလာပါ", "zoë", "がく")))
+    assert all(map(an.has_loose_accents, (nfd("zoë"), nfd("がく"), nfd("솔"), "i\u0307")))
+    for text in ("วันนี้", "हूँ", "မင်္ဂလာပါ"):  # reading them apart would show the same
+        assert an.apart(an.composed(text)) == an.composed(text)
+
+
+@needs_db
+def test_one_hangul_syllable_that_is_found_is_replaced_there_and_not_saved(conn, monkeypatch):
+    for a, sweep in ((_anon(conn, detector=Finds("솔")), False), (_anon(conn, llm=Sweep("솔")), True)):
+        assert a.clean_text(nfd("솔이 왔어"), sweep)[0] == "[NAME]이 왔어"
+        assert a.clean_text("솔이 왔어", sweep)[0] == "솔이 왔어"  # as before
+    monkeypatch.setattr(an, "presidio_finds", lambda _e, text, _k: [
+        SimpleNamespace(start=0, end=1, entity_type="PERSON", score=0.9)])
+    assert _anon(conn).clean_text(nfd("솔이 왔어"), False)[0] == "[NAME]이 왔어"
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("name,kept", [
+    ("우리 엄마", set()), ("민준 할머니", {"민준 할머니", "민준할머니", "민준"}), ("서연 선생님", {"서연 선생님", "서연선생님", "서연"}),
+    ("준호 부동산", {"준호 부동산", "준호부동산", "준호"}), ("せんせい", set()), ("우리 민준", {"우리 민준", "우리민준", "민준"}),
+    ("김 우리", {"김 우리", "김우리", "우리"}), ("김민준님", {"김민준님"}),
+])
+def test_no_role_is_kept_of_a_forgotten_person(name, kept):
+    assert names_train.person_forms(name, [], [], forgotten=True) == kept

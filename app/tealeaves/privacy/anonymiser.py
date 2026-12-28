@@ -57,6 +57,16 @@ def apart(text: str) -> str:
     return unicodedata.normalize("NFD", text)
 
 
+# Accents for any letter, and the two of kana. Thai, Hindi, Burmese and others have marks of their own in most words, which
+# are the same in both forms, so reading those apart would find nothing more.
+_LOOSE_ACCENT = re.compile("[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\u3099\u309a\ufe20-\ufe2f]")
+
+
+def has_loose_accents(text: str) -> bool:
+    """Whether an accent in text is a character of its own, also one that no letter takes, as in a lower-case "İ"."""
+    return not unicodedata.is_normalized("NFC", text) or _LOOSE_ACCENT.search(text) is not None
+
+
 class ApartView:
     """A composed text with its accents apart again, for one that was written that way. A loose accent ends a word, so some
     things are found only here: "vexmar" in "zoëvexmar", and "jose" in "josé". What either form shows is replaced."""
@@ -222,8 +232,16 @@ NOT_GIVEN = frozenset("""
 さん くん さま ちゃん ママ パパ
 """.split())
 # Longer words of that kind, whose last two letters are no name either, and how a form of address ends
-_NOT_A_NAME = re.compile("할머니|어머니|외숙모|아버지|미용실|편의점|부동산|세탁소|유치원|경비원|배달원|간호사|변호사|관리실|사무실|정육점|노래방|와이프|"
-                         "おとうと|いもうと|コンビニ|タクシー|レストラン|スーパー|.*(?:님|さん|ちゃん|くん|さま|せんせい|せんぱい)")
+_ROLES = ("할머니|할아버지|어머니|외숙모|아버지|미용실|편의점|부동산|세탁소|유치원|경비원|배달원|간호사|변호사|관리실|사무실|정육점|노래방|와이프|"
+          "おとうと|いもうと|せんせい|せんぱい|お(?:かあ|とう|ばあ|じい|ねえ|にい)(?:さん|ちゃん)|コンビニ|タクシー|レストラン|スーパー")
+_ROLE = re.compile(_ROLES)
+_NOT_A_NAME = re.compile(_ROLES + "|.*(?:님|さん|ちゃん|くん|さま|せんせい|せんぱい)")
+
+
+def only_roles(words: list[str]) -> bool:
+    """Whether the words of a contact's name, or some of them, say what someone is and hold no name: "우리 엄마", "선생님"."""
+    return all(w in NOT_GIVEN or _ROLE.fullmatch(w) or w.removesuffix("님") in NOT_GIVEN or (w == "우리" and w is not words[-1])
+               for w in words)
 
 
 def given_names(name: str) -> set[str]:
@@ -258,7 +276,7 @@ def run_together(name: str) -> str | None:
 def names_in(text: str, names) -> bool:
     """Whether any of names is in text, found as the anonymiser finds a known name."""
     names = [n for n in names if n]
-    forms = [composed] if unicodedata.is_normalized("NFC", text) else [composed, apart]
+    forms = [composed, apart] if has_loose_accents(text) else [composed]
     return any(True for form in forms for read in [readings(form(text))] for n in names for _m in name_finder(form(n)).find(read))
 
 
@@ -349,6 +367,12 @@ def mid_word(text: str, s: int, e: int) -> bool:
 def _mid_word(text: str, s: int, e: int, view: ApartView | None) -> bool:
     """mid_word, but not where the text had a loose accent there: "quorlen" in "zoëquorlen" is a find of its own."""
     return mid_word(text, s, e) and not (view and not view.mid_word(s, e))
+
+
+def _one_syllable(surface: str, view: ApartView | None) -> bool:
+    """Whether a find is one Hangul syllable in a text with its accents apart, where that is two or three characters: too
+    little to save, as it is in many words, but replaced there."""
+    return view is not None and re.fullmatch("[\uac00-\ud7a3]", surface) is not None
 
 
 def ordinary_phrase(surface: str) -> bool:
@@ -1164,6 +1188,9 @@ class Anonymiser:
             elif not free(s, e):
                 spans += _words_beside_stand_ins(text, s, e, "presidio", stand_ins, headers)
                 continue
+            if named and _one_syllable(surface, view):
+                spans.append((s, e, "person", "[NAME]", "presidio"))
+                continue
             if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                           or _mid_word(text, s, e, view)):
                 continue  # checked before token_for, so a refused find is never saved
@@ -1185,6 +1212,9 @@ class Anonymiser:
             surface = text[s:e]
             if not free(s, e):
                 spans += _words_beside_stand_ins(text, s, e, "name_model", stand_ins, headers)
+                continue
+            if _one_syllable(surface, view):
+                spans.append((s, e, "person", "[NAME]", "name_model"))
                 continue
             if (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                     or _mid_word(text, s, e, view)):
@@ -1294,7 +1324,7 @@ class Anonymiser:
 
         def view(text: str, cleaned: str) -> ApartView | None:
             """Of what text has become, when its accents were apart."""
-            return None if unicodedata.is_normalized("NFC", text) else ApartView(cleaned)
+            return ApartView(cleaned) if has_loose_accents(text) else None
 
         out = {}
         for text in dict.fromkeys(texts):
@@ -1303,10 +1333,9 @@ class Anonymiser:
             spans = self._spans(read, seen_apart)
             if caps:
                 # Known names, which go first, take capitalised words from the check for those. Its other effects stay: a word
-                # replaced with its capital goes in lower case too, right after a digit or with its accent apart ...
+                # replaced with its capital goes in lower case too, wherever no known name is found in that ...
                 for s, e, *_ in capitalised(text, read, seen_apart):
-                    if _DIGIT.match(read, e):
-                        note(first_word(read[s:e]))
+                    note_start(read, s, e)
                 for s, e, *_ in capitalised(text, seen_apart.text) if seen_apart else ():
                     note_start(seen_apart.text, s, e)
                 # ... and the rest of a word goes when a name was found only in a part of it, also after a number, which can
@@ -1403,7 +1432,7 @@ class Anonymiser:
                 for m in re.finditer(re.escape(surface), text):
                     spans += _words_beside_stand_ins(text, *m.span(), "llm_sweep", stand_ins, headers)
                 continue
-            if refused_find(surface, self.loc):
+            if not (one := _one_syllable(surface, view)) and refused_find(surface, self.loc):
                 continue
             hits = [m for m in re.finditer(re.escape(surface), text)
                     if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
@@ -1411,7 +1440,7 @@ class Anonymiser:
             if not hits:
                 continue  # only ever seen inside a town name or the app's wording: not saved
             kind = kind if kind in ("person", "place", "org", "handle") else "other"
-            tok = self.token_for(kind, surface, "llm_sweep")
+            tok = "[NAME]" if one else self.token_for(kind, surface, "llm_sweep")
             spans += [(m.start(), m.end(), kind, tok, "llm_sweep") for m in hits]
         self._names = None  # include the new finds in pass 1 next time
         return spans
@@ -1545,7 +1574,7 @@ class Anonymiser:
     def known_left(self, text: str, accents_apart: bool = False) -> bool:
         """Whether any name the app knows (a contact's name, its parts and runs, a nickname or username, or a saved
         Presidio or sweep find) is in text outside a stand-in: the last check before a task goes out (#60)."""
-        if not accents_apart and not unicodedata.is_normalized("NFC", text) and self.known_left(apart(text), True):
+        if not accents_apart and has_loose_accents(text) and self.known_left(apart(text), True):
             return True
         text = text if accents_apart else composed(text)
         protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
