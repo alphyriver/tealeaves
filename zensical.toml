@@ -26,6 +26,7 @@ nav = [
     "install/first-steps.md",
     "install/settings.md",
     "install/local-models.md",
+    "install/switching-models.md",
     "install/updating.md",
     "install/older-installs.md",
     "install/postgres.md",

@@ -206,13 +206,8 @@ breaks a tie. The command also prints seconds per summary and how many answers w
 The reviewing model is an AI client that you connect ([how](../guides/outside-models-and-mcp.md#checks-by-the-reviewing-model)).
 Without one, the command still gives the speed and the failed answers.
 
-To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d`. With `app/docker-compose.yml`,
-change the `local-reader` line in LiteLLM's file and run `docker compose restart litellm`. New summaries then come from the
-new model; those already written stay.
-
-Another embedding model (`LLM_EMBED`) is put in place the same way. The worker notices it within five minutes and makes the
-search index again in the background. Until that is done, a question finds only the conversations already indexed by the
-new model, and the Ask page says how many those are. Summaries and other results stay as they are.
+[Switching a model](switching-models.md) says how to put the better one in place. New summaries then come from the new
+model, and those already written stay until you choose to make them again.
 
 ## Faster mood scoring
 

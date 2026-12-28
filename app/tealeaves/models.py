@@ -408,8 +408,8 @@ def _reader(conn, c, routes, server, fresh) -> Role:
     alias = c.get("analysis.models.local") or "local-reader"
     role = Role("reader", "Reading model", "Writes summaries, topics and follow-ups, and answers your questions. It "
                 "can also check a request for names before it leaves.",
-                effect="Everything written from then on uses the new model. What is already written stays until it is "
-                       "next made again.")
+                effect="Everything written from then on uses the new model. What is already written stays, and this page "
+                       "then offers to make the summaries again and says how long that takes.")
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type IS DISTINCT FROM 'embed'", alias)
     _through_gateway(role, conn, c, alias, routes, server, fresh)
     down = health.state(conn)["down_since"]

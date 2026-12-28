@@ -23,6 +23,10 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
     - adds the image digests to the notes, and `docker-compose.yml`, `docker-compose.demo.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release,
     - builds the [docs website](https://tealeaves.pages.dev/) from the tag and publishes it.
 
+If people have to do something before or after updating, or the release deletes data, write it at the top of the GitHub
+release's notes, under "Before you upgrade" and "After you upgrade", as 0.12.0 does. The [updating](../install/updating.md) page
+sends people there. These two sections go in the release's notes only, not in `CHANGELOG.md`.
+
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
 The version check (`python3 app/tools/release.py check`) runs in CI and fails if those seven files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
@@ -65,7 +69,7 @@ Use **feat** for new features, new metrics, a database migration, or anything th
 
 Until 1.0.0 there are minor releases only, one for each milestone. release-please works out the number, so don't use its `Release-As` footer to choose another, and leave its files alone in other pull requests. 1.0.0 is the exception, because release-please stays below it whatever the commits are: when the owner decides to release it, `Release-As: 1.0.0` goes in the body of a commit on main. A milestone with one `feat` in it is a minor release; if the release pull request shows a patch number, nothing merged since the last release was a feature, and the owner decides whether to wait for one.
 
-To reword the notes, edit them in the release pull request's description just before you merge it, and in `CHANGELOG.md` on its branch to match. The GitHub release takes its notes from the description, and release-please rewrites both whenever another merge updates the pull request.
+To reword the notes, edit them in the release pull request's description just before you merge it, and reword the same entries in `CHANGELOG.md` on its branch to match. Only "Before you upgrade" and "After you upgrade" stay out of `CHANGELOG.md`. The GitHub release takes its notes from the description, and release-please rewrites both whenever another merge updates the pull request.
 
 The 0.7.0 notes need one such edit. Most of their entries were merged before the repository was rebuilt on 2026-12-21, so their `(#N)` numbers are from the earlier, private repository and link to nothing or the wrong item here. Just before merging the 0.7.0 release pull request, run `python3 app/tools/fix_changelog_links.py CHANGELOG.md` on its branch, and pass its description through the same script with `-` to read standard input. The script turns those numbers into "archived PR N" and leaves later ones as they are, and running it again changes nothing. Releases after 0.7.0 don't need it.
 
