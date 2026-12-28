@@ -4,6 +4,7 @@ import json
 import os
 import re
 import threading
+import time
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -668,3 +669,19 @@ def test_the_command_waits_for_the_worker_and_says_each_step(conn, stack, monkey
     end["status"] = "pending"
     with pytest.raises(SystemExit, match="No result yet"):
         cli.main(["test-model", "reading", "--wait", "0"])
+
+
+def test_a_model_that_is_still_downloading_isnt_tested_by_itself(conn, stack):
+    """The bundled Ollama gets its models by itself (#369), so a missing one isn't reported as a failed test."""
+    from tealeaves import model_test, models
+    c = _c(stack)
+
+    def record(server, has):
+        models.cfg.set_state(conn, models.KEY, {"server": server, "at": time.time(), "routes": [
+            {"alias": a, "model": f"ollama/{a}", "server": "ollama:11434", "place": "lan", "has": has}
+            for a in (model_test.alias(c, "reader"), model_test.alias(c, "embeddings"))]})
+        model_test.after_change(conn, c)
+        return model_test.running(conn)
+
+    assert record(models.BUNDLED, False) == set()
+    assert record(models.BUNDLED, True) == {"reader", "embeddings"}

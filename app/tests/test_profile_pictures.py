@@ -121,7 +121,8 @@ def test_nothing_that_sends_data_out_knows_about_pictures():
     uses = re.compile(r"person_photos|import .*\bphotos\b")
     assert {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if uses.search(p.read_text())} == {
         "photos.py", "importers/telegram_api.py", "importer_service.py", "people_merge.py", "people_actions.py", "privacy/forget.py",
-        "recovery.py", *(f"api/pages/{page}.py" for page in ("chats", "people", "settings", "shared", "status", "you"))}
+        "recovery.py", "demo.py",   # the demo only draws invented ones
+        *(f"api/pages/{page}.py" for page in ("chats", "people", "settings", "shared", "status", "you"))}
 
 
 # --- the pull ---------------------------------------------------------------------------------------
@@ -508,7 +509,7 @@ def test_the_docs_say_how_long_a_browser_keeps_a_picture():
 
 @needs_db
 def test_the_demo_pictures_are_small_pngs(conn):
-    from e2e import seed
+    from tealeaves import demo as seed
     data = seed.demo_picture(*seed.DEMO_OWN_PICTURE)
     pid = _person(conn, picture=data)
     assert photos.load(conn, pid)[1] == "image/png"

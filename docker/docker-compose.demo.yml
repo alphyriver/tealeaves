@@ -1,49 +1,50 @@
 # The tealeaves demo: the web app on invented data, to look around before setting up the real thing. No real chats
-# are involved. It needs only Docker with Compose: no GPU, no model server, no settings.
+# are involved. It needs only Docker with Compose and this one file: no graphics card, no model server, no settings.
 #
-#   docker compose -f docker-compose.demo.yml up -d --build
-#                                    the first build downloads the app's Python packages and two spaCy models
-#   open http://127.0.0.1:8080       sign in as admin; the password is the output of:
-#   docker compose -f docker-compose.demo.yml exec demo cat /data/secrets/admin_password
+# Take this file from the latest release (0.13.0 or later), not from main: main can be ahead of the released images.
+#   https://github.com/kissahq/tealeaves/releases/latest
+#
+#   docker compose -f docker-compose.demo.yml up -d
+#   open http://127.0.0.1:8080       sign in as admin, with the password tealeaves-demo
 #
 #   docker compose -f docker-compose.demo.yml down       stop it; the demo database is kept for next time
 #   docker compose -f docker-compose.demo.yml down -v    stop it and delete the demo database and keys
 #
-# What runs: Postgres 19 with pgvector, a one-off step that makes the keys, sets up the database and loads the demo
-# data on the first start only, and the web app. The importer, the worker (which needs a GPU), the model server,
-# LiteLLM, the MCP server and Grafana don't run here, so nothing gets imported or analysed: the summaries, ratings
-# and metrics you see were loaded with the demo data. To run tealeaves on your own chats, follow docs/install/install.md.
+# What runs: Postgres, a one-off step that makes the keys and loads the demo data on the first start only, and the web
+# app. The importer, the worker, the model server, the MCP server and Grafana don't run here, so nothing gets imported
+# or analysed: the summaries, ratings and metrics you see were loaded with the demo data.
+# To run tealeaves on your own chats, follow docs/install/install.md.
 #
 # The project, the services and the volumes have names of their own, so the demo never touches a real install, also one
 # in this folder whose .env sets COMPOSE_PROJECT_NAME. The web app listens on 127.0.0.1 only, on port 8080:
 # TEALEAVES_DEMO_PORT=8090 in front of the first command picks another when a real install has it.
+#
+# The tags follow each release: the release pull request updates the lines marked x-release-please-version.
 
 name: tealeaves-demo
 
 x-app: &app
-  build: { context: ../app, target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-  image: tealeaves-demo:local
-  group_add: ["10001"]
+  image: ghcr.io/kissahq/tealeaves/app:${TEALEAVES_DEMO_TAG:-0.12.0}  # x-release-please-version
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   environment: &appenv
     POSTGRES_HOST: demo-postgres
-    POSTGRES_PASSWORD: demo   # reached only by the demo's own containers
-    SECRETS_DIR: /data/secrets   # made on the first start (demo-init.sh), kept in the demo-app volume
-    TEALEAVES_CONFIG: /config/config.yaml   # not mounted here, so the app's built-in defaults apply
-    TEALEAVES_DEMO: "1"   # pages say what the demo leaves out on purpose, and none takes it for an older install
+    SECRETS_DIR: /data/secrets   # made on the first start, kept in the demo-app volume
+    TEALEAVES_GPU: ""
+    TEALEAVES_DEMO: "1"   # pages say what the demo leaves out on purpose
   volumes:
     - demo-app:/data
 
 services:
   demo-postgres:
-    # The image CI tests against. Dependabot doesn't cover this file: bump it with app/postgres/Dockerfile.
-    image: pgvector/pgvector:1.0.0-pg19
+    image: ghcr.io/kissahq/tealeaves/app-postgres:${TEALEAVES_DEMO_TAG:-0.12.0}  # x-release-please-version
     restart: unless-stopped
     environment:
       POSTGRES_DB: tealeaves
       POSTGRES_USER: tealeaves
       POSTGRES_PASSWORD: demo   # reached only by the demo's own containers
     volumes:
-      - demo-db:/var/lib/postgresql   # Postgres 18 and later keep their files in <version>/docker under this folder
+      - demo-db:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves"]
       interval: 5s
@@ -54,11 +55,11 @@ services:
   demo-init:
     <<: *app
     restart: "no"
-    command: ["sh", "/demo-init.sh"]
-    volumes:
-      - demo-app:/data
-      - ../app/e2e:/app/e2e:ro                # the demo seed, which isn't part of the image
-      - ./demo-init.sh:/demo-init.sh:ro
+    command: ["python", "-m", "tealeaves", "demo"]
+    environment:
+      <<: *appenv
+      POSTGRES_PASSWORD: demo
+      ADMIN_PASSWORD: tealeaves-demo   # for invented data on this machine only
     depends_on:
       demo-postgres: { condition: service_healthy }
 

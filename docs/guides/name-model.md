@@ -45,13 +45,13 @@ the checks** on the Requests page.
     ```bash
     docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
     ```
-4. **Turn it on.** Add the lines to `.env`, with `gliner` in place of `trained` if the baseline did better:
+4. **Turn it on.** Add `names` to `COMPOSE_PROFILES` in `.env`, and these lines, with `gliner` in place of `trained` if the baseline did better:
     ```bash
     TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true
     TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained
     ```
     ```bash
-    docker compose --profile names up -d      # with the other profiles you use
+    docker compose up -d
     ```
     If you set them in `config.yaml`, also run `docker compose restart worker api mcp`.
 
@@ -88,7 +88,7 @@ your chats name people fewer than 100 times in all, requests stay on hold.
 
 The weights are written once, so running it again stops. `--replace` trains again and keeps the weights from before
 until the new ones are in place. Only one run at a time writes to a folder. Restart the names service afterwards
-(`docker compose --profile names restart names`), then measure again.
+(`docker compose restart names`), then measure again.
 
 Train again after wiping the database, or after restoring a backup made before the last training: which names the model
 never saw is recorded in the database it was trained on. Train again after forgetting someone too, because the model still

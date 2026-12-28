@@ -13,7 +13,7 @@ import pytest
 from tealeaves.analysis import wording
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
-DEMO = Path(__file__).resolve().parents[1] / "e2e" / "demo_values_synthetic.dic"
+DEMO = Path(__file__).resolve().parents[1] / "tealeaves" / "demo_values_synthetic.dic"
 
 
 @pytest.mark.parametrize("text, strategy", [

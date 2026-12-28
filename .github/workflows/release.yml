@@ -312,8 +312,10 @@ jobs:
           file docker/docker-compose.yml > docker-compose.yml
           file docker/example.env > example.env
           grep -qF "app:\${TEALEAVES_TAG:-${VERSION}}" docker-compose.yml   # the version this release's images have
+          file docker/docker-compose.demo.yml > docker-compose.demo.yml
+          grep -qF "app:\${TEALEAVES_DEMO_TAG:-${VERSION}}" docker-compose.demo.yml
           cp docker-compose.yml compose.yaml   # the name 0.12.0's guide downloads, kept until 1.0.0
-          gh release upload "$TAG" docker-compose.yml compose.yaml example.env --clobber -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" docker-compose.yml compose.yaml example.env docker-compose.demo.yml --clobber -R "$GITHUB_REPOSITORY"
 
       - name: Add the image digests to the notes and publish
         run: |

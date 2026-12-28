@@ -99,13 +99,24 @@ def test_the_page_says_which_model_writes_summaries_and_where_to_change_it(conn,
 @needs_db
 def test_what_isnt_ready_is_said_with_what_fixes_it(conn, one_env, monkeypatch):
     from fastapi.testclient import TestClient
-    from tealeaves import health, models
+    from tealeaves import config as cfg, health, model_download, models
     from tealeaves.api.app import app
     assert {r.state for i, r in _roles(conn).items() if i in ("reader", "embeddings", "comparison")} == {"unknown"}
     _known(conn, monkeypatch, served=("embedder:latest",))
     got = _roles(conn)
-    assert got["reader"].state == "failing"
-    assert got["reader"].note.endswith("docker compose exec ollama ollama pull reader:14b")
+    assert got["reader"].state == "downloading" and got["reader"].note.endswith("The worker downloads it within a minute or two.")
+    download = {"model": "other:7b", "next": ["reader:14b"], "done": 0, "total": 0, "failed": {},
+                "for": {"reader:14b": ["reading"]}}
+    cfg.set_state(conn, model_download.KEY, {**download, "at": time.time()})
+    assert _roles(conn)["reader"].note == "The worker is downloading it. The Status page shows how far it is."
+    health.mark_down(conn, "refused")   # as while it started: it has said since which models it has
+    assert _roles(conn)["reader"].state == "downloading"
+    health.mark_ok(conn)
+    cfg.set_state(conn, model_download.KEY, {**download, "failed": {"reader:14b": "no space left"}, "at": time.time()})
+    got = _roles(conn)
+    assert (got["reader"].state, got["reader"].note) == (
+        "failing", "It couldn't be downloaded: no space left. The worker tries again every minute.")
+    assert models.needs_a_look(list(got.values())) == "The reading model needs a look."
     assert got["comparison"].state == "unset"    # nothing waits for it
     assert (got["outside"].state, got["outside"].note) == ("off", "Nothing is sent to an outside model.")
     assert (got["emotion"].state, got["formality"].state, got["names"].state) == ("unset", "unset", "unset")
@@ -313,6 +324,15 @@ def test_the_word_list_and_the_names_service(conn, monkeypatch, one_env):
     got = _roles(conn, analysis__classifier__backend="lexicon")
     assert got["sentiment"].model == "A short word list" and got["sentiment"].state == "ready"
     assert "analysis.classifier.backend is lexicon" in got["sentiment"].note and got["emotion"].state == "off"
+    monkeypatch.setenv("TEALEAVES_GPU", "")   # GPU empty in .env: the backend alone would score on the processor
+    from tealeaves import config as cfg, models
+    here = {r.id: r for r in models.roles(conn, cfg.Config.load())}["sentiment"]
+    assert here.more[1] == "GPU=nvidia" and "NVIDIA graphics card" in here.more[0] and "because GPU is empty in .env" in here.note
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND", "lexicon")
+    here = {r.id: r for r in models.roles(conn, cfg.Config.load())}["sentiment"]
+    assert here.more[1] == "TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=transformers\nGPU=nvidia"
+    monkeypatch.delenv("TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND")
+    monkeypatch.delenv("TEALEAVES_GPU")
     for id_ in ("sentiment", "emotion", "formality"):   # a model of its own needs the word list off as well
         assert got[id_].line.startswith("TEALEAVES__ANALYSIS__CLASSIFIER__") and got[id_].lead == "To use a model instead, put"
         assert got[id_].more[1] == "TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=transformers"
@@ -448,7 +468,7 @@ def test_the_worker_keeps_what_the_gateway_said_and_writes_it_only_when_it_chang
     _known(conn, monkeypatch, served=(), kind="openai")
     monkeypatch.setattr(runs, "model_server", lambda c: ("openai", "http://ollama:11434/v1"))
     _record(conn, _cfg(), ROUTES)
-    assert _roles(conn)["reader"].note.startswith("The model server doesn't have this model.")
+    assert _roles(conn)["reader"].note.startswith("The model server doesn't have this model yet.")
 
 
 @needs_db

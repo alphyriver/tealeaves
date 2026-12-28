@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import config as cfg, jobs, logs, models, rebuild, runs
+from . import config as cfg, jobs, logs, model_download, models, rebuild, runs
 from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelServerDown, ModelTooSlow, PromptTooLong
 from .privacy import gate, names, outbound
 
@@ -247,6 +247,9 @@ def _server(t: Test, c, route: dict, model: str, where: str) -> None:
     if has:
         t.add("model", True, f"It has {model}.")
     elif kind == "ollama":
+        if url == runs.BUNDLED_OLLAMA and route["alias"] in model_download.in_use(c):
+            t.add("model", False, f"It doesn't have {model} yet. The worker downloads it by itself, and the Status page shows how "
+                                  "far it is. Test it again once it is there.")
         t.add("model", False, f"It doesn't have {model}. " + models.get_it(
             models.BUNDLED if url == runs.BUNDLED_OLLAMA else kind, model))
     else:
@@ -462,16 +465,18 @@ def after_change(conn, c) -> None:
     hasn't yet, when the model or its address changed, once more when one that was missing has been added, and every
     RETRY_SECONDS while nothing answered at its address, as when the model server starts later than the worker, or the
     gateway didn't say which model it is. Never at an address outside your network, and not outside the hours model jobs
-    may run; handle checks both again."""
+    may run; handle checks both again. Nor while the bundled Ollama hasn't downloaded the model yet: the worker does that by
+    itself (model_download), and Status says so."""
     if not rebuild.in_llm_hours(c):
         return
     done, routes = results(conn), models.recorded(conn)
+    bundled = models._routes(conn)[1] == models.BUNDLED
     wanted = []
     for role in AUTO:
         if role == "embeddings" and not c.get("analysis.embeddings", True):
             continue
         route = routes.get(alias(c, role)) or {}
-        if route.get("place") != "lan":
+        if route.get("place") != "lan" or bundled and route.get("has") is False:
             continue
         last = done.get(role) or {}
         wrong = next((s["key"] for s in last.get("steps") or [] if s["ok"] is False), "")

@@ -28,7 +28,8 @@
         {"type": "generic", "path": "app/docker-compose.yml"},
         {"type": "generic", "path": "docker/docker-compose.yml"},
         {"type": "generic", "path": "docker/example.env"},
-        {"type": "generic", "path": "zensical.toml"}
+        {"type": "generic", "path": "zensical.toml"},
+        {"type": "generic", "path": "docker/docker-compose.demo.yml"}
       ]
     }
   }

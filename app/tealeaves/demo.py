@@ -1,9 +1,10 @@
-"""The demo seed for screenshots: the synthetic export (invented people only) with ten written conversations in it
-(demo_conversations.py), three tracked people with their summaries, topics, open loops and the app's ratings, four more
-people the local model described, the analysis runs that made them (one pinned, with a regression check against it), life
-events, the Telegram chat list, a connected-app token and a few sends, and drawn profile pictures. Nothing here is real.
+"""The demo data (#369), for docker/docker-compose.demo.yml and the screenshots: the synthetic export (invented people
+only) with ten written conversations in it (demo_conversations.py), three tracked people with their summaries, topics,
+open loops and the app's ratings, four more people the local model described, the analysis runs that made them (one
+pinned, with a regression check against it), life events, the Telegram chat list, a connected-app token and a few sends,
+and drawn profile pictures. Nothing here is real.
 
-    DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
+`python -m tealeaves demo` loads it into an empty database. seed() itself empties the database first.
 """
 from __future__ import annotations
 
@@ -14,13 +15,14 @@ import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from e2e import demo_conversations as demo
-from tealeaves import config as cfg
-from tealeaves import db, follow_ups, runs, schedules, synth
-from tealeaves.analysis.sessions import build_sessions
-from tealeaves.analysis.stats import STATS_VERSION, rebuild_rollups
-from tealeaves.importers import telegram_desktop
-from tealeaves.mcp_server import tokens
+from psycopg import sql
+
+from . import config as cfg
+from . import db, demo_conversations, follow_ups, runs, schedules, synth
+from .analysis.sessions import build_sessions
+from .analysis.stats import STATS_VERSION, rebuild_rollups
+from .importers import telegram_desktop
+from .mcp_server import tokens
 
 EXPORT_END = datetime(2026, 12, 1, 22, 0, tzinfo=synth.SGT)
 TRACKED = ("Mei Ling Tan", "Darren Koh", "Priya Nair")
@@ -82,7 +84,7 @@ def _demo_scores(conn) -> None:
     """Mood, emotion and formality scores for every message with text: the word-list classifier's sentiment, an
     emotion from DEMO_EMOTIONS and, on English messages, _demo_formality, under the demo's model name, standing in
     for the GPU models."""
-    from tealeaves.analysis.classifier import LexiconClassifier
+    from .analysis.classifier import LexiconClassifier
 
     rows = conn.execute("""SELECT id, body FROM messages WHERE body IS NOT NULL
                            AND coalesce(media_type, '') <> 'service' ORDER BY id""").fetchall()
@@ -119,6 +121,21 @@ def _saved_follow_ups(conn, people: dict, today: date) -> dict:
     return {"message": message, "later": later, "kept": [kept, own]}
 
 
+def nothing_stored(conn) -> bool:
+    """Whether the database holds only what db.migrate() puts into a new one, so that seed() can empty it. Anything else, in
+    whichever table, is taken for an owner's: a person, a token, an account, or a setting or app state of any other kind."""
+    sign_in = {"oidc_enabled": False, "issuer": "", "client_id": "", "client_secret_enc": None, "allow_kind": "group",
+               "allow_value": "", "builtin_enabled": True, "last_test": None}  # as migration 031 makes it
+    tables = [r[0] for r in conn.execute(
+        """SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+             AND tablename NOT IN ('schema_migrations', 'settings', 'auth_config')""")]
+    return not any(conn.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(sql.Identifier(t))).fetchone()[0] for t in tables) \
+        and not conn.execute(
+            """SELECT EXISTS (SELECT 1 FROM settings WHERE source <> 'yaml' AND key NOT IN ('state.archive_id', %s))
+                   OR EXISTS (SELECT 1 FROM auth_config a WHERE to_jsonb(a) - 'id' - 'updated_at' <> %s::jsonb)""",
+            (f"state.{db.SETUP_LIST}", json.dumps(sign_in))).fetchone()[0]
+
+
 def _empty(conn) -> None:
     tables = [r[0] for r in conn.execute(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
@@ -126,7 +143,7 @@ def _empty(conn) -> None:
 
 
 def seed(today: date | None = None) -> dict:
-    from tealeaves import checks, photos
+    from . import checks, photos
 
     today = today or datetime.now(timezone.utc).date()
     db.migrate()
@@ -137,7 +154,7 @@ def seed(today: date | None = None) -> dict:
         db.ensure_me(conn, c)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "synthetic.json"
-            path.write_text(json.dumps(demo.add_to(synth.build(end=EXPORT_END), EXPORT_END)), encoding="utf-8")
+            path.write_text(json.dumps(demo_conversations.add_to(synth.build(end=EXPORT_END), EXPORT_END)), encoding="utf-8")
             telegram_desktop.import_file(conn, path, c)
         me = db.me_person_id(conn)
 
@@ -194,7 +211,7 @@ def seed(today: date | None = None) -> dict:
             sessions = conn.execute("SELECT id, started_at FROM sessions WHERE chat_id = %s ORDER BY started_at DESC",
                                     (chat_id,)).fetchall()
             sids = [sid for sid, _ in sessions]
-            talks[name] = [(sid, talk) for sid, talk in zip(sids, demo.of(name))]
+            talks[name] = [(sid, talk) for sid, talk in zip(sids, demo_conversations.of(name))]
             run = llm_run("session_summary", {"chat_id": chat_id})
             for sid, talk in talks[name]:
                 finding("summary", pid, chat_id, {"summary": talk.get("first_summary", talk["summary"]),
@@ -202,7 +219,7 @@ def seed(today: date | None = None) -> dict:
                                                   "disagreement": talk.get("disagreement", False)}, sid, run)
             end_run(run)
             run = llm_run("topics", {"person_id": pid})
-            for topic, count in demo.TOPICS[name].items():
+            for topic, count in demo_conversations.TOPICS[name].items():
                 own = [sid for sid, talk in talks[name] if topic in talk["topics"]]
                 found = (own + [sid for sid in sids[len(talks[name]):] if sid not in own])[:count]
                 when = [at for sid, at in sessions if sid in found]
@@ -215,7 +232,7 @@ def seed(today: date | None = None) -> dict:
                 for loop in talk["loops"]:
                     finding("open_loop", pid, chat_id, {"status": "open", **loop}, sid, run)
             end_run(run)
-            reading = demo.READINGS[name]
+            reading = demo_conversations.READINGS[name]
             rating = lambda s, q=None: {"score": s, "confidence": 0.8, **({"quote": q} if q else {})}  # noqa: E731
             run = llm_run("person_labels", {"person_id": pid})
             finding("label", pid, chat_id, {
@@ -231,7 +248,7 @@ def seed(today: date | None = None) -> dict:
             end_run(run)
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
                          (EXPORT_END.replace(hour=0) - timedelta(days=150), pid,
-                          demo.LIFE_EVENTS[name]))
+                          demo_conversations.LIFE_EVENTS[name]))
         # Four more people with the local model's reading
         for name in DESCRIBED:
             if name in people:
@@ -256,10 +273,10 @@ def seed(today: date | None = None) -> dict:
                VALUES ('self_profile', 'self_profile|self|180d', %s, 'local', 'local-reader', 'v3', %s::jsonb, 0.68, %s, %s::jsonb)""",
             (me, json.dumps({
                 "big_five": {"openness": rating(4), "conscientiousness": rating(3.5), "extraversion": rating(3),
-                             "agreeableness": rating(4, demo.OWN_READING["agreeableness"]), "emotional_stability": rating(3.5)},
-                "communication_style": {"directness": rating(3, demo.OWN_READING["directness"]),
-                                        "warmth": rating(4, demo.OWN_READING["warmth"]), "verbosity": rating(2),
-                                        "humour_frequency": rating(3, demo.OWN_READING["humour_frequency"])},
+                             "agreeableness": rating(4, demo_conversations.OWN_READING["agreeableness"]), "emotional_stability": rating(3.5)},
+                "communication_style": {"directness": rating(3, demo_conversations.OWN_READING["directness"]),
+                                        "warmth": rating(4, demo_conversations.OWN_READING["warmth"]), "verbosity": rating(2),
+                                        "humour_frequency": rating(3, demo_conversations.OWN_READING["humour_frequency"])},
                 "responsiveness": rating(4), "interests": ["food", "badminton", "travel"],
                 "values": [{"value": "friendship"}, {"value": "reliability"}], "words_in_window": 9100,
                 "style_by_contact": [{"person": "Mei Ling Tan", "note": "Longer messages and more questions."},
@@ -315,14 +332,14 @@ def seed(today: date | None = None) -> dict:
                                  "example-reviewer-1", "check_pairs.v1", None)
 
         def subject(talk, weeks=0):
-            at = demo.starts(talk, EXPORT_END) - timedelta(weeks=weeks)
+            at = demo_conversations.starts(talk, EXPORT_END) - timedelta(weeks=weeks)
             return f"a conversation with {talk['person']}, {at.day} {at:%b %Y}"
 
         def life_event_pair(i):  # the ten conversations in turn, told in three lengths
-            talk = demo.CONVERSATIONS[i % 10]
-            text = demo.told(talk, i // 10)
+            talk = demo_conversations.CONVERSATIONS[i % 10]
+            text = demo_conversations.told(talk, i // 10)
             return {"subject": subject(talk, 4 * (i // 10)), "text_a": text,
-                    "text_b": f"{text} {demo.WITH_EVENT[talk['person']]}"}
+                    "text_b": f"{text} {demo_conversations.WITH_EVENT[talk['person']]}"}
 
         events = checks.create_pairs(
             conn, "life_events", "Life events in summaries", "Which reads truer to what happened?",
@@ -342,7 +359,7 @@ def seed(today: date | None = None) -> dict:
             [{"subject": subject(talk), "person_ids": [people[talk["person"]][0]],
               "text_a": f"{talk['brief']} Mood: neutral. Topics: chat.",
               "text_b": f"{talk['summary']} Mood: {talk['mood']}. Topics: {', '.join(talk['topics'])}."}
-             for talk in (demo.of(name)[n] for n in (0, 1) for name in TRACKED)],
+             for talk in (demo_conversations.of(name)[n] for n in (0, 1) for name in TRACKED)],
             {"note": "The model is picked by how well it agrees with the reviewing model's labels; this only breaks "
                      "a tie."}, seed=2)
         for pick in ("b", "same"):
@@ -438,7 +455,7 @@ def seed(today: date | None = None) -> dict:
             """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
                VALUES ('summary', %s, %s, %s, %s, 'local', 'local-reader', 'v2', %s::jsonb) RETURNING id""",
             (f"summary|{priya}|{priya_read[0][0]}|v2", priya, priya_chat, priya_read[0][0],
-             json.dumps({key: demo.of("Priya Nair")[0][key] for key in ("summary", "mood", "topics")}))).fetchone()[0]
+             json.dumps({key: demo_conversations.of("Priya Nair")[0][key] for key in ("summary", "mood", "topics")}))).fetchone()[0]
         conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (newer, priya_read[0][1]))
         # Every current summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
         embedder = conn.execute("""INSERT INTO embedding_models (name, revision, current_since, alias)
@@ -472,17 +489,17 @@ def seed(today: date | None = None) -> dict:
                                                "offsets": ["+0000", "+0000"]})
 
         # Saved finds (#132, #138): two ordinary words a check took for names, and a made-up name it got right.
-        from tealeaves.privacy.anonymiser import Anonymiser
+        from .privacy.anonymiser import Anonymiser
         finder = Anonymiser(conn, cfg.Config.load(conn))
         for value, kind, source in (("kettle", "place", "presidio"), ("creative", "person", "name_model"),
                                     ("Quillon", "person", "presidio")):
             finder.token_for(kind, value, source)
 
-        from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
+        from . import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
 
         # Findings (#9): a question answered after the second count, and one still waiting for its finding.
-        from tealeaves import analysis_log
+        from . import analysis_log
         first = analysis_log.add(conn, "Does counting with the faster code give the same figures?",
                                  "The same figures to the last digit: only the order of the work changed.", 1)
         analysis_log.record_finding(conn, first, "Every figure matched run 1 within its tolerance (run 2's check).", 2)
@@ -501,7 +518,3 @@ def seed(today: date | None = None) -> dict:
                 "follow_ups": saved,
                 "checks": {"polite": polite, "events": events, "model": model, "short": short, "traits": traits,
                            "reviewer": reviewer}}
-
-
-if __name__ == "__main__":
-    print(json.dumps(seed(), default=str))

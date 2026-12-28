@@ -45,7 +45,7 @@ def test_an_older_install_is_told_its_own_files(conn, secrets, monkeypatch):
     got = _items(conn)   # with every setting in .env, there is no config.yaml, and a key is still a file
     assert got["env"].title == "The .env file" and got["pseudonym.key"].text.endswith("It is the file secrets/pseudonym.key.")
     with monkeypatch.context() as m:
-        m.setenv("TEALEAVES_DEMO", "1")   # the demo names a config.yaml too, and has none
+        m.setenv("TEALEAVES_DEMO", "1")   # the screenshots' run names a config.yaml too, and has none
         assert _items(conn)["pseudonym.key"].command
     (secrets / "config.yaml").write_text("timezone: UTC\n")
     got = _items(conn)

@@ -21,6 +21,7 @@ nav = [
   { "Install" = [
     "install/requirements.md",
     "install/demo.md",
+    "install/setups.md",
     "install/install.md",
     "install/first-steps.md",
     "install/settings.md",

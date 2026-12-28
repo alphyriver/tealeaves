@@ -170,7 +170,7 @@ def test_groups_given_the_same_name_become_one_and_a_name_the_model_cant_give_is
 @needs_db
 def test_names_that_cant_be_embedded_stay_ungrouped_and_a_model_server_that_is_down_holds_the_job(conn):
     from tealeaves.analysis import llm_jobs
-    from tealeaves.llm import LLMError, ModelServerDown
+    from tealeaves.llm import LLMError, ModelMissing, ModelServerDown
     chat_id, pid = _seed(conn, sessions=5)
     _summarise(conn, chat_id)
     c = _cfg(analysis__topics_max=3)
@@ -186,6 +186,12 @@ def test_names_that_cant_be_embedded_stay_ungrouped_and_a_model_server_that_is_d
     assert ref["fit"] == {"batches": 1, "grouping_failed": 6} and "+" not in version   # no error text is stored
     with pytest.raises(ModelServerDown):
         llm_jobs.job_topics(_ctx(conn, llm=GroupingLLM(embed_error=ModelServerDown("down")), c=c), {"person_id": pid})
+
+    # A search model that isn't downloaded yet (#369) doesn't have every summary read again: they are grouped later
+    ctx = _ctx(conn, llm=GroupingLLM(embed_error=ModelMissing("not yet")), c=c)
+    assert llm_jobs.job_topics(ctx, {"person_id": pid})["topics"] == 6 and ctx.group_later
+    with pytest.raises(ModelMissing):
+        llm_jobs.job_topics(ctx, {"person_id": pid, "group": True})
 
     def down(lines):
         raise ModelServerDown("down")

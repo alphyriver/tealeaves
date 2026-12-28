@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from . import config as cfg, health
+from . import config as cfg, health, model_download
 from .privacy import gate
 
 KEY = "models"             # the worker's record, in app state
@@ -37,7 +37,7 @@ LINES = {
 COMMAND = "docker compose up -d"  # makes a new container of each service whose settings changed, the gateway too
 
 STATES = {"ready": "Ready", "off": "Turned off", "unset": "Not set up", "failing": "Failing",
-          "restart": "Waiting for a restart", "unknown": "Not known yet"}
+          "restart": "Waiting for a restart", "downloading": "Downloading", "unknown": "Not known yet"}
 
 
 @dataclass
@@ -167,7 +167,7 @@ def _has(served: dict | str | None, url: str, route: dict, own_id: str | None = 
     if served == DOWN:
         return DOWN
     name, there = str(own_id or str(route.get("model") or "").split("/", 1)[-1]), served["models"]
-    if name in there or f"{name}:latest" in there:
+    if name in there or model_download._tag(name) in there:
         return True
     return None if served.get("kind") != "ollama" and len(there) == 1 else False
 
@@ -314,10 +314,14 @@ def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str,
     elif given and given != model:
         role.state = "restart"
         role.note = f"{LINES[alias][0]} says {given}, but the model gateway still runs {model}. Run the command under Change it."
-    elif route.get("has") == DOWN or alias in _local(c) and health.state(conn)["down_since"]:
+    elif route.get("has") == DOWN or alias in _local(c) and health.state(conn)["down_since"] \
+            and not (route.get("has") is False and short(model) in (model_download.state(conn) or {"for": {}})["for"]):
         role.state, role.note = "failing", SERVER_DOWN
     elif route.get("has") is False and not (server not in (BUNDLED, "ollama") and _worked_today(role)):
         role.state = "failing"
+        if server == BUNDLED and alias in _local(c) and model.split("/")[0] in model_download.PROVIDERS:
+            role.state, role.note = _download(conn, short(model))
+            return role
         role.note = f"The model server doesn't have this model. {get_it(server, short(model))}"
     return role
 
@@ -327,6 +331,16 @@ def get_it(server: str, model: str) -> str:
     return (f"Download it with docker compose exec ollama ollama pull {model}" if server == BUNDLED else
             f"Download it there with ollama pull {model}" if server == "ollama" else
             "Check the name, or add the model there.")
+
+
+def _download(conn, name: str) -> tuple[str, str]:
+    """The state and the words for a model that the bundled Ollama doesn't have yet: the worker downloads it."""
+    now = model_download.state(conn) or {}
+    if why := now.get("failed", {}).get(name):
+        return "failing", f"It couldn't be downloaded: {why}. The worker tries again every minute."
+    if name in (now.get("model"), *now.get("next", [])):
+        return "downloading", "The worker is downloading it. The Status page shows how far it is."
+    return "downloading", "The model server doesn't have this model yet. The worker downloads it within a minute or two."
 
 
 def _shipped(alias: str) -> str:
@@ -485,8 +499,12 @@ def _scoring(conn, c) -> list[Role]:
         role.commands = role.commands + [SCORE_AGAIN]
         if lists:
             role.source, role.lead = "", "To use a model instead, put"
-            role.more = ("And this one, as the word list is used without it:",
-                         _config_line(c, "analysis.classifier.backend", "transformers")["line"])
+            key = "analysis.classifier.backend"
+            needs = [] if cfg.no_gpu() and key not in c.env else [_config_line(c, key, "transformers")["line"]]
+            if cfg.no_gpu():  # on the processor the model would take days for a long history (#369)
+                needs.append("GPU=nvidia")
+            role.more = (("And this, for which the machine needs an NVIDIA graphics card, as the word list is used without it:"
+                          if cfg.no_gpu() else "And this one, as the word list is used without it:"), "\n".join(needs))
             role.model = "A short word list" if id_ == "sentiment" else ""
             role.state = "ready" if id_ == "sentiment" else "off"
             role.last = role.last if id_ == "sentiment" else None
@@ -502,6 +520,8 @@ def _scoring(conn, c) -> list[Role]:
 
 def _backend_source(c) -> str:
     key = "analysis.classifier.backend"
+    if cfg.no_gpu() and key not in c.env:
+        return "GPU is empty in .env"
     return f"{c.env.get(key) or key} is {c.get(key)}"
 
 

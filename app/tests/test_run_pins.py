@@ -302,7 +302,7 @@ def seeded(conn, tmp_path, monkeypatch):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
-    from e2e.seed import seed
+    from tealeaves.demo import seed
     return seed()
 
 

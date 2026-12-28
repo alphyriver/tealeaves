@@ -146,7 +146,7 @@ def test_no_or_short_secret_means_no_sign_in(app, secrets):
     assert r.status_code == 401
     assert "has no password of at least 12 characters" in client(app).get("/sign-in").text
     page = client(app).get("/sign-in").text   # the two setups that keep it elsewhere
-    assert "app/secrets/admin_password" in page and "exec demo cat /data/secrets/admin_password" in page
+    assert "app/secrets/admin_password" in page and "<code>tealeaves-demo</code>" in page
     (secrets / "admin_password").write_text("short")
     assert client(app).post("/sign-in", data={"username": "admin", "password": "short"}).status_code == 401
 

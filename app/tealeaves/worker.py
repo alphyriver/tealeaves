@@ -15,9 +15,9 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_test, models, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_test, models, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, embed_alias
+from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -284,6 +284,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+    leave = tuple(set(leave) | model_download.held(conn))  # those whose own model isn't downloaded yet (#369)
     if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
         state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
         gate.clear_unchecked(conn, c)
@@ -362,7 +363,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-        health.mark_down(conn, str(e), e.gateway)
+        if not isinstance(e, ModelMissing):  # its server is up, and may have the model that other jobs need (#369)
+            health.mark_down(conn, str(e), e.gateway)
         conn.commit()
         log.warning("[%s] %s waits: %s", queue, job_type, e)
     except outbound.SourceGone as e:  # deleted while the model read it: nothing was stored or sent (#307)
@@ -428,6 +430,7 @@ def main(once: bool = False) -> None:
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
+    threads.append(threading.Thread(target=model_download.watch, args=(stop,), daemon=True, name="worker-models"))
     if slots > 1:
         log.info("%s model jobs at once (analysis.model_slots)", slots)
     for t in threads:

@@ -9,6 +9,7 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 |---|---|
 | [Requirements](install/requirements.md) | What the machine needs |
 | [Try the demo](install/demo.md) | The web app on invented data: start it, sign in, stop it, remove it |
+| [Three ways to set up](install/setups.md) | Counts only, your own model server, or the bundled Ollama: what each needs and does |
 | [Installing with Docker Compose](install/install.md) | Four steps from an empty folder to the sign-in page |
 | [First steps](install/first-steps.md) | Importing your first chats, who to track, turning on backups |
 | [Settings and keys](install/settings.md) | Every line in `.env`, and keeping the install in git |

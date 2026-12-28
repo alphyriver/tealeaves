@@ -69,7 +69,7 @@ comment "Ready for review" again with the new commit. If you're blocked, comment
   app's Claude API route stays off.
 - Report a security weakness on main or in a release [privately](SECURITY.md), never in an issue or a PR. A scanner's
   thread about code that your PR adds is answered there.
-- Tests and screenshots use synthetic data and the demo seed (`app/e2e/seed.py`), never real chats.
+- Tests and screenshots use synthetic data and the demo seed (`app/tealeaves/demo.py`), never real chats.
 - Issues and PRs describe structure and counts only, never message content.
 
 ## Data

@@ -100,7 +100,7 @@ A backup holds one database: its tables, and what each role may read in them. It
 
     If the restore stops, it leaves the database empty, so it can be run again. Images before 0.12.0 don't have `roles.sql`. With one of those, run `-c "CREATE ROLE grafana_ro LOGIN"` in place of `-f ...` once.
 
-5. Start the rest the way the setup guide's first start does, with the profiles you use and the model downloads: for example `docker compose --profile ollama up -d` and the `ollama pull` lines with the bundled Ollama, or `docker compose up -d` with your own model server. If the backup is from an older release, the app applies the migrations since then. It sets the dashboards' password from `GRAFANA_DB_PASSWORD` and points the role at its views.
+5. Start the rest: `docker compose up -d`. If the backup is from an older release, the app applies the migrations since then. It sets the dashboards' password from `GRAFANA_DB_PASSWORD` and points the role at its views.
 6. Sign in. The Chats page should show the chats and messages you had. Then delete `tealeaves.dump`, which isn't encrypted, here and on the computer that decrypted it.
 
 If you started the new install before copying the keys in, it has made new ones. Nothing is lost yet, because its database is empty. Stop it with `docker compose down`, remove its database volume (`pgdata` for `docker-compose.yml`, `pgdata19` for `app/docker-compose.yml`) and, with `docker-compose.yml`, its `keys` volume. Then go back to step 3. `docker volume ls` shows the names. With `docker-compose.yml` they start with `tealeaves_` in every folder (or with `COMPOSE_PROJECT_NAME`), so on a computer that also runs your real install, check that yours start with the other name from step 2 before removing any.

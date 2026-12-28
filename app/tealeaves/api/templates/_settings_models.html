@@ -20,7 +20,7 @@
 {% endif %}
 </div>
 <div class="how">
-<p><span class="tag{{ ' agree' if r.state == 'ready' else ' bad' if r.state == 'failing' else ' model' if r.state in ('restart', 'unknown') }}">{{ r.words }}</span></p>
+<p><span class="tag{{ ' agree' if r.state == 'ready' else ' bad' if r.state == 'failing' else ' model' if r.state in ('restart', 'downloading', 'unknown') }}">{{ r.words }}</span></p>
 {% if r.model %}<p class="which">{{ r.model }}</p>{% endif %}
 {% if r.where %}<p class="default">{{ r.where }}</p>{% endif %}
 {% if r.last or r.never and r.state not in ('unset', 'off') %}<p class="default">{% if r.last %}Last used {{ r.last }}{% else %}{{ r.never }}{% endif %}</p>{% endif %}

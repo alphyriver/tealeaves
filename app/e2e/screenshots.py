@@ -2,7 +2,7 @@
 
     DATABASE_URL=... python -m e2e.screenshots --out screenshots     # from the app folder; empties that database
 
-Runs the web app in this process on the demo seed (e2e/seed.py), with Telegram stood in for, so the signed-in and
+Runs the web app in this process on the demo seed (tealeaves/demo.py), with Telegram stood in for, so the signed-in and
 signed-out Telegram states can both be shown. Fails if a page answers with an error or logs a script error. Writes one
 PNG per page and width, and index.md listing them with any page wider than the phone screen.
 """
@@ -209,6 +209,30 @@ def _other_key(on: bool) -> None:
                                            name_detector=None).token_for("person", "Zorbelina", "presidio"))
 
 
+DOWNLOADS = {
+    "running": {"model": "qwen2.5:14b", "next": ["bge-m3"], "done": 3_400_000_000, "total": 9_000_000_000, "failed": {}},
+    "failed": {"model": None, "next": [], "done": 0, "total": 0,
+               "failed": dict.fromkeys(("qwen2.5:14b", "bge-m3"), "no space left on device")},
+}
+
+
+WORKER = []  # the connection that says a worker runs, while there is one
+
+
+def _download(kind: str | None) -> None:
+    """The bundled Ollama still downloading its models (#369), or a download that failed, on an install with a worker: the
+    demo has none, and downloads nothing."""
+    from tealeaves import config as cfg, db, jobs, model_download
+    os.environ["TEALEAVES_DEMO"] = "0" if kind else "1"
+    if kind and not WORKER:
+        WORKER.append(jobs.take_worker_lock())
+    elif not kind and WORKER:
+        WORKER.pop().close()
+    with db.tx() as conn:
+        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time(),
+                                                 "for": {"qwen2.5:14b": ["reading"], "bge-m3": ["search"]}} if kind else None)
+
+
 def _gpu_hold(on: bool) -> None:
     """A one-off job holding the GPU queue (#78), as name model training does, or none."""
     from tealeaves import db, jobs
@@ -253,9 +277,9 @@ def _requests(on: bool) -> None:
 
     from tealeaves import db
     from tealeaves.privacy import outbound
-    from e2e import demo_conversations as demo
+    from tealeaves import demo_conversations as demo
     from tealeaves.analysis.llm_jobs import fill, load_prompt
-    from e2e.seed import EXPORT_END
+    from tealeaves.demo import EXPORT_END
     talks = [[{"at": f"Day 0 {at:%a %H:%M}", "from": "Self" if who == demo.ME else "Person_001", "text": demo.stand_ins(text)}
               for who, at, text in demo.timed(talk, EXPORT_END)] for talk in demo.CONVERSATIONS]
     # The bodies as the jobs make them: a prompt and what it is about, as text, for the outside model
@@ -557,8 +581,8 @@ def _env(values: dict | None) -> None:
 def _models(state: str | None) -> None:
     """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
-    another embedding model waits for a restart, and the app waits longer than the gateway. None: no record, as the seed
-    left it."""
+    another embedding model waits for a restart, and the app waits longer than the gateway, or "downloading", where the
+    bundled Ollama has neither model yet. None: no record, as the seed left it."""
     from tealeaves import config as cfg
     from tealeaves import db, models
     for name in ("LLM_READER", "LLM_EMBED"):
@@ -585,7 +609,12 @@ def _models(state: str | None) -> None:
             routes[0]["has"] = False
             os.environ["LLM_EMBED"] = "ollama/another-embedder"
             cfg.set_ui_setting(conn, "llm.timeout_seconds", 900)
-        cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": time.time()})
+        if state == "downloading":
+            for r in routes[:3]:
+                r["has"] = False
+            conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
+        cfg.set_state(conn, models.KEY, {"routes": routes, "server": models.BUNDLED if state == "downloading" else "ollama",
+                                         "at": time.time()})
         if state in ("tested", "test-failed"):
             _model_tests(conn, routes, failed=state == "test-failed")
 
@@ -640,6 +669,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status-backup-no-weekly", "/status", {"backup": "weekly"}),
         ("recovery", "/status/recovery", {}),
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
+        ("status-models-downloading", "/status", {"download": "running"}),
+        ("status-model-not-downloaded", "/status", {"download": "failed"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
         ("status-names-unchecked", "/status", {"unchecked": True}),
@@ -784,6 +815,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
         ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
         ("settings-models-new", "/settings/models", {}),
+        ("settings-models-downloading", "/settings/models", {"models": "downloading", "download": "running"}),
         ("settings-models-word-list", "/settings/models",
          {"models": "ready", "open": "#sentiment summary", "env": {"TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND": "lexicon",
           "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true", "TEALEAVES__ANONYMISER__NAME_MODEL__KIND": "gliner"}}),
@@ -843,7 +875,7 @@ def start() -> tuple:
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
     os.environ.setdefault("TEALEAVES_DEMO", "1")  # so the pages show what an install with one .env sees
 
-    from e2e.seed import seed
+    from tealeaves.demo import seed
     seeded = seed()
     _stand_in_telegram()
     _stand_in_keys(secrets)
@@ -862,6 +894,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _server_token(setup.get("server_token", True))
     _other_key(setup.get("other_key", False))
     _tried(setup.get("tried_days_ago"))
+    _download(setup.get("download"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))

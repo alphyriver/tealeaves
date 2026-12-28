@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from . import config as cfg, db, health, jobs, rebuild
+from . import config as cfg, db, health, jobs, model_download, rebuild
 from . import telegram_account as tg
 from .privacy import gate
 
@@ -43,6 +43,15 @@ NO_WORKER = "For the worker, which doesn't seem to run. Check the worker service
 NEW_CHATS = ("post_import", "track_changed")  # what queues the first jobs of a chat, or of someone just tracked
 
 
+def _downloading(conn, job_type: str) -> str:
+    """What a type of job waits for while the bundled Ollama doesn't have its model yet (#369), or ""."""
+    models = model_download.held_by(conn, job_type)
+    if not models:
+        return ""
+    return ("For a model that couldn't be downloaded. The notice on Status says why, and the worker tries again every minute."
+            if any(models.values()) else "For a model that is being downloaded. The notice on Status says how far it is.")
+
+
 def _held_up(conn, c, model: bool) -> str:
     """What the next job waits for now. model: whether it asks a language model."""
     if not jobs.worker_runs(conn):
@@ -56,11 +65,11 @@ def _held_up(conn, c, model: bool) -> str:
     return "For the worker, which takes one job at a time."
 
 
-def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, model_down: bool, model: bool = True,
+def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, stopped: str, model: bool = True,
           newest: bool = False) -> tuple[str, str]:
     """(state, what it means) of a feature some jobs make. ready: what to say when it has made something, None when it
-    hasn't; first: what it waits for before there is any job. newest: a job that went well settles every failed one before
-    it, as a question does; otherwise only the same job does."""
+    hasn't; first: what it waits for before there is any job. stopped: why no model answers now, or "". newest: a job that
+    went well settles every failed one before it, as a question does; otherwise only the same job does."""
     n = dict(conn.execute(
         """SELECT status, count(*) FROM jobs f WHERE type = ANY(%s) AND status <> 'done'
              AND NOT (status = 'failed' AND EXISTS (SELECT 1 FROM jobs d WHERE d.id > f.id AND d.status = 'done'
@@ -70,8 +79,8 @@ def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, model_
         if not jobs.worker_runs(conn):  # it stopped in the middle, and the next one takes the job up again
             return "waiting", NO_WORKER
         return "working", f"Running now{', with ' + format(n['pending'], ',') + ' more to go' if n.get('pending') else ''}."
-    if model_down:
-        return "waiting", "For the model server, which isn't answering. The worker tries it again every minute."
+    if stopped:
+        return "waiting", stopped
     if n.get("failed"):
         return "failed", f"{_count(n['failed'], 'job')} failed. Status says why, and lets you try again."
     if n.get("pending"):
@@ -92,7 +101,7 @@ def parts(conn, c, backup: dict) -> list[dict]:
                   (SELECT count(*) FROM findings WHERE kind = 'summary' AND superseded_by IS NULL),
                   EXISTS (SELECT 1 FROM embeddings), EXISTS (SELECT 1 FROM jobs WHERE type = 'ask' AND status = 'done'),
                   EXISTS (SELECT 1 FROM imports WHERE status = 'running')""").fetchone()
-    down = health.state(conn)["down_since"] is not None
+    down = "For the model server, which isn't answering. The worker tries it again every minute." if health.state(conn)["down_since"] else ""
     away, every = demo(), not c.get("analysis.tracked_only_llm", True)
     refused = c.get("analysis.embeddings", True) and gate.embedding_refused(conn, c)
     out = []
@@ -123,11 +132,12 @@ def parts(conn, c, backup: dict) -> list[dict]:
         left_out("ask", "Answers to your questions")
     else:
         add("mood", "Mood of each message", *_work(conn, c, (*NEW_CHATS, "classify"), "New messages are scored as they come in." if scored else None,
-                                                   "For new messages." if messages else "For your first chats.", False, model=False))
+                                                   "For new messages." if messages else "For your first chats.", "", model=False))
         add("readings", "Summaries, topics, follow-ups and profiles", *_work(
             conn, c, (*NEW_CHATS, *READINGS), f"{_count(summaries, 'summary').replace('summarys', 'summaries')} written." if summaries else None,
             "For someone to track." if messages and not tracked and not every else "For your first chats." if not messages
-            else "For the worker to start." if every else "For the worker to start on the people you track.", down),
+            else "For the worker to start." if every else "For the worker to start on the people you track.",
+            _downloading(conn, "session_summary") or down),
             *(("/people", "Choose people to track") if messages and not tracked and not every else ()))
         if not c.get("analysis.embeddings", True):
             add("search", "Search by meaning", "off", "The server's settings turn it off (analysis.embeddings). Search still finds words.")
@@ -135,10 +145,10 @@ def parts(conn, c, backup: dict) -> list[dict]:
             add("search", "Search by meaning", "failed", REFUSED)
         else:
             add("search", "Search by meaning", *_work(conn, c, ("embed_sessions",), "Summaries are indexed as they are written." if indexed else None,
-                                                      "For the first summaries.", down))
+                                                      "For the first summaries.", _downloading(conn, "embed_sessions") or down))
         add("ask", "Answers to your questions", *(("failed", REFUSED) if refused else _work(
             conn, c, ("ask",), "Ask reads the summaries that fit a question." if summaries or asked else None,
-            "For the first summaries.", down, newest=True)))
+            "For the first summaries.", _downloading(conn, "ask") or down, newest=True)))
     add("outside", "Outside model", *(("ready", "On for the jobs you chose. Each one still passes the privacy checks first.")
                                       if cfg.outside_enabled(c) else ("off", OWN_OUTSIDE if gate.reader_outside(c) else "Nothing goes to an outside model.")),
         "/settings/sharing", "See what may leave")
@@ -196,8 +206,8 @@ def setup(conn, c, found) -> dict | None:
              "Only people you track are read by a model. One person is enough to start with.", "/people", "Choose a person"),
         step("models", "See that the models answer", answered, "off" if away else readings["state"] if readings["state"] in ("failed", "working") else "waiting",
              "The local model has answered." if answered else LEFT_OUT if away else readings["text"] if readings["state"] == "failed" else
-             "For the model server, which isn't answering. Check that it runs and has the model." if health.state(conn)["down_since"] else
-             "For the first job. The worker calls the model once there is someone to describe.", "/status", "See Status"),
+             _downloading(conn, "session_summary") or ("For the model server, which isn't answering. Check that it runs and has the model." if health.state(conn)["down_since"] else
+              "For the first job. The worker calls the model once there is someone to describe."), "/status", "See Status"),
         step("summary", "Read a first summary", first is not None, readings["state"] if readings["state"] != "ready" else "waiting",
              "Conversations are summarised as they come in." if first is not None else readings["text"],
              "/status", "See Status"),

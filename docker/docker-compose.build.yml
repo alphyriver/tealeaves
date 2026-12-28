@@ -2,10 +2,10 @@
 # docker-compose.yml, so everything else, .env and secrets/ included, is as in a normal install:
 #
 #   TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose -f docker-compose.yml -f docker-compose.build.yml build
-#   docker compose -f docker-compose.yml -f docker-compose.build.yml --profile ollama up -d
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
 #
 # COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml in .env saves typing both names. It also adds a Grafana
-# with the dashboards to --profile obs, since they are in the checkout. docs/developer/build-from-source.md has the rest.
+# with the dashboards to the obs profile, since they are in the checkout. docs/developer/build-from-source.md has the rest.
 
 x-app: &app
   build: { context: ../app, target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }

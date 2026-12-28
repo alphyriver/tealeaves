@@ -54,6 +54,18 @@ npm pack axe-core@4.14.1 && tar -xzf axe-core-4.14.1.tgz package/axe.min.js
 python -m e2e.accessibility --axe package/axe.min.js --only people chats   # leave out --only for every page
 ```
 
+## The web app on the demo data
+
+`tealeaves/demo.py` holds the demo's invented data. `python -m tealeaves demo` loads it into an empty database, and
+`docker/docker-compose.demo.yml` runs that with released images. To see a change of your own, load it into a second throwaway
+database and start the web app on it:
+
+```bash
+export DATABASE_URL=postgresql://tealeaves:tealeaves@localhost:5432/demo SECRETS_DIR=/tmp/demo-secrets
+python -m tealeaves keys --dir "$SECRETS_DIR" && python -m tealeaves demo
+python -m tealeaves api        # http://127.0.0.1:8080, with the password in $SECRETS_DIR/admin_password
+```
+
 ## Without a model server
 
 `tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack

@@ -7,7 +7,8 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, logs, models, photos, readiness, recovery, schedules, telegram_account as tg
+from ... import config as cfg, db, health, jobs, logs, model_download, models, photos, readiness, recovery, schedules
+from ... import telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
@@ -38,7 +39,16 @@ def _problems(conn, tz) -> list[dict]:
     if hold:
         out.append(hold)
     ms = health.state(conn)
-    if ms["down_since"]:
+    download = model_download.state(conn)
+    if download:
+        def reads(name):
+            return "reading" in download["for"].get(name, ())
+        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name)} for name, why in download["failed"].items()]
+        if download["model"]:
+            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]),
+                        "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
+    # Not while the reading model is missing: the server is up, and has no model to answer with yet
+    if ms["down_since"] and not model_download.held_by(conn, "session_summary"):
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     c = cfg.Config.load(conn)

@@ -11,7 +11,7 @@ It is early, pre-1.0 software. Every result records the model, prompt and run th
 
 ## Install
 
-You need Docker with Compose. For the summaries and ratings you also need a place for the language models to run: an NVIDIA GPU for the bundled Ollama, or a model server you already have. Without either, everything that is counted still works.
+You need a machine with Docker and Compose. No graphics card is needed to start.
 
 1. **Make a folder and download two files** from the [latest release](https://github.com/kissahq/tealeaves/releases/latest):
 
@@ -21,21 +21,28 @@ You need Docker with Compose. For the summaries and ratings you also need a plac
    curl -fsSLo .env https://github.com/kissahq/tealeaves/releases/latest/download/example.env
    ```
 
-2. **Look through `.env`.** Every line is optional and explained there. Most people set their time zone, and where the models run if that isn't the bundled Ollama. [Local models](docs/install/local-models.md) also has the two lines for a machine without an NVIDIA GPU.
+2. **Set two things in `.env`**: `ADMIN_PASSWORD`, the password you will sign in with, and your time zone.
 
 3. **Start it:**
 
    ```bash
-   docker compose --profile ollama up -d      # leave out --profile ollama with your own model server, or with none
+   docker compose up -d
    ```
 
-4. **Open <http://127.0.0.1:8080>** and sign in as `admin`. `docker compose exec api cat /run/secrets/tealeaves/admin_password` prints the password.
+4. **Open <http://127.0.0.1:8080>** and sign in as `admin`.
 
-[Installing](docs/install/install.md) says what you should see after each step, and [first steps](docs/install/first-steps.md) imports your chats.
+[Installing](docs/install/install.md) says what you should see after each step, and [first steps](docs/install/first-steps.md) imports your chats. Everything that is counted works on any machine. Summaries and ratings need a [language model](docs/install/local-models.md), which `.env` can switch on. These steps are for release 0.13.0 and later.
 
 ## Try it with demo data
 
-The demo runs the web app on invented data, with only Docker and Git: no GPU, no model server and no chats of your own. [Try the demo](docs/install/demo.md) says how to start it, sign in and remove it.
+The demo runs the web app on invented data. It is one file, needs only Docker with Compose, and downloads about 500 MB:
+
+```bash
+curl -fsSLO https://github.com/kissahq/tealeaves/releases/latest/download/docker-compose.demo.yml
+docker compose -f docker-compose.demo.yml up -d
+```
+
+Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password `tealeaves-demo`. [Try the demo](docs/install/demo.md) says what you can see, and how to stop and remove it.
 
 ## Docs
 
