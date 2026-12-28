@@ -136,6 +136,21 @@ def test_updating_sends_people_to_the_notes_that_hold_the_steps():
         assert releases in text and "CHANGELOG.md" not in text, page
 
 
+def test_a_restore_starts_only_the_web_app_until_later_decisions_are_made_again():
+    """#20: a backup brings back revoked tokens and kept out chats, so nothing else may start before they are redone."""
+    text = (DOCS / "guides" / "backups.md").read_text(encoding="utf-8")
+    restoring = text.split("## Restoring")[1].split("### After a restore")[0]
+    for block in re.findall(r"```bash\n(.*?)```", restoring, re.S):
+        assert not re.search(r"docker compose up -d$", block, re.M), block
+    assert restoring.count("docker compose up -d api") == 2 and restoring.count("(#after-a-restore)") == 2
+
+
+def test_an_install_without_a_backup_service_is_given_a_command_that_works():
+    """#20: the backup service came with 0.8.0, and an older install can update straight to the newest version."""
+    text = (DOCS / "install" / "older-installs.md").read_text(encoding="utf-8")
+    assert "docker compose exec -T postgres pg_dump -U tealeaves -Fc tealeaves > tealeaves.dump" in text
+
+
 # ------------------------------------------------------------------------------------- the docs website (#380)
 
 REPO_LINK = re.compile(r"https://github\.com/kissahq/tealeaves/(?:blob|tree)/main/([^)#\s\"]+)")

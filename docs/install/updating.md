@@ -2,20 +2,37 @@
 
 You can go straight from the version you have to the newest one, with [one exception](#from-an-older-version).
 
+These steps are for an install from the released compose file. If you run `app/docker-compose.yml` from a copy of the
+repository, follow [its own steps](older-installs.md#updating-it) instead, whichever version you have.
+
 1. **Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/releases)** of every version since yours.
-    "Before you upgrade" and "After you upgrade" at the top say when a release changes the compose file, removes data, or needs a step of its own. Versions without them need none.
-2. **Take a backup:** `docker compose exec backup tealeaves-backup.sh once`.
-3. **Get the new `docker-compose.yml`**, as in step 1 of [installing](install.md). Each release carries its own,
-    with that version as the default `TEALEAVES_TAG`. Keep your `.env`, and remove `TEALEAVES_TAG` from it if you set it.
-    If you changed the compose file, set `TEALEAVES_TAG` in `.env` to the new version instead, and make any change the
+    "Before you upgrade" and "After you upgrade" at the top say when a release changes the compose file, removes data, or needs a step of its own. From 0.12.0 on, a version without them needs none. Older notes can name a step further down.
+2. **Take a [backup](../guides/backups.md),** and copy the newest file in `backups/daily` to another place, because old
+    ones are deleted after a while:
+
+    ```bash
+    docker compose exec backup tealeaves-backup.sh once
+    ```
+
+3. **Keep your compose file and get the new one.** You need the old one if you ever [go back](#going-back). `.env` stays as it
+    is, so don't download that again:
+
+    ```bash
+    cp docker-compose.yml docker-compose.old.yml
+    curl -fsSLo docker-compose.yml https://github.com/kissahq/tealeaves/releases/latest/download/compose.yaml
+    ```
+
+    Each release carries its own, with that version as the default `TEALEAVES_TAG`. Remove `TEALEAVES_TAG` from `.env` if you
+    set it. If you changed the compose file, set `TEALEAVES_TAG` in `.env` to the new version instead, and make any change the
     release notes name in yours.
+
+    0.12.0 called the file `compose.yaml`. If yours has that name, the first line is
+    `mv compose.yaml compose.old.yaml`, because Docker Compose keeps using a `compose.yaml` that is still there. Nothing else
+    changes: the containers, volumes and `.env` stay the same.
 
     From 0.13.0 on, the images come from `ghcr.io/kissahq/tealeaves`. The new file has that address. In a compose file of
     your own, or in `TEALEAVES_IMAGE` in an [older install](older-installs.md), change it from
     `ghcr.io/alphyriver/tealeaves` when you move to 0.13.0, and not before.
-
-    Releases before 0.13.0 called the file `compose.yaml`. If yours has that name, delete it once the new one is there, or
-    Docker Compose keeps using it. Nothing else changes: the containers, volumes and `.env` stay the same.
 
 4. **Pull and start:**
 
@@ -35,9 +52,9 @@ You can go straight from the version you have to the newest one, with [one excep
 
 | You have | What to do |
 | --- | --- |
-| 0.12.0 or newer | The steps above. |
-| 0.6.1 to 0.11.0 | The steps above, straight to the newest version. If you run `app/docker-compose.yml`, follow [its own steps](older-installs.md#updating-it) instead. The notes of 0.12.0 name data it deletes, and a measurement to repeat before anything goes to an outside model again. |
-| 0.6.0 or older | [Go to 0.11.0 first](postgres.md#coming-from-060-or-older). Your chats are still in Postgres 16, and 0.11.0 is the last version that can move them to Postgres 19. Then go on from there. |
+| 0.12.0 or newer | The steps above, or [the ones for `app/docker-compose.yml`](older-installs.md#updating-it) if you run that file. |
+| 0.6.1 to 0.11.0 | [The steps for `app/docker-compose.yml`](older-installs.md#updating-it), the only file these versions had, straight to the newest version. Before 0.8.0 the backup is another command, which is there too. The notes of 0.12.0 name data it deletes, and a measurement to repeat before anything goes to an outside model again. |
+| 0.6.0 or older | [Go to 0.11.0 first](postgres.md#coming-from-060-or-older). Your chats are still in Postgres 16, and 0.11.0 is the last version that can move them to Postgres 19. Then follow the row above. |
 
 `docker compose images` shows the version you run, and from 0.13.0 on so does the foot of the Status page. For an install that
 builds its own image, `git describe --tags` in the repository does.
@@ -47,9 +64,29 @@ builds its own image, `git describe --tags` in the repository does.
 An older version can't use the database once a newer one has started, because the newer one changes it. So going back means
 going back to the backup from step 2, and losing what was imported and analysed since:
 
-1. Put the older version's `docker-compose.yml` back, or set `TEALEAVES_TAG` to that version.
-2. [Restore the backup](../guides/backups.md#restoring) in place of the live database. Its last command, `docker compose up -d`,
-    starts the older version on it.
+1. **Put the older version's compose file back.** Setting `TEALEAVES_TAG` in the new file isn't enough: the new file can use
+    commands that the older version doesn't have, and it looks for the images at an address that has none before 0.13.0.
+    Remove `TEALEAVES_TAG` from `.env` too, if it is there.
+
+    - **To 0.13.0 or later:** `mv docker-compose.old.yml docker-compose.yml`
+    - **To 0.12.0:** `mv compose.old.yaml compose.yaml`, then delete `docker-compose.yml`.
+
+    If you didn't keep the old file, get it from its release. For 0.12.0, delete `docker-compose.yml` and run the line below. For a
+    later version, put its number in the address and save the file as `docker-compose.yml`.
+
+    ```bash
+    curl -fsSLo compose.yaml https://github.com/kissahq/tealeaves/releases/download/v0.12.0/compose.yaml
+    ```
+
+    With a compose file of your own, undo the changes you made for the new version, the image address included, and set
+    `TEALEAVES_TAG` to the older version.
+
+2. **[Restore the backup](../guides/backups.md#restoring)** from step 2 in place of the live database. Its last commands start the
+    older version on it.
+3. **Redo what the backup doesn't know about,** such as access you withdrew: [after a restore](../guides/backups.md#after-a-restore)
+    has the list.
+
+With `app/docker-compose.yml`, [going back](older-installs.md#going-back) has its own steps.
 
 ## Checking where an image came from
 

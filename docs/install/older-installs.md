@@ -2,7 +2,7 @@
 
 Before 0.13.0, a copy of the repository ran from `app/docker-compose.yml`, with its settings in `app/config/config.yaml`
 and its secrets in `app/secrets/`. That file still works. Only an install that runs the released images has
-something to change, their address, in step 3 below. The file will be removed in a later release, whose notes will say so.
+something to change, their address, in step 5 below. The file will be removed in a later release, whose notes will say so.
 
 With this file, a key is always a file in `app/secrets/`, never a line in `.env`. Where a guide names one, such as
 `TELEGRAM_API_ID`, use the file with that name in lower case, `app/secrets/telegram_api_id`, and restart the services that
@@ -10,15 +10,31 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
 
 ## Updating it
 
-1. Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/releases), take a [backup](../guides/backups.md), and check out the new version's tag.
-2. From the `app` folder, add the secret files a new version mounts. The script keeps the files you have. Without it,
+1. Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/releases) of every version since yours, and note the
+    version you have: `git describe --tags`.
+2. Take a [backup](../guides/backups.md) from the `app` folder, and copy it to another place, because old ones are deleted after a
+    while:
+
+    ```bash
+    docker compose exec backup tealeaves-backup.sh once
+    ```
+
+    Versions before 0.8.0 have no `backup` service. With one of those, let Postgres write the copy. It isn't encrypted, so keep it
+    somewhere safe:
+
+    ```bash
+    docker compose exec -T postgres pg_dump -U tealeaves -Fc tealeaves > tealeaves.dump
+    ```
+
+3. Check out the new version's tag.
+4. From the `app` folder, add the secret files a new version mounts. The script keeps the files you have. Without it,
     `docker compose up` can stop with "bind source path does not exist":
 
     ```bash
     sudo bash tools/make_secrets.sh
     ```
 
-3. Build and start:
+5. Build and start:
 
     ```bash
     TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build
@@ -31,6 +47,29 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
 
     If `TEALEAVES_IMAGE` is already set to `ghcr.io/alphyriver/tealeaves/app`, change it to the address above when you move
     to 0.13.0. The old address only has the images up to 0.12.0.
+
+### Going back
+
+An older version can't use the database once a newer one has started, so this goes back to the backup from step 2. What was
+imported and analysed since is lost.
+
+1. Check out the older version's tag, such as `git checkout v0.12.0`.
+2. From the `app` folder, add the secret files that version mounts, and build it:
+
+    ```bash
+    sudo bash tools/make_secrets.sh
+    TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build
+    ```
+
+    If you run the released images instead, set `TEALEAVES_TAG` in `app/.env` to the older version, and up to 0.12.0 also
+    `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app`. Then run `docker compose pull` in place of the build, and add
+    `--no-build` to every `docker compose up` below.
+
+3. [Restore the backup](../guides/backups.md#restoring) in place of the live database, and go through
+    [after a restore](../guides/backups.md#after-a-restore). Add `--profile ollama` to the last `docker compose up -d` if you use it. A
+    `tealeaves.dump` from before 0.8.0 isn't encrypted, so it skips the `age` line.
+
+## With this file
 
 The worker needs an NVIDIA graphics card with this file, and the models are downloaded by hand, with
 `docker compose exec ollama ollama pull` and the model's name. Every secret file has to exist, and an empty one
