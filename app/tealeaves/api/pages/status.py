@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ... import config as cfg, db, health, jobs, logs, model_download, model_switch, models, photos, readiness, recovery, schedules
 from ... import telegram_account as tg
 from ...analysis import retrieval
+from ... import words as vocab
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
@@ -220,7 +221,7 @@ def restore_tried(on: str = Form("")):
 
 
 JOB_WHAT = {
-    "session_summary": "Summarising conversations", "topics": "Finding topics", "open_loops": "Finding open loops",
+    "session_summary": "Summarising conversations", "topics": "Finding topics", "open_loops": f"Finding {vocab.FOLLOW_UPS}",
     "person_labels": "Describing how someone writes", "self_profile": "Your own profile",
     "post_import": "Reading an import", "classify": "Scoring moods", "rollups": "Counting messages",
     "embed_sessions": "Indexing conversations for search", "metrics_push": "Sending figures to Grafana",

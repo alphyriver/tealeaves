@@ -929,15 +929,15 @@ def test_overview_and_the_persons_page_count_the_same(conn):
     def shown():
         [person] = overview._changes(conn, NOW - timedelta(days=5))
         groups = figures.open_with(conn, pid, "Ana", today)
-        return next(ln["text"] for ln in person["lines"] if "open" in ln["text"]), [g["total"] for g in groups]
-    both = ("Possibly open: 2 things for you to follow up and 1 for them.", [2, 1])
+        return next(ln["text"] for ln in person["lines"] if "follow-ups" in ln["text"]), [g["total"] for g in groups]
+    both = ("Possible follow-ups. Your next step: 2. What you're waiting on: 1.", [2, 1])
     assert shown() == both
     follow_ups.save(conn, conn.execute("SELECT id FROM findings WHERE payload->>'text' = 'Book a table for Friday'").fetchone()[0],
                     "kept", today)
     assert shown() == both   # yours now, and open all the same
     follow_ups.save(conn, conn.execute("SELECT id FROM findings WHERE payload->>'text' = 'Send the menu'").fetchone()[0],
                     "done", today)
-    assert shown() == ("Possibly open: 2 things for you to follow up.", [2, 0])
+    assert shown() == ("Possible follow-ups. Your next step: 2.", [2, 0])
 
 
 def test_a_date_a_snooze_and_a_message_that_may_have_settled_it(conn, ana):

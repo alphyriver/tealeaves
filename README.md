@@ -70,16 +70,16 @@ Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password `tea
 
 1. **Imports your history.** Export your Telegram history from Telegram Desktop (JSON or HTML, or the export's zip) and upload it on the Import page or drop it in the inbox folder. Importing the same export again adds nothing; a newer one adds only new and edited messages. An optional nightly pull through Telegram's own API is off until you log in. Channels, bots and groups over 50 members are skipped.
 2. **Counts.** Messages are split into conversations, scored for mood, and counted per person and over your whole history: activity and rhythm, balance and responsiveness, tone. Each count says how far research supports it ([metrics reference](docs/reference/metrics-reference.md)).
-3. **Reads with a local model.** For the 10 to 20 people you choose to track, and for yourself, a model on your own hardware writes conversation summaries, topics, open loops (things someone said they would do) and ratings of communication style, each with the quotes behind it and the model's own confidence. The model runs in the bundled Ollama or in any OpenAI-compatible server you already have (llama.cpp, vLLM).
+3. **Reads with a local model.** For the 10 to 20 people you choose to track, and for yourself, a model on your own hardware writes conversation summaries, topics, follow-ups (what one of you still has to do) and ratings of communication style, each with the quotes behind it and the model's own confidence. The model runs in the bundled Ollama or in any OpenAI-compatible server you already have (llama.cpp, vLLM).
 4. **Shows it.** The web app has a page for each person, your chats, life events, the reviewing model's checks of the local model, privacy and settings. Six Grafana dashboards chart the numbers over time.
-5. **Answers AI clients, pseudonymised.** An optional MCP server lets an AI client ask about people, metrics and open loops. Every answer has names and identifiers replaced, and every call is logged.
+5. **Answers AI clients, pseudonymised.** An optional MCP server lets an AI client ask about people, metrics and follow-ups. Every answer has names and identifiers replaced, and every call is logged.
 6. **Keeps a record.** Every count and every model job is saved as an analysis run with the code version, models, prompt versions and settings that made it. You can pin a run as a baseline and check a later run against it.
 
 ## Privacy
 
 - **Your messages stay on your server.** Only the code there and the local model you run read them as written, real names included. There is no telemetry.
 - **Outside models only ever see pseudonymised text.** Names, phone and ID numbers, addresses, places and organisations are replaced with tokens before anything leaves. Sending analysis work to an outside model is off for every job until you turn it on; by default the first payload of each kind waits for your approval, and every payload that leaves is listed on the Requests page.
-- **Grafana can't read text from your chats.** Its database role reads only views of numbers, counts, labels and people's names: no messages, summaries, topics, open loops or quotes.
+- **Grafana can't read text from your chats.** Its database role reads only views of numbers, counts, labels and people's names: no messages, summaries, topics, follow-ups or quotes.
 - **You can forget someone completely**, and their messages are kept out of later imports.
 - **No guesses about sensitive matters.** The model's prompts tell it never to guess at anyone's health, sexuality, religion or politics, and nothing it writes is diagnostic.
 

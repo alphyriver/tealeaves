@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 from psycopg.types.json import Jsonb
 
-from . import agreement, checks, logs
+from . import agreement, checks, logs, words as vocab
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ REGISTRY: list[Metric] = [
     _m("disagreement", "Disagreements in conversations", "llm", (), ("sessions:disagreement",)),
     _m("summaries", "Conversation summaries", "llm"),
     _m("topics", "Topics", "llm"),
-    _m("open_loops", "Things left open", "llm"),
+    _m("open_loops", vocab.FOLLOW_UPS_TITLE, "llm"),
     # The local model's reading of each person (person_labels), checked against the reviewing model's ratings (#37)
     *[_m(key, name, "llm", (), (f"traits:{key}",)) for key, name, _top in checks.TRAIT_FIELDS],
     _m("interests", "Interests", "llm"),

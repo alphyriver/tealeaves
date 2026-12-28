@@ -1,4 +1,4 @@
-"""The Overview, the home page (#222): what is left to follow up and what you last talked about, then what waits for
+"""The Overview, the home page (#222): your follow-ups and what you last talked about, then what waits for
 you, what changed for the people you track since your last visit, one line about your chats and one about the system
 (in this order since #287, so the first screen is of use also when nothing is overdue).
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups, readiness
+from .. import check_status, db, eligible, follow_ups, readiness, words as vocab
 from .. import telegram_account as tg
 from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
@@ -105,9 +105,9 @@ def new_chats(conn, c) -> int:
 def _open_now(mine: int, theirs: int) -> str:
     """What is open with someone, by who follows it up; empty when nothing is."""
     if mine and theirs:
-        return f"Possibly open: {_plural(mine, 'thing')} for you to follow up and {theirs:,} for them."
+        return f"Possible {vocab.FOLLOW_UPS}. {vocab.NEXT_STEP}: {mine:,}. {vocab.WAITING_ON}: {theirs:,}."
     if mine or theirs:
-        return f"Possibly open: {_plural(mine or theirs, 'thing')} for {'you' if mine else 'them'} to follow up."
+        return f"Possible {vocab.FOLLOW_UPS}. {vocab.NEXT_STEP if mine else vocab.WAITING_ON}: {mine or theirs:,}."
     return ""
 
 

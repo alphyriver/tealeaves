@@ -514,7 +514,7 @@
   {
    "id": 21,
    "type": "table",
-   "title": "Open loops",
+   "title": "Follow-ups",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "tealeaves-pg"
@@ -529,7 +529,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT owed_by, status, count(*) AS loops, max(window_end)::date AS latest\nFROM grafana.open_loops WHERE person_id = substring('$person' from 2)::bigint\nGROUP BY 1, 2 ORDER BY 1, 2"
+     "rawSql": "SELECT owed_by AS next_step, status, count(*) AS follow_ups, max(window_end)::date AS latest\nFROM grafana.open_loops WHERE person_id = substring('$person' from 2)::bigint\nGROUP BY 1, 2 ORDER BY 1, 2"
     }
    ],
    "gridPos": {
@@ -546,7 +546,7 @@
     "showHeader": true,
     "cellHeight": "sm"
    },
-   "description": "How many promises, questions and plans are open or closed, and who owes them. What each one says stays in tealeaves."
+   "description": "How many promises, questions and plans are open or closed, and who has the next step. What each one says stays in tealeaves."
   },
   {
    "id": 22,

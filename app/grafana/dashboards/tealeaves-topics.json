@@ -1,6 +1,6 @@
 {
  "uid": "tealeaves-topics",
- "title": "tealeaves: Topics and open loops",
+ "title": "tealeaves: Topics and follow-ups",
  "description": "How much you talk about, what is still open and how sessions felt, as counts.",
  "tags": [
   "tealeaves"
@@ -92,7 +92,7 @@
   {
    "id": 39,
    "type": "table",
-   "title": "Open loops by person",
+   "title": "Follow-ups by person",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "tealeaves-pg"
@@ -107,7 +107,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person,\n       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS you_owe,\n       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS they_owe,\n       count(*) FILTER (WHERE o.status <> 'open') AS closed, max(o.window_end)::date AS latest\nFROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id\nGROUP BY p.display_name ORDER BY 2 DESC, 3 DESC"
+     "rawSql": "SELECT p.display_name AS person,\n       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS your_next_step,\n       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS you_are_waiting_on,\n       count(*) FILTER (WHERE o.status <> 'open') AS closed, max(o.window_end)::date AS latest\nFROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id\nGROUP BY p.display_name ORDER BY 2 DESC, 3 DESC"
     }
    ],
    "gridPos": {
@@ -124,7 +124,7 @@
     "showHeader": true,
     "cellHeight": "sm"
    },
-   "description": "Open and closed promises, questions and plans. What each one says stays in tealeaves."
+   "description": "Open and closed follow-ups: promises, questions and plans. What each one says stays in tealeaves."
   },
   {
    "id": 40,

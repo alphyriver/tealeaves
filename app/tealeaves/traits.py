@@ -1,9 +1,9 @@
 """The Big Five as the models read them, and the helpers the pages use to place a score among everyone's."""
 from __future__ import annotations
 
-TRAITS = ("openness", "conscientiousness", "extraversion", "agreeableness", "emotional_stability")
-TRAIT_NAMES = {"openness": "Open to new ideas", "conscientiousness": "Conscientious", "extraversion": "Outgoing",
-               "agreeableness": "Agreeable", "emotional_stability": "Even-keeled"}
+from . import words as vocab
+
+TRAITS = tuple(vocab.TRAITS)
 
 
 def model_big_five(labels: dict | None) -> dict[str, float]:
