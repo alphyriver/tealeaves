@@ -16,7 +16,7 @@ from datetime import datetime
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
-from .. import db, jobs, people_merge
+from .. import db, jobs, logs, people_merge
 from ..privacy.forget import forgotten_ids, suppression_key
 
 log = logging.getLogger(__name__)
@@ -365,6 +365,20 @@ def queue_post_import(conn, import_id: int, stats: ImportStats) -> None:
         return
     jobs.enqueue(conn, "post_import", {"import_id": import_id, "chat_ids": sorted(stats.changed_chat_ids)},
                  priority=10)
+
+
+def fail_import(conn, import_id: int, stats: ImportStats, error: Exception) -> None:
+    """Close an upload that broke: the chats stored before that stay, so they count and are analysed, as after a pull
+    that failed (#483). Never raises for the queueing, so that the caller's own error is the one reported."""
+    conn.rollback()
+    finish_import(conn, import_id, stats if stats.chats or stats.skipped else None, "failed", repr(error)[:2000])
+    try:
+        with conn.transaction():  # a savepoint: the failure stays recorded when the queueing doesn't work
+            queue_post_import(conn, import_id, stats)
+    except Exception as e:
+        log.error("could not queue the analysis of what import %s stored: %s\n%s", import_id, logs.what(e),
+                  logs.where(e))
+    conn.commit()
 
 
 def recover_interrupted(conn) -> list[dict]:
