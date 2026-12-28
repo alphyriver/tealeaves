@@ -7,6 +7,7 @@ process however it ends, and the importer deletes the files that nobody holds.
 """
 from __future__ import annotations
 
+import errno
 import fcntl
 import logging
 import os
@@ -14,9 +15,10 @@ import re
 import secrets
 import shutil
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from typing import BinaryIO
 
@@ -52,21 +54,50 @@ def written(f: BinaryIO) -> None:
 
 
 def put(inbox: Path, tmp: Path, f: BinaryIO, name: str) -> None:
-    """Hand a checked upload to the importer, under the time and its own name."""
+    """Hand a checked upload to the importer, under the time and its own name, with a number after it when another
+    upload of that second has the name already (#471)."""
     os.utime(tmp)  # changed just now, so nobody takes it for a leftover without its lock
     f.close()
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
-    if not name.lower().endswith(".html"):
-        tmp.rename(inbox / f"{stamp}-{name}")
+    stem, suffix = Path(name).stem, Path(name).suffix
+    if suffix.lower() != ".html":
+        _to_free_name(inbox, f"{stamp}-{stem}", suffix, lambda dest: _move_file(tmp, dest))
         return
-    folder = inbox / f".{stamp}-{Path(name).stem}.part"  # an HTML export is read as a folder of messages*.html pages
+    # an HTML export is read as a folder of messages*.html pages
+    folder = inbox / f".{stamp}-{stem}-{secrets.token_hex(4)}.part"
     folder.mkdir()
     try:
         tmp.rename(folder / "messages.html")
-        folder.rename(inbox / f"{stamp}-{Path(name).stem}")
+        _to_free_name(inbox, f"{stamp}-{stem}", "", folder.rename)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
+
+
+def _to_free_name(inbox: Path, base: str, suffix: str, move: Callable[[Path], object]) -> None:
+    """Move an upload to base + suffix in the inbox, or to base-2, base-3 and on: whatever is there is never replaced."""
+    for n in count(1):
+        dest = inbox / f"{base}{f'-{n}' if n > 1 else ''}{suffix}"
+        if dest.exists():
+            continue
+        try:
+            move(dest)
+            return
+        except OSError as e:
+            if e.errno not in (errno.EEXIST, errno.ENOTEMPTY):  # else: another upload took the name just now
+                raise
+
+
+def _move_file(tmp: Path, dest: Path) -> None:
+    """A rename that raises FileExistsError where dest is taken: a plain one would replace it."""
+    try:
+        os.link(tmp, dest)
+    except FileExistsError:
+        raise
+    except OSError:  # a disk that knows no hard links: the look before this one has to do
+        tmp.rename(dest)
+    else:
+        tmp.unlink()
 
 
 def _lock(f: BinaryIO, how: int) -> bool | None:
