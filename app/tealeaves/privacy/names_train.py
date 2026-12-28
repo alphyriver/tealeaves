@@ -39,6 +39,7 @@ import random
 import re
 import shutil
 import time
+import unicodedata
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -108,19 +109,31 @@ def _keep(form: str) -> bool:
     return len(form) >= 3 and any(ch.isalpha() for ch in form) and not all(w in ORDINARY for w in words)
 
 
-def person_forms(display: str | None, nicknames, usernames) -> set[str]:
+def _keep_forgotten(form: str) -> bool:
+    """_keep for a forgotten person's names: also those of two letters in Hangul, kana, Thai and the like (#537)."""
+    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form)))
+
+
+def person_forms(display: str | None, nicknames, usernames, forgotten: bool = False) -> set[str]:
     """One person's name forms, lower-cased: the display name, its parts and runs of parts, nicknames and usernames,
     without ordinary words, very short words or the importer's "Unknown 123" placeholder. name_forms reads every
-    person's with it, and Forget hashes a person's with it before their names go (#255)."""
+    person's with it, and Forget hashes a person's with it before their names go (#255). forgotten: for that, also the
+    two-letter names and given names in scripts without spaces, which are too much of a piece of other words to learn from."""
     cands: set[str] = set()
-    display = " ".join((display or "").split())
+    display = an.composed(" ".join((display or "").split()))
     if display and not _PLACEHOLDER.fullmatch(display):
         parts = display.split()
         cands |= {display, *parts}
         cands |= {" ".join(parts[i:i + n]) for n in range(2, len(parts)) for i in range(len(parts) - n + 1)}
     cands |= {" ".join(n.split()) for n in (nicknames or []) if n and n.strip()}
     cands |= {u.lstrip("@") for u in (usernames or []) if u}
-    return {f.lower() for f in cands if f and _keep(f)}
+    if forgotten and not _PLACEHOLDER.fullmatch(display):
+        cands |= {*an.given_names(display), an.run_together(display) or ""}  # as the anonymiser finds them (#536)
+        words = display.split()
+        cands -= {"".join(words)} if an.only_roles(words) else set()
+        cands -= {"우리"} if words[:1] == ["우리"] and len(words) > 1 else set()
+        cands = {c for c in cands if not an.only_roles(c.split())}  # "엄마" in "민준 엄마" is an ordinary word
+    return {f.lower() for f in map(an.composed, cands) if f and (_keep_forgotten if forgotten else _keep)(f)}
 
 
 def name_forms(conn) -> dict[str, set[int]]:
@@ -148,7 +161,8 @@ def name_forms(conn) -> dict[str, set[int]]:
 
 FORGOTTEN_LABEL = b"tealeaves forgotten names\0"
 _WORD_RUN = re.compile(r"\S+")
-_CJK_RUN = re.compile(r"[\u3400-\u9fff]+")
+_UNSPACED_RUN = re.compile(an.UNSPACED.pattern + "+")
+CHINESE_CHARS, UNSPACED_CHARS = 4, 16  # of the longest name looked for inside a run of Chinese characters, or of others too
 
 
 def forgotten_key() -> bytes | None:
@@ -161,6 +175,10 @@ def forgotten_key() -> bytes | None:
 
 
 def form_hash(key: bytes, form: str) -> bytes:
+    return _hash(key, an.composed(form))
+
+
+def _hash(key: bytes, form: str) -> bytes:
     return hmac.new(key, " ".join(form.split()).lower().encode(), hashlib.sha256).digest()
 
 
@@ -168,7 +186,7 @@ def forget_names(conn, display: str | None, nicknames, usernames) -> int:
     """Keep the hashes of one person's name forms (Forget calls this before it blanks them); how many there were.
     Without pseudonym.key nothing is kept, and Forget goes on."""
     key = forgotten_key()
-    forms = person_forms(display, nicknames, usernames)
+    forms = person_forms(display, nicknames, usernames, forgotten=True)
     if key is None:
         if forms:
             log.warning("pseudonym.key can't be read, so %d name forms of a forgotten person weren't kept for "
@@ -191,8 +209,10 @@ def _trim(word: str) -> tuple[int, int]:
 
 
 class Forgotten:
-    """Finds forgotten people's names in a text by their hashes: each run of one to three words, and each run of two
-    to four Chinese characters, that could have been a name form (_keep) is hashed and looked up."""
+    """Finds forgotten people's names in a text by their hashes: each run of one to three words, and each run of letters of
+    scripts without spaces, that could have been a name form (_keep_forgotten) is hashed and looked up: two to
+    CHINESE_CHARS Chinese characters, or up to UNSPACED_CHARS letters where others, such as kana, Hangul or Thai, are among
+    them (#537)."""
 
     def __init__(self, key: bytes | None, hashes: set[bytes]):
         self.key, self.hashes = key, hashes
@@ -205,7 +225,13 @@ class Forgotten:
     def __bool__(self) -> bool:
         return bool(self.key and self.hashes)
 
+    def _kept(self, form: str) -> bool:
+        """Whether form is one of them, also when it was kept before #526 with its accents as separate characters."""
+        apart = unicodedata.normalize("NFD", form)
+        return _hash(self.key, form) in self.hashes or (apart != form and _hash(self.key, apart) in self.hashes)
+
     def spans(self, text: str) -> list[tuple[int, int]]:
+        """Where they are in text, which is as composed() has it."""
         if not self:
             return []
         out = []
@@ -222,13 +248,18 @@ class Forgotten:
                         break
                     s, e = words[i][0], words[i + n - 1][1]
                     run = " ".join(read[a:b] for a, b in words[i:i + n])
-                    if _keep(run) and form_hash(self.key, run) in self.hashes:
+                    if _keep_forgotten(run) and self._kept(run):
                         out.append((s, e))
-        for m in _CJK_RUN.finditer(text):
+        for m in _UNSPACED_RUN.finditer(text):
             run = m.group(0)
-            for n in (2, 3, 4):
-                for i in range(len(run) - n + 1):
-                    if form_hash(self.key, run[i:i + n]) in self.hashes:
+            other = [i for i, ch in enumerate(run) if not _CJK.match(ch)] + [len(run)]  # where letters but Chinese ones are
+            for i in range(len(run)):
+                if other[0] < i:
+                    other.pop(0)
+                for n in range(2, min(UNSPACED_CHARS, len(run) - i) + 1):
+                    if n > CHINESE_CHARS and other[0] >= i + n:
+                        continue
+                    if self._kept(run[i:i + n]):
                         out.append((m.start() + i, m.start() + i + n))
         return sorted(set(out))
 
@@ -348,7 +379,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
                WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
                ORDER BY md5(m.id::text || %s)""", (str(st.seed),))
         for mid, body in cur:
-            text = body[:st.max_chars]
+            text = an.composed(body)[:st.max_chars]
             hits = [(m.start(), m.end(), _form(m.group(0))) for m in pat.finditer(text)]
             gone = forgotten.spans(text)
             if not hits and gone:  # a forgotten person's name: not an example of a message with no names
@@ -611,7 +642,7 @@ _READ = """FROM messages m JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_rea
 
 def random_messages(conn, n: int, seed: int) -> list[str]:
     """n messages, the same ones for the same seed."""
-    return [body for (body,) in conn.execute(
+    return [an.composed(body) for (body,) in conn.execute(
         f"SELECT m.body {_READ} ORDER BY md5(m.id::text || %s) LIMIT %s", (str(seed), n))]
 
 
@@ -623,7 +654,7 @@ def measured_messages(conn, words, n: int, seed: int) -> list[str]:
         cur.itersize = n
         cur.execute(f"SELECT m.body {_READ} AND m.body ~* %s ORDER BY md5(m.id::text || %s)",
                     (an.WORD_START + "(" + "|".join(re.escape(x) for x in words) + ")" + an.WORD_END, str(seed)))
-        return list(islice((body for (body,) in cur if pattern.search(body)), n))
+        return list(islice((text for (body,) in cur if pattern.search(text := an.composed(body))), n))
 
 
 # ---------- the names a trained model never saw (#337) ----------

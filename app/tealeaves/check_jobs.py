@@ -44,7 +44,7 @@ from .analysis import budget as tb
 from .analysis import llm_jobs
 from .analysis.sessions import session_messages
 from .privacy import gate, outbound
-from .privacy.anonymiser import SELF_TOKEN, PresidioFailed, structure_kept, whole_words
+from .privacy.anonymiser import SELF_TOKEN, PresidioFailed, names_in, structure_kept
 
 # A task's and the answer's fields that are the app's own fixed text, with no names: they go out exactly as written,
 # so a saved find that is an everyday word ("number", "integer") can't alter the instructions or make the schema
@@ -238,7 +238,7 @@ def _strings(v) -> list[str]:
 
 def name_left(text: str, names: list[str]) -> bool:
     """Whether any of names is still in text, matched as the anonymiser matches a known name."""
-    return bool(names) and re.search(whole_words(names), text, re.IGNORECASE) is not None
+    return names_in(text, names)
 
 
 def _transcript(ctx, job: str, fixed: str, sid: int) -> str:
