@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from ... import config as cfg, db, follow_ups, photos, runs, traits
+from ... import config as cfg, db, follow_ups, photos, runs, traits, words as vocab
 from .. import figures
 from .follow_ups import local_days, note as decision_note
 from .people import _traits
@@ -44,7 +44,7 @@ def you(request: Request):
             local_days(g["rows"], tz)
         decision = decision_note(conn, request)
     labels = prof[0] if prof else None
-    big_five = [{"name": traits.TRAIT_NAMES[t], "score": v} for t, v in traits.model_big_five(labels).items()]
+    big_five = [{"name": vocab.TRAITS[t], "score": v} for t, v in traits.model_big_five(labels).items()]
     return render(request, "you.html", self_=self_, labels=labels, confidence=prof[1] if prof else None,
                   made_at=prof[2] if prof else None, read=prof[3] if prof else None, made=made, summary=summary,
                   traits=_traits(labels) if labels else [], big_five=big_five,

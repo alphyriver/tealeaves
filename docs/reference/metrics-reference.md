@@ -61,7 +61,7 @@ Every rating of a person in tealeaves is read from chats by a model, and checked
 | Disagreements in conversations | The local model | Model, not checked | The reviewing model's conversation labels (whether the two sides disagreed) |
 | Conversation summaries | The local model | Model, not checked | nothing yet |
 | Topics | The local model | Model, not checked | nothing yet |
-| Things left open | The local model | Model, not checked | nothing yet |
+| Follow-ups | The local model | Model, not checked | nothing yet |
 | Openness | The local model | Model, not checked | The reviewing model's trait ratings |
 | Conscientiousness | The local model | Model, not checked | The reviewing model's trait ratings |
 | Extraversion | The local model | Model, not checked | The reviewing model's trait ratings |
@@ -144,7 +144,7 @@ Since #37 a second model can rate the same people. When the `check_traits` route
 
 ## Content and memory
 
-Session summaries, topics, open loops and interests are utilities, not psychological measures. Judge them by spot checks: read 20 summaries against the sessions and note the errors.
+Session summaries, topics, follow-ups and interests are utilities, not psychological measures. Judge them by spot checks: read 20 summaries against the sessions and note the errors.
 
 ## Closeness (tie strength is built: see Activity and rhythm)
 

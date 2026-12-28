@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from .. import config as cfg
 from .. import eligible
 from .. import follow_ups as decided
+from .. import words as vocab
 from ..analysis import tiny
 from ..analysis.stats import month_start, week_start
 
@@ -625,11 +626,23 @@ def tie_shown(feature: str, v: float | None) -> str:
     return f"{round(100 * v)}%"
 
 
-def tie_strength(conn, pid: int) -> dict | None:
+def last_talked(conn) -> dict[int, datetime]:
+    """{person: when the newest message of your one-to-one chats with them was sent}, of the messages tie strength
+    reads. The one answer for every line of the person page that says how long ago that was (#433)."""
+    return dict(conn.execute(
+        f"""SELECT ch.counterpart_person_id, max(m.sent_at)
+           FROM chats ch JOIN messages m ON m.chat_id = ch.id JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND coalesce(m.media_type, '') <> 'service'
+           GROUP BY ch.counterpart_person_id""").fetchall())
+
+
+def tie_strength(conn, pid: int, last: dict[int, datetime], now: datetime) -> dict | None:
     """The tie strength the person page shows beside the models' closeness (#92, #39): where pid ranks among
     everyone you talk to one to one, their cues against the middle of everyone's, the run that wrote it, and, once
     TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and the local model's
-    closeness reading of each. None before the score has been computed for pid."""
+    closeness reading of each. None before the score has been computed for pid. The score counts days to the newest
+    message in the archive (analysis.stats.tie_features); "Since you last talked" is shown as counted to now, from
+    last (last_talked), as the top of the page counts it."""
     from ..analysis.stats import TIE_FEATURES
     from ..traits import rank as _rank
     rows = conn.execute(
@@ -646,6 +659,9 @@ def tie_strength(conn, pid: int) -> dict | None:
             cues[person][metric[len("tie_"):]] = value
     if pid not in scores:
         return None
+    for person in scores:
+        if person in last:
+            cues[person]["days_since_last"] = max((now - last[person]).days, 0)
     features = []
     for feat in TIE_FEATURES:
         everyone = [c[feat] for p, c in cues.items() if feat in c and p in scores]
@@ -671,10 +687,6 @@ def closeness_agreement(conn, scores: dict[int, float]) -> tuple[float | None, i
     agree = (agreement.spearman([scores[p] for p in rated], [float(closeness[p]) for p in rated])
              if len(rated) >= TIE_AGREEMENT_FROM else None)
     return agree, len(rated)
-
-
-BIG_FIVE_NAMES = {"openness": "Openness", "conscientiousness": "Conscientiousness", "extraversion": "Extraversion",
-                  "agreeableness": "Agreeableness", "emotional_stability": "Emotional stability"}
 
 
 def _score(r, top: float) -> float | None:
@@ -720,7 +732,7 @@ def model_readings(conn, labels: dict | None, finding_id: int | None) -> dict | 
     reviewer = row[0] if row and isinstance(row[0], dict) else {}
     five = [{"key": k, "name": name, "local": _score(five_local.get(k), 5), "reviewer": _score(reviewer.get(k), 5),
              "quote": (five_local.get(k) or {}).get("quote") if isinstance(five_local.get(k), dict) else None}
-            for k, name in BIG_FIVE_NAMES.items()]
+            for k, name in vocab.TRAITS.items()]
     five = [t for t in five if t["local"] is not None or t["reviewer"] is not None]
     close = labels.get("closeness") if isinstance(labels.get("closeness"), dict) else {}
     closeness = {"local": _score(close, 7), "confidence": close.get("confidence"),
@@ -859,8 +871,8 @@ def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[d
     when it is empty)}.
     Empty when nothing is open."""
     out, totals = [], open_totals(conn, today, [pid])[pid]
-    for mine, title, none in ((True, "Your next step", "Nothing for you to follow up was found."),
-                              (False, "What you're waiting on", f"Nothing for {name} to follow up was found.")):
+    for mine, title, none in ((True, vocab.NEXT_STEP, "Nothing for you to follow up was found."),
+                              (False, vocab.WAITING_ON, f"Nothing for {name} to follow up was found.")):
         rows = conn.execute(
             f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id,
                        coalesce(f.payload->>'kind' = 'plan', false), f.id,
@@ -877,7 +889,7 @@ def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[d
 
 # Suggested follow-ups, by what the model says each one is (#288): something you said you would do or were asked,
 # something you wait for, or a plan neither of you has settled. An older one without a kind counts as a promise.
-FOLLOW_UPS = {"offered": "You may have offered", "waiting": "You may be waiting for", "plans": "Possible plans"}
+FOLLOW_UPS = {"offered": vocab.NEXT_STEP, "waiting": vocab.WAITING_ON, "plans": "Possible plans"}
 FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
                           ELSE 'waiting' END"""
 FOLLOW_UP_ROWS = 4  # of each kind on the You page

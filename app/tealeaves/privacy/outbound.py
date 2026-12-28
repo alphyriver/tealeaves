@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
+from .. import words as vocab
 from . import gate
 from .anonymiser import Anonymiser, CleanPayload
 
@@ -60,7 +61,7 @@ APPROVAL_DAYS = 30  # approving a whole kind of request lasts this long, then it
 
 # What each kind of request is called on the Requests page.
 PURPOSES = {
-    "session_summary": "Conversation summary", "open_loops": "Open loops", "topics": "Topics",
+    "session_summary": "Conversation summary", "open_loops": vocab.FOLLOW_UPS_TITLE, "topics": "Topics",
     "person_labels": "How someone comes across", "self_profile": "Your own profile", "ask": "A question you asked",
     "preview": "Privacy check preview", "model_test": "A test of the outside model, with an invented conversation",
     "check_labels": "The reviewing model's labels for a conversation",
@@ -82,7 +83,11 @@ def purpose_label(purpose: str | None) -> str:
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")
 
 
-_ONE = {"open_loops": "open loop", "people": "person", "style_measures": "style measure"}  # where the first word isn't the one that changes, or not by its "s"
+_ONE = {"open_loops": vocab.FOLLOW_UP, "people": "person", "style_measures": "style measure"}  # where the first word isn't the one that changes, or not by its "s"
+
+
+def _many(key: str) -> str:
+    return vocab.FOLLOW_UPS if key == "open_loops" else key.replace("_", " ")
 
 
 def _one(key: str) -> str:
@@ -104,7 +109,7 @@ def counts(payload, holds: dict[str, int] | None = None) -> str:
     if holds is None and isinstance(payload, dict):
         holds = {key: len(value) for key, value in payload.items() if isinstance(value, (list, dict))}
     if holds:
-        parts = [f"{n:,} {_one(key) if n == 1 else key.replace('_', ' ')}" for key, n in holds.items() if n]
+        parts = [f"{n:,} {_one(key) if n == 1 else _many(key)}" for key, n in holds.items() if n]
     elif isinstance(payload, list):
         parts.append(f"{len(payload):,} item{'s' if len(payload) != 1 else ''}")
     return ", ".join(parts[:4])

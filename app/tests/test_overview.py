@@ -115,7 +115,7 @@ def test_the_first_screen_is_of_use_with_nothing_to_follow_up(conn):
     conn.commit()
     newest = conn.execute("SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1").fetchone()[0]
     page = _client().get("/").text
-    assert "Nothing is left open. To save something yourself, press Follow up beside a message" in _flat(page)
+    assert "No follow-ups yet. To save one yourself, press Follow up beside a message" in _flat(page)
     recent = page.split('id="ov-recent"')[1].split("</section>")[0]
     assert "They talk about the weekend." in recent and f'href="/conversations/{newest}"' in recent
     assert recent.count('class="read-it"') == 1  # one a person, the newest
@@ -174,10 +174,10 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
                     VALUES ('open_loop', 'new', 'local', 'm', 'v1', %s, '{"owner": "them", "text": "x"}')""", (pid,))
     conn.commit()
     flat = _flat(_client().get("/").text)
-    assert "What is left to follow up, what you last talked about, and what changed in the last 7 days." in flat  # no earlier visit to go by
+    assert "Your follow-ups, what you last talked about, and what changed in the last 7 days." in flat  # no earlier visit to go by
     assert re.search(r"In the last 7 days .* Ana \d+ new conversations? one to one, against a usual \d a week\. "
                      r"Counted", flat)
-    assert re.search(r"Counted Possibly open: 1 thing for you to follow up and 1 for them\. Model, not checked", flat)  # under the same name
+    assert re.search(r"Counted Possible follow-ups\. Your next step: 1\. What you're waiting on: 1\. Model, not checked", flat)  # under the same name
     since = flat.split("In the last 7 days")[1].split("Your chats")[0]
     assert since.count("Ana") == 1
     assert "All 1 tracked person" in flat
@@ -187,7 +187,7 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     conn.commit()
     assert check_status.latest(conn)["open_loops"]["status"] == "agree"
     flat = _flat(_client().get("/").text)
-    assert "Counted Possibly open: 1 thing for you to follow up and 1 for them. Model, not checked" in flat
+    assert "Counted Possible follow-ups. Your next step: 1. What you're waiting on: 1. Model, not checked" in flat
     # a new reading says who made it: the local model alone, until the reviewing model has rated it too
     label = conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, person_id, payload)
                             VALUES ('label', 'label:new', 'local', 'm', 'v1', %s, '{}') RETURNING id""", (pid,)).fetchone()[0]
@@ -238,12 +238,12 @@ def test_only_open_follow_ups_are_counted_each_for_whoever_owes_it(conn):
     _loop(conn, ana, status="done")
     _loop(conn, ana, owner="them", status="dropped")
     flat = _flat(_client().get("/").text)
-    assert "Ana" in flat and "Possibly open" not in flat
+    assert "Ana" in flat and "Possible follow-ups" not in flat
     _loop(conn, ana, status="open")
-    assert "Possibly open: 1 thing for you to follow up." in _flat(_client().get("/").text)
+    assert "Possible follow-ups. Your next step: 1." in _flat(_client().get("/").text)
     _loop(conn, ana, owner="them")
     _loop(conn, ana, owner="them", days_ago=90)  # stored long before this visit, still open
-    assert "Possibly open: 1 thing for you to follow up and 2 for them." in _flat(_client().get("/").text)
+    assert "Possible follow-ups. Your next step: 1. What you're waiting on: 2." in _flat(_client().get("/").text)
 
 
 def test_reading_the_same_follow_up_again_changes_nothing(conn):

@@ -28,14 +28,14 @@ Answers come back with the stand-ins turned into names again on your server.
 
 ## Connect an AI client
 
-Any client that speaks MCP over HTTP with a bearer token can ask about people, metrics and open loops.
+Any client that speaks MCP over HTTP with a bearer token can ask about people, metrics and follow-ups.
 
 1. On the Apps page, make a token for each app. It shows the value once and keeps only a fingerprint. Choose what the token
     may use:
 
     | Can use | What it gives |
     | --- | --- |
-    | All read tools | People, profiles, open loops, metrics and import status |
+    | All read tools | People, profiles, follow-ups, metrics and import status |
     | Summaries and search | Conversation summaries, topics and life events, and search over the summaries |
     | Checks by the reviewing model | The conversations the reviewing model labels, and saving its answers |
     | Metrics only | Figures over time |

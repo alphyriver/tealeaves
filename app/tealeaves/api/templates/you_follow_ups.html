@@ -11,6 +11,6 @@
 {{ finder('/you/follow-ups', {'show': show}, shows=lists, show=show, counts=tallies, id='follow-ups') }}
 <ul class="loops wide" aria-label="{{ lists[show] }}">
 {% for o in rows %}{{ follow_up(o, back, tomorrow) }}
-{% else %}<li class="none muted">{{ EMPTY[show] if show in EMPTY else 'Nothing is left open here.' }}</li>{% endfor %}</ul>
+{% else %}<li class="none muted">{{ EMPTY[show] if show in EMPTY else 'No follow-ups here.' }}</li>{% endfor %}</ul>
 {% if total %}{{ pager('/you/follow-ups', page, pages, first, last, total, {'show': show}) }}{% endif %}
 {% endblock %}

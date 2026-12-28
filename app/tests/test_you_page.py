@@ -54,7 +54,7 @@ def test_the_profile_counts_and_style_table(conn):
     html = _client().get("/you").text
     assert "You&#39;ve sent <b>" in html or "You've sent <b>" in html
     assert "one to one with 2 people" in html  # the excluded person isn't counted
-    assert "Open to new ideas" in html and "4 of 5" in html and "3.5 of 5" in html
+    assert "<span>Openness</span>" in html and "4 of 5" in html and "3.5 of 5" in html
     assert '<div class="traitgrid mine">' in html  # the reading of you is drawn green
     assert '<td data-label="Your typical reply">' in html  # each figure carries its label for the phone stack
     assert "<q>see you soon</q>" in html and "Interests: food." in html
@@ -85,7 +85,7 @@ def test_long_lists_link_to_their_full_tables(conn):
     c = _client()
     html = c.get("/you").text
     assert '<a href="/you/style">See all 10 people</a>' in html
-    assert ('<a href="/you/follow-ups?show=offered">See all 10<span class="visually-hidden"> under You may have offered</span></a>'
+    assert ('<a href="/you/follow-ups?show=offered">See all 10<span class="visually-hidden"> under Your next step</span></a>'
             in html and html.count("Send thing") == figures.FOLLOW_UP_ROWS)
     style = c.get("/you/style").text
     assert "Your style" in style and ">Person 9</a>" in style and "1–10 of 10" in style
@@ -111,11 +111,11 @@ def test_follow_ups_come_first_in_three_kinds_and_a_plan_isnt_an_obligation(conn
     assert html.index("Your follow-ups</h2>") < html.index("Your style</h2>") < html.index("How you come across</h2>")
     part = html.split('id="follow-ups"')[1].split("</section>")[0]
     groups = {g.split("</h3>")[0]: g for g in part.split("<h3>")[1:]}
-    assert list(groups) == ["You may have offered", "You may be waiting for", "Possible plans"]
-    assert all(t in groups["You may have offered"] for t in ("Send the photos", "Say which day", "From before kinds"))
-    assert "Share the address" in groups["You may be waiting for"] and "Possible follow-up for Person 0." in groups["You may be waiting for"]
+    assert list(groups) == ["Your next step", "What you&#39;re waiting on", "Possible plans"]
+    assert all(t in groups["Your next step"] for t in ("Send the photos", "Say which day", "From before kinds"))
+    assert "Share the address" in groups["What you&#39;re waiting on"] and "Possible follow-up for Person 0." in groups["What you&#39;re waiting on"]
     assert "Get coffee" in groups["Possible plans"] and "Possible follow-up for you." in groups["Possible plans"]
-    assert "Get coffee" not in groups["You may have offered"] and "owe" not in part
+    assert "Get coffee" not in groups["Your next step"] and "owe" not in part
     assert "Suggestions" in part and "excerpts of your conversations" in part and "conversation summaries" not in part
     plans = c.get("/you/follow-ups?show=plans").text
     assert "See the exhibition" in plans and "Send the photos" not in plans and "1–2 of 2" in plans
@@ -136,7 +136,7 @@ def test_empty_full_tables(conn):
     db.ensure_me(conn, cfg.Config.load(conn))
     conn.commit()
     c = _client()
-    assert "Nothing is left open here." in c.get("/you/follow-ups").text
+    assert "No follow-ups here." in c.get("/you/follow-ups").text
     assert "No one yet" in c.get("/you/style").text
 
 

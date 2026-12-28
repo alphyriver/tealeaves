@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 from . import __version__
 from . import config as cfg
 from . import logs
+from . import words as vocab
 
 # Settings that change what the analysis produces. Connection details, secrets and UI-only keys stay out.
 RUN_CONFIG_KEYS = ("timezone", "filters", "analysis", "anonymiser")
@@ -331,7 +332,7 @@ def finding_provenance(conn, run_id: int) -> tuple[dict, dict]:
 # What a run of each kind did, in the words Status uses for the job behind it.
 RUN_KINDS = {
     "rollups": "Counting messages", "session_summary": "Summarising conversations", "topics": "Finding topics",
-    "open_loops": "Finding open loops", "person_labels": "Describing how someone writes",
+    "open_loops": f"Finding {vocab.FOLLOW_UPS}", "person_labels": "Describing how someone writes",
     "self_profile": "Your own profile", "embed_sessions": "Indexing conversations for search",
     "check_labels": "Reviewing model labelling conversations",
     "check_short": "Reviewing model labelling short conversations",

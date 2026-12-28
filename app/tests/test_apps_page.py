@@ -148,7 +148,7 @@ def test_scope_change_on_the_page(conn, secrets):
     assert r.status_code == 303
     assert conn.execute("SELECT scope FROM mcp_tokens").fetchone()[0] == ["get_metrics"]
     assert tokens.scope_label(["get_metrics"]) == "Metrics only"
-    assert tokens.scope_label(["open_loops", "list_people"]) == "List people (as stand-ins), Open loops"
+    assert tokens.scope_label(["open_loops", "list_people"]) == "List people (as stand-ins), Follow-ups"
 
 
 def test_tool_list_matches_the_server():
@@ -224,7 +224,7 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
     assert "open_loops, person all" not in page and 'href="/apps/calls">See every call' in c.get("/apps").text
     assert "The server token" in page
     # the server token keeps its first five tools, so its row names them rather than "All read tools" (#1)
-    assert ("List people (as stand-ins), A person&#39;s profile, Your own profile, Metrics over time, Open loops "
+    assert ("List people (as stand-ins), A person&#39;s profile, Your own profile, Metrics over time, Follow-ups "
             "Turn off") in page
     assert 'Connected app laptop' in _flat(c.get("/requests").text)
     every = _flat(c.get("/apps/calls").text)

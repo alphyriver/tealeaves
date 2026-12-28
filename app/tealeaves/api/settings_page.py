@@ -14,6 +14,7 @@ from datetime import date, datetime
 from typing import Any
 
 from .. import config as cfg, logs, rebuild, runs, schedules
+from .. import words as vocab
 from ..privacy import outbound
 
 
@@ -47,7 +48,7 @@ class Section:
 
 
 ROUTE_ROWS = [("session_summary", "Summaries"), ("person_labels", "How someone comes across"),
-              ("open_loops", "Open loops"), ("topics", "Topics"), ("self_profile", "Your own profile")]
+              ("open_loops", vocab.FOLLOW_UPS_TITLE), ("topics", "Topics"), ("self_profile", "Your own profile")]
 
 CHECK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
              ("check_pairs", "Model comparison pairs"), ("check_traits", "Trait ratings"),
@@ -109,10 +110,10 @@ SECTIONS = [
             "before anything changes.",
             [Field("analysis.session_gap_hours", "int", "Conversation gap", "hours", low=1, high=72)],
             less=True),
-        Row("windows", "How far back the model looks", "For ratings and for open loops.",
+        Row("windows", "How far back the model looks", "For ratings and for follow-ups.",
             [Field("analysis.label_window_days", "int", "Ratings", "days", low=7, high=3650),
              Field("analysis.label_min_words", "int", "Fewest words for a rating", low=0, high=10 ** 6),
-             Field("analysis.open_loops_window_days", "int", "Open loops", "days", low=1, high=3650)],
+             Field("analysis.open_loops_window_days", "int", vocab.FOLLOW_UPS_TITLE, "days", low=1, high=3650)],
             less=True),
         Row("length", "Conversation length",
             "In messages. Longer ones are summarised from their first and last messages; shorter ones get no summary, "

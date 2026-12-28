@@ -213,12 +213,12 @@ FROM grafana.traits WHERE kind = 'label' AND person_id = {PID}
 ORDER BY 1""", 10, 37, w=14, h=12,
             desc="Scores, and the confidence the model gave itself, from 0 to 1. That isn't a measured chance of being right. "
                  "The quotes it gave as evidence stay in tealeaves."),
-        sql("Open loops", f"""
-SELECT owed_by, status, count(*) AS loops, max(window_end)::date AS latest
+        sql("Follow-ups", f"""
+SELECT owed_by AS next_step, status, count(*) AS follow_ups, max(window_end)::date AS latest
 FROM grafana.open_loops WHERE person_id = {PID}
 GROUP BY 1, 2 ORDER BY 1, 2""", 0, 49, w=12, h=10,
-            desc="How many promises, questions and plans are open or closed, and who owes them. What each one "
-                 "says stays in tealeaves."),
+            desc="How many promises, questions and plans are open or closed, and who has the next step. What "
+                 "each one says stays in tealeaves."),
         sql("Topics", f"""
 SELECT count(*) AS topics, sum(sessions) AS sessions, max(window_end)::date AS latest
 FROM grafana.topics WHERE person_id = {PID}""", 12, 49, w=12, h=10,
@@ -282,12 +282,12 @@ FROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id
 WHERE r.scope = 'self_by_person' AND r.period = 'all' AND p.tracked
 GROUP BY p.display_name ORDER BY 2 DESC NULLS LAST""", 10, 18, w=14, h=12,
             desc="Positive numbers mean you do more of it with this person than you do on average."),
-        sql("What you owe people", """
-SELECT p.display_name AS person, count(*) AS open_loops, max(o.window_end)::date AS latest
+        sql("Your next step, by person", """
+SELECT p.display_name AS person, count(*) AS follow_ups, max(o.window_end)::date AS latest
 FROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id
 WHERE o.owed_by = 'you' AND o.status = 'open'
 GROUP BY p.display_name ORDER BY 2 DESC, 3 DESC""", 0, 30, w=24, h=9,
-            desc="How many open promises, questions and plans you owe each person. What each one says stays in "
+            desc="How many open follow-ups with each person have you as the next to act. What each one says stays in "
                  "tealeaves."),
     ]
     return dashboard("tealeaves-self", "tealeaves: Self", p, desc="Your own side of every conversation.")
@@ -300,14 +300,14 @@ SELECT p.display_name AS person, count(*) AS topics, sum(t.sessions) AS sessions
 FROM grafana.topics t JOIN grafana.persons p ON p.id = t.person_id
 GROUP BY p.display_name ORDER BY 3 DESC NULLS LAST LIMIT 50""", 0, 0, w=12, h=12,
             desc="How many topics came up with each person, and in how many sessions. Their names stay in tealeaves."),
-        sql("Open loops by person", """
+        sql("Follow-ups by person", """
 SELECT p.display_name AS person,
-       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS you_owe,
-       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS they_owe,
+       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS your_next_step,
+       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS you_are_waiting_on,
        count(*) FILTER (WHERE o.status <> 'open') AS closed, max(o.window_end)::date AS latest
 FROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id
 GROUP BY p.display_name ORDER BY 2 DESC, 3 DESC""", 12, 0, w=12, h=12,
-            desc="Open and closed promises, questions and plans. What each one says stays in tealeaves."),
+            desc="Open and closed follow-ups: promises, questions and plans. What each one says stays in tealeaves."),
         sql("Session moods per day", """
 SELECT date_trunc('day', window_start) AS time,
        count(*) FILTER (WHERE mood = 'positive') AS positive, count(*) FILTER (WHERE mood = 'neutral') AS neutral,
@@ -316,7 +316,7 @@ FROM grafana.summaries WHERE $__timeFilter(window_start)
 GROUP BY 1 ORDER BY 1""", 0, 12, w=24, h=10, kind="timeseries", fmt="time_series",
             desc="The mood the local model gave each summarised session. The summaries stay in tealeaves."),
     ]
-    return dashboard("tealeaves-topics", "tealeaves: Topics and open loops", p, time_from="now-90d",
+    return dashboard("tealeaves-topics", "tealeaves: Topics and follow-ups", p, time_from="now-90d",
                      desc="How much you talk about, what is still open and how sessions felt, as counts.")
 
 

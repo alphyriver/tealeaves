@@ -26,6 +26,8 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
+from .. import words as vocab
+
 PREFIX = "tl_"
 ROTATE_GRACE = timedelta(minutes=10)
 NAME_MAX = 40
@@ -39,7 +41,7 @@ READ_TOOLS = {
     "person_profile": "A person's profile",
     "self_profile": "Your own profile",
     "get_metrics": "Metrics over time",
-    "open_loops": "Open loops",
+    "open_loops": vocab.FOLLOW_UPS_TITLE,
     "import_status": "Import status (counts)",
 }
 # The server token keeps the tools it had before new ones came (#1): a new tool reaches an app only on a token made
