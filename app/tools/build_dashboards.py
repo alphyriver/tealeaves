@@ -217,8 +217,8 @@ ORDER BY 1""", 10, 37, w=14, h=12,
 SELECT owed_by AS next_step, status, count(*) AS follow_ups, max(window_end)::date AS latest
 FROM grafana.open_loops WHERE person_id = {PID}
 GROUP BY 1, 2 ORDER BY 1, 2""", 0, 49, w=12, h=10,
-            desc="How many promises, questions and plans are open or closed, and who owes them. What each one "
-                 "says stays in tealeaves."),
+            desc="How many promises, questions and plans are open or closed, and who has the next step. What "
+                 "each one says stays in tealeaves."),
         sql("Topics", f"""
 SELECT count(*) AS topics, sum(sessions) AS sessions, max(window_end)::date AS latest
 FROM grafana.topics WHERE person_id = {PID}""", 12, 49, w=12, h=10,

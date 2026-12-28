@@ -12,7 +12,10 @@ NEXT_STEP, WAITING_ON = "Your next step", "What you're waiting on"
 TRAITS = {"openness": "Openness", "conscientiousness": "Conscientiousness", "extraversion": "Extraversion",
           "agreeableness": "Agreeableness", "emotional_stability": "Emotional stability"}
 
-# The names no longer used, as patterns matched without regard to case.
-RETIRED = (r"open loops?\b", r"\b(what(?:'s| is)?|nothing( is)?|things) left open\b", r"\bleft to follow up\b", r"\bwhat you owe\b", r"\bsaid you would do\b",
-           r"\byou (may have )?offered\b", r"\bmay be waiting for\b", r"\bwaiting for a reply\b", r"\beven-keeled\b",
-           r"\bopen to new ideas\b")
+# The names no longer used, as patterns matched without regard to case. Those that are also ordinary English are matched
+# only as the heading or name they were: capitalised as it was, with no word after it.
+_ALONE = r"(?!\s*\w)"
+RETIRED = (r"\bopen loops?\b", r"\b(what's|nothing is|things) left open\b(?!\s+to\b)", r"\bleft to follow up\b",
+           r"\bwhat you owe\b", r"\bsaid you would do\b", r"\beven-keeled\b",
+           r"(?-i:\bYou (may have )?offered\b)" + _ALONE, r"(?-i:\bYou may be waiting for\b)" + _ALONE,
+           r"(?-i:\bWaiting for a reply\b)" + _ALONE, r"(?-i:\bOpen to new ideas\b)" + _ALONE)

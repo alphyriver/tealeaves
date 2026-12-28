@@ -546,7 +546,7 @@
     "showHeader": true,
     "cellHeight": "sm"
    },
-   "description": "How many promises, questions and plans are open or closed, and who owes them. What each one says stays in tealeaves."
+   "description": "How many promises, questions and plans are open or closed, and who has the next step. What each one says stays in tealeaves."
   },
   {
    "id": 22,

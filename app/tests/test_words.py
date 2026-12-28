@@ -30,7 +30,7 @@ def _python_strings():
             continue
         tree = ast.parse(p.read_text())
         docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
-        yield p, "\n".join(n.value for n in ast.walk(tree)
+        yield p, "\n|\n".join(n.value for n in ast.walk(tree)
                            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs)
 
 
@@ -60,6 +60,20 @@ def test_the_retired_words_are_gone(files):
 
 def test_the_search_finds_them():
     assert _hits("Open loops, what's left\n open and Even-keeled") == ["Open loops", "what's left open", "Even-keeled"]
+
+
+@pytest.mark.parametrize("name", ["<h3>You may have offered</h3>", "<h3>You may be waiting for</h3>", "You offered",
+                                  "Waiting for a reply", "Nothing is left open.", "Things left open", "Open to new ideas"])
+def test_the_old_headings_are_found(name):
+    assert _hits(name)
+
+
+@pytest.mark.parametrize("sentence", ["The job may be waiting for the model.", "You may be waiting for the model.",
+                                      "If you offered to help, say so.", "You offered to help.",
+                                      "A port left open to the network.", "Nothing is left open to the network.",
+                                      "Waiting for a reply from the server.", "Stay open to new ideas."])
+def test_ordinary_english_passes(sentence):
+    assert not _hits(sentence)
 
 
 def test_the_pages_use_the_one_set():
