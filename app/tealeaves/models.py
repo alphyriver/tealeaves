@@ -408,7 +408,8 @@ def stops(conn, c) -> list[dict]:
     gateway or the one server is down. reads: whether it is the reading model. also: whether more than questions and
     search wait for the search model (retrieval)."""
     routes = _routes(conn)[0]
-    wanted = [(a, use == "reading") for a, use in _needed(c) if use == "reading" or c.get("analysis.embeddings", True)]
+    wanted = [(a, use == "reading") for a, use in _needed(c) if use == "reading" or _also_search(c)
+              or c.get("analysis.embeddings", True)]
     apart = len({health.server_of(conn, a) for a, _reads in wanted}) > 1
     out = []
     for alias, reads in wanted:

@@ -403,6 +403,32 @@ def test_the_gate_is_shut_while_the_model_of_the_extra_check_is_missing(conn, ga
 
 
 @needs_db
+@pytest.mark.parametrize("says, there", [
+    ((500, "out of memory"), True), ((401, "wrong key"), False), ((404, "no such page"), False), ((429, "too many"), False), (DOWN, False)])
+def test_a_model_that_is_back_but_fails_is_no_longer_said_to_be_missing(conn, gateway, says, there):
+    """Its jobs would wait for good, and the notice would be untrue."""
+    c = cfg.Config.load(conn)
+    models.record(conn, c)
+    health.mark_missing(conn, "local-embed", "embedder")
+    gateway.says["local-embed"] = says
+    assert not model_test.run(conn, c, "embeddings", 0, auto=True)["ok"]
+    assert (health.missing(conn, "local-embed") is None) is there
+
+
+@needs_db
+@pytest.mark.parametrize("on", [True, False])
+def test_a_search_model_that_only_the_readings_use_has_its_notice(conn, gateway, on):
+    """Search by meaning is off, and follow-ups still ask the search model which conversations to read."""
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"retrieval": on, "embeddings": False}}))
+    models.record(conn, c)
+    health.mark_missing(conn, "local-embed", "embedder")
+    assert [(s["kind"], s["model"]) for s in models.stops(conn, c)] == ([("missing", "embedder")] if on else [])
+    health.found(conn, "local-embed")
+    health.mark_down(conn, "refused", False, "local-embed")
+    assert [s["kind"] for s in models.stops(conn, c)] == (["model"] if on else [])
+
+
+@needs_db
 def test_a_missing_reader_is_looked_for_again_when_only_jobs_behind_the_gate_wait(conn, gateway, monkeypatch):
     c = cfg.Config.load(conn)
     models.record(conn, c)

@@ -70,6 +70,7 @@ class Test:
         self.steps: list[Step] = []
         self.routes: dict[str, dict] = {}  # the gateway's, as models.by_name has them
         self.missing: ModelMissing | None = None  # the server said that it doesn't have the model (#428)
+        self.there = False                 # whether the server has the model, though it gave no answer to use
         self.unlisted = False              # whether the model server lists no such model, and may answer to it all the same
 
     def add(self, key: str, ok: bool | None, text: str) -> None:
@@ -157,7 +158,7 @@ def _gateway_model(t: Test, conn, c, role: str, job_id: int, auto: bool) -> None
                     return
                 _context(t, c, llm, name, model, where, role, mine)
     finally:
-        if role in AUTO and name in llm.answered:
+        if role in AUTO and (t.there or name in llm.answered):
             health.found(conn, name)
         llm.http.close()
 
@@ -277,6 +278,8 @@ def _host(route: dict) -> str:
 
 def _refused(t: Test, e: LLMError, model: str, where: str, role: str, name: str) -> None:
     """A request that got no answer to use: which step that is, and what to change."""
+    # Too slow, or out of memory: it has the model. A refused key or a limit says nothing of that.
+    t.there = not (isinstance(e, ModelServerDown) or e.status in (401, 403, 404, 429) or (t.unlisted and e.status == 400))
     if isinstance(e, ModelTooSlow):
         t.add("answers", False, f"{str(e)[:1].upper()}{str(e)[1:]}. A smaller model answers sooner, or allow more time.")
     if isinstance(e, ModelMissing):
