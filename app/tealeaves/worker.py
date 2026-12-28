@@ -164,7 +164,7 @@ def finish_run(conn, run_id, status, result=None) -> None:
         log.warning("could not record run %s as %s: %s", run_id, status, logs.what(e))
 
 
-def run_job(conn, c, llm, job_id, job_type, scope, run_id=None):
+def run_job(conn, c, llm, job_id, job_type, scope, run_id=None, goes_first=None):
     if job_type == "rollups":
         return h_rollups(conn, c, job_id, scope, run_id=run_id)
     if job_type in CPU_HANDLERS:
@@ -172,7 +172,7 @@ def run_job(conn, c, llm, job_id, job_type, scope, run_id=None):
     if job_type in GPU_HANDLERS:
         return GPU_HANDLERS[job_type](conn, c, job_id, scope)
     if job_type in llm_jobs.HANDLERS:
-        ctx = llm_jobs.Ctx(conn, c, llm, job_id, run_id=run_id)
+        ctx = llm_jobs.Ctx(conn, c, llm, job_id, run_id=run_id, goes_first=goes_first)
         return llm_jobs.HANDLERS[job_type](ctx, scope)
     raise ValueError(f"unknown job type {job_type}")
 
@@ -249,6 +249,26 @@ def _queue_ungrouped(conn, c) -> None:
         jobs.enqueue(conn, "topics", {"person_id": pid, "group": True}, priority=90)
 
 
+def _leave(conn, c, models_only: bool) -> tuple[str, ...]:
+    """The types of job that this thread doesn't take now. Model jobs wait outside analysis.llm_hours, and for a minute at
+    a time while the model they need isn't there."""
+    leave = (set() if rebuild.in_llm_hours(c) else jobs.MODEL_TYPES) | models.held(conn, c)
+    if gate.unchecked(conn):  # they would only be refused, one after another (#467)
+        leave = leave | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"}
+    if models_only:
+        leave = leave | (jobs.GPU_TYPES - jobs.CHAT_TYPES)
+    return tuple(leave)
+
+
+def _goes_first(conn, job_id: int, models_only: bool) -> str | None:
+    """Whether the job this thread runs is to stop for a question or for indexing: only for one that this thread would
+    then take, by the settings as they are now."""
+    if jobs.gpu_hold(conn) is not None:
+        return None
+    jobs.index_soon(conn)
+    return jobs.goes_first(conn, job_id, _leave(conn, cfg.Config.load(conn), models_only))
+
+
 def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     """One pass of loop(): "ran" a job, "waited" (nothing to do), or "empty" when once=True and nothing is left.
     state carries when this thread last checked the outside model budget and the embedding model."""
@@ -258,6 +278,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["budget_checked"] = time.time()
         if (n := outbound.release_budget_waits(conn, c)):
             log.info("the outside model budget has room again: %s waiting requests queued", n)
+        jobs.drop_answers(conn)
         gate.try_presidio(conn, c)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
@@ -285,15 +306,12 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["embedding_checked"] = time.time()
         embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
         conn.commit()
-    # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model they need isn't there
-    leave = tuple((set() if rebuild.in_llm_hours(c) else jobs.MODEL_TYPES) | models.held(conn, c))
     if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
         state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
         gate.clear_unchecked(conn, c)
-    if gate.unchecked(conn):  # they would only be refused, one after another (#467)
-        leave = tuple(set(leave) | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"})
-    if models_only:
-        leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
+    leave = _leave(conn, c, models_only)
+    if queue == "gpu":
+        jobs.index_soon(conn)
     held = queue == "gpu" and jobs.gpu_hold(conn) is not None  # a one-off job has the GPU (#78)
     conn.commit()
     row = None if held else jobs.claim(conn, queue, leave)
@@ -304,14 +322,14 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         return "waited"
     job_id, job_type, scope, attempts = row
     try:
-        _run(queue, conn, c, job_id, job_type, scope, attempts)
+        _run(queue, conn, c, job_id, job_type, scope, attempts, models_only)
     except Exception as e:  # the job couldn't be recorded (the database went): loop() puts it back once reconnected
         e.tealeaves_job = (job_id, attempts)
         raise
     return "ran"
 
 
-def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
+def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -> None:
     """Run one claimed job and record how it ended. A failure of the job itself is recorded here; only a failure to
     record it (the database gone) is raised."""
     t0 = time.time()
@@ -320,7 +338,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
     try:
         run_id = start_run(conn, c, job_id, job_type)
         llm.run_id = run_id
-        res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
+        res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id,
+                      goes_first=lambda: _goes_first(conn, job_id, models_only))
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
         # One that stopped early, or had nothing to index, may have asked no model, or none that answered
@@ -329,6 +348,13 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
             health.mark_ok(conn, *llm.answered)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
+    except jobs.GaveWay as e:
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.give_way(conn, job_id, e)
+        if llm.answered:
+            health.mark_ok(conn, *llm.answered)
+        conn.commit()
+        log.info("[%s] %s %s %s", queue, job_type, scope, e)
     except outbound.HeldForApproval as e:
         # Kept with the pending preview row, in one commit: a Forget that deletes the row then finds the job waiting
         # for it, and lets it run again (#275).

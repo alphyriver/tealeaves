@@ -76,7 +76,7 @@ def gateway(monkeypatch):
 @pytest.fixture
 def work(conn, gateway, monkeypatch):
     """A worker whose jobs only ask the models that they need, and run(minutes later) for the GPU queue's passes."""
-    def job(conn, c, llm, job_id, job_type, scope, run_id=None):
+    def job(conn, c, llm, job_id, job_type, scope, **_kw):
         if job_type in ("embed_sessions", "ask") or scope.get("group"):
             llm.embed(["x"])
         if job_type != "embed_sessions":

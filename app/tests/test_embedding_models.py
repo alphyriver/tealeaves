@@ -144,6 +144,7 @@ def test_no_old_vector_or_cached_query_is_used_after_the_model_changes(conn, cha
     assert new.asked == [retrieval.QUERIES["person_labels"]]   # asked of the new model, not taken from the old one's
     assert _waiting(conn) == [(55,)]   # and the index is made again without an import or a restart
     qid = ask.ask(conn, "lunch")
+    monkeypatch.setattr(llm_jobs, "ASK_INDEXES", 0)   # the summaries that a question doesn't index itself (#429)
     llm_jobs.job_ask(_ctx(conn, llm=new), {"question_id": qid})
     q = ask.get(conn, qid)
     assert q["read"] == [] and q["fit"] == {"closest": 0, "read": 0, "not_indexed": 4}
@@ -252,9 +253,10 @@ def test_an_indexing_with_nothing_to_do_doesnt_say_that_the_model_server_is_back
 
 
 @needs_db
-def test_an_index_made_in_part_searches_only_the_new_part(conn, chat):
+def test_an_index_made_in_part_searches_only_the_new_part(conn, chat, monkeypatch):
     from tealeaves import ask, embedding
     from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "ASK_INDEXES", 0)
     _chat_id, _pid, sids = chat
     llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder()), {})
     new = embedding.resolve(conn, Embedder(NEW))
@@ -702,6 +704,7 @@ def test_a_questions_page_doesnt_promise_an_index_while_nothing_is_sent(conn, ch
     from tealeaves.analysis import llm_jobs
     from tealeaves.privacy import gate
     qid = ask.ask(conn, "When was the last lunch?")
+    monkeypatch.setattr(llm_jobs, "ASK_INDEXES", 0)
     llm_jobs.job_ask(_ctx(conn, llm=Embedder()), {"question_id": qid})
     conn.commit()
     client = _client()
