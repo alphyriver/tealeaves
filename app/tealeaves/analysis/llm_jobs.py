@@ -655,7 +655,8 @@ def _in_groups(ctx: Ctx, pid: int) -> list[list[dict]]:
             groups[-1].append(u)
         else:
             groups.append([u])
-            to = follow_ups.unread(ctx.conn, [u["id"]], CHECK_MESSAGES)[0][-1]
+            window, _more = follow_ups.unread(ctx.conn, [u["id"]], CHECK_MESSAGES)
+            to = window[-1] if window else first[u["id"]]   # none left when its chat was kept out just now
     return sorted(groups, key=lambda g: first[g[0]["id"]], reverse=True)
 
 
