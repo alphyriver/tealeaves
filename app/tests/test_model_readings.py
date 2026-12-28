@@ -43,7 +43,7 @@ def _reviewer_rates(conn, pid, scores: dict):
 @needs_db
 def test_the_readings_name_each_rater_and_need_a_reading(conn):
     from tealeaves.api import figures
-    nobody = _person(conn, "Ben Ong", five=None)
+    _person(conn, "Ben Ong", five=None)
     assert figures.model_readings(conn, None, None) is None
     pid = _person(conn, closeness=6)
     labels, fid = conn.execute("SELECT payload, id FROM findings WHERE person_id = %s", (pid,)).fetchone()
