@@ -146,3 +146,64 @@ def test_recovery_rebuilds_edited_and_new_chats_once_and_leaves_the_rest(conn):
     conn.execute("DELETE FROM sessions WHERE chat_id = %s", (edit_only,))
     build_sessions(conn, edit_only, 6)
     assert conn.execute("SELECT content_hash FROM sessions WHERE chat_id = %s", (edit_only,)).fetchone()[0] == rebuilt
+
+
+# --- an upload that raises (#483) ---------------------------------------------------------------------------------
+
+
+def _breaking_upload(conn, tmp_path, monkeypatch, fmt, at):
+    """Import two invented chats, of one message and two, and raise at the at-th message. Returns the error's text."""
+    from test_cov_desktop_import import _config, _direct, _export, _m, _write
+    from tealeaves import config as cfg
+    from tealeaves.importers import common, telegram_desktop as td, telegram_html as th
+
+    chats = _export(_direct(cid=7, name="Kai Moreau", messages=[_m(1, 0, sender=(7, "Kai Moreau"))]),
+                    _direct(cid=8, name="Robin Vale", messages=[_m(2, 0, sender=(8, "Robin Vale")),
+                                                                _m(3, 1, sender=(8, "Robin Vale"))]))
+    real, seen = common.word_count, []
+
+    def word_count(body):
+        seen.append(body)
+        if len(seen) == at:
+            raise RuntimeError("the export broke here")
+        return real(body)
+
+    monkeypatch.setattr(common, "word_count", word_count)
+    path = _write(tmp_path, chats, "a.json")
+    with pytest.raises(RuntimeError, match="the export broke here"):
+        if fmt == "json":
+            td.import_file(conn, path, _config())
+        else:  # the same chats, however they were read
+            parsed, me = td.parse_export(chats, cfg.tz(_config()), None)
+            monkeypatch.setattr(th, "parse_html_export", lambda *a: (parsed, me))
+            th.import_dir(conn, tmp_path, _config())
+
+
+def _queued(conn):
+    return [r[0] for r in conn.execute("SELECT scope FROM jobs WHERE type = 'post_import'")]
+
+
+@pytest.mark.parametrize("fmt", ["json", "html"])
+def test_an_upload_that_breaks_queues_the_chats_it_stored(conn, tmp_path, monkeypatch, fmt):
+    _breaking_upload(conn, tmp_path, monkeypatch, fmt, at=3)
+    iid = conn.execute("SELECT max(id) FROM imports").fetchone()[0]
+    first = conn.execute("SELECT id FROM chats WHERE platform_chat_id = '7'").fetchone()[0]
+    assert _queued(conn) == [{"import_id": iid, "chat_ids": [first]}]
+
+
+@pytest.mark.parametrize("fmt", ["json", "html"])
+def test_an_upload_that_breaks_on_its_first_chat_queues_nothing(conn, tmp_path, monkeypatch, fmt):
+    _breaking_upload(conn, tmp_path, monkeypatch, fmt, at=1)
+    assert _queued(conn) == []
+
+
+@pytest.mark.parametrize("fmt", ["json", "html"])
+def test_an_upload_reports_its_own_error_when_the_queueing_fails_too(conn, tmp_path, monkeypatch, caplog, fmt):
+    from tealeaves import jobs
+    # A real database error, which leaves the transaction unusable unless it is kept apart
+    monkeypatch.setattr(jobs, "enqueue", lambda conn, *a, **k: conn.execute("SELECT no_such_column"))
+    _breaking_upload(conn, tmp_path, monkeypatch, fmt, at=3)
+    status, error, new = conn.execute(
+        "SELECT status, error, messages_new FROM imports ORDER BY id DESC LIMIT 1").fetchone()
+    assert (status, new) == ("failed", 1) and "the export broke here" in error
+    assert _queued(conn) == [] and "could not queue the analysis" in caplog.text
