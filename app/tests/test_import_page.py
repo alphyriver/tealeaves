@@ -75,6 +75,18 @@ def test_the_page_and_the_guide_say_the_same_about_the_keys():
     assert {"telegram_api_id", "telegram_api_hash"} <= set(keys.OUTSIDE)  # the files the page names
 
 
+def test_the_page_and_the_docs_name_the_same_things_to_export():
+    """#435: without its account information, an export doesn't say which messages are the owner's."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    for name in ("app/tealeaves/api/templates/import.html", "docs/guides/importing.md", "docs/install/first-steps.md"):
+        text = " ".join(re.sub(r"<[^>]+>|[*\"]", "", (root / name).read_text()).split())  # as read, on one line
+        for said in ("Tick Account information, so the export says which messages are yours, and personal chats and "
+                     "private groups.", "Machine-readable JSON"):
+            assert said in text, (name, said)
+
+
 def test_the_three_answers_and_the_switches(conn):
     from tealeaves import config as cfg
     from tealeaves import telegram_account as tg
