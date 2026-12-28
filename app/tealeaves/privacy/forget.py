@@ -92,6 +92,7 @@ def forget(conn, pid: int) -> dict:
 
     for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
                 "DELETE FROM follow_ups WHERE person_id = %(p)s",  # what you decided about theirs (#289)
+                "DELETE FROM person_merges WHERE person_id = %(p)s",  # the names they were merged from (#406)
                 "DELETE FROM check_items WHERE %(p)s = ANY(person_ids)",  # pairs and labels that show them (#50)
                 # and those of a group conversation with their messages in it (#275)
                 "DELETE FROM check_items WHERE session_id = ANY(%(s)s)",

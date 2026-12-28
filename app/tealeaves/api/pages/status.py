@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, logs, models, photos, recovery, schedules, telegram_account as tg
+from ... import config as cfg, db, health, jobs, logs, models, photos, readiness, recovery, schedules, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
@@ -130,12 +130,20 @@ def home(request: Request):
         tz = cfg.tz(c)
         now = datetime.now(tz)
         since = None if live else overview.visit(conn, account and account.get("id"), now)
-        view = overview.build(conn, c, tz, since, now)
+        view = overview.build(conn, c, tz, since, now, _backup(conn, tz))
         for group in view["follow_ups"].values():
             local_days(group["rows"], tz)
         paused = _problems(conn, tz)
         decision = decision_note(conn, request)
     return render(request, "overview.html", o=view, paused=paused, decision=decision)
+
+
+@router.post("/setup/close")
+def close_setup():
+    """Put the setup list away for good. Status keeps saying what is ready."""
+    with db.tx() as conn:
+        readiness.close(conn)
+    return RedirectResponse("/?msg=" + quote_plus("The setup list is closed. Status shows what is ready."), status_code=303)
 
 
 @router.get("/status", response_class=HTMLResponse)
@@ -168,12 +176,13 @@ def status_page(request: Request):
         backup = _backup(conn, tz)
         sends_figures = bool(push.address(conn, c))
         failing = [r for r in models.roles(conn, c) if r.id in ("reader", "embeddings") and r.test and not r.test["ok"]]
+        ready = readiness.parts(conn, c, backup)
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": logs.clean_addresses(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, tests=failing, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures,
+                  pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures, ready=ready, demo=readiness.demo(),
                   zone_set=bool(cfg.is_set(c, "timezone") and c.get("timezone")),
                   asked_outside=c.kept_local.get("analysis.routes.ask"))
 

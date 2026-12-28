@@ -158,6 +158,14 @@ def take_worker_lock():
     return None
 
 
+def worker_runs(conn) -> bool:
+    """Whether a worker is running now: it holds its lock for as long as it does."""
+    return conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1
+                            AND classid = 0 AND objid = %s AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))""",
+        (WORKER_LOCK,)).fetchone()[0]
+
+
 def recover_stale(conn, minutes: int | None = 120, max_attempts: int = MAX_TRIES) -> int:
     """Jobs left running by a worker that stopped go back to pending; minutes=None takes every running job (the
     caller holds the worker lock, so none is really running). A job that has had its tries fails instead, so a job
