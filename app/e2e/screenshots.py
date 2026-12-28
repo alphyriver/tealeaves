@@ -556,6 +556,7 @@ def _deploy(on: bool) -> None:
 ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "false",
            "TEALEAVES__FILTERS__INCLUDE_CHANNELS": "true",
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
+READER_AT = {"READER_API_BASE": "http://192.168.1.21:8080/v1", "READER_MODEL": "openai/qwen2.5-14b-instruct"}  # (#397)
 ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 
@@ -572,8 +573,8 @@ def _tried(days_ago: int | None) -> None:
 
 
 def _env(values: dict | None) -> None:
-    """Set these TEALEAVES__ variables, and none other, for the next page."""
-    for k in [k for k in os.environ if k.startswith("TEALEAVES__")]:
+    """Set these variables, and no other TEALEAVES__ or READER_ one, for the next page."""
+    for k in [k for k in os.environ if k.startswith(("TEALEAVES__", "READER_"))]:
         os.environ.pop(k)
     os.environ.update(values or {})
 
@@ -827,6 +828,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
+        ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": "#config-yaml > summary"}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
