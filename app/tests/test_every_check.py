@@ -192,8 +192,8 @@ def test_nothing_goes_out_when_one_of_them_cant_run(conn, keys, monkeypatch):
     with pytest.raises(an.ExtraCheckUnavailable):
         an.Anonymiser(conn, c).pseudonymise(TEXT, "mcp:summaries", every_check=True)
     anon = an.Anonymiser(conn, c, llm=Model())
-    for places in ([True], [False, True]):   # the second: it moved while the name model read the text
-        monkeypatch.setattr(gate, "reader_outside", lambda c: places.pop(0))
+    for places in ([False], [True, False]):   # the second: it moved while the name model read the text
+        monkeypatch.setattr(gate, "reader_on_network", lambda c: places.pop(0))
         with pytest.raises(an.ExtraCheckUnavailable):
             anon.pseudonymise(TEXT, "mcp:summaries", every_check=True)
 

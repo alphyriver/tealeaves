@@ -1050,7 +1050,7 @@ class Anonymiser:
         if self._leaves:
             self._check_presidio()  # before the extra check, which can take minutes
         new = len(out) > 1 and any(r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
-        self.swept = sweep and self.llm is not None and not self._reader_outside()
+        self.swept = sweep and self.llm is not None and self._reader_here()
         if self.swept:
             if self.before_the_wait:
                 self.before_the_wait()
@@ -1099,12 +1099,12 @@ class Anonymiser:
             done[text] = (cleaned, capped, reps + more)
         return done
 
-    def _reader_outside(self) -> bool:
-        """The extra check never runs when your own model is at an outside address (#3): it would show that model
+    def _reader_here(self) -> bool:
+        """The extra check only runs while your own model is known to be on your network (#3, #464): it shows that model
         whatever the other passes missed."""
         from . import gate
 
-        return gate.reader_outside(self.c)
+        return gate.reader_on_network(self.c)
 
     def _sweep_finds(self, text: str) -> list[dict]:
         try:
@@ -1156,12 +1156,13 @@ class Anonymiser:
         the extra check, and capitalised words that aren't known ordinary words become [NAME] (#60). When one of them
         can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
-        leaves: the caller knows that this leaves the server, as your own model was outside when it asked (#488). It only
-        ever adds: without it, a text for your own model ("local:") still leaves when that is outside by now.
+        leaves: the caller knows that this may leave your network, as your own model wasn't known to be on it when it
+        asked (#488, #464). It only ever adds: without it, a text for your own model ("local:") still counts as one that
+        leaves when that can't be told by now.
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
         answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside
-        model job, or one for your own model while that is outside) raises NameModelUnavailable rather than go out
+        model job, or one for your own model unless that is known to be on your network) raises NameModelUnavailable rather than go out
         without it; local uses (the text you try on Privacy checks, your own model on your network) go on without it."""
         from . import gate
 
@@ -1169,7 +1170,7 @@ class Anonymiser:
             sweep, caps = gate.EVERY_CHECK["sweep"], gate.EVERY_CHECK["caps"]
             if self.name_detector is None:
                 raise name_model.NameModelUnavailable("the name model is off")
-            if self.llm is None or self._reader_outside():
+            if self.llm is None or not self._reader_here():
                 raise ExtraCheckUnavailable("your own model can't read it")
         elif sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
@@ -1202,7 +1203,7 @@ class Anonymiser:
         self.sweep_down = None
         self.presidio_down, self._presidio_read = None, False
         leaves = self._leaves = leaves or purpose.startswith(name_model.LEAVES_SERVER) \
-            or (purpose.startswith("local:") and gate.reader_outside(self.c))
+            or (purpose.startswith("local:") and not gate.reader_on_network(self.c))
         self._ask_name_model(list(strings(payload)))
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)

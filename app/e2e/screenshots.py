@@ -115,7 +115,8 @@ _REAL_READER_PLACE = []
 
 
 def _reader(place: str | None) -> None:
-    """Where your own model runs, as the privacy gate reads it (#3): as found (None), or the place given."""
+    """Where your own model runs, as the privacy gate reads it (#3): the place given, or as found (None), which isn't
+    known, as no worker runs here."""
     from tealeaves.privacy import gate
     if not _REAL_READER_PLACE:
         _REAL_READER_PLACE.append(gate.reader_place)
@@ -686,7 +687,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status-model-not-downloaded", "/status", {"download": "failed"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
-        ("status-names-unchecked", "/status", {"unchecked": True}),
+        ("status-names-unchecked", "/status", {"unchecked": True, "reader": "unknown"}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -742,7 +743,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
-        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True}),
+        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True, "reader": "unknown"}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
@@ -804,6 +805,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-checks", "/requests/checks", {}),
         ("requests-checks-dark", "/requests/checks", {"dark": True}),
         ("requests-checks-outside", "/requests/checks", {"reader": "outside"}),
+        ("requests-checks-unknown", "/requests/checks", {"reader": "unknown"}),
         ("requests-checks-text", "/requests/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
         ("requests-names", "/requests/names", {}),
         ("requests-names-dark", "/requests/names", {"dark": True}),
@@ -830,7 +832,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models", "/settings/models", {"models": "ready"}),
         ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
         ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
-        ("settings-models-new", "/settings/models", {}),
+        ("settings-models-new", "/settings/models", {"reader": "unknown"}),
+        ("settings-models-unknown", "/settings/models", {"models": "ready", "reader": "unknown"}),
         ("settings-models-downloading", "/settings/models", {"models": "downloading", "download": "running"}),
         ("settings-models-word-list", "/settings/models",
          {"models": "ready", "open": "#sentiment summary", "env": {"TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND": "lexicon",
@@ -934,7 +937,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _tried(setup.get("tried_days_ago"))
     _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
-    _reader(setup.get("reader"))
+    _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))

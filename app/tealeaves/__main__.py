@@ -160,7 +160,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
         out["missed_with_caps"] += len(names_train.names_left(pattern, before, capped))
         if with_model is None:
-            out["without_extra_check"] += bool(anon.sweep_down)
+            out["without_extra_check"] += bool(anon.sweep_down) or every["sweep"] and not anon.swept
             continue
         with_model.sweep_down = None
         cleaned, capped, _ = with_model.clean_steps(body, **every)
@@ -168,7 +168,8 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         spans = with_model._name_model_spans(body)
         if with_model.name_model_down:
             raise name_model.NameModelUnavailable(with_model.name_model_down)
-        out["without_extra_check"] += bool(anon.sweep_down or with_model.sweep_down)
+        out["without_extra_check"] += bool(anon.sweep_down or with_model.sweep_down) \
+            or every["sweep"] and not (anon.swept and with_model.swept)
         left = names_train.names_left(pattern, before, cleaned)
         out["missed_with_model"] += len(left)
         out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
@@ -311,7 +312,7 @@ def cmd_anonymiser_eval(a):
               f"messages, treated as unknown names")
         if r["without_extra_check"]:
             print(f"  {r['without_extra_check']} messages were measured without the extra check, as your model didn't "
-                  f"answer; the shares caught may be higher than these")
+                  f"answer or isn't known to be on your network; the shares caught may be higher than these")
         print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
               f"({r['missed_capitalised']} of them capitalised)")
         print(f"  with the capitalised-word pass: {r['mentions'] - r['missed_with_caps']} "

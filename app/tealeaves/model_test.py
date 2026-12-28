@@ -176,7 +176,7 @@ def _place(t: Test, c, role: str, place: str, host: str) -> None:
         at, line = ((host, models.gateway_address(alias(c, role))) if gate.gateway_place(c) == "lan" else
                     ("the model gateway's address", models.setting_place("llm.base_url")))
         t.add("place", False, f"The app can't look up {at}, so it can't tell whether the model is on your network. "
-                              f"Check {line}.")
+                              + ("It reads stand-ins only until that is known. " if role == "reader" else "") + f"Check {line}.")
     else:
         why = models.REFUSED["gateway" if gate.gateway_outside(c) else place]
         t.add("place", role == "reader", f"{why}, so " + {
