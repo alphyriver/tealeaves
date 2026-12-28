@@ -124,7 +124,9 @@ _LIKE_ASCII = str.maketrans("\u0130\u0131\u017f", "iis")
 
 
 def readings(text: str) -> dict[str, str]:
-    return {AS_IT_IS: text, LOWER: text.translate(_LIKE_ASCII).lower(), **{reading: left_out.sub("\0", text) for reading, left_out in _READINGS.items()}}
+    """text as each NameFinder reads it. All but LOWER have every character where it is in text."""
+    return {AS_IT_IS: text, LOWER: text.translate(_LIKE_ASCII).lower(),
+            **{reading: left_out.sub("\0", text) for reading, left_out in _READINGS.items()}}
 
 
 _DIGIT = re.compile("[0-9]")
@@ -155,7 +157,8 @@ def name_finder(name: str, any_case: bool = True) -> NameFinder:
         if not has_digit:
             return NameFinder(re.compile(rf"(?<![\w@]){re.escape(name)}(?!\w)", flags), reading, fits, plain)
         before, after = (r"\w" if longer else r"[^\W\d]" for longer in (first, last))
-        return NameFinder(re.compile(rf"(?<!{before})(?<!@){re.escape(name)}(?!{after})", flags), f"{reading} with digits", fits, plain)
+        return NameFinder(re.compile(rf"(?<!{before})(?<!@){re.escape(name)}(?!{after})", flags),
+                          f"{reading} with digits", fits, plain)
     before, after = _longer(name[0], first), _longer(name[-1], last)  # letters of two kinds, such as Latin and Cyrillic
     return NameFinder(re.compile(f"(?<![{before}])(?<![@_]){re.escape(name)}(?![{after}])(?!_)", flags), AS_IT_IS, fits)
 
@@ -167,8 +170,8 @@ _HANGUL, _HIRAGANA, _KATAKANA = r"\uac00-\ud7a3", r"\u3041-\u3096\u309d\u309e\u3
 _AFTER_HANGUL = ("[이가은는을를와과랑도만의에께야아여로으네요씨님군양형]|한테|하고|하구|부터|까지|보다|보고|처럼|같[이은]|마저|조차|밖에"
                  "|라[고는서도]|인[데가지]|입니|였|누나|언니|오빠|선배|선생|쌤|삼촌|이모")
 # に, か and だ aren't particles in "まいにち", "ともかく", "あいかわらず", "ともだち", "ゆきだるま" and "あいだに"
-_AFTER_KANA = ("[はがをへともでやねよなー]|の|に(?!ち(?![ゃゅょ]))|か(?!く|わら)|だ(?!ち|るま|に|を)|まで|まだ|より|です|って|った|っち|じゃ|ば|しか|さ[んま]|ちゃ|ちん|たん|くん|せん|"
-               "サン|サマ|チャ|クン")
+_AFTER_KANA = ("[はがをへともでやねよなー]|の|に(?!ち(?![ゃゅょ]))|か(?!く|わら)|だ(?!ち|るま|に|を)|まで|まだ|より|です|って|った|っち|じゃ"
+               "|ば|しか|さ[んま]|ちゃ|ちん|たん|くん|せん|サン|サマ|チャ|クン")
 _JOINS_KANA = "はがをにへともでやかねよて"  # Japanese has no spaces, so a word can also start after one of these: "今日はゆいと"
 # (a script's letter, what comes before such a name in it, what comes after it)
 _AROUND_GIVEN = [(re.compile(f"[{letters}]"), re.compile(before), re.compile(f"(?![{letters}])|{after}")) for letters, before, after in (
@@ -1142,8 +1145,8 @@ class Anonymiser:
     def _clean_all(self, texts: list[str], sweep: bool, caps: bool, seen: set[str],
                    own: dict[str, frozenset[str]] | None = None, numbered: dict[str, str] | None = None
                    ) -> dict[str, tuple[str, str, list[Replacement]]]:
-        """clean_steps for each text, each as composed() has it. The extra check reads short ones together, several to a request, as an answer to a
-        connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
+        """clean_steps for each text, each as composed() has it. The extra check reads short ones together, several to a
+        request, as an answer to a connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
         capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
         however they are written, as a topic is all in lower case; the ones found here are added. own: for a text of the
         app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered:
@@ -1274,7 +1277,8 @@ class Anonymiser:
                      keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
                      own: dict[str, frozenset[str]] | None = None, numbered: bool = False,
                      leaves: bool = False) -> CleanPayload:
-        """Every string in payload with stand-ins, its accented letters each as one character (composed). keep: dict keys, at any depth, whose values are the app's own fixed
+        """Every string in payload with stand-ins, its accented letters each as one character (composed). keep: dict keys,
+        at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
         everyday word can't alter them (#56). The caller checks those values hold no names.
 
