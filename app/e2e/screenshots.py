@@ -17,9 +17,11 @@ import tempfile
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
+
+from . import clock
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
@@ -61,14 +63,21 @@ def _stand_in_telegram() -> None:
         if TELEGRAM["state"] != "logged_in":
             return real_load(self)
         return {"session_enc": "demo", "phone_hint": "+65 •••• 4821", "display_name": "Test Owner",
-                "logged_in_at": datetime.now(timezone.utc) - timedelta(days=12)}
+                "logged_in_at": clock.now() - timedelta(days=12)}
     tg.DbStore.load = load
 
 
 def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """The same one each time, as the sign-in page shows it, or any other while that one is taken."""
+    for port in (8799, 0):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as the server does: free right after a run before
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return s.getsockname()[1]
+    raise SystemExit("no free port")
 
 
 def _serve(port: int):
@@ -99,7 +108,7 @@ def _heartbeat(minutes_ago: float) -> None:
     from tealeaves import config as cfg
     from tealeaves import db
     with db.tx() as conn:
-        cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat())
+        cfg.set_state(conn, "mcp_heartbeat", (clock.now() - timedelta(minutes=minutes_ago)).isoformat())
 
 
 _REAL_READER_PLACE = []
@@ -124,7 +133,7 @@ def _embedding(place: str | None) -> None:
         if place:
             c = cfg.Config.load(conn)
             cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
-                                                 "alias": c.get("analysis.models.embed"), "at": time.time()})
+                                                 "alias": c.get("analysis.models.embed"), "at": clock.time()})
 
 
 def _unchecked(on: bool) -> None:
@@ -157,7 +166,7 @@ def _measured_in_groups(on: bool) -> None:
         if on:
             model = {"kind": "trained", "model": "names-v1", "threshold": 0.5, "groups": 5,
                      "trained_at": "2026-01-01T00:00:00+00:00", "archive_id": cfg.archive_id(conn)}
-            both = {"sweep": True, "model": model, "at": time.time()}
+            both = {"sweep": True, "model": model, "at": clock.time()}
             cfg.set_state(conn, key, both)
             c = cfg.Config.load(conn)
             cfg.set_state(conn, gate.GROUPS_KEY, {**both, "held_out_mentions": 214, "held_out_missed": 5,
@@ -229,7 +238,7 @@ def _download(kind: str | None) -> None:
     elif not kind and WORKER:
         WORKER.pop().close()
     with db.tx() as conn:
-        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time(),
+        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": clock.time(),
                                                  "for": {"qwen2.5:14b": ["reading"], "bge-m3": ["search"]}} if kind else None)
 
 
@@ -566,7 +575,7 @@ S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT":
 def _tried(days_ago: int | None) -> None:
     """The day a restore was last tried (#405), this many days ago, or none recorded."""
     from tealeaves import db, recovery
-    today = datetime.now(timezone.utc).date()
+    today = clock.now().date()
     with db.tx() as conn:
         recovery.record(conn, (today - timedelta(days=days_ago)).isoformat() if days_ago else "", today)
 
@@ -614,7 +623,7 @@ def _models(state: str | None) -> None:
                 r["has"] = False
             conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
         cfg.set_state(conn, models.KEY, {"routes": routes, "server": models.BUNDLED if state == "downloading" else "ollama",
-                                         "at": time.time()})
+                                         "at": clock.time()})
         if state in ("tested", "test-failed"):
             _model_tests(conn, routes, failed=state == "test-failed")
 
@@ -875,6 +884,8 @@ def start() -> tuple:
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
     os.environ.setdefault("TEALEAVES_DEMO", "1")  # so the pages show what an install with one .env sees
 
+    clock.stop()
+    clock.same_tokens()
     from tealeaves.demo import seed
     seeded = seed()
     _stand_in_telegram()

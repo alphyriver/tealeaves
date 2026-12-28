@@ -45,6 +45,11 @@ pip install -e ".[e2e]" && python -m playwright install --with-deps chromium
 python -m e2e.screenshots --out screenshots
 ```
 
+The workflow saves only the pictures that differ from `main`'s, so a page that didn't change has to give the same picture
+each time. `e2e/clock.py` holds the clock still for that: the app and its database are at one moment for the whole run. What
+else differs by chance on a page, such as a random value or an order that isn't settled, needs a fixed stand-in in
+`e2e/screenshots.py`. A page that is listed as changed on pull requests that never touched it is the sign of one.
+
 The same workflow then checks every page for contrast, names for tables and controls, use by keyboard alone, and
 nothing wider than the screen from 320px up. It runs the rules of [axe-core](https://github.com/dequelabs/axe-core)
 in the browser, so it needs that package's script:
