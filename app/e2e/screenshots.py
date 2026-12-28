@@ -17,9 +17,11 @@ import tempfile
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
+
+from . import clock
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
@@ -61,14 +63,21 @@ def _stand_in_telegram() -> None:
         if TELEGRAM["state"] != "logged_in":
             return real_load(self)
         return {"session_enc": "demo", "phone_hint": "+65 •••• 4821", "display_name": "Test Owner",
-                "logged_in_at": datetime.now(timezone.utc) - timedelta(days=12)}
+                "logged_in_at": clock.now() - timedelta(days=12)}
     tg.DbStore.load = load
 
 
 def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """The same one each time, as the sign-in page shows it, or any other while that one is taken."""
+    for port in (8799, 0):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as the server does: free right after a run before
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return s.getsockname()[1]
+    raise SystemExit("no free port")
 
 
 def _serve(port: int):
@@ -99,7 +108,7 @@ def _heartbeat(minutes_ago: float) -> None:
     from tealeaves import config as cfg
     from tealeaves import db
     with db.tx() as conn:
-        cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat())
+        cfg.set_state(conn, "mcp_heartbeat", (clock.now() - timedelta(minutes=minutes_ago)).isoformat())
 
 
 _REAL_READER_PLACE = []
@@ -124,7 +133,7 @@ def _embedding(place: str | None) -> None:
         if place:
             c = cfg.Config.load(conn)
             cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
-                                                 "alias": c.get("analysis.models.embed"), "at": time.time()})
+                                                 "alias": c.get("analysis.models.embed"), "at": clock.time()})
 
 
 def _unchecked(on: bool) -> None:
@@ -157,7 +166,7 @@ def _measured_in_groups(on: bool) -> None:
         if on:
             model = {"kind": "trained", "model": "names-v1", "threshold": 0.5, "groups": 5,
                      "trained_at": "2026-01-01T00:00:00+00:00", "archive_id": cfg.archive_id(conn)}
-            both = {"sweep": True, "model": model, "at": time.time()}
+            both = {"sweep": True, "model": model, "at": clock.time()}
             cfg.set_state(conn, key, both)
             c = cfg.Config.load(conn)
             cfg.set_state(conn, gate.GROUPS_KEY, {**both, "held_out_mentions": 214, "held_out_missed": 5,
@@ -219,17 +228,17 @@ DOWNLOADS = {
 WORKER = []  # the connection that says a worker runs, while there is one
 
 
-def _download(kind: str | None) -> None:
-    """The bundled Ollama still downloading its models (#369), or a download that failed, on an install with a worker: the
-    demo has none, and downloads nothing."""
+def _download(kind: str | None, demo: bool = False) -> None:
+    """An install with a worker, whose bundled Ollama may still be downloading its models (#369) or have failed to; or the
+    demo (#502), which has no worker and downloads nothing."""
     from tealeaves import config as cfg, db, jobs, model_download
-    os.environ["TEALEAVES_DEMO"] = "0" if kind else "1"
-    if kind and not WORKER:
+    os.environ["TEALEAVES_DEMO"] = "1" if demo else "0"
+    if not demo and not WORKER:
         WORKER.append(jobs.take_worker_lock())
-    elif not kind and WORKER:
+    elif demo and WORKER:
         WORKER.pop().close()
     with db.tx() as conn:
-        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time(),
+        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": clock.time(),
                                                  "for": {"qwen2.5:14b": ["reading"], "bge-m3": ["search"]}} if kind else None)
 
 
@@ -557,6 +566,7 @@ def _deploy(on: bool) -> None:
 ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "false",
            "TEALEAVES__FILTERS__INCLUDE_CHANNELS": "true",
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
+READER_AT = {"READER_API_BASE": "http://192.168.1.21:8080/v1", "READER_MODEL": "openai/qwen2.5-14b-instruct"}  # (#397)
 ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 
@@ -567,14 +577,14 @@ S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT":
 def _tried(days_ago: int | None) -> None:
     """The day a restore was last tried (#405), this many days ago, or none recorded."""
     from tealeaves import db, recovery
-    today = datetime.now(timezone.utc).date()
+    today = clock.now().date()
     with db.tx() as conn:
         recovery.record(conn, (today - timedelta(days=days_ago)).isoformat() if days_ago else "", today)
 
 
 def _env(values: dict | None) -> None:
-    """Set these TEALEAVES__ variables, and none other, for the next page."""
-    for k in [k for k in os.environ if k.startswith("TEALEAVES__")]:
+    """Set these variables, and no other TEALEAVES__ or READER_ one, for the next page."""
+    for k in [k for k in os.environ if k.startswith(("TEALEAVES__", "READER_"))]:
         os.environ.pop(k)
     os.environ.update(values or {})
 
@@ -612,10 +622,9 @@ def _models(state: str | None) -> None:
             cfg.set_ui_setting(conn, "llm.timeout_seconds", 900)
         if state == "downloading":
             for r in routes[:3]:
-                r["has"] = False
+                r |= {"has": False, "bundled": True}
             conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
-        cfg.set_state(conn, models.KEY, {"routes": routes, "server": models.BUNDLED if state == "downloading" else "ollama",
-                                         "at": time.time()})
+        cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": clock.time()})
         if state in ("tested", "test-failed"):
             _model_tests(conn, routes, failed=state == "test-failed")
 
@@ -831,6 +840,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
+        ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": "#config-yaml > summary"}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
@@ -867,6 +877,24 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-signin-deploy", "/settings/signin", {"deploy": True}),
         ("people-read-only", "/people", {"session": "user", "deploy": True}),
         ("not-found", "/no-such-page", {"answers": 404}),
+        # the demo (#502): its notice, its examples marked, what can't work switched off, and where to start
+        *[(f"demo-{name}", path, {**setup, "demo": True}) for name, path, setup in (
+            ("overview", "/", {}),
+            ("overview-dark", "/", {"dark": True}),
+            ("status", "/status", {}),
+            ("import", "/import", {"telegram": "logged_out"}),
+            ("ask", "/ask", {}),
+            ("ask-dark", "/ask", {"dark": True}),
+            ("ask-waiting", "/ask/2", {}),
+            ("chats", "/chats", {}),
+            ("apps", "/apps", {}),
+            ("settings-models", "/settings/models", {}),
+            ("settings-analysis", "/settings/analysis", {}),
+            ("settings-schedules", "/settings/schedules", {}),
+            ("person", f"/people/{seeded['people']['Mei Ling Tan']}", {}),
+            ("run", f"/runs/{seeded['pinned_run']}", {}),
+            ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
+            ("sign-in", "/sign-in", {"session": None}))],
     ]
 
 
@@ -876,8 +904,11 @@ def start() -> tuple:
     _secrets(secrets)
     os.environ["SECRETS_DIR"] = str(secrets)
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
-    os.environ.setdefault("TEALEAVES_DEMO", "1")  # so the pages show what an install with one .env sees
+    os.environ.setdefault("TEALEAVES_DEMO", "0")  # a real install, and its pages say what one with a .env is told
 
+    os.environ.setdefault("TEALEAVES_COMMIT", "7ea1ea5" + "0" * 33)  # a run's page names its commit, another for each push
+    clock.stop()
+    clock.same_tokens()
     from tealeaves.demo import seed
     seeded = seed()
     _stand_in_telegram()
@@ -897,7 +928,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _server_token(setup.get("server_token", True))
     _other_key(setup.get("other_key", False))
     _tried(setup.get("tried_days_ago"))
-    _download(setup.get("download"))
+    _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))

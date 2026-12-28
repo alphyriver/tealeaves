@@ -220,4 +220,4 @@ def test_status_shows_the_same_words_and_the_demo_says_what_it_leaves_out(conn, 
     page = c.get("/status").text
     assert "left out on purpose" in page and page.count(readiness.LEFT_OUT) == 5
     flat = _flat(c.get("/").text)
-    assert "This is the demo, so the services that read new chats are left out on purpose." in flat and "Set up backups Turned off" in flat
+    assert "Where to start" in flat and "Setting up" not in flat  # Status already says what is left out

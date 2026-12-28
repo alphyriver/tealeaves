@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -121,7 +122,8 @@ DEFAULTS: dict[str, Any] = {
     },
     # model_server: where the local models run, read on each LLM run to record which weights were used.
     # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. url: the server's address;
-    # unset, the bundled Ollama (http://ollama:11434) for kind ollama. llm.ollama_url is its retired name (#162).
+    # unset, the address docker-compose.yml gives the reader model (runs.model_server, #397), else the bundled
+    # Ollama (http://ollama:11434) for kind ollama. llm.ollama_url is its retired name (#162).
     # temperature: every call but ratings; rating_temperature: person labels and your profile (ratings
     # use 0). json_schema, cache_prompt and thinking come with the model switch (#82) and act on the local
     # route only: the job's JSON schema in response_format, so the server keeps the answer to it; llama-server's
@@ -284,7 +286,7 @@ def config_path() -> Path:
 def older_install() -> bool:
     """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, and the model
     gateway's models are in a file of its own, so that pages can say where one goes. That file names a config.yaml,
-    whether or not there is one. So does the run that takes CI's screenshots, which says that it shows the demo."""
+    whether or not there is one. So does the run that takes CI's screenshots, which sets TEALEAVES_DEMO to 0 for a real install's pages, or to 1."""
     return "TEALEAVES_CONFIG" in os.environ and not os.environ.get("TEALEAVES_DEMO")
 
 
@@ -319,6 +321,25 @@ def read_secret(name: str, required: bool = True) -> str | None:
             raise RuntimeError(f"secret file missing or empty: {p}")
         return None
     return value
+
+
+def same_server(a: str, b: str) -> bool:
+    """Whether two addresses are of one server, whatever path they have. False for one that is no address."""
+    try:
+        one, other = urlsplit(a), urlsplit(b)
+        return bool(one.hostname) and (one.scheme, one.hostname, one.port) == (other.scheme, other.hostname, other.port)
+    except ValueError:  # such as an IPv6 address with a bracket missing
+        return False
+
+
+def server_key(url: str) -> str | None:
+    """The key for the model server at url, if it needs one. The reader's own only goes to the address that
+    docker-compose.yml sends the reader to, and the shared one not there when that is the reader's own address (#397)."""
+    if same_server(url, os.environ.get("READER_API_BASE") or ""):
+        own = read_secret("llm_reader_api_key", required=False)
+        if own or os.environ.get("READER_OWN_SERVER"):
+            return own
+    return read_secret("model_server_api_key", required=False)
 
 
 # Retired config keys (docs/reference/stability.md): the old key -> (the key it is read as, the release that

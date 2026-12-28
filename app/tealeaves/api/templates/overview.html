@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_runs.html" import tagged, titled %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% from "_conversation.html" import read_it %}{% from "_coverage.html" import summary_read %}{% block title %}Overview{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_runs.html" import tagged, titled %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% from "_conversation.html" import read_it %}{% from "_coverage.html" import summary_read %}{% from "_demo.html" import example %}{% block title %}Overview{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok" role="status">{{msg}}</p>{% endif %}
 {% if not o.messages %}
 <div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
@@ -12,10 +12,22 @@ Telegram, or by uploading an export of one chat.</p>
 {% endif %}
 {{ problems(paused) }}
 
+{% if o.route %}{% set r = o.route %}
+<section class="demo-route" aria-labelledby="ov-route" data-key="route">
+<h2 id="ov-route">Where to start</h2>
+<ol>
+{% if r.pid %}<li><a href="/people/{{ r.pid }}">Open a person: {{ r.name }}</a></li>
+<li><a href="/conversations/{{ r.sid }}">Read the conversation a follow-up came from</a></li>{% endif %}
+{% if r.run %}<li><a href="/runs/{{ r.run }}">See how a reading was made</a></li>{% endif %}
+<li><a href="{{ source().url|replace('/tree/', '/blob/') if '/tree/' in source().url else source().url ~ '/blob/main' }}/docs/install/requirements.md" rel="noreferrer">See what a real install needs</a></li>
+</ol>
+</section>
+{% endif %}
+
 {% if o.setup %}{% set st = o.setup %}
 <section class="setup" aria-labelledby="ov-setup" data-key="setup">
 <h2 id="ov-setup">Setting up</h2>
-<p class="key">{{ st.done }} of {{ st.steps|length }} steps done. A step is ticked once it has happened.{% if st.demo %} This is the demo, so the services that read new chats are left out on purpose.{% endif %}</p>
+<p class="key">{{ st.done }} of {{ st.steps|length }} steps done. A step is ticked once it has happened.</p>
 <ol>
 {% for s in st.steps %}<li class="{{ 'done' if s.done else s.state }}"><p class="name">{{ s.name }} <span class="tag{{ ' failed' if s.state == 'failed' }}">{{ 'Done' if s.done else s.word }}</span></p>
 <p>{{ s.text }}{% if s.href %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}{% if s.key == 'summary' and s.done %} <a href="/people/{{ st.first }}">Read the first one</a>{% endif %}</p></li>
@@ -80,6 +92,6 @@ Telegram, or by uploading an export of one chat.</p>
 <p>{% if o.chats %}{{ o.chats.text }}{% else %}No chats have come in yet.{% endif %}{% if o.chats and o.chats.old %} <a href="/import">Bring in new messages</a>{% endif %} <a href="/chats">See your chats</a></p>
 </section>
 
-<p class="ov-system{{ ' bad' if not o.system.ok }}" data-key="system">{{ o.system.text }}{% for href, words in o.system.links %} <a href="{{ href }}">{{ words }}</a>{% endfor %} <a href="/status">See Status</a></p>
+<p class="ov-system{{ ' bad' if not o.system.ok and not is_demo() }}" data-key="system">{% if is_demo() %}No worker runs in the demo. The jobs and backups it shows came with it.{{ example() }}{% else %}{{ o.system.text }}{% for href, words in o.system.links %} <a href="{{ href }}">{{ words }}</a>{% endfor %}{% endif %} <a href="/status">See Status</a></p>
 </div>
 {% endblock %}

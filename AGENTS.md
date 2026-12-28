@@ -22,8 +22,10 @@ exports planned). The app is in `app/`, the docs in `docs/`, sorted by who reads
   against the same Postgres server: each empties its database, and a few tests look at the whole server.
 - A change to the dependencies in `app/pyproject.toml` needs `bash tools/lock.sh` (in `app/`) and the rewritten
   `app/requirements/` in the same PR; CI checks they match.
-- CI's Screenshots workflow takes every page on the demo seed at desktop width and 390px and commits them to the
-  repository `kissahq/tealeaves-screenshots` in a folder per PR (`pr-N`). Use those for before and after pictures.
+- CI's Screenshots workflow takes every page on the demo seed at desktop width and 390px and commits those that differ
+  from `main`'s to the repository `kissahq/tealeaves-screenshots`, in a folder per PR (`pr-N`). The before picture is in
+  the folder `main` of the same commit, and the folder's README shows both side by side. Use those for before and after
+  pictures.
 
 ## How work runs
 - One issue per change, one PR per issue, branched from main. No stacked PRs. An agent has at most three PRs of new
