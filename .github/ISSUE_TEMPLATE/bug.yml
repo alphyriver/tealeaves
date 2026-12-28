@@ -4,12 +4,12 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Describe structure and counts only. Never paste message content, names or exports from real chats.
+      value: Everyone can read this. Describe structure and counts only. Never paste message content, names, screenshots or exports from real chats; the demo shows most problems too.
   - type: textarea
     id: happens
     attributes:
       label: What happens
-      description: Steps, the page or command, and what it showed. Counts and error messages are fine.
+      description: Steps, the page or command, and what it showed. Counts are fine, and so are error messages and log lines once you have checked them for names.
     validations:
       required: true
   - type: textarea
@@ -21,9 +21,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version or commit
-      description: The release (Status page) or the commit, and whether it's the server or a local stack.
+      label: Version
+      description: The release (the foot of the Status page, or docker compose images), or the commit if you built it yourself.
   - type: textarea
     id: notes
     attributes:
-      label: Cause and fix, if known
+      label: Cause and fix, if you know them

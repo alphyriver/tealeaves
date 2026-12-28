@@ -74,7 +74,7 @@ How each of these works, and where it still depends on you: [privacy and anonymi
 
 ## Status
 
-Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md). Summary and rating quality depend on the model you run. Every reading of a person comes from a model: your own local model, with a reviewing model as a second rater through the MCP server. The app doesn't ask you for ratings. The Checks page shows how far each metric is checked, and two models agreeing shows they are consistent, not that they are right. The [metrics reference](docs/reference/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says where reading people from chats is weak evidence.
+Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md), and the [versioning policy](docs/reference/stability.md#what-each-kind-of-release-may-change) says what an update may change. Summary and rating quality depend on the model you run. Every reading of a person comes from a model: your own local model, with a reviewing model as a second rater through the MCP server. The app doesn't ask you for ratings. The Checks page shows how far each metric is checked, and two models agreeing shows they are consistent, not that they are right. The [metrics reference](docs/reference/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says where reading people from chats is weak evidence.
 
 ## Roadmap
 
