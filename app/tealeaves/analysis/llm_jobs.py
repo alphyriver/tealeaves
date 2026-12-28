@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, health, jobs
+from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
@@ -363,6 +363,9 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         return {"skipped": "not tracked or excluded"}  # untracked or excluded after this job was queued
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
+    again = {"again": scope["again"]} if scope.get("again") else {}
+    if again:  # and those by an earlier model, which you asked for (#411)
+        todo = model_switch.with_earlier(ctx.conn, ctx.c, ctx.run_id, scope, todo)
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
@@ -405,7 +408,8 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
             # A new summary has no vector yet, and one written again has lost its own (#278). Queued with each one, so
             # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
             # they come first; otherwise indexing runs once, after everything else.
-            jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
+            # Made again for days, they are indexed after each chat, as search wouldn't find them until the end.
+            jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) or again else 95)
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
         reads.append(read)
@@ -419,7 +423,8 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
             raise ctx.none_worked("session_summary: no conversation could be summarised; " + "; ".join(errors))
     goes_on = unread and done > 0  # only while conversations are summarised, so it ends
     if goes_on:
-        jobs.enqueue(ctx.conn, "session_summary", {"chat_id": chat_id, "rest": True}, priority=55)
+        jobs.enqueue(ctx.conn, "session_summary", {"chat_id": chat_id, "rest": True, **again},
+                     priority=model_switch.PRIORITY if again else 55)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if not goes_on:
         if chat[0] == "direct" and chat[1]:

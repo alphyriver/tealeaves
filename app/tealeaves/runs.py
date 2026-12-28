@@ -64,11 +64,15 @@ def config_hash(conf: dict[str, Any]) -> str:
 def start(conn, kind: str, c, job_id: int | None = None, models: dict | None = None,
           versions: dict | None = None) -> int:
     """Record a run and commit it, so it is kept even if the work then fails and rolls back."""
-    conf = run_config(c)
+    conf, models = run_config(c), models or {}
+    alias = c.get("analysis.models.local") or "local-reader"
+    reader, revision = model_behind(models.get("litellm"), models.get("model_server"), alias, server_id(c, alias))
     run_id = conn.execute(
-        """INSERT INTO analysis_runs (kind, job_id, code_version, config_hash, config, models, versions)
-           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (kind, job_id, code_version(), config_hash(conf), Jsonb(conf), Jsonb(models or {}), Jsonb(versions or {})),
+        """INSERT INTO analysis_runs (kind, job_id, code_version, config_hash, config, models, versions, reader_model,
+                                      reader_revision)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+        (kind, job_id, code_version(), config_hash(conf), Jsonb(conf), Jsonb(models), Jsonb(versions or {}), reader,
+         revision),
     ).fetchone()[0]
     conn.commit()
     return run_id

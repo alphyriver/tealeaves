@@ -14,6 +14,7 @@ from . import eligible, embedding, jobs, logs
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
 from .llm import embed_alias
 from .privacy import gate
+from .runs import short_model
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
@@ -210,15 +211,17 @@ def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
         return {}
     rows = conn.execute(
         f"""SELECT s.id, s.started_at, s.message_count, coalesce(p.display_name, ch.title, 'a chat'), ch.kind,
-                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}, ch.id
+                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}, ch.id,
+                  CASE WHEN f.route = 'local' THEN r.reader_model END
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.deleted_at IS NULL
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+           LEFT JOIN analysis_runs r ON r.id = f.run_id
            WHERE s.id = ANY(%s)""", (list(session_ids),)).fetchall()
     return {sid: {"id": sid, "started": started, "messages": n, "who": who, "group": kind != "direct",
                   "person_id": pid, "chat_id": chat, "summary": (payload or {}).get("summary"),
-                  "read": read if payload else None}
-            for sid, started, n, who, kind, pid, payload, read, chat in rows}
+                  "read": read if payload else None, "model": short_model(model)}
+            for sid, started, n, who, kind, pid, payload, read, chat, model in rows}
 
 
 def in_chat(conn, chat_id: int, page: int, per_page: int = PAGE) -> dict:

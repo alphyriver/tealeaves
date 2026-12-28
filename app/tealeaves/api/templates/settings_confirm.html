@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Rewrite the summaries?{% endblock %}{% block body %}
-<p class="lede">This change writes summaries again on your own model. Nothing is saved until you confirm.</p>
+<p class="lede">{{ 'This change writes summaries again on your own model. Nothing is saved until you confirm.' if saves else 'This writes summaries again on your own model. Nothing starts until you confirm.' }}</p>
 {% for i in items %}
 <h2>{{ i.title }}</h2>
 {% for line in i.lines %}<p>{{ line }}</p>{% endfor %}
@@ -10,7 +10,7 @@ everything else keep working while it runs; Status shows the work left.</p>
 <form method="post" action="{{ action }}">
 {% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 <input type="hidden" name="confirmed" value="1">
-<p class="controls"><button class="primary">Save and rewrite the summaries</button>
-<a href="/settings/{{ sec.id }}">Cancel and keep the current settings</a></p>
+<p class="controls"><button class="primary">{{ 'Save and rewrite' if saves else 'Rewrite' }} the summaries</button>
+<a href="/settings/{{ sec.id }}">Cancel and keep the current {{ 'settings' if saves else 'summaries' }}</a></p>
 </form>
 {% endblock %}

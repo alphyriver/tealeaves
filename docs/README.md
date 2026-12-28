@@ -15,6 +15,7 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 | [Settings and keys](install/settings.md) | Every line in `.env`, and keeping the install in git |
 | [Updating](install/updating.md) | Moving to a new release, and checking where an image came from |
 | [Local models](install/local-models.md) | The bundled Ollama, your own model server, running without a GPU, comparing models, speed |
+| [Switching a model](install/switching-models.md) | What another reading or search model changes, how long it takes, going back |
 | [An older install](install/older-installs.md) | Updating or moving one that uses `app/docker-compose.yml` |
 | [Postgres](install/postgres.md) | The database image, coming from tealeaves 0.6.0 or older, rebuilding text indexes |
 
