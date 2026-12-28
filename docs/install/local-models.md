@@ -83,11 +83,11 @@ About these lines:
 - tealeaves also asks the reader's server which models it has, and each model job records them: llama-server in router
     mode gives the settings that pick the weights and shape the output, a single-model llama-server gives size, parameter
     count and quantisation, and other servers may give only the model id.
-- Keep it on your own network, and the model gateway too. When the reader's address or the gateway's is outside it, the app
-    treats that model as an outside one: it reads stand-ins only, and nothing is sent to an outside model or the reviewing
-    model. The same holds while the app can't tell where the reader runs: the gateway gives no list of its models, or an
-    address can't be looked up. When the embedding model's address or the gateway's is outside it, nothing is sent to that model, so questions
-    and search by meaning are off
+- Keep it on your own network, and the model gateway too. When the reader's address or the gateway's is outside it, the
+    app treats that model as an outside one: it reads stand-ins only, which can miss a name that the app doesn't know,
+    and nothing is sent to an outside model or the reviewing model. The same holds while the app can't tell where the
+    reader runs: the gateway gives no list of its models, or an address can't be looked up. When the embedding model's
+    address or the gateway's is outside it, nothing is sent to that model, so questions and search by meaning are off
     ([privacy](../reference/privacy.md#how-pseudonymising-works)).
 
 ### Each model on its own server

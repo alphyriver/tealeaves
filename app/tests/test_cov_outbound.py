@@ -41,7 +41,7 @@ class Model:
     def __init__(self):
         self.calls = []
 
-    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         self.calls.append((job_type, route, gate))
         return {"summary": "fine"}
 

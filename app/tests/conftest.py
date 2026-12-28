@@ -140,7 +140,7 @@ def models_here(server_here, monkeypatch):
     """Every model the gateway routes to is on your network (#408): for tests of what is sent to it."""
     from tealeaves import runs
     names = ("local-reader", "local-reader-alt", "local-embed", "model-a", "model-b")
-    monkeypatch.setattr(runs, "read_routes", lambda c: [
+    monkeypatch.setattr(runs, "read_routes", lambda c, **_kw: [
         {"alias": n, "model": f"openai/{n}", "api_base": "http://models:8080/v1"} for n in names])
 
 

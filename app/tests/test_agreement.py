@@ -149,6 +149,8 @@ def test_bakeoff_scores_both_models_against_reviewers_labels(conn, monkeypatch, 
     calls = []
 
     class TwoModels:
+        requests = ()
+
         def __init__(self, c, conn=None):
             pass
 
@@ -211,6 +213,8 @@ def test_bakeoff_with_a_tie_skips_empty_conversations_and_counts_shortened_ones(
     answers = iter(['["a list"]'] + ['{"summary": "same", "counts": {"follow_up_questions_me": 1}}'] * 200)
 
     class Same:
+        requests = ()
+
         def __init__(self, c, conn=None):
             pass
 

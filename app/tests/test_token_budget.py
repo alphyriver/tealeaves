@@ -373,7 +373,7 @@ def test_open_loops_chunks_fit_with_chinese_text(conn):
 class NotesLLM(SmallLLM):
     """Writes period notes when asked for them, citing the first session reference it was given."""
 
-    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         if "notes" in schema.get("required", []):
             self.calls.append({"job_type": "period_notes", "route": route, "messages": messages})
             refs = re.findall(r"\bS\d+\b", messages[1]["content"])
@@ -449,6 +449,23 @@ def test_a_prompt_over_budget_is_never_sent(conn):
     with pytest.raises(budget.PromptTooLong, match="was not sent"):
         ctx.run("topics", "system", "x" * 30_000, [])
     assert ctx.llm.calls == []
+
+
+@needs_db
+@pytest.mark.parametrize("job, window", [("open_loops", 4200), ("topics", 8000), ("person_labels", 16_384), ("self_profile", 16_384)])
+def test_a_prompt_keeps_the_count_it_was_packed_with(conn, job, window):
+    """The model server stops counting in the middle of a job, as once it is outside your network, and the estimate is
+    higher: what was packed is still sent, and what is packed after that is cut smaller (#480)."""
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.llm import estimate_tokens
+    pid = _long_history(conn, sessions=60 if job != "open_loops" else 12)
+
+    class StopsCounting(NotesLLM):
+        def count_tokens(self, text, route="local"):
+            return estimate_tokens(text) * (3 if self.calls else 1)
+    ctx = _ctx(conn, llm=StopsCounting(window), c=_cfg(analysis__label_window_days=1000, analysis__open_loops_window_days=1000))
+    out = getattr(llm_jobs, f"job_{job}")(ctx, {"person_id": pid})
+    assert "errors" not in out and "skipped" not in out and len(ctx.llm.calls) >= (2 if job in ("open_loops", "topics") else 1)
 
 
 @needs_db

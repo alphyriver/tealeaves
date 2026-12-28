@@ -21,9 +21,10 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, rebuild
-from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
+from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable, composed
+from ..privacy.anonymiser import (Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable,
+                                  composed)
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -135,6 +136,8 @@ class Ctx:
         self._anon = None
         self.slow: list[ModelTooSlow] = []  # the slow answers of this try, for a job that carries on after one
         self.slow_before = 0  # and those from before the job gave way to another
+        self._counts: dict[str, dict[str, int]] = {}  # by route: the tokens of each text this job has counted
+        self.moved: str | None = None  # where your own model is, once it refused a prompt of this job (#480)
         self.group_later = False  # topics stay ungrouped for now, and the worker is to see to them again (#408, #472)
 
     @property
@@ -170,7 +173,8 @@ class Ctx:
     def budget(self, job_type: str, system: str, kind: str | None = None) -> tb.Budget:
         """The token budget of one call of this job on its route (#81); kind names the call when it isn't the
         job's main one (period notes)."""
-        return tb.Budget(self.llm, self.route(job_type), kind or job_type, system)
+        route = self.route(job_type)
+        return tb.Budget(self.llm, route, kind or job_type, system, counts=self._counts.setdefault(route, {}))
 
     def carry_on(self, e: LLMError) -> None:
         """For a job that keeps what its other calls gave when one fails: raises when the model server is down, which
@@ -218,32 +222,52 @@ class Ctx:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
-        # Only pseudonymise() asks again, and is stricter when it isn't known to be on your network any more.
-        place = gate.reader_place(self.c)
-        stand_ins = _reads_stand_ins(self.c, place != "lan")
-        if stand_ins:
-            # Same replacements as for the reviewing model, but with no preview, log or extra check.
-            try:
-                clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                               sweep=False, numbered=True, leaves=place != "lan")
-            except NameModelUnavailable as e:  # only for one that isn't known to be on your network
-                unsent = _unsent(place, e)
-                if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
-                    # Slow, as the service may still be busy with it: a job of many texts then stops after two.
-                    raise ModelTooSlow(unsent) from e
-                if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
-                    raise LLMError(unsent) from e
-                raise NamesUnchecked(unsent) from e
-            except PresidioUnavailable as e:  # the same, for the other name finder (#454)
-                raise NamesUnchecked(_unsent(place, e)) from e
-            except PresidioFailed as e:  # this text alone
-                raise LLMError(_unsent(place, e)) from e
-            system, user = clean.payload["system"], clean.payload["user"]
-        res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
-                                                {"role": "user", "content": user}], schema, route="local")
-        if stand_ins:
+        # pseudonymise() asks again, and is stricter when it isn't known to be on your network any more. So does the
+        # model client, right before each request, for a text that may hold names (#480).
+        # Once one of a job's prompts was refused, the others for the same finding read stand-ins too: it names one model.
+        place = self.moved or gate.reader_place(self.c)
+        clean = self._cleaned(job_type, system, user, place) if _reads_stand_ins(self.c, place != "lan") else None
+        try:
+            res = self._ask_your_own(job_type, clean, system, user, schema, place)
+        except (NotOnYourNetwork, PlaceUnknown) as e:
+            if place != "lan":
+                raise
+            log.info("%s: your own model isn't known to be on your network any more, so it is asked with stand-ins", job_type)
+            place = self.moved = "unknown" if isinstance(e, PlaceUnknown) else "outside"
+            clean = self._cleaned(job_type, system, user, place)
+            res = self._ask_your_own(job_type, clean, system, user, schema, place)
+        if clean:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
-        return res, route, _marked(self.llm.local_alias, stand_ins)
+        return res, route, _marked(self.llm.local_alias, clean is not None)
+
+    def _cleaned(self, job_type: str, system: str, user: str, place: str) -> CleanPayload:
+        """A prompt for your own model with stand-ins: the same replacements as for the reviewing model, but with no
+        preview, log or extra check. Unless place is lan, nothing is made when what finds names can't
+        read the text."""
+        try:
+            return self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
+                                          sweep=False, numbered=True, leaves=place != "lan")
+        except NameModelUnavailable as e:  # only for one that isn't known to be on your network
+            unsent = _unsent(place, e)
+            if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
+                # Slow, as the service may still be busy with it: a job of many texts then stops after two.
+                raise ModelTooSlow(unsent) from e
+            if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
+                raise LLMError(unsent) from e
+            raise NamesUnchecked(unsent) from e
+        except PresidioUnavailable as e:  # the same, for the other name finder (#454)
+            raise NamesUnchecked(_unsent(place, e)) from e
+        except PresidioFailed as e:  # this text alone
+            raise LLMError(_unsent(place, e)) from e
+
+    def _ask_your_own(self, job_type: str, clean: CleanPayload | None, system: str, user: str, schema: dict,
+                      place: str) -> dict:
+        """One call of your own model. place: the one the text was made for. Stand-ins for a model at home, which the
+        setting asks for, are cleaned less strictly, so names may be left in them."""
+        if clean:
+            system, user = clean.payload["system"], clean.payload["user"]
+        return self.llm.complete_json(job_type, [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                      schema, route="local", with_names=place == "lan")
 
 
 def _unsent(place: str, e: Exception) -> str:
@@ -485,6 +509,7 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         user = fitted
         ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         asked += 1
+        ctx.moved = None  # each summary is a finding of its own, so a refusal holds for that one only
         try:
             res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid],
                                         holds={"messages": len(sent)})
@@ -970,7 +995,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     # Every job locks these in the same order: a person's topics, the note, the model server.
     if stopped or ctx.group_later:
         gate.note_skipped(ctx.conn)
-    if isinstance(stopped, ModelServerDown):
+    if isinstance(stopped, ModelServerDown) and not isinstance(stopped, PlaceUnsaid):  # that one is only slow (#480)
         health.mark_down(ctx.conn, str(stopped), stopped.gateway, stopped.alias)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
     if not_grouped:

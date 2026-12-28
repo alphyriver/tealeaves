@@ -32,7 +32,7 @@ def _routes(monkeypatch, routes, key=True):
     does and the web app and MCP server don't."""
     from tealeaves import runs
     calls = []
-    monkeypatch.setattr(runs, "read_routes", lambda c: calls.append(1) or routes)
+    monkeypatch.setattr(runs, "read_routes", lambda c, **_kw: calls.append(1) or routes)
     real = cfg.read_secret.__wrapped__ if hasattr(cfg.read_secret, "__wrapped__") else cfg.read_secret
 
     def read_secret(name, required=True):
@@ -538,7 +538,7 @@ def test_the_extra_check_reads_a_long_text_in_overlapping_pieces(monkeypatch):
     read = []
 
     class Model:
-        def complete_json(self, job, messages, schema, route):
+        def complete_json(self, job, messages, schema, route, with_names=True):
             text = messages[1]["content"]
             read.append(text)
             items = [{"text": "Quintessa", "kind": "person"}] if "Quintessa" in text else []

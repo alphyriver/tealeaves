@@ -11,7 +11,7 @@ import pytest
 
 from tealeaves import config as cfg
 from tealeaves import llm as llm_mod
-from tealeaves.privacy import outbound
+from tealeaves.privacy import gate, outbound
 
 SCHEMA = {"type": "object", "properties": {"mood": {"type": "string"}}, "required": ["mood"]}
 
@@ -52,6 +52,8 @@ def make(monkeypatch, tmp_path):
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     sleeps = []
     monkeypatch.setattr(llm_mod.time, "sleep", sleeps.append)
+    # Every model is on your network; what is asked before each request is in test_models_on_your_network.py (#480)
+    monkeypatch.setattr(gate, "network_place", lambda *_a: "lan")
     real_client = httpx.Client
 
     def build(gateway, conn=None, **cfg_over):

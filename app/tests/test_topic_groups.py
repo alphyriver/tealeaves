@@ -87,7 +87,7 @@ class GroupingLLM(FakeLLM):
             {"ref": "S1", "topics": [0, 3, 5]}, {"ref": "S2", "topics": [1, 4]}, {"ref": "S3", "topics": [2]},
             {"ref": "S4", "topics": [5]}, {"ref": "S5", "topics": [0, 1, 2]}]}
 
-    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         if "name" not in schema.get("properties", {}):
             return super().complete_json(job_type, messages, schema, route, gate)
         self.calls.append({"job_type": job_type, "route": route, "messages": messages, "schema": schema})

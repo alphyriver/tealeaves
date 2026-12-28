@@ -66,6 +66,12 @@ class PlaceUnknown(ModelServerDown):
     now, as while its container is being replaced (#408). The job waits, though nothing is known to be down."""
 
 
+class PlaceUnsaid(ModelServerDown):
+    """A prompt with names in it was not sent, because the model gateway answers too slowly, or with an error, when it is
+    asked where the model runs (#480). It is there, so only this job waits, and nothing is shown as down. Only for the
+    calls of a job: a command, or a connected app's call, has nothing that could wait."""
+
+
 class ModelChanged(LLMError):
     """The embedding model was replaced while it was asked, so its vectors can't be compared. Asking again is enough."""
 
@@ -123,6 +129,14 @@ _TOO_LONG = ("context size", "context_size", "context length", "context_length",
              "prompt is too long")
 
 
+def _only_slow(e: ModelServerDown) -> bool:
+    """Whether the gateway took the question where a model runs and gave no list in time, or an error, as while it is busy.
+    One that takes no connection, or a proxy that can't reach it, says that it is down."""
+    why = e.__cause__
+    return isinstance(why, httpx.ReadTimeout) or (
+        isinstance(why, httpx.HTTPStatusError) and why.response.status_code not in (502, 503, 504))
+
+
 def _too_long(status: int, text: str) -> str | None:
     """What to say when the answer is that the prompt doesn't fit, else None. Only numbers are taken from the answer."""
     if status not in (400, 413, 500) or not any(w in text.lower() for w in _TOO_LONG):
@@ -163,6 +177,15 @@ def estimate_tokens(text: str) -> int:
     return len(_PIECES.findall(text)) + len(_MORE_PIECES.findall(text))
 
 
+def busy(requests: list[tuple[float, float]]) -> float:
+    """The seconds in which at least one of these requests ran: what a model took, without the waits before its requests."""
+    took, until = 0.0, float("-inf")
+    for began, ended in sorted(requests):
+        took += max(0.0, ended - max(began, until))
+        until = max(until, ended)
+    return took
+
+
 class LLM:
     def __init__(self, c: cfg.Config, conn=None):
         self.c = c
@@ -178,6 +201,7 @@ class LLM:
         self.outside_alias = c.get("analysis.models.outside") or "outside-reader"
         self.embed_alias = embed_alias(c)
         self.answered: set[str] = set()  # the gateway's names for the models that gave an answer, or whose server did
+        self.requests: list[tuple[float, float]] = []  # when each chat request began and ended (busy)
         self.run_id: int | None = None  # the analysis run the calls belong to; the worker sets it (#86)
         # sampling and server settings (#82); see llm in config.DEFAULTS
         self.temperature = _number(c.get("llm.temperature"), 0.2)
@@ -191,7 +215,6 @@ class LLM:
         self._routes_timeout = ROUTES_TIMEOUT
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
-        self._counts_here: bool | None = None  # whether the model server is on your network, once looked up (#408)
 
     # ---------------------------------------------------------------- the way to the gateway
 
@@ -347,13 +370,13 @@ class LLM:
 
     def count_tokens(self, text: str, route: str = "local", model: str | None = None) -> int:
         """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize) and is on your
-        network, since it is counted before any name is replaced (#408), else a conservative estimate. The reviewing
-        model is always estimated. The count is the model's own (an alias; the reader by
-        default): its server id goes with the request, which a router-mode llama-server needs to pick the tokenizer
-        (#186). A server without /tokenize (404) is estimated from then on; any other failure is estimated for a
-        minute, then asked again, so one bad answer doesn't turn exact counts off for good. A server that answers but has
-        to load its model first gets TOKENIZE_WAKE_SECONDS for it, or TOKENIZE_SECONDS while the last wait was in vain
-        (#485)."""
+        network, asked before each count, since it is counted before any name is replaced (#408, #480), else a
+        conservative estimate. The reviewing model is always estimated. The count is the model's own (an alias; the
+        reader by default): its server id goes with the request, which a router-mode llama-server needs to pick the
+        tokenizer (#186). A server without /tokenize (404) is estimated from then on; any other failure is estimated for
+        a minute, then asked again, so one bad answer doesn't turn exact counts off for good. A server that answers but
+        has to load its model first gets TOKENIZE_WAKE_SECONDS for it, or TOKENIZE_SECONDS while the last wait was in
+        vain (#485)."""
         if route == "local" and self._tokenize is not False and time.monotonic() >= self._tokenize_after:
             root = self._server_root()
             if root and self._counts_on_your_network(root) and self._serves(model or self.local_alias):
@@ -365,6 +388,8 @@ class LLM:
                     body["model"] = server_model
                 try:
                     r = self._ask_tokenize(root, body, {"Authorization": f"Bearer {key}"} if key else {})
+                    if r is None:  # it isn't on your network any more
+                        return estimate_tokens(text)
                     if r.status_code == 404:
                         self._tokenize = False  # not this server: estimate from here on
                         return estimate_tokens(text)
@@ -379,9 +404,9 @@ class LLM:
                              type(e).__name__, TOKENIZE_RETRY_SECONDS)
         return estimate_tokens(text)
 
-    def _ask_tokenize(self, root: str, body: dict, headers: dict) -> httpx.Response:
-        """The model server's answer to a count. One that is down is noticed at once, as it takes no connection; one that
-        took it, or says 503 while it loads, is waited for."""
+    def _ask_tokenize(self, root: str, body: dict, headers: dict) -> httpx.Response | None:
+        """The model server's answer to a count, or None when it left your network while it was waited for. One that is
+        down is noticed at once, as it takes no connection; one that took it, or says 503 while it loads, is waited for."""
         from .privacy import gate
 
         until = time.monotonic() + (TOKENIZE_SECONDS if root in _NEVER_WOKE else TOKENIZE_WAKE_SECONDS)
@@ -399,18 +424,17 @@ class LLM:
                 _NEVER_WOKE.add(root)
                 return r
             time.sleep(TOKENIZE_AGAIN_SECONDS)
+            if not self._counts_on_your_network(root):
+                return None
 
     def _counts_on_your_network(self, root: str) -> bool:
-        """Whether the model server may be sent text to count: only at an address on your network. One that can't be
-        looked up is asked about again after a minute, and estimated meanwhile."""
+        """Whether the model server may be sent text to count: only at an address on your network, looked up now and never
+        remembered (#480). One that can't be looked up is asked about again after a minute, and estimated meanwhile."""
         from .privacy import gate
-        if self._counts_here is None:
-            place = gate.address_place(root)
-            if place == "unknown":
-                self._tokenize_after = time.monotonic() + TOKENIZE_RETRY_SECONDS
-                return False
-            self._counts_here = place == "lan"
-        return self._counts_here
+        place = gate.address_place(root)
+        if place == "unknown":
+            self._tokenize_after = time.monotonic() + TOKENIZE_RETRY_SECONDS
+        return place == "lan"
 
     def _usage(self, route, model, job_type, usage, valid: bool | None = None, seconds: float | None = None):
         if self.conn is None or not usage:
@@ -473,13 +497,34 @@ class LLM:
             raise ModelTooSlow(f"the model gateway stopped waiting for the model after {seconds:.0f} seconds "
                                "(request_timeout in its config)", server_up=True)
 
+    def _may_read_names(self, alias: str) -> None:
+        """Return only while the model runs on your network, asked now (gate.require_on_network, #480). A gateway that
+        misses an answer is asked twice more, which takes none of the request's own tries."""
+        from .privacy import gate
+        for attempt in range(3):
+            try:
+                return gate.require_on_network(self.c, alias, timeout=ROUTES_TIMEOUT)
+            except (NotOnYourNetwork, PlaceUnknown):
+                gate._forget_place()  # what was remembered said otherwise
+                raise
+            except ModelServerDown as e:
+                if attempt == 2:
+                    if self.run_id is None or not _only_slow(e):
+                        raise
+                    raise PlaceUnsaid("nothing was sent, because the model gateway is too slow, or fails, to say where "
+                                      f"the model {alias} runs", alias=alias) from e
+            time.sleep(5 * (attempt + 1))
+
     def chat(self, alias: str, messages: list[dict], json_mode: bool = True, temperature: float | None = None,
-             schema: dict | None = None, max_tokens: int | None = None) -> tuple[str, dict]:
+             schema: dict | None = None, max_tokens: int | None = None, with_names: bool = True) -> tuple[str, dict]:
         """One chat call. temperature defaults to llm.temperature. On the local route, schema goes into
         response_format when llm.json_schema is on, and llm.cache_prompt and llm.thinking are passed on.
         max_tokens caps the answer (#200); why the answer stopped is kept in last_finish_reason ("length" when
         the cap or the context cut it off), and the answer and its usage in last_text and last_usage, so a job
-        can say in counts why an answer failed (#59)."""
+        can say in counts why an answer failed (#59).
+        with_names: the messages may hold names, so where the model runs is asked right before each request, and they go
+        only to one on your network (#480). NotOnYourNetwork or PlaceUnknown at once otherwise. Only for text that was
+        cleaned for a model outside, or that the app made up, may a caller say False."""
         local = alias != self.outside_alias
         # disable_fallbacks: LiteLLM would pass the text on to another model, maybe outside, when this one is down (#408)
         body: dict = {"model": alias, "messages": messages, "disable_fallbacks": True,
@@ -498,9 +543,14 @@ class LLM:
         if local and self.thinking_off:
             body["chat_template_kwargs"] = {"enable_thinking": False}
         for attempt in range(3):
+            if with_names:
+                self._may_read_names(alias)
             t0 = time.monotonic()
             try:
-                r = self._post("/chat/completions", body, direct=self._straight())
+                try:
+                    r = self._post("/chat/completions", body, direct=with_names or self._straight())
+                finally:
+                    self.requests.append((t0, time.monotonic()))
             except httpx.ReadTimeout as e:  # asked once: another wait as long would hold up the jobs behind this one
                 raise self._no_answer(e, alias, local) from e
             except httpx.HTTPError as e:
@@ -530,18 +580,19 @@ class LLM:
         raise LLMError("LiteLLM failed after retries")
 
     def complete_json(self, job_type: str, messages: list[dict], schema: dict, route: str = "local",
-                      gate: object | None = None, max_tokens: int | None = None) -> dict:
+                      gate: object | None = None, max_tokens: int | None = None, with_names: bool = True) -> dict:
         """One call whose answer must be JSON matching schema, retried once. On the local route the answer is
         capped at the room the token budget keeps for this job (#200), so a model that keeps going can't fill
         the context. A wrong answer is retried with the error; one that was cut off isn't sent back, since it
-        and the prompt may not fit together: the prompt is asked again with a note to answer briefly."""
+        and the prompt may not fit together: the prompt is asked again with a note to answer briefly.
+        with_names: as for chat(). The outside route has its own guard, the gate object."""
         from .analysis.budget import ANSWER_TOKENS, DEFAULT_ANSWER
         from .privacy import outbound
 
         if route == "outside":
             if gate is not outbound.GATE:
                 raise PermissionError("the outside model route can only be called from the anonymising module")
-            alias = self.outside_alias
+            alias, with_names = self.outside_alias, False
             cap = max_tokens
         else:
             alias = self.local_alias
@@ -549,15 +600,15 @@ class LLM:
         msgs = list(messages)
         last_err = None
         for attempt in range(2):  # validate, retry once with the error
-            t0 = time.monotonic()
+            before = len(self.requests)
             try:
-                text, usage = self.chat(alias, msgs, schema=schema, max_tokens=cap,
+                text, usage = self.chat(alias, msgs, schema=schema, max_tokens=cap, with_names=with_names,
                                         temperature=self.rating_temperature if job_type in RATING_JOBS else None)
             except PromptTooLong:
                 if attempt:  # the prompt fitted: only with the wrong answer added is it too long
                     break
                 raise
-            seconds = time.monotonic() - t0
+            seconds = busy(self.requests[before:])
             cut_off = getattr(self, "last_finish_reason", None) == "length"
             try:
                 data = json.loads(_strip_fences(text))

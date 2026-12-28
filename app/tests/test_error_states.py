@@ -90,7 +90,7 @@ def test_which_failures_mean_the_model_server_is_down(monkeypatch, answer, down)
     monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)
     llm, alias = _llm(answer)
     with pytest.raises(llm_mod.LLMError) as e:
-        llm.chat(alias, [{"role": "user", "content": "hi"}])
+        llm.chat(alias, [{"role": "user", "content": "hi"}], with_names=False)
     assert isinstance(e.value, llm_mod.ModelServerDown) is down
 
 
@@ -99,7 +99,7 @@ def test_a_outside_outage_is_not_the_model_server(monkeypatch):
     monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)
     llm, alias = _llm(lambda r: httpx.Response(503, text="overloaded"), outside=True)
     with pytest.raises(llm_mod.LLMError) as e:
-        llm.chat(alias, [{"role": "user", "content": "hi"}])
+        llm.chat(alias, [{"role": "user", "content": "hi"}], with_names=False)
     assert not isinstance(e.value, llm_mod.ModelServerDown)
 
 

@@ -130,9 +130,9 @@ def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved
     c = cfg.Config.load(conn)
     places = {}
     monkeypatch.setattr(gate, "gateway_outside", lambda c: False)
-    monkeypatch.setattr(gate, "network_place", lambda c, alias: places["embedding"])
+    monkeypatch.setattr(gate, "network_place", lambda c, alias, *_a: places["embedding"])
     monkeypatch.setattr(gate, "_place_from_routes", lambda routes, alias: places["reader"])
-    monkeypatch.setattr("tealeaves.runs.read_routes", lambda c: [{"alias": "local-reader"}])
+    monkeypatch.setattr("tealeaves.runs.read_routes", lambda c, **_kw: [{"alias": "local-reader"}])
 
     def listed(reader, embedding):
         places.update(reader=reader, embedding=embedding)
