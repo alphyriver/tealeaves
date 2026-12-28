@@ -15,13 +15,31 @@ If an upload breaks off, upload the export again. The half that was saved is del
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 
-**An export of one chat** (the chat's menu, Export chat history) doesn't say who you are. In a one-to-one chat the app
-works it out: the other sender is you. A group on its own doesn't show which messages are yours, and the import's page
-says so. Upload your account data with "Account information" ticked, connect Telegram and pull, or set your Telegram user
-id under Settings, Account: the messages become yours at that import or pull.
+**An export of one chat** (the chat's menu, Export chat history) doesn't say who you are. **Upload only exports you made
+yourself.** While tealeaves doesn't know you yet, it takes the sender of a one-to-one chat who isn't the chat as you, and
+the import's page names them. Once it knows you, it takes nobody else: an export from an account you no longer use needs
+its account data, with "Account information" ticked. A group on its own doesn't show which messages are yours, and the
+import's page says so. Upload your account data with "Account information" ticked, connect Telegram and pull, or set your
+Telegram user id under Settings, Account: the messages become yours at that import or pull.
 
 If an earlier version already stored you as a second person, the same three join the two. Uploading the same file again
 does nothing, and a one-to-one export alone never joins people.
+
+### If someone else was taken as you
+
+This happens when the first export uploaded was someone else's. Deleting its chats removes their messages, but the sender
+stays counted as you, also in later imports. Nothing on the pages undoes that yet. On a new install, start again with an
+empty database. **This deletes everything stored in it**, settings and accounts made on the pages included:
+
+```bash
+docker compose stop api worker importer mcp backup   # and grafana, if it runs
+docker compose exec -T postgres dropdb -U tealeaves tealeaves
+docker compose exec -T postgres createdb -U tealeaves tealeaves
+docker compose up -d
+```
+
+Then upload your own export. On an install with more in it, [restore a backup](backups.md#restoring) from before that
+upload instead.
 
 **HTML exports** work too, with less detail. They carry no ids for people, only names, so someone who also comes in through
 JSON or a pull can show up as two people, and edits aren't recorded. In a one-to-one chat the app works out which name is

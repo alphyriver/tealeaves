@@ -38,6 +38,15 @@
 </table>
 </section>
 
+{% if r and r.guess %}{% set g = r.guess %}<section data-key="owner-guess">
+<h2>Who you are</h2>
+<p class="prose">This export doesn't say who you are, so tealeaves took {% if g.name %}<b>{{ g.name }}</b> (Telegram id {{ g.number }}){% else %}the sender with Telegram id {{ g.number }}{% endif %} as you, from
+{%- if g.kind == 'saved' %} your Saved Messages.
+{%- elif g.title %} your chat with {{ g.title }}, as the other sender there.
+{%- else %} a chat that isn't here any more.{% endif %}</p>
+<p class="prose">Not you? Then this export was someone else's. Deleting its chats removes their messages, but that sender stays counted as you. For now only <a href="{{ source().url|replace('/tree/', '/blob/') if '/tree/' in source().url else source().url ~ '/blob/main' }}/docs/guides/importing.md#if-someone-else-was-taken-as-you" rel="noreferrer">starting again with an empty database</a> undoes that.</p>
+</section>{% endif %}
+
 {% if r and r.owner %}<section data-key="owner">
 <h2>Your messages</h2>
 <p class="prose">{% if r.owner == 'apart' %}Your messages in this export are under a separate person here, not under you, because an earlier import stored them that way.

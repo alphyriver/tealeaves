@@ -66,8 +66,12 @@ def _people(conn):
     return _one(conn, "SELECT count(*) FROM persons")
 
 
+def _report(conn, res, key):
+    return _one(conn, "SELECT report->>%s FROM imports WHERE id = %s", key, res["import_id"])
+
+
 def _owner(conn, res):
-    return _one(conn, "SELECT report->>'owner' FROM imports WHERE id = %s", res["import_id"])
+    return _report(conn, res, "owner")
 
 
 @pytest.mark.parametrize("senders", [[ME, KAI], [KAI, ME], [ME, ME]])
@@ -121,17 +125,54 @@ def test_an_owner_already_known_is_used_first(conn, load):
     assert _one(conn, "SELECT member_count FROM chats WHERE platform_chat_id = '100'") == 3
 
 
-def test_an_export_from_an_old_account_of_yours_is_yours_too(conn, load):
+@pytest.mark.parametrize("data", [_chat(ROBIN, [ROBIN, OLD_ME], name="Robin Vale"),
+                                  _chat(OLD_ME, [OLD_ME], "saved_messages"),
+                                  _chat(ME, [ROBIN], name="Sam Orlo", text="theirs")])
+@pytest.mark.parametrize("stored", [False, True])
+def test_once_you_are_known_nobody_else_is_taken_as_you(conn, load, data, stored):
+    """Someone else's export: their chat with a third person, their Saved Messages, their chat with you."""
     load(_full([_chat(KAI, [KAI, ME])]))
-    load(_chat(ROBIN, [ROBIN, OLD_ME], name="Robin Vale"))
-    assert _mine(conn) == [False, True, False, True]
+    if stored:  # met in a group of yours before
+        load(_group([ROBIN, OLD_ME]))
+    res = load(data)
+    assert db.me_person_id(conn) not in (_whose(conn, ROBIN), _whose(conn, OLD_ME))
+    assert _owner(conn, res) is None and _report(conn, res, "owner_guess") is None
 
 
-def test_a_chat_with_you_as_the_other_side_makes_nobody_you(conn, load):
-    """An export someone else made of their chat with you."""
-    load(_full([_chat(KAI, [KAI, ME])]))
-    load(_chat(ME, [ROBIN], name="Sam Orlo", text="theirs"))
-    assert _whose(conn, ROBIN) != db.me_person_id(conn)
+def test_a_bare_number_is_never_compared_with_the_chats_id(conn, load):
+    chat = _chat(KAI, [KAI, ME])
+    chat["messages"][0]["from_id"] = str(KAI)  # the other side, without "user" before it
+    chat["messages"] = chat["messages"][:1]
+    load(chat)
+    assert _whose(conn, KAI) != db.me_person_id(conn) and _mine(conn) == [False]
+
+
+def test_the_page_names_who_was_taken_as_you_and_from_which_chat(conn, load):
+    from fastapi.testclient import TestClient
+
+    from tealeaves import chats
+    from tealeaves.api.app import app
+    res = load(_chat(KAI, [KAI, ME]))
+
+    def page():
+        return TestClient(app).get(f"/import/history/{res['import_id']}").text.replace("&#39;", "'")
+    assert "<b>Sam Orlo</b> (Telegram id 11) as you" in page() and "your chat with Kai Moreau" in page()
+    # deleting the chat takes the name from the import, and leaves the sender counted as you: what the page says
+    chats.delete(conn, _one(conn, "SELECT id FROM chats"), keep_out=False)
+    conn.commit()
+    assert "Sam Orlo" not in page() and "sender with Telegram id 11 as you, from a chat that isn't here" in page()
+    assert _whose(conn, ME) == db.me_person_id(conn)
+
+
+@pytest.mark.parametrize("data,words", [(_chat(ME, [ME], "saved_messages"), "from your Saved Messages"),
+                                        (_full([_chat(KAI, [KAI, ME])]), None)])
+def test_the_page_says_saved_messages_told_and_nothing_where_the_export_said(conn, load, data, words):
+    from fastapi.testclient import TestClient
+
+    from tealeaves.api.app import app
+    res = load(data)
+    page = TestClient(app).get(f"/import/history/{res['import_id']}").text
+    assert ("<h2>Who you are</h2>" in page) is bool(words) and (words is None or words in page)
 
 
 def test_a_second_person_from_before_is_left_until_something_names_you(conn, load):
