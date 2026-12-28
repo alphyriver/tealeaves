@@ -1,9 +1,9 @@
-{% extends "base.html" %}{% block title %}Apps{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_demo.html" import example, examples, off, why %}{% block title %}Apps{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set qerror = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error or qerror %}<p class="bad">{{ error or qerror }}</p>{% endif %}
 <p class="lede">Apps that may ask tealeaves questions, each with a token of its own. They get stand-ins such as Person_001 and never real names, whatever the token. <a href="/requests#sent">See what was sent to them</a></p>
 {% if not mcp_on %}<p class="bad">The MCP server is off: mcp.enabled is false in config.yaml, so no app can connect.</p>{% endif %}
-{% if mcp_down %}<div class="notice bad-notice" role="alert"><p class="title">The MCP server isn't answering.</p>
+{% if mcp_down and not is_demo() %}<div class="notice bad-notice" role="alert"><p class="title">The MCP server isn't answering.</p>
 <p> Connected apps can't reach tealeaves until it is back.
 {% if mcp_live %}Asked at {{ mcp_live.at }}: {{ mcp_live.why }}.{% elif mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
 <a class="button-link" href="/apps">Reload to check again</a></div>{% endif %}
@@ -17,6 +17,8 @@
 
 <section class="wide" aria-labelledby="tokens">
 <h2 id="tokens">Tokens</h2>
+{{ examples("These tokens and their use came with the demo.") }}
+{{ why('apps', 'demo-apps') }}
 {% if created %}
 <div class="created" role="status">
 <p><b>Token "{{ created.name }}" {{ 'rotated' if created.rotated else 'created' }}.</b> Copy it now: it won't be shown again.{% if created.rotated %} The old value keeps working for 10 minutes, so you have time to update the app.{% endif %}</p>
@@ -36,7 +38,7 @@
 <form method="post" action="/apps/tokens/{{ t.id }}/scope"><input type="hidden" name="preset" value="custom">
 {% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name in t.scope %} checked{% endif %}> {{ label }}</label>{% endfor %}
 <button>Save</button></form></details></td>
-<td class="acts"><form class="inline" method="post" action="/apps/tokens/{{ t.id }}/rotate"><button>Rotate</button></form>
+<td class="acts"><form class="inline" method="post" action="/apps/tokens/{{ t.id }}/rotate"><button{{ off('apps', 'demo-apps') }}>Rotate</button></form>
 <details class="revoke"><summary class="danger" aria-label="Revoke {{ t.name }}">Revoke</summary>
 <form method="post" action="/apps/tokens/{{ t.id }}/revoke"><p>Every app using {{ t.name }} is refused from its next call{{ ', and it was last used ' ~ t.used|lower if t.used != 'Never' else '; none has used it yet' }}. It can't be undone: to connect again, make a new token.</p>
 <button class="danger">Revoke {{ t.name }}</button></form></details></td>
@@ -47,8 +49,8 @@
 <td class="acts">{% if server_token_env %}<span class="muted">Set by {{ server_token_env }} in the server's environment</span>
 {% elif server_token_on %}<details class="revoke"><summary class="danger" aria-label="Turn off the server token">Turn off</summary>
 <form method="post" action="/apps/server-token"><input type="hidden" name="on" value="0"><p>Every app using the server token is refused from its next call{{ ', and it was last used ' ~ server_used|lower if server_used != 'Never' else '; none has used it yet' }}. You can turn it on again here.</p>
-<button class="danger">Turn off the server token</button></form></details>
-{% else %}<form class="inline" method="post" action="/apps/server-token"><input type="hidden" name="on" value="1"><button aria-label="Turn on the server token">Turn on</button></form>{% endif %}</td>
+<button class="danger"{{ off('apps', 'demo-apps') }}>Turn off the server token</button></form></details>
+{% else %}<form class="inline" method="post" action="/apps/server-token"><input type="hidden" name="on" value="1"><button aria-label="Turn on the server token"{{ off('apps', 'demo-apps') }}>Turn on</button></form>{% endif %}</td>
 </tr>{% endif %}
 </table>
 <p class="key">Rotating makes a new value and stops the old one after 10 minutes. Only a fingerprint of each token is kept, so a lost one can't be shown again.</p>
@@ -60,6 +62,7 @@
 
 <section class="wide" aria-labelledby="new-token-title">
 <h2 id="new-token-title">New token</h2>
+{{ why('apps', 'demo-new-token') }}
 <div class="newapp">
 <form class="newtoken" method="post" action="/apps/tokens">
 <label class="appfield">Name<input type="text" name="name" maxlength="40" placeholder="e.g. laptop" value="{{ form.name or '' }}" required></label>
@@ -68,7 +71,7 @@
 <option value="custom"{% if form.preset == 'custom' %} selected{% endif %}>The tools ticked below</option></select></label>
 <label class="appfield">Stops working<select name="expires">
 {% for key, label in expiry.items() %}<option value="{{ key }}"{% if (form.expires or '') == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-<button class="primary">New token</button>
+<button class="primary"{{ off('apps', 'demo-new-token') }}>New token</button>
 <details class="scope pick"><summary>Pick tools one by one</summary>
 {% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name not in check_tools %} checked{% endif %}> {{ label }}</label>{% endfor %}
 <p class="muted">Used when "Can use" is set to the tools ticked below.</p></details>
@@ -88,7 +91,7 @@
 <label class="appfield" for="mcp-address">Server address</label>
 <div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
 {% if guessed %}<p class="muted">Worked out from this page's address and the MCP port. If apps reach the server another way, set <code>mcp.public_url</code> in config.yaml and it shows here.</p>{% endif %}
-{% if mcp_on and (not mcp_live or mcp_live.ok) %}<p class="muted" id="live-check">{% if mcp_live %}Asked at {{ mcp_live.at }}: the MCP server answered.
+{% if mcp_on and (not mcp_live or mcp_live.ok) and not is_demo() %}<p class="muted" id="live-check">{% if mcp_live %}Asked at {{ mcp_live.at }}: the MCP server answered.
 {%- else %}The live check is off, so this page goes by the note the MCP server writes every 5 minutes. To ask it
 directly each time this page opens, set <code>mcp.internal_url</code> in config.yaml to where tealeaves reaches it, such as
 <code>http://mcp:8081</code>.{% endif %}</p>{% endif %}
@@ -101,7 +104,7 @@ a terminal take the same three things: the name <code>tealeaves</code>, the addr
 </section>
 
 <section class="wide" aria-labelledby="calls">
-<h2 id="calls">Calls</h2>
+<h2 id="calls">Calls{{ example() }}</h2>
 {% if calls_total %}<p>{{ "{:,}".format(calls_total) }} call{{ 's' if calls_total != 1 }} so far{% if last_call %}, the last one answered {{ last_call }}{% endif %}.{% if calls_bad %} {{ "{:,}".format(calls_bad) }} {{ 'was' if calls_bad == 1 else 'were' }} refused or failed.{% endif %} <a href="/apps/calls">See every call and what it asked for</a></p>
 {% else %}<p class="key">No calls yet.</p>{% endif %}
 </section>

@@ -14,13 +14,14 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import auth, db
-from . import errors, guard, signin
+from . import demo_off, errors, guard, signin
 from .pages import apps, ask, chats, checks, events, follow_ups, imports, people, requests, runs, settings, status, you
 from .pages.shared import HERE, templates
 
 log = logging.getLogger(__name__)
 app = FastAPI(title="tealeaves", docs_url=None, redoc_url=None)
-app.add_middleware(signin.SignInGate)          # innermost: runs after the two checks below
+app.add_middleware(demo_off.DemoOff, templates=templates)   # innermost: only a signed-in post gets here
+app.add_middleware(signin.SignInGate)          # runs after the two checks below
 app.add_middleware(guard.SameOriginPosts)
 app.add_middleware(guard.ProxyGuard, **guard.from_env())
 app.add_middleware(guard.SecurityHeaders)       # outermost: every response gets them, refusals included

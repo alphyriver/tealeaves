@@ -9,6 +9,7 @@
 {% block head %}{% endblock %}
 </head><body class="bare">
 <main class="door">
+{% from "_demo.html" import notice as demo_line %}{{ demo_line() }}
 <a class="wordmark" href="/"><img src="{{ asset('logo.svg') }}" alt="" width="27" height="27">tealeaves</a>
 <h1>{{ self.title() }}</h1>
 {% block body %}{% endblock %}
