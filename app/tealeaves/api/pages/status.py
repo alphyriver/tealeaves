@@ -54,7 +54,7 @@ def _problems(conn, tz) -> list[dict]:
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     c = cfg.Config.load(conn)
     if gate.unchecked(conn):
-        out.append({"kind": "unchecked"})
+        out.append({"kind": "unchecked", "why": gate.why_stand_ins(c)})
     if c.get("analysis.embeddings", True) and (why := gate.embedding_refused(conn, c)):
         out.append({"kind": "embedding", "why": why})
     return out

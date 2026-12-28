@@ -376,7 +376,8 @@ def test_a_prompt_that_is_longer_than_a_small_context(conn, stack):
     ("reader", "lan", True, "It runs on your own network."),
     ("reader", "outside", True, "so the model is treated as an outside one and reads stand-ins only."),
     ("reader", "unlisted", True, "The model gateway doesn't say where it runs, so the model is treated as an outside one"),
-    ("reader", "unknown", False, "so it can't tell whether the model is on your network. Check LLM_API_BASE in .env."),
+    ("reader", "unknown", False, "so it can't tell whether the model is on your network. It reads stand-ins only until that is "
+     "known. Check LLM_API_BASE in .env."),
     ("embeddings", "outside", False, "outside your network, so nothing is sent to the model"),
     ("comparison", "unlisted", False, "so no comparison uses the model."),
     ("outside", "unknown", True, "It is treated as outside, so it only ever gets stand-ins.")])

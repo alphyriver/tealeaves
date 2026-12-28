@@ -10,6 +10,7 @@ estimates here before you confirm.
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime, time
 
@@ -98,11 +99,72 @@ def regroup_all(conn) -> int:
     return len(ids)
 
 
+# In app state from a switch to real names until no summary from stand-ins is left to write again (#464): {"chats": {id:
+# how the last summary job went}}. A job that runs while your own model isn't known to be on your network finds nothing to
+# do, so the queue alone can't tell.
+NAMES_WAIT_KEY = "summaries_from_names_wait"
+AWAY, TRIED, SETTLED = "away", "tried", "settled"  # it couldn't write from names; it began to; nothing is left for it
+
+
+def after_reads(conn, c) -> int | None:
+    """After a change of what your own model reads: resummarise_all, and the number of chats. None when it is to read names
+    but isn't known to be on your network: nothing would be written again now, so the worker does it once it is."""
+    from .privacy import gate
+
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{NAMES_WAIT_KEY}",))
+    if c.get("analysis.own_model_reads") != "stand_ins":
+        cfg.set_state(conn, NAMES_WAIT_KEY, {"chats": {}})
+        if not gate.reader_on_network(c):
+            return None
+    return resummarise_all(conn, c)
+
+
+def note_read(conn, chat_id: int, how: str) -> None:
+    """The summary job's part, while a switch to real names isn't finished: how it went for this chat."""
+    conn.execute("UPDATE settings SET value = jsonb_set(value, ARRAY['chats', %s], to_jsonb(%s::text)) WHERE key = %s",
+                 (str(chat_id), how, f"state.{NAMES_WAIT_KEY}"))
+
+
+def write_from_names(conn, c) -> int:
+    """The worker's part, once a minute after a switch to real names, while your own model is on your network (by
+    reader_on_network, as the jobs go by it too): queue the chats that still have a summary from stand-ins. Not those with
+    a job already, nor those whose job wrote what it could or failed: what is left there waits for their next import.
+    With none left, the switch is finished. Returns the number of chats queued."""
+    from .analysis import llm_jobs, tiny
+    from .privacy import gate
+
+    note = cfg.get_state(conn, NAMES_WAIT_KEY)
+    if note is None or not gate.reader_on_network(c):
+        return 0
+    left = conn.execute(
+        f"""SELECT s.chat_id,
+                   (SELECT j.status FROM jobs j WHERE j.type = 'session_summary' AND j.scope->>'chat_id' = s.chat_id::text
+                    ORDER BY j.status IN ('done', 'failed'), j.id DESC LIMIT 1)
+            FROM sessions s JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+            WHERE f.model = %(from_stand_ins)s AND s.chat_id IN ({SUMMARY_CHATS}) AND NOT {tiny.skipped_sql(c)}
+            GROUP BY s.chat_id ORDER BY s.chat_id""",
+        {"from_stand_ins": llm_jobs.from_stand_ins(c.get("analysis.models.local") or "local-reader"),
+         "tracked_only": bool(c.get("analysis.tracked_only_llm", True))}).fetchall()
+    how = {chat_id: note["chats"].get(str(chat_id)) for chat_id, _job in left}
+    left = [(chat_id, job) for chat_id, job in left
+            if how[chat_id] != SETTLED and not (how[chat_id] == TRIED and job in ("failed", None))]
+    if not left:
+        conn.execute("DELETE FROM settings WHERE key = %s AND value = %s", (f"state.{NAMES_WAIT_KEY}", json.dumps(note)))
+        return 0
+    again = [chat_id for chat_id, job in left if job in ("done", "failed", None)]
+    _queue_summaries(conn, again)
+    return len(again)
+
+
 def resummarise_all(conn, c) -> int:
     """Queue a summary job for every chat that gets summaries. Summaries written the other way no longer match,
     so each one is written again. Returns the number of chats."""
     ids = [r[0] for r in conn.execute(SUMMARY_CHATS + " ORDER BY ch.id",
                                       {"tracked_only": bool(c.get("analysis.tracked_only_llm", True))}).fetchall()]
-    for rank, chat_id in enumerate(ids):
-        jobs.enqueue(conn, "session_summary", {"chat_id": chat_id}, priority=45 + min(rank, 40))
+    _queue_summaries(conn, ids)
     return len(ids)
+
+
+def _queue_summaries(conn, chat_ids: list[int]) -> None:
+    for rank, chat_id in enumerate(chat_ids):
+        jobs.enqueue(conn, "session_summary", {"chat_id": chat_id}, priority=45 + min(rank, 40))

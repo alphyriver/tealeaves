@@ -4,6 +4,7 @@ outside model, the answers to connected apps that have text in them, and the rev
 Three made-up names that nobody told the app about, each caught by one check alone: Zorbina by the capitalised-word
 pass, quellmark by the extra check, toviq by the name model. Needs DATABASE_URL (see conftest.py).
 """
+import html
 import json
 import os
 
@@ -13,7 +14,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 from test_check_jobs import _archive, _as, _caller, keys  # noqa: E402, F401 - fixtures
 from test_check_jobs import _cfg as _checks_cfg  # noqa: E402
-from test_cov_mcp_server import _finding, _token, archive, secrets  # noqa: E402, F401 - fixtures
+from test_cov_mcp_server import _call, _finding, _token, archive, secrets  # noqa: E402, F401 - fixtures
 
 from tealeaves import config as cfg, embedding  # noqa: E402
 from tealeaves.privacy import anonymiser as an  # noqa: E402
@@ -192,8 +193,8 @@ def test_nothing_goes_out_when_one_of_them_cant_run(conn, keys, monkeypatch):
     with pytest.raises(an.ExtraCheckUnavailable):
         an.Anonymiser(conn, c).pseudonymise(TEXT, "mcp:summaries", every_check=True)
     anon = an.Anonymiser(conn, c, llm=Model())
-    for places in ([True], [False, True]):   # the second: it moved while the name model read the text
-        monkeypatch.setattr(gate, "reader_outside", lambda c: places.pop(0))
+    for places in ([False], [True, False]):   # the second: it moved while the name model read the text
+        monkeypatch.setattr(gate, "reader_on_network", lambda c: places.pop(0))
         with pytest.raises(an.ExtraCheckUnavailable):
             anon.pseudonymise(TEXT, "mcp:summaries", every_check=True)
 
@@ -408,3 +409,44 @@ def test_an_answer_with_text_must_say_what_it_was_made_from(conn, archive):
     from tealeaves.mcp_server import server
     with pytest.raises(PermissionError, match="made from"):
         server._respond("summaries", {"summaries": [TEXT]})
+
+
+@pytest.mark.parametrize("place, why", [("unknown", "as the app can't tell where your own model runs"),
+                                        ("outside", "as your own model counts as outside your network")])
+def test_figures_dont_go_out_without_an_extra_check_that_was_asked_for(conn, everywhere, monkeypatch, place, why):
+    """#464: quellmark, which only the extra check finds, in an answer that counts as figures only."""
+    from test_settings_behaviours import _client, _text
+    from tealeaves.mcp_server import server, tokens
+    monkeypatch.setattr(gate, "reader_place", lambda c: place)
+    payload = {"count": 3, "label": "had tea with quellmark"}
+    said = server._respond("get_metrics", payload, text=False)
+    assert "quellmark" in json.dumps(said)   # what the other checks miss, and why the setting is there
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.llm_sweep_mcp', 'true', 'ui')")
+    conn.commit()
+    before = _logged(conn)
+    with pytest.raises(server.Refused) as e:
+        server._respond("get_metrics", payload, text=False)
+    assert why in str(e.value) and "List that model in the model gateway" in str(e.value)
+    assert "switch off the extra check of figures under Settings, Sharing" in str(e.value)
+    assert _logged(conn) == before and SWEPT == []
+    tid, _value = tokens.create(conn, "laptop", list(tokens.TOOLS))
+    conn.commit()
+    with pytest.raises(Exception, match="List that model in the model gateway"):   # as an app calls it: it is recorded
+        _call("get_metrics", {"metrics": ["messages"]}, tokens.Caller(tid, "laptop", tuple(tokens.TOOLS)))
+    page = html.unescape(_text(_client().get("/apps/calls").text))
+    assert f"Refused: The extra check is on but can't run, {why}." in page and "under Settings, Sharing." in page
+    monkeypatch.setattr(gate, "reader_place", lambda c: "lan")
+    assert "quellmark" not in json.dumps(server._respond("get_metrics", payload, text=False))
+
+
+def test_any_text_that_leaves_waits_for_an_extra_check_that_was_asked_for(conn, keys, monkeypatch):
+    _archive(conn)
+    c = cfg.Config({**cfg.DEFAULTS, "anonymiser": {**cfg.DEFAULTS["anonymiser"], "llm_sweep": True}})
+    for place in ("unknown", "outside"):
+        monkeypatch.setattr(gate, "reader_place", lambda c: place)
+        for purpose, leaves in (("outside:topics", False), ("local:topics", False), ("topics", True)):
+            with pytest.raises(an.ExtraCheckNotRun):
+                an.Anonymiser(conn, c, llm=Model()).pseudonymise("tea with quellmark", purpose, leaves=leaves)
+        an.Anonymiser(conn, c, llm=Model()).pseudonymise("tea with quellmark", "preview")   # it stays here
+    with pytest.raises(an.ExtraCheckNotRun, match="no model was given"):
+        an.Anonymiser(conn, c).pseudonymise("tea with quellmark", "outside:topics")

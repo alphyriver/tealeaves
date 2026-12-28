@@ -9,7 +9,7 @@ import time
 import httpx
 import pytest
 
-from test_cov_llm_jobs import _cfg, _seed
+from test_cov_llm_jobs import _cfg, _seed, _summarise
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -68,31 +68,31 @@ def _nothing_written(conn):
 
 def test_the_time_left_goes_by_the_pace_now_not_an_hours_average(conn):
     from tealeaves.api import figures
-    assert figures._pace(conn, "m") == 0
+    assert figures._pace(conn, ["m"]) == 0
     _summaries(conn, 10, took=1200)
-    assert figures._pace(conn, "m") == 0  # one says little: it may be a very short conversation
+    assert figures._pace(conn, ["m"]) == 0  # one says little: it may be a very short conversation
     _summaries(conn, 1220, took=1200)
-    assert 2.9 <= figures._pace(conn, "m") <= 3.1
+    assert 2.9 <= figures._pace(conn, ["m"]) <= 3.1
     _nothing_written(conn)
     # ten in the slow first part of the hour, then one every four seconds
     _summaries(conn, *range(3500, 500, -300), *range(4, 164, 4), took=300)
-    assert 890 <= figures._pace(conn, "m") <= 910  # the hour's average would be 50 an hour, and 18 times as long
+    assert 890 <= figures._pace(conn, ["m"]) <= 910  # the hour's average would be 50 an hour, and 18 times as long
     _nothing_written(conn)
     _summaries(conn, *range(700, 4200, 700), *range(3504, 3604, 4), took=4)
-    assert figures._pace(conn, "m") < 40  # a model that just got much slower: 900 an hour before
+    assert figures._pace(conn, ["m"]) < 40  # a model that just got much slower: 900 an hour before
 
 
 def test_the_time_left_leaves_a_pause_out(conn):
     from tealeaves.api import figures
     now, before = range(4, 44, 4), range(2700, 2800, 10)  # one every four seconds, after a pause of over 40 minutes
     _summaries(conn, *before, took=10)
-    assert 350 <= figures._pace(conn, "m") <= 370  # nothing for 45 minutes: paused now
+    assert 350 <= figures._pace(conn, ["m"]) <= 370  # nothing for 45 minutes: paused now
     _summaries(conn, *now, took=4)
-    assert 510 <= figures._pace(conn, "m") <= 520  # 20 in 140 seconds of work
+    assert 510 <= figures._pace(conn, ["m"]) <= 520  # 20 in 140 seconds of work
     _nothing_written(conn)
     for age in range(100, 7000, 400):  # other work for five minutes after each: that belongs to the pace
         _summaries(conn, age, took=100)
-    assert 9 <= figures._pace(conn, "m") <= 9.4
+    assert 9 <= figures._pace(conn, ["m"]) <= 9.4
 
 
 def test_the_time_left_right_after_an_outage(conn):
@@ -100,11 +100,11 @@ def test_the_time_left_right_after_an_outage(conn):
     from tealeaves.api import figures
     _summaries(conn, 5, took=30)
     _summaries(conn, 7000, took=30)
-    assert 119 <= figures._pace(conn, "m") <= 121
+    assert 119 <= figures._pace(conn, ["m"]) <= 121
     _nothing_written(conn)
     for back in (4, 5008, 7012):  # two outages close together, three summaries after each
         _summaries(conn, back, back + 4, back + 8, took=4)
-    assert 890 <= figures._pace(conn, "m") <= 910
+    assert 890 <= figures._pace(conn, ["m"]) <= 910
 
 
 def test_the_time_left_knows_summaries_written_side_by_side(conn):
@@ -112,22 +112,22 @@ def test_the_time_left_knows_summaries_written_side_by_side(conn):
     from tealeaves.api import figures
     _summaries(conn, *range(3, 5400, 905), took=905)
     _summaries(conn, *range(8, 5400, 905), took=905)
-    assert 7.9 <= figures._pace(conn, "m") <= 8
+    assert 7.9 <= figures._pace(conn, ["m"]) <= 8
     _nothing_written(conn)
     _summaries(conn, *(n for back in range(3, 9000, 900) for n in range(back, back + 5)), took=896)  # four, and a short one
-    assert 19 <= figures._pace(conn, "m") <= 21
+    assert 19 <= figures._pace(conn, ["m"]) <= 21
     _nothing_written(conn)
     _summaries(conn, *range(0, 9000, 10))  # one every ten seconds, and a long one beside them
     _summaries(conn, 5, took=4000)
-    assert 360 <= figures._pace(conn, "m") <= 380
+    assert 360 <= figures._pace(conn, ["m"]) <= 380
 
 
 def test_the_time_left_goes_by_the_model_in_use(conn):
     from tealeaves.api import figures
     _summaries(conn, *range(10, 6000, 300), took=300, model="slow")  # a job from before the change goes on beside it
-    assert figures._pace(conn, "fast") == 0
+    assert figures._pace(conn, ["fast"]) == 0
     _summaries(conn, *range(0, 40, 4), took=4, model="fast")
-    assert 890 <= figures._pace(conn, "fast") <= 910
+    assert 890 <= figures._pace(conn, ["fast"]) <= 910
 
 
 def test_a_summary_that_is_late_slows_the_pace_until_it_is_stuck(conn):
@@ -138,7 +138,7 @@ def test_a_summary_that_is_late_slows_the_pace_until_it_is_stuck(conn):
         _summaries(conn, *range(since[0], since[0] + 1200, 300), took=300, status="running")  # five minutes each
         for age in since[1:]:
             _summaries(conn, age, took=300, status="running")
-        return round(figures._pace(conn, "m"), 1)
+        return round(figures._pace(conn, ["m"]), 1)
     assert pace(10) == pace(290) == 12
     assert pace(600) == 9.6  # four in 25 minutes
     assert pace(1700) < 6
@@ -147,14 +147,14 @@ def test_a_summary_that_is_late_slows_the_pace_until_it_is_stuck(conn):
     _nothing_written(conn)
     _summaries(conn, 900, 1200, took=300)
     _summaries(conn, took=400, status="running")  # a job's first one
-    assert round(figures._pace(conn, "m"), 1) == 10.3  # two in 700 seconds
+    assert round(figures._pace(conn, ["m"]), 1) == 10.3  # two in 700 seconds
     _nothing_written(conn)
     _summaries(conn, *range(0, 300, 10), took=10)
     _summaries(conn, took=540, status="running")  # a long one, while the others go on
-    assert figures._pace(conn, "m") >= 350
+    assert figures._pace(conn, ["m"]) >= 350
     conn.execute("UPDATE jobs SET started_at = now()")  # taken up again just now: its earlier run says nothing
     conn.execute("DELETE FROM findings WHERE created_at > now() - interval '200 seconds'")
-    assert figures._pace(conn, "m") >= 350
+    assert figures._pace(conn, ["m"]) >= 350
 
 
 def test_the_pace_counts_the_time_the_model_takes(conn):
@@ -162,7 +162,7 @@ def test_the_pace_counts_the_time_the_model_takes(conn):
     model is asked."""
     from test_cov_llm_jobs import FakeLLM
     from tealeaves import worker
-    from tealeaves.analysis.llm_jobs import current_model
+    from tealeaves.analysis.llm_jobs import current_models
     from tealeaves.api import figures
     chat_id, _pid = _seed(conn, sessions=4)
     conn.commit()
@@ -179,7 +179,22 @@ def test_the_pace_counts_the_time_the_model_takes(conn):
     first, last = conn.execute(
         "SELECT min(created_at), max(created_at) FROM findings WHERE kind = 'summary'").fetchone()
     assert 1.5 <= (last - first).total_seconds() < 3
-    assert 4 * 3600 / 4 < figures._pace(conn, current_model(c, "session_summary")) <= 4 * 3600 / 2
+    assert 4 * 3600 / 4 < figures._pace(conn, current_models(c, "session_summary")) <= 4 * 3600 / 2
+
+
+@pytest.mark.parametrize("place, sure, done", [("lan", True, 3), ("unknown", True, 4), ("outside", False, 4), ("outside", True, 1)])
+def test_status_counts_both_kinds_while_the_place_isnt_known(conn, monkeypatch, place, sure, done):
+    """Otherwise a gateway that doesn't say for a moment has every summary shown as an earlier model's (#464)."""
+    from tealeaves.api import figures
+    from tealeaves.privacy import gate
+    chat_id, _pid = _seed(conn, sessions=4)
+    _summarise(conn, chat_id, c=_cfg(analysis__embeddings=False))
+    conn.execute("UPDATE findings SET model = 'local-reader+stand-ins' WHERE id = (SELECT max(id) FROM findings WHERE kind = 'summary')")
+    conn.commit()
+    monkeypatch.setattr(gate, "reader_place", lambda c: place)
+    monkeypatch.setattr(gate, "reader_surely_outside", lambda c: place == "outside" and sure)
+    note = next(s for s in figures.pipeline(conn)["steps"] if s["name"] == "Summarised")["note"]
+    assert note.startswith(f"{done} of 4") and (f"{4 - done} by an earlier model" in note) == (done < 4)
 
 
 def test_the_lede_says_the_time_left(conn):

@@ -31,6 +31,8 @@ from .. import words as vocab
 PREFIX = "tl_"
 ROTATE_GRACE = timedelta(minutes=10)
 NAME_MAX = 40
+NOT_IN_SCOPE = "not in this token's scope"
+DETAIL_MAX = 600   # why a call was refused, which the Apps page shows: a whole sentence or two
 ARG_TEXT_MAX = 64   # an argument recorded with a call is cut to this many characters
 
 # Every tool the MCP server offers, in the order the page lists them, with what it gives in plain words.
@@ -207,7 +209,7 @@ def record_call(conn, caller: Caller | None, tool: str, args: dict, status: str,
         """INSERT INTO mcp_calls (token_id, tool, args, status, detail, size_bytes, outbound_id)
            VALUES (%s, %s, %s, %s, %s, %s, %s)""",
         (caller.id if caller else None, tool[:ARG_TEXT_MAX], Jsonb(_short(args or {})), status,
-         (detail or None) and detail[:200], size, outbound_id))
+         (detail or None) and detail[:DETAIL_MAX], size, outbound_id))
     touch(conn, caller.id if caller else None)
 
 
