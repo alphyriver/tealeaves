@@ -40,7 +40,7 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 | [Threat model](reference/threat-model.md) | What tealeaves protects, from whom, what is left to you, replacing secrets |
 | [Metrics reference](reference/metrics-reference.md) | Every metric and rating, the research behind it, how far to trust it |
 | [Versions, and what 1.x keeps stable](reference/stability.md) | What a major, minor and patch release may change; config keys, migrations and MCP tools, and how one is retired |
-| [Release notes on GitHub](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md) | What each release changed |
+| [Release notes on GitHub](https://github.com/kissahq/tealeaves/releases) | What each release changed, and what to do before and after you update |
 
 ## Developer
 
