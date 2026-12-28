@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Privacy checks{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/requests#checks">Requests</a></p>{% endblock %}
-{% block body %}
+{% block body %}{% if is_demo() %}<p class="key demo-example">The services behind some of these checks don't run in the demo, so they don't pass here.</p>{% endif %}
 <p class="lede">Anything that leaves this server first goes through these checks, which replace names, numbers and places. Your own model reads your chats here, with {{ 'stand-ins in place of real names' if own_reads == 'stand_ins' else 'real names' }}. A question on Ask is answered here by your own model and never sent out. <a href="/settings/sharing">Choose what may leave</a></p>
 
 <h2 id="gate">Before free text goes out</h2>

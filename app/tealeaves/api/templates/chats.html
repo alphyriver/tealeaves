@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import bar, box, pull_cell %}{% block title %}Chats{% endblock %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import bar, box, pull_cell %}{% from "_demo.html" import off, why %}{% block title %}Chats{% endblock %}
 {% block actions %}<a class="button-link" href="/import">Import chats</a>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
@@ -9,7 +9,8 @@
 {% include "_chats_imports.html" %}
 {% else %}
 <p class="lede" id="chats-lede">Every chat tealeaves knows about{% if listed %}, and whether it is pulled {{ 'each night' if nightly else 'from Telegram' }}. {{ "{:,}".format(counts.night) }} of {{ "{:,}".format(counts.all) }} {{ 'is' if counts.night == 1 else 'are' }}{{ ', when you ask' if not nightly }}{% if pulled %}; the last pull, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% endif %}{% endif %}.</p>
-{% if listed and not connected %}
+{% if listed %}{{ why('telegram', 'demo-pull') }}{% endif %}
+{% if listed and not connected and not is_demo() %}
 {% call notice("Telegram isn't connected, so nothing is pulled.", "What you choose here is kept for when it is connected again.", '', 'not-connected') %}<a class="button-link" href="/import#telegram">Connect Telegram</a>{% endcall %}
 {% endif %}
 
@@ -19,11 +20,11 @@
 <p class="key">Nothing is read from {{ 'it' if asked|length == 1 else 'them' }} until you choose.</p>
 {% for a in asked[:6] %}{% set name = a.title or '(no name)' %}<div class="row"><p><b>{{ name }}</b>, {{ 'a direct chat' if a.kind == 'Direct' else ('a group of ' ~ a.members ~ ' people' if a.members else 'a group') }}</p>
 <form class="acts" method="post" action="/chats/pulling"><input type="hidden" name="{{ 'chat' if a.id else 'pid' }}" value="{{ a.id or a.pid }}">
-<button class="primary" name="pull" value="night" aria-label="Pull {{ pulled_when|lower }}: {{ name }}">Pull {{ pulled_when|lower|replace(' i ', ' I ') }}</button> <button name="pull" value="no" aria-label="Don't pull {{ name }}">Don't pull</button></form></div>
+<button class="primary" name="pull" value="night"{{ off('telegram', 'demo-pull') }} aria-label="Pull {{ pulled_when|lower }}: {{ name }}">Pull {{ pulled_when|lower|replace(' i ', ' I ') }}</button> <button name="pull" value="no"{{ off('telegram', 'demo-pull') }} aria-label="Don't pull {{ name }}">Don't pull</button></form></div>
 {% endfor %}
 {% if asked|length > 6 %}<div class="row"><p class="muted">And {{ asked|length - 6 }} more, marked new in the list.</p>
 <form class="acts" method="post" action="/chats/pulling"><input type="hidden" name="which" value="waiting">
-<button name="pull" value="night">Pull all {{ asked|length }}</button> <button name="pull" value="no">Don't pull any</button></form></div>{% endif %}
+<button name="pull" value="night"{{ off('telegram', 'demo-pull') }}>Pull all {{ asked|length }}</button> <button name="pull" value="no"{{ off('telegram', 'demo-pull') }}>Don't pull any</button></form></div>{% endif %}
 </section>
 {% endif %}
 
@@ -61,11 +62,11 @@
 </div>
 {{ pager_of('/chats', paged, {'q': q, 'show': show if show != 'all' else ''}, anchor='#chatlist') }}
 {% if show != 'left' %}<p class="key">Listed by messages.{% if can_edit and show != 'out' %} A switch saves as you press it.{% endif %} Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
-{% if creds and connected and can_edit %}<form method="post" action="/import/dialogs/refresh"><button class="link">Refresh the list from Telegram</button></form>{% endif %}
+{% if creds and connected and can_edit %}<form method="post" action="/import/dialogs/refresh"><button class="link"{{ off('telegram', 'demo-pull') }}>Refresh the list from Telegram</button></form>{% endif %}
 <div id="change-all">{% if can_pull > 1 and can_edit %}
 <details class="folded"><summary>Change all {{ "{:,}".format(can_pull) }} at once</summary>
 <form class="bulk" method="post" action="/chats/pulling"><input type="hidden" name="which" value="shown"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="show" value="{{ show }}">
-<button name="pull" value="night">Pull all {{ "{:,}".format(can_pull) }}</button> <button name="pull" value="no">Don't pull any of them</button>
+<button name="pull" value="night"{{ off('telegram', 'demo-pull') }}>Pull all {{ "{:,}".format(can_pull) }}</button> <button name="pull" value="no"{{ off('telegram', 'demo-pull') }}>Don't pull any of them</button>
 <span class="muted">The one-to-one chats and groups Telegram lists{{ ' that match' if q or show != 'all' }}. Chats you kept out stay out.</span></form></details>
 {% endif %}</div>
 {% elif q %}<p class="muted">No chats match “{{ q }}”. <a href="/chats{{ '?show=' ~ show if show != 'all' }}">Clear the search</a></p>
@@ -92,13 +93,13 @@
 {% if listed and can_edit %}
 <h2 id="new-chats">When a new chat appears on Telegram</h2>
 <form action="/chats/new-chats" method="post" class="choice">
-<fieldset><legend class="visually-hidden">When a new chat appears on Telegram</legend>
+<fieldset{{ off('telegram', 'demo-pull') }}><legend class="visually-hidden">When a new chat appears on Telegram</legend>
 {% for value, label, help in [('pull', 'Pull it', 'From the next pull on.'),
                               ('ask', 'Ask me first', 'It is listed at the top of this page, not pulled, until you answer.'),
                               ('skip', "Don't pull it", 'It stays in the list, for you to choose later.')] %}
 <label><input type="radio" name="answer" value="{{ value }}"{% if answer == value %} checked{% endif %}> {{ label }} <span class="muted">{{ help }}</span></label>
 {% endfor %}</fieldset>
-<button>Save</button>
+<button{{ off('telegram', 'demo-pull') }}>Save</button>
 </form>
 {% endif %}
 {% if can_edit %}<script src="{{ asset('selection.js') }}" data-kind="chats"></script>{% endif %}

@@ -96,7 +96,7 @@ def test_status_and_settings_say_where_a_key_goes_on_each_install(conn, secrets,
     status, server, signin = pages()
     assert "its two keys are lines in .env: S3_ACCESS_KEY and S3_SECRET_KEY." in status
     assert "Passwords and keys are lines of their own in .env and never show here." in server
-    assert "with ADMIN_PASSWORD from the server's .env," in signin and "If you run app/docker-compose.yml or the demo" in signin
+    assert "with ADMIN_PASSWORD from the server's .env," in signin and "If you run app/docker-compose.yml" in signin
     monkeypatch.setenv("TEALEAVES_CONFIG", str(secrets / "config.yaml"))   # app/docker-compose.yml, where such lines do nothing
     status, server, signin = pages()
     assert "its two keys are files: s3_access_key and s3_secret_key in app/secrets. Restart api and importer" in status
@@ -169,6 +169,11 @@ def test_the_keys_the_web_app_cant_read_go_by_the_settings(conn, secrets, monkey
 def test_a_model_server_of_your_own_may_have_a_key_whatever_kind_it_is(conn, secrets, monkeypatch, name, value):
     monkeypatch.setenv(name, value)
     assert "uses MODEL_SERVER_API_KEY (if you gave one)." in _items(conn)["secrets"].text
+
+
+def test_a_model_with_an_address_of_its_own_may_have_a_key_of_its_own(conn, secrets, monkeypatch):
+    monkeypatch.setenv("LLM_EMBED_API_BASE", "http://192.168.1.20:8000/v1")
+    assert "uses LLM_EMBED_API_KEY (if you gave one)." in _items(conn)["secrets"].text
 
 
 def test_a_sign_on_secret_in_a_file_needs_no_session_key(conn, secrets):

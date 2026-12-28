@@ -6,7 +6,8 @@ state, for Status, at most every SAVE_SECONDS. The jobs that need a missing mode
 go on. A download that stops, because the network went or the disk is full, holds up no other, and is tried again a minute
 later, when Ollama carries on where it was.
 
-Only the bundled Ollama is asked. A model server of your own, an Ollama included, keeps the models you put there. The
+Only the bundled Ollama is asked, and only for the models that run on it: each can have an address of its own (#397).
+A model server of your own, an Ollama included, keeps the models you put there. The
 second reader (local-reader-alt) is only for comparing two models, so `tealeaves model-bakeoff` downloads it when used.
 """
 from __future__ import annotations
@@ -33,7 +34,6 @@ NEEDED_BY = {"reading": jobs.CHAT_TYPES, "search": {"embed_sessions", "ask"}}  #
 CHECK_SECONDS = 60
 SAVE_SECONDS = 5
 STALE_SECONDS = 600     # a state this old was left by a worker that stopped: jobs and Status no longer go by it
-PROVIDERS = ("ollama", "ollama_chat")
 
 
 class DownloadFailed(RuntimeError):
@@ -54,24 +54,26 @@ def in_use(c) -> dict[str, str]:
 
 
 def missing(c, aliases: list[str] | None = None) -> dict[str, list[str]]:
-    """The models that aliases (in_use by default) lead to and the bundled Ollama doesn't have yet, each with those aliases.
-    Empty with another model server, or while the gateway or Ollama doesn't answer."""
-    kind, url = runs.model_server(c)
-    if kind != "ollama" or url != runs.BUNDLED_OLLAMA:
-        return {}
-    have = runs.model_server_models(c)
-    routes = runs.litellm_routes(c) if have is not None else None
-    if not routes:
-        return {}
-    out: dict[str, list[str]] = {}
+    """The models that aliases (in_use by default) lead to on the bundled Ollama and that it doesn't have yet, each with
+    those aliases. A model that runs elsewhere is never among them. Empty while the gateway or Ollama doesn't answer."""
+    wanted: dict[str, list[str]] = {}
+    routes = runs.litellm_routes(c) or []
     for alias in aliases or in_use(c):
         for route in routes:
             provider, _, name = str(route.get("model") or "").partition("/")
-            if route.get("alias") == alias and provider in PROVIDERS and name \
-                    and str(route.get("api_base") or "").rstrip("/") == url \
-                    and _tag(name) not in have["models"]:
-                out.setdefault(name, []).append(alias)
-    return out
+            if route.get("alias") == alias and provider in runs.OLLAMA_PROVIDERS and name \
+                    and str(route.get("api_base") or "").rstrip("/") == runs.BUNDLED_OLLAMA:
+                wanted.setdefault(name, []).append(alias)
+    have = _have() if wanted else None
+    return {n: a for n, a in wanted.items() if _tag(n) not in have} if have is not None else {}
+
+
+def _have() -> dict | None:
+    """The models the bundled Ollama has, or None when it doesn't answer."""
+    try:
+        return runs.bundled_models()
+    except (httpx.HTTPError, ValueError):
+        return None
 
 
 def pull(name: str, progress: Callable[[int, int], None], url: str | None = None) -> None:

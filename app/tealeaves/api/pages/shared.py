@@ -15,9 +15,9 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import escape, Markup
 
-from ... import __version__, config as cfg, db, photos
+from ... import __version__, config as cfg, db, photos, readiness
 from ...privacy.anonymiser import TOKEN_RE
-from .. import guard, overview
+from .. import demo_off, guard, overview
 
 HERE = Path(__file__).parent.parent   # tealeaves/api, where templates and static are
 
@@ -32,6 +32,9 @@ def asset(path: str) -> str:
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["asset"] = asset
 templates.env.globals["older_install"] = cfg.older_install   # where a key goes: a file there, a line in .env elsewhere
+
+# The demo (#502): a notice on every page, its examples marked, and what can't work switched off with the reason.
+templates.env.globals.update(is_demo=readiness.demo, demo_notice=demo_off.NOTICE, demo_off=demo_off.reason)
 
 
 # Where the source is. The licence (AGPL) asks whoever runs a changed version for others to offer them its source, so
