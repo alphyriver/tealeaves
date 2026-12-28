@@ -58,7 +58,8 @@ release-please reads the messages of the commits on main. Squash merging uses th
 | `feat!:` or a `BREAKING CHANGE:` footer | Breaking changes | minor while below 1.0, major after |
 
 [What each kind of release may change](../reference/stability.md#what-each-kind-of-release-may-change) is the promise these
-types keep. A migration or a new setting never goes out in a patch release from 1.0.0 on, even when it comes with a fix.
+types keep. From 1.0.0 on, these never go out in a patch release, so each is a `feat:` even when it comes with a fix: a migration,
+a new setting or MCP tool, retiring one, and needing a newer Docker, Compose or graphics driver.
 
 Use **feat** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server, and **fix** or **docs** for changes that leave results and setup as they were. A scope is optional (`feat(import): ...`). A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately.
 

@@ -34,7 +34,8 @@ Delete this section if no page changed.
 - [ ] No real names or message content in the code, tests, screenshots or this description
 - [ ] Wording on pages stays professional and gender-neutral about other people
 - [ ] Docs updated where behaviour or setup changed
-- [ ] A setting, migration or MCP tool added, retired or removed: `docs/reference/stability.md` says so
+- [ ] A setting or MCP tool added, retired or removed, or a migration that deletes data: `docs/reference/stability.md` says so
+- [ ] Any new migration: a line in `app/tests/stability/migrations.txt`
 
 Closes #
 <!-- For a change in a milestone, add: Part of #N, its tracker issue -->

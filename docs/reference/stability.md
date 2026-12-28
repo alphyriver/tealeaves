@@ -16,13 +16,15 @@ Versions are numbered major.minor.patch, as in 1.4.2. From 1.0.0:
 | **Settings and MCP tools** | None added, removed or renamed | May be added, or retired with the old name still working. A default may change, and the notes say so | A name retired in an earlier release may stop working |
 | **Database** | No migration | May have migrations, which run by themselves. One that deletes data is named in the notes | The same, and may need a step of its own, such as a new major version of Postgres |
 | **What it needs to run** | The same | May need a newer Docker, Compose or graphics driver, and the notes say so | May need something new |
-| **What you do to update** | Get the new version and start it | The same, after reading the notes | Read the notes first and follow their steps |
+| **What you do to update** | [The usual steps](../install/updating.md), backup included | The same | The same, and any step the notes name |
 
-A minor or patch release never needs an edit to `config.yaml` or `.env`. A new version may come with a newer
-`docker-compose.yml`, and [updating](../install/updating.md) says how to take it.
+For a minor or patch release, no setting has to be added or changed in `config.yaml` or `.env`, apart from the version
+itself if you set it there. A new version may come with a newer `docker-compose.yml`. [Updating](../install/updating.md) has
+the steps: read the notes, take a backup, get the new file, then start it.
 
-**Before 1.0.0** there is no such promise: a minor release such as 0.13.0 may change anything, and its notes say what to do. A
-patch release such as 0.10.1 holds small changes, and now and then a feature.
+**Before 1.0.0** there is no such promise. Until then there are minor releases only, and one such as 0.13.0 may change
+anything, except as [the deprecation rule](#the-deprecation-rule) says. Its notes say what to do. The last patch releases were
+0.10.1 and 0.10.2, and they didn't follow this table: both brought features and migrations, and 0.10.2 renamed settings.
 
 Pages, their addresses and wording, the database's tables, the Python code and what a model writes are not covered. They can
 change in any minor release.
