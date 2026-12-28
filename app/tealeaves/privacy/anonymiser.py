@@ -28,6 +28,7 @@ import re
 import functools
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from collections import OrderedDict
 
@@ -40,6 +41,14 @@ from . import names as name_model
 log = logging.getLogger(__name__)
 
 SELF_TOKEN = "Self"
+
+
+def composed(text: str) -> str:
+    """text with each accented letter as one character (Unicode NFC), the form that names and texts are compared in (#526).
+    A letter with a separate accent after it looks the same but is another string, and no pattern here reads the accent as
+    part of a word."""
+    return unicodedata.normalize("NFC", text)
+
 
 # Where a word ends (#489). Not \b or \w: to those a Chinese character is a letter like any other, so a name in Latin
 # letters written right beside one would be the middle of a longer word.
@@ -405,6 +414,10 @@ class Keyring:
         return cls(cfg.read_secret("pseudonym.key"))
 
     def h(self, value: str) -> str:
+        """The hash a value is found again by, the same for both ways to store an accent (composed)."""
+        return self.hash_as_written(composed(value))
+
+    def hash_as_written(self, value: str) -> str:
         return hmac.new(self.hmac_key, value.strip().lower().encode(), hashlib.sha256).hexdigest()
 
     def enc(self, value: str) -> bytes:
@@ -689,10 +702,13 @@ class Anonymiser:
                 return tok
 
     def token_for(self, kind: str, real: str, source: str, person_id: int | None = None) -> str:
+        real = composed(real)
         h = self.keys.h(real)
+        # One saved before #526 with its accents as separate characters has the hash of that, and keeps its stand-in.
+        apart = self.keys.hash_as_written(unicodedata.normalize("NFD", real))
         row = self.conn.execute(
-            "SELECT token FROM pseudonyms WHERE kind = %s AND real_value_hash = %s", (kind, h)
-        ).fetchone()
+            "SELECT token FROM pseudonyms WHERE kind = %s AND real_value_hash IN (%s, %s) ORDER BY real_value_hash <> %s",
+            (kind, h, apart, h)).fetchone()
         if row:
             return row[0]
         prefix = {"person": "Person", "place": "Place", "org": "Org", "handle": "Handle"}.get(kind, "Name")
@@ -741,12 +757,13 @@ class Anonymiser:
         handles = self.conn.execute(
             "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall()
         for pid, name, nicks in rows:
+            name, nicks = composed(name or ""), [composed(n) for n in nicks or [] if n]
             tok = SELF_TOKEN if pid == me else self.person_token(pid)
             # "Unknown 12345" is the importer's placeholder for someone with no name: neither it nor its parts
             # ("Unknown", the bare id) is a name, so only the nicknames you gave such a person are matched.
-            placeholder = bool(re.fullmatch(r"unknown(?:\s+\S+)?", (name or "").strip(), re.IGNORECASE))
+            placeholder = bool(re.fullmatch(r"unknown(?:\s+\S+)?", name.strip(), re.IGNORECASE))
             forms = {name.strip()} if name and not placeholder else set()
-            parts = [p for p in re.split(r"\s+", name or "") if p] if not placeholder else []
+            parts = [p for p in re.split(r"\s+", name) if p] if not placeholder else []
             if len(parts) > 1:
                 for p in parts:
                     if _CJK.search(p) and len(p) >= 2:
@@ -767,18 +784,18 @@ class Anonymiser:
                 for n in range(2, len(parts)):
                     for i in range(len(parts) - n + 1):
                         forms.add(" ".join(parts[i:i + n]))
-            forms |= {n for n in (nicks or []) if n}
+            forms |= set(nicks)
             for f in forms:
                 if f and not f.lower().startswith("unknown "):
                     entries.append((f, tok))
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
-        entries += [(n.strip(), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
+        entries += [(composed(n.strip()), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
         for pid, username in handles:
             if not username.strip("@ "):
                 continue
             tok = SELF_TOKEN if pid == me else self.person_token(pid)
-            entries.append(("@" + username.lstrip("@"), tok))
-            entries.append((username.lstrip("@"), tok))
+            username = composed(username.lstrip("@"))
+            entries += [("@" + username, tok), (username, tok)]
         # Saved finds from earlier Presidio and LLM sweeps.
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
@@ -789,7 +806,7 @@ class Anonymiser:
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
                 "'name_model') AND retired_at IS NULL"):
             try:
-                value = self.keys.dec(enc)
+                value = composed(self.keys.dec(enc))
             except Exception:  # pseudonym.key was replaced: counted, and nothing with it leaves the server (#251)
                 unreadable += 1
                 continue
@@ -1010,12 +1027,13 @@ class Anonymiser:
 
     def clean_steps(self, text: str, sweep: bool, caps: bool = False) -> tuple[str, str, list[Replacement]]:
         """(text after every check but the capitalised words, text after that one too, the replacements)."""
+        text = composed(text)
         return self._clean_all([text], sweep, caps, set())[text]
 
     def _clean_all(self, texts: list[str], sweep: bool, caps: bool, seen: set[str],
                    own: dict[str, frozenset[str]] | None = None, numbered: dict[str, str] | None = None
                    ) -> dict[str, tuple[str, str, list[Replacement]]]:
-        """clean_steps for each text. The extra check reads short ones together, several to a request, as an answer to a
+        """clean_steps for each text, each as composed() has it. The extra check reads short ones together, several to a request, as an answer to a
         connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
         capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
         however they are written, as a topic is all in lower case; the ones found here are added. own: for a text of the
@@ -1124,7 +1142,7 @@ class Anonymiser:
             surface = item.get("text")
             if not isinstance(surface, str):
                 continue  # a malformed find is no find (#251)
-            surface = surface.strip()
+            surface = composed(surface.strip())
             kind = item.get("kind", "other")
             if TOKEN_RE.search(surface):
                 for m in re.finditer(re.escape(surface), text):
@@ -1147,7 +1165,7 @@ class Anonymiser:
                      keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
                      own: dict[str, frozenset[str]] | None = None, numbered: bool = False,
                      leaves: bool = False) -> CleanPayload:
-        """Every string in payload with stand-ins. keep: dict keys, at any depth, whose values are the app's own fixed
+        """Every string in payload with stand-ins, its accented letters each as one character (composed). keep: dict keys, at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
         everyday word can't alter them (#56). The caller checks those values hold no names.
 
@@ -1179,7 +1197,7 @@ class Anonymiser:
 
         def strings(v):
             if isinstance(v, str):
-                yield v
+                yield composed(v)
             elif isinstance(v, dict):
                 for k, x in v.items():
                     if k not in keep:
@@ -1190,7 +1208,7 @@ class Anonymiser:
 
         def walk(v):
             if isinstance(v, str):
-                _before, t, r = done[v]
+                _before, t, r = done[composed(v)]
                 reps.extend(r)
                 return t
             if isinstance(v, dict):
@@ -1209,7 +1227,7 @@ class Anonymiser:
             raise name_model.NameModelUnavailable(self.name_model_down)
         words: dict[str, str] = {}
         done = self._clean_all(list(strings(payload)), sweep, caps, self._capitalised,
-                               {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None)
+                               {composed(payload[k]): w for k, w in (own or {}).items()}, words if numbered else None)
         if sweep and leaves and not self.swept:  # asked for, and it didn't run: nothing goes out without it
             raise ExtraCheckNotRun(self._why_not_swept(every_check))
         cleaned = walk(payload)
@@ -1271,6 +1289,7 @@ class Anonymiser:
     def known_left(self, text: str) -> bool:
         """Whether any name the app knows (a contact's name, its parts and runs, a nickname or username, or a saved
         Presidio or sweep find) is in text outside a stand-in: the last check before a task goes out (#60)."""
+        text = composed(text)
         protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
         guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         for m, _tok, src, _kind in self._known_matches(text):

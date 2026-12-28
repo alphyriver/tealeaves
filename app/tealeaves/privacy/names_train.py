@@ -39,6 +39,7 @@ import random
 import re
 import shutil
 import time
+import unicodedata
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -120,7 +121,7 @@ def person_forms(display: str | None, nicknames, usernames) -> set[str]:
         cands |= {" ".join(parts[i:i + n]) for n in range(2, len(parts)) for i in range(len(parts) - n + 1)}
     cands |= {" ".join(n.split()) for n in (nicknames or []) if n and n.strip()}
     cands |= {u.lstrip("@") for u in (usernames or []) if u}
-    return {f.lower() for f in cands if f and _keep(f)}
+    return {f.lower() for f in map(an.composed, cands) if f and _keep(f)}
 
 
 def name_forms(conn) -> dict[str, set[int]]:
@@ -161,6 +162,10 @@ def forgotten_key() -> bytes | None:
 
 
 def form_hash(key: bytes, form: str) -> bytes:
+    return _hash(key, an.composed(form))
+
+
+def _hash(key: bytes, form: str) -> bytes:
     return hmac.new(key, " ".join(form.split()).lower().encode(), hashlib.sha256).digest()
 
 
@@ -205,7 +210,13 @@ class Forgotten:
     def __bool__(self) -> bool:
         return bool(self.key and self.hashes)
 
+    def _kept(self, form: str) -> bool:
+        """Whether form is one of them, also when it was kept before #526 with its accents as separate characters."""
+        apart = unicodedata.normalize("NFD", form)
+        return _hash(self.key, form) in self.hashes or (apart != form and _hash(self.key, apart) in self.hashes)
+
     def spans(self, text: str) -> list[tuple[int, int]]:
+        """Where they are in text, which is as composed() has it."""
         if not self:
             return []
         out = []
@@ -222,13 +233,13 @@ class Forgotten:
                         break
                     s, e = words[i][0], words[i + n - 1][1]
                     run = " ".join(read[a:b] for a, b in words[i:i + n])
-                    if _keep(run) and form_hash(self.key, run) in self.hashes:
+                    if _keep(run) and self._kept(run):
                         out.append((s, e))
         for m in _CJK_RUN.finditer(text):
             run = m.group(0)
             for n in (2, 3, 4):
                 for i in range(len(run) - n + 1):
-                    if form_hash(self.key, run[i:i + n]) in self.hashes:
+                    if self._kept(run[i:i + n]):
                         out.append((m.start() + i, m.start() + i + n))
         return sorted(set(out))
 
@@ -348,7 +359,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
                WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
                ORDER BY md5(m.id::text || %s)""", (str(st.seed),))
         for mid, body in cur:
-            text = body[:st.max_chars]
+            text = an.composed(body)[:st.max_chars]
             hits = [(m.start(), m.end(), _form(m.group(0))) for m in pat.finditer(text)]
             gone = forgotten.spans(text)
             if not hits and gone:  # a forgotten person's name: not an example of a message with no names
@@ -611,7 +622,7 @@ _READ = """FROM messages m JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_rea
 
 def random_messages(conn, n: int, seed: int) -> list[str]:
     """n messages, the same ones for the same seed."""
-    return [body for (body,) in conn.execute(
+    return [an.composed(body) for (body,) in conn.execute(
         f"SELECT m.body {_READ} ORDER BY md5(m.id::text || %s) LIMIT %s", (str(seed), n))]
 
 
@@ -623,7 +634,7 @@ def measured_messages(conn, words, n: int, seed: int) -> list[str]:
         cur.itersize = n
         cur.execute(f"SELECT m.body {_READ} AND m.body ~* %s ORDER BY md5(m.id::text || %s)",
                     (an.WORD_START + "(" + "|".join(re.escape(x) for x in words) + ")" + an.WORD_END, str(seed)))
-        return list(islice((body for (body,) in cur if pattern.search(body)), n))
+        return list(islice((text for (body,) in cur if pattern.search(text := an.composed(body))), n))
 
 
 # ---------- the names a trained model never saw (#337) ----------
