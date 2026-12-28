@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, health, jobs, logs, model_download, model_switch, models, photos, readiness, recovery, schedules
 from ... import telegram_account as tg
+from ...analysis import retrieval
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
@@ -38,16 +39,16 @@ def _problems(conn, tz) -> list[dict]:
     hold = _gpu_paused(conn, tz)
     if hold:
         out.append(hold)
+    c = cfg.Config.load(conn)
     download = model_download.state(conn)
     if download:
         def reads(name):
             return "reading" in download["for"].get(name, ())
-        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name),
+        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name), "also": retrieval.on(c),
                  "command": models.pull_command(name)} for name, why in download["failed"].items()]
         if download["model"]:
-            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]),
+            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]), "also": retrieval.on(c),
                         "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
-    c = cfg.Config.load(conn)
     out += [{**s, **({"last_ok": _since_day(s["last_ok"].astimezone(tz), now)} if s.get("last_ok") else {})}
             for s in models.stops(conn, c)]
     if gate.unchecked(conn):

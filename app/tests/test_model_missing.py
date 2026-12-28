@@ -375,3 +375,100 @@ def test_a_server_that_goes_down_after_it_lacked_a_model_is_said_to_be_down(conn
     health.mark_missing(conn, "local-reader", "reader")
     health.mark_down(conn, "refused", False, "local-embed")
     assert [s["kind"] for s in models.stops(conn, cfg.Config.load(conn))] == ["missing", "model"]
+
+
+@needs_db
+def test_what_was_noted_before_the_server_was_known_doesnt_hide_its_own_state(conn, gateway, work):
+    """As when an update runs while a server is down, or in a new install's first minute."""
+    health.mark_down(conn, "refused", False, "local-embed")   # nothing is recorded yet
+    now = _queue(conn, "ask", "embed_sessions", "topics:group", "session_summary")
+    gateway.says["local-embed"] = DOWN
+    for _minute in range(2):
+        asked = work(later=True)
+        assert asked.count("local-embed") == 1
+    assert now()["session_summary"][0] == "done" and health.waiting(conn, "local-embed") and not health.waiting(conn)
+
+
+@needs_db
+def test_the_gate_is_shut_while_the_model_of_the_extra_check_is_missing(conn, gateway):
+    from tealeaves.privacy import gate
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"llm_sweep": True}}))
+    assert gate._extra_check(conn, c, "lan")["ok"]
+    health.mark_missing(conn, "local-embed", "embedder")   # it doesn't read the text
+    assert gate._extra_check(conn, c, "lan")["ok"]
+    health.mark_missing(conn, "local-reader", "reader")
+    assert gate._extra_check(conn, c, "lan") == {"key": "extra_check", "ok": False, "state": "down"}
+    health.found(conn, "local-reader")
+    assert gate._extra_check(conn, c, "lan")["ok"]
+
+
+@needs_db
+def test_a_missing_reader_is_looked_for_again_when_only_jobs_behind_the_gate_wait(conn, gateway, monkeypatch):
+    c = cfg.Config.load(conn)
+    models.record(conn, c)
+    monkeypatch.setattr(model_test, "AUTO", ("reader",))
+    route = models.recorded(conn)["local-reader"]
+    for ago, wanted in ((0, 0), (model_test.RETRY_SECONDS + 1, 1)):   # its last test passed, before the model went
+        cfg.set_state(conn, model_test.KEY, {"reader": {"of": f"{route['model']} {route['server']}", "at": time.time() - ago, "steps": []}})
+        health.mark_missing(conn, "local-reader", "reader")
+        model_test.after_change(conn, c)
+        assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'model_test'").fetchone()[0] == wanted
+
+
+@needs_db
+def test_the_list_of_your_own_ollama_tells_the_gate_too(conn, gateway, monkeypatch):
+    """No job of the reader's own may have asked for it, when all of them go to the outside model."""
+    at = "http://192.168.1.20:11434"
+    gateway.at["local-reader"], gateway.model["local-reader"] = at, "ollama_chat/reader:14b"
+    monkeypatch.setattr(runs, "model_server", lambda c: ("ollama", at))
+    monkeypatch.setattr(runs, "read_model_server", lambda c: {"kind": "ollama", "models": {"other:7b": "d"}})
+    c = cfg.Config.load(conn)
+    assert not model_test.run(conn, c, "reader", 0, auto=True)["ok"]
+    assert health.missing(conn, "local-reader") == "reader:14b" and gateway.asked == []
+
+
+@needs_db
+@pytest.mark.parametrize("on", [True, False])
+def test_readings_that_search_first_wait_with_the_search_model(conn, gateway, monkeypatch, on):
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"retrieval": on}}))
+    models.record(conn, c)
+    more = {"open_loops", "person_labels", "self_profile"}
+    base = {"embed_sessions", "ask", jobs.GROUPING}
+    assert models.held(conn, c) == set()
+    health.mark_down(conn, "refused", False, "local-embed")
+    assert models.held(conn, c) == (base | more if on else base)
+    assert models.stops(conn, c)[0]["also"] is on
+    health.mark_ok(conn, "local-embed")
+    cfg.set_state(conn, model_download.KEY, {"for": {"embedder": ["search"]}, "failed": {}, "model": "embedder", "next": [],
+                                             "done": 0, "total": 0, "at": time.time()})
+    assert models.held(conn, c) == (base | more if on else base)
+    monkeypatch.setattr("tealeaves.analysis.retrieval.on", lambda c: on)
+    conn.commit()
+    assert ("Follow-ups, ratings and your profile wait too" in _page("/status")) is on
+
+
+@needs_db
+def test_a_server_that_answered_in_a_job_that_stopped_at_a_missing_model_is_up(conn, gateway, work):
+    models.record(conn, cfg.Config.load(conn))
+    health.mark_down(conn, "refused", False, "local-embed")
+    gateway.says["local-reader"] = (GONE[0], GONE[1] % "reader")
+    _queue(conn, "ask")
+    work(later=True)
+    assert health.missing(conn, "local-reader") == "reader" and health.state(conn, "local-embed")["down_since"] is None
+
+
+@needs_db
+def test_a_name_that_two_models_share_stays_missing_until_one_changes(conn, gateway, monkeypatch):
+    two = [{"alias": "local-reader", "model": m, "api_base": ONE} for m in ("openai/a", "openai/b")]
+    monkeypatch.setattr(runs, "litellm_routes", lambda c: two)
+    c = cfg.Config.load(conn)
+    gateway.says["local-reader"] = (404, '{"code": "model_not_found"}')
+    monkeypatch.setattr(models, "listed", lambda c, routes: False)
+    with pytest.raises(ModelMissing) as e:
+        LLM(c).chat("local-reader", [{"role": "user", "content": "x"}])
+    health.mark_missing(conn, "local-reader", e.value.model)
+    models.record(conn, c)
+    assert health.missing(conn, "local-reader") == "a and b"
+    two.pop()
+    models.record(conn, c)
+    assert health.missing(conn, "local-reader") is None

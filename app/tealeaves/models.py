@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import config as cfg, health, model_download, runs
+from .analysis import retrieval
 from .privacy import gate
 
 KEY = "models"             # the worker's record, in app state
@@ -362,7 +363,14 @@ def held(conn, c) -> set[str]:
     for alias, use in _needed(c):
         if health.waiting(conn, alias):
             out |= model_download.NEEDED_BY[use]
+    if _also_search(c) and "embed_sessions" in out:
+        out |= retrieval.QUERIES.keys()
     return out
+
+
+def _also_search(c) -> bool:
+    """Whether follow-ups, ratings and your own profile ask the search model which conversations to read (#87)."""
+    return retrieval.on(c)
 
 
 def lacking(conn, c, alias: str) -> dict | None:
@@ -397,14 +405,16 @@ def _kind(route: dict, server: str) -> str:
 def stops(conn, c) -> list[dict]:
     """What stops the reading and the search model, for the notices on Overview and Status: {"kind": "missing", "model",
     "reads", "fix", "command"} or {"kind": "model", "model", "reads", "last_ok"}, the second with "model" empty when the
-    gateway or the one server is down. reads: whether it is the reading model."""
+    gateway or the one server is down. reads: whether it is the reading model. also: whether more than questions and
+    search wait for the search model (retrieval)."""
     routes = _routes(conn)[0]
     wanted = [(a, use == "reading") for a, use in _needed(c) if use == "reading" or c.get("analysis.embeddings", True)]
     apart = len({health.server_of(conn, a) for a, _reads in wanted}) > 1
     out = []
     for alias, reads in wanted:
+        also = not reads and _also_search(c)
         if gone := lacking(conn, c, alias):
-            out.append({"kind": "missing", "reads": reads, **gone})
+            out.append({"kind": "missing", "reads": reads, "also": also, **gone})
             continue
         s = health.state(conn, alias)
         whole = not apart or health.server_down_for_all(conn)
@@ -414,7 +424,7 @@ def stops(conn, c) -> list[dict]:
         if whole and any(o["kind"] == "model" for o in out):  # said already
             continue
         model = "" if whole else short(str((routes.get(alias) or {}).get("model") or alias))
-        out.append({"kind": "model", "last_ok": s["last_ok"], "model": model, "reads": reads or whole})
+        out.append({"kind": "model", "last_ok": s["last_ok"], "model": model, "reads": reads or whole, "also": also})
     return out
 
 
@@ -504,8 +514,9 @@ def _shipped(alias: str) -> str:
 
 
 def short(model: str) -> str:
-    """A model's own name, without the provider LiteLLM wants in front."""
-    return model.split("/", 1)[-1]
+    """A model's own name, without the provider LiteLLM wants in front. Of several that share one of the gateway's names
+    (by_name), each one's."""
+    return " and ".join(sorted({m.split("/", 1)[-1] for m in model.split(" and ")}))
 
 
 # ---------------------------------------------------------------- the roles

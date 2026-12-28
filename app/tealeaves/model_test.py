@@ -69,7 +69,7 @@ class Test:
     def __init__(self):
         self.steps: list[Step] = []
         self.routes: dict[str, dict] = {}  # the gateway's, as models.by_name has them
-        self.missing: ModelMissing | None = None  # the server's answer that it doesn't have the model (#428)
+        self.missing: ModelMissing | None = None  # the server said that it doesn't have the model (#428)
         self.unlisted = False              # whether the model server lists no such model, and may answer to it all the same
 
     def add(self, key: str, ok: bool | None, text: str) -> None:
@@ -99,6 +99,8 @@ def run(conn, c, role: str, job_id: int = 0, auto: bool = False) -> dict:
             _gateway_model(t, conn, c, role, job_id, auto)
     except _Stop:
         pass
+    if t.missing and role in AUTO and not t.missing.comes:  # its jobs wait for it, and Status says so (#428)
+        health.mark_missing(conn, alias(c, role), t.missing.model)
     return t.result(about(c, role, t.routes))
 
 
@@ -155,9 +157,7 @@ def _gateway_model(t: Test, conn, c, role: str, job_id: int, auto: bool) -> None
                     return
                 _context(t, c, llm, name, model, where, role, mine)
     finally:
-        if t.missing and role in AUTO and not t.missing.comes:  # its jobs wait for it, and Status says so (#428)
-            health.mark_missing(conn, name, model)
-        elif role in AUTO and name in llm.answered:
+        if role in AUTO and name in llm.answered:
             health.found(conn, name)
         llm.http.close()
 
@@ -259,6 +259,7 @@ def _server(t: Test, c, route: dict, model: str, where: str) -> None:
         if url == runs.BUNDLED_OLLAMA and route["alias"] in model_download.in_use(c):
             t.add("model", False, f"It doesn't have {model} yet. The worker downloads it by itself, and the Status page shows how "
                                   "far it is. Test it again once it is there.")
+        t.missing = ModelMissing(alias=route["alias"], model=model)
         t.add("model", False, f"It doesn't have {model}. " + models.get_it(
             models.BUNDLED if url == runs.BUNDLED_OLLAMA else kind, model))
     else:
@@ -492,8 +493,10 @@ def after_change(conn, c) -> None:
         last = done.get(role) or {}
         wrong = next((s["key"] for s in last.get("steps") or [] if s["ok"] is False), "")
         late = time.time() - last.get("at", 0) > RETRY_SECONDS
+        # No list says when it is there, and the jobs that would find out may all wait for the extra check, which needs it
+        unseen = route.get("has") is not False and (wrong == "model" or health.missing(conn, alias(c, role)) is not None)
         if late if not last.get("of") else (last["of"] != about(c, role, routes) or (wrong == "address" and late)
-                                            or (wrong == "model" and (route.get("has") is True or late and route.get("has") is None))):
+                                            or (wrong == "model" and route.get("has") is True) or (unseen and late)):
             wanted.append(role)
     busy = running(conn) if wanted else set()
     for role in wanted:

@@ -102,7 +102,7 @@ def mark_down(conn, error: str, gateway: bool = False, alias: str | None = None,
         s = _read(conn, KEY)
         _down(conn, KEY, error, gateway and (s["gateway"] or s["down_since"] is None))
     else:
-        gateway_answered(conn)  # it is what said that the server doesn't
+        _up(conn, KEY)  # the gateway said so, and what was noted before the server was known is said by its own state now
     up = {a: server_of(conn, a) for a in answered}
     for server in sorted({key, *up.values()} - {KEY}):
         if server == key:
@@ -128,10 +128,14 @@ def gateway_answered(conn) -> None:
         _up(conn, KEY)
 
 
-def mark_missing(conn, alias: str, model: str) -> None:
-    """The server of this model said that it doesn't have it, so it is up."""
-    for key in sorted({KEY, server_of(conn, alias)}):
-        _up(conn, key)
+def mark_missing(conn, alias: str, model: str, answered: Iterable[str] = ()) -> None:
+    """The server of this model said that it doesn't have it, so it is up. answered: the models that did answer in the
+    same job."""
+    ok = {server_of(conn, a) for a in answered}
+    for key in sorted({KEY, server_of(conn, alias), *ok}):
+        (_ok if key in ok else _up)(conn, key)
+    for name in sorted(set(answered) - {alias}):
+        found(conn, name)
     _down(conn, f"{MISSING}:{alias}", model)
 
 

@@ -733,7 +733,7 @@ def _extra_check(conn, c, place: str) -> dict:
         return {"key": "extra_check", "ok": False, "state": "off"}
     if place == "outside":
         return {"key": "extra_check", "ok": False, "state": "outside"}
-    if health.state(conn)["down_since"]:
+    if health.state(conn)["down_since"] or health.missing(conn, c.get("analysis.models.local") or "local-reader"):
         return {"key": "extra_check", "ok": False, "state": "down"}
     return {"key": "extra_check", "ok": True, "state": "ok"}
 

@@ -366,7 +366,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         if not isinstance(e, ModelMissing):
             health.mark_down(conn, str(e), e.gateway, e.alias, llm.answered)
         elif e.alias and not e.comes:  # its server is up, and may have the model that other jobs need (#428)
-            health.mark_missing(conn, e.alias, e.model)
+            health.mark_missing(conn, e.alias, e.model, llm.answered)
         conn.commit()
         log.warning("[%s] %s waits: %s", queue, job_type, e)
     except outbound.SourceGone as e:  # deleted while the model read it: nothing was stored or sent (#307)
