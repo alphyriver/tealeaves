@@ -70,3 +70,60 @@ def test_training_reads_both_forms_as_one():
     assert names_train.form_hash(key, nfd("Zorbiné")) == names_train.form_hash(key, "zorbiné")
     for kept in (names_train.form_hash(key, "zorbiné"), names_train._hash(key, nfd("zorbiné"))):  # now, before #526
         assert names_train.Forgotten(key, {kept}).spans("met Zorbiné, 3") == [(4, 11)]
+
+
+# ---------- a digit beside a name (#534) ----------
+
+@needs_db
+@pytest.mark.parametrize("before,after", [("找", "3点"), ("call ", "3 now"), ("9", ""), ("和", "8吃"), ("", "2nite")])
+def test_a_name_with_a_digit_beside_it(conn, before, after):
+    pid = _person(conn, "Vexmar Quellmark", nicknames=["Zoëlle", "Иван", "Zoë Иван"], username="zorb_vey")
+    a = _anon(conn)
+    tok = a.person_token(pid)
+    for name in ("vexmar", "VEXMAR", "vexmar quellmark", "zoëlle", "иван", "zoë иван", "zorb_vey"):
+        text = before + name + after
+        assert a.known_left(text) and name_left(text, [name]), text
+        out = a.clean_text(text, False)[0]
+        assert out.replace(" ", "") == (before + tok + after).replace(" ", ""), text
+        assert tok in an.TOKEN_RE.findall(out) and not a.known_left(out)
+    for text in ("vexmars3", "3vexmar_x", "a@vexmar3"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+
+
+@needs_db
+def test_the_longer_known_name_wins(conn):
+    one, two = _person(conn, "Vexmar Quellmark"), _person(conn, "Ottoline Marrow", username="vexmar3")
+    a = _anon(conn)
+    one, two = a.person_token(one), a.person_token(two)
+    out = a.clean_text("vexmar3 met vexmar and @vexmar3, 找vexmar3玩, vexmar4, vexmar34", False)[0]
+    assert out == f"{two} met {one} and {two}, 找{two}玩, {one} 4, {two} 4"
+
+
+@needs_db
+def test_a_short_name_beside_a_digit_needs_a_capital(conn):
+    pid = _person(conn, "Min", nicknames=["Jo", "K"], username="vx9")
+    _person(conn, "Zorblax Tan")
+    a = _anon(conn)
+    tok = a.person_token(pid)
+    for text in ("10min walk", "min3", "3jo", "K9", "4k", "10vx9", "vx91", "tan3", "5min，走10min吧"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert a.clean_text("Min3, 3JO, min, 找min玩, vx9, Tan3, min２", False)[0] == \
+        f"{tok} 3, 3 {tok}, {tok}, 找{tok}玩, {tok}, [NAME]3, {tok} ２"
+
+
+@needs_db
+def test_a_number_that_is_a_word_of_a_name_isnt_another_number(conn):
+    pid = _person(conn, "Vexmar 12", nicknames=["7 Quell"])
+    a = _anon(conn)
+    a._known_names()
+    tok = a.person_token(pid)
+    names = [an.name_finder("Vexmar 12"), an.name_finder("7 Quell")]
+    read = an.readings("vexmar 123, 17 quell")
+    assert not any(m for n in names for m in n.find(read))
+    assert a.clean_text("vexmar 12, 7 quell", False)[0] == f"{tok}, {tok}"
+
+
+@needs_db
+def test_an_address_with_a_username_after_the_at_goes_whole(conn):
+    _person(conn, "Vexmar Quellmark", username="zorb")
+    assert _anon(conn).clean_text("ok quill3@zorb.com", False)[0] == "ok [EMAIL]"

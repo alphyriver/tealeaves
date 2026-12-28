@@ -88,7 +88,7 @@ def test_a_surname_that_is_an_everyday_word_only_with_its_capital(conn, before, 
 def test_a_name_inside_a_longer_latin_word_still_does_not_match(conn):
     _person(conn, "Zorbina Quellmark", nicknames=["Zo", "Ngu"], username="zorb")
     a = _anon(conn)
-    for text in ("Zoë", "zoé", "ëZo", "Nguyễn", "Zorbinas", "xZorbina", "zorb_x", "zorb9", "a@zorb", "和Zoë吃", "和Zorbinas吃"):
+    for text in ("Zoë", "zoé", "ëZo", "Nguyễn", "Zorbinas", "xZorbina", "zorb_x", "a@zorb", "和Zoë吃", "和Zorbinas吃"):
         assert not a.known_left(text), text
         assert a.clean_text(text, False)[0] == text
 
@@ -207,12 +207,11 @@ def test_a_name_is_found_by_its_own_pattern_as_by_whole_words():
     names = ["zorb", "Zoë", "Иван", "@zorb", "zorb_9", "Zoë Иван", "mei ling", "美玲", "さくら", "Zorbel 小华", "zo."]
     for _ in range(4000):
         text = "".join(rnd.choice(PIECES + names) for _ in range(rnd.randint(1, 6)))
-        readings = an._readings(text)
+        readings = an.readings(text)
         assert all(len(r) == len(text) for r in readings.values())
         for name in names:
-            pattern, reading = an._name_re(name, True)
             whole = {m.span() for m in re.finditer(an.whole_words([name]), text, re.I)}
-            assert whole <= {m.span() for m in pattern.finditer(readings[reading])}, (name, text)
+            assert whole <= {m.span() for m in an.name_finder(name).find(readings)}, (name, text)
 
 
 @needs_db

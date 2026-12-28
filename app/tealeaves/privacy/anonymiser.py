@@ -29,8 +29,9 @@ import functools
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass, field
 from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from cryptography.fernet import Fernet
 
@@ -64,48 +65,99 @@ WORD_START, WORD_END = f"(?<![{_LATIN}])", f"(?![{_LATIN}])"  # around a word th
 _LETTER = rf"[^\W\d_{_UNSPACED}]"  # of a word written with spaces around it, in any script
 
 
+def _longer(ch: str, digits: bool = True) -> str:
+    """The characters that make a word longer where it starts or ends with ch, for a pattern's []."""
+    if _LATIN_CHAR.match(ch):
+        return _LATIN if digits else _LATIN_LETTERS
+    return ("^\\W" if digits else "^\\W\\d_") + _UNSPACED + (_LATIN_LETTERS if ch.isalnum() else "")
+
+
 def whole_words(words, spaces: bool = False, before: str = "", not_after: str = "@", digits: bool = True) -> str:
     """A pattern for any of words, the longest first, where it isn't part of a longer word. A word ends where the script
     changes: Latin letters go on only with Latin ones, and others, such as Cyrillic, only with letters that aren't Latin;
     digits and _ go with both. One with a letter of a script without spaces in it is found anywhere. spaces: any run of
     spaces between its words. before: a pattern that may come before a word. not_after: signs that a word doesn't count
     after. digits: False where a digit or _ after a word doesn't make it longer. Nothing is found for no words."""
-    def edge(ch: str, digits: bool = True) -> str:
-        """The characters that make a word longer where it starts or ends with ch."""
-        if _LATIN_CHAR.match(ch):
-            return _LATIN if digits else _LATIN_LETTERS
-        return ("^\\W" if digits else "^\\W\\d_") + _UNSPACED + (_LATIN_LETTERS if ch.isalnum() else "")
-
     groups: dict[str, list[str]] = {"": []}
     for w in sorted(filter(None, words), key=len, reverse=True):
         escaped = re.escape(w).replace(r"\ ", r"\s+") if spaces else re.escape(w)
         if UNSPACED.search(w):
             groups[""].append(escaped)
             continue
-        groups.setdefault(edge(w[0]), []).append(f"{escaped}(?![{edge(w[-1], digits)}])")
+        groups.setdefault(_longer(w[0]), []).append(f"{escaped}(?![{_longer(w[-1], digits)}])")
     after = f"(?<![{not_after}])" if not_after else ""
     return "|".join((f"(?<![{start}]){after}{before}" if start else "") + f"(?:{'|'.join(alts)})"
                     for start, alts in groups.items() if alts) or "(?!)"
 
 
-# A pattern of whole_words takes ten times as long to make as one with \w, which counts when there is one for each of
-# thousands of names. So most names have one with \w, for a text without the letters that don't make them longer: each of
-# those is a sign that no name has, and every other character stays where it was.
-_READINGS = {"latin": re.compile(rf"[^\W{_LATIN}]"), "other": re.compile(f"[{_LATIN_LETTERS}{_UNSPACED}]")}
+# How a known name is found (#489, #534). As whole_words finds it, and also with a digit right beside it: "vexmar3". A
+# pattern of whole_words takes ten times as long to make as one with \w, which counts when there is one for each of
+# thousands of names. So most names have one with \w, for a reading of the text without the letters and digits that don't
+# make them longer: each of those is a sign that no name has, and every other character stays where it was.
+_READINGS = {
+    "latin": re.compile(rf"[^\W{_LATIN}]|\d"), "latin with digits": re.compile(rf"[^\W{_LATIN}]"),
+    "other": re.compile(rf"[{_LATIN_LETTERS}{_UNSPACED}]|\d"), "other with digits": re.compile(f"[{_LATIN_LETTERS}{_UNSPACED}]"),
+}
+SHORT = 3  # letters of a name that is too short to be told from a unit or a code beside a digit: "10min", "B2"
 
 
-def _name_re(name: str, any_case: bool) -> tuple[re.Pattern, str]:
-    """(a pattern that finds name as whole_words does, which reading of a text it is for)."""
+@dataclass(frozen=True, slots=True)
+class NameFinder:
+    """How one known name is found in a text."""
+    pattern: re.Pattern
+    reading: str                                          # which of readings() the pattern is for
+    fits: Callable[[str, int, int], bool] | None = None   # whether text[s:e], which the pattern found, is the name there
+
+    def find(self, readings: dict[str, str]):
+        """The matches in a text, given as readings() has it."""
+        for m in self.pattern.finditer(readings[self.reading]):
+            if self.fits is None or self.fits(readings[AS_IT_IS], *m.span()):
+                yield m
+
+
+AS_IT_IS = "as it is"
+
+
+def readings(text: str) -> dict[str, str]:
+    return {AS_IT_IS: text, **{reading: left_out.sub("\0", text) for reading, left_out in _READINGS.items()}}
+
+
+_DIGIT = re.compile("[0-9]")
+
+
+def _short_name_fits(text: str, s: int, e: int) -> bool:
+    """Whether a short name is one there: right beside a digit only with a capital, and never as a single letter."""
+    beside = _DIGIT.match(text, e) or (s and _DIGIT.match(text, s - 1))
+    return not beside or (e - s > 1 and not text[s:e].islower())
+
+
+def name_finder(name: str, any_case: bool = True) -> NameFinder:
+    """What finds name, which is as composed() has it, in a text wherever it isn't part of a longer word. A digit beside it
+    doesn't make it longer, except where the name has a digit and no more than SHORT letters, or a number that is a word of
+    its own ("Block 12"), and before an @."""
     flags = re.IGNORECASE if any_case else 0
-    if not UNSPACED.search(name):
-        for reading, left_out in _READINGS.items():
-            if not left_out.search(name):
-                return re.compile(rf"(?<![\w@]){re.escape(name)}(?!\w)", flags), reading
-    return re.compile(whole_words([name]), flags), "as it is"
+    if UNSPACED.search(name):
+        return NameFinder(re.compile(re.escape(name), flags), AS_IT_IS)
+    short = sum(ch.isalpha() for ch in name) <= SHORT
+    has_digit = re.search(r"\d", name) is not None
+    fits = _short_name_fits if short and not has_digit and _LATIN_CHAR.search(name) else None
+    first = name[0] == "@" or (has_digit and (short or re.match(r"\d+(?!\w)", name) is not None))  # a digit makes it longer
+    last = has_digit and (short or re.search(r"(?<!\w)\d+$", name) is not None)
+    for reading in ("latin", "other"):
+        if _READINGS[f"{reading} with digits"].search(name):
+            continue
+        if not (has_digit or first):
+            return NameFinder(re.compile(rf"(?<![\w@]){re.escape(name)}(?!\w)", flags), reading, fits)
+        before, after = (r"\w" if longer else r"[^\W\d]" for longer in (first, last))
+        return NameFinder(re.compile(rf"(?<!{before})(?<!@){re.escape(name)}(?!{after})", flags), f"{reading} with digits", fits)
+    before, after = _longer(name[0], first), _longer(name[-1], last)  # letters of two kinds, such as Latin and Cyrillic
+    return NameFinder(re.compile(f"(?<![{before}])(?<![@_]){re.escape(name)}(?![{after}])(?!_)", flags), AS_IT_IS, fits)
 
 
-def _readings(text: str) -> dict[str, str]:
-    return {"as it is": text, **{reading: left_out.sub("\0", text) for reading, left_out in _READINGS.items()}}
+def names_in(text: str, names) -> bool:
+    """Whether any of names is in text, found as the anonymiser finds a known name."""
+    read = readings(composed(text))
+    return any(True for name in names if name for _m in name_finder(composed(name)).find(read))
 
 
 _STAND_IN_WORD = rf"(?:(?:Person|Place|Org|Handle|Name)_[0-9]{{3,}}|Self){WORD_END}"
@@ -685,7 +737,7 @@ class Anonymiser:
         self._capitalised: set[str] = set()  # words that the capitalised-word pass replaced in an earlier payload
         self.unreadable_finds = 0  # saved finds the key can't decrypt: they can't be replaced (#251)
         self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
-        self._names: list[tuple[re.Pattern, str, str, str]] | None = None
+        self._names: list[tuple[NameFinder, str, str, str]] | None = None
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
         self._presidio_read = False  # whether it read one of this payload's
         self._leaves = False         # whether this payload would leave the server
@@ -744,8 +796,8 @@ class Anonymiser:
         return row[0] if row else None
 
     # ---------- pass 1: known names ----------
-    def _known_names(self) -> list[tuple[tuple[re.Pattern, str], str, str, str]]:
-        """(pattern and its reading, stand-in, source, kind) for every name the app knows, longest first."""
+    def _known_names(self) -> list[tuple[NameFinder, str, str, str]]:
+        """(what finds it, stand-in, source, kind) for every name the app knows, longest first."""
         if self._names is not None:
             return self._names
         from ..db import me_person_id
@@ -822,7 +874,7 @@ class Anonymiser:
         entries.sort(key=lambda e: -len(e[0]))
         out = []
         for surface, tok, src, kind in entries:
-            out.append((_name_re(surface, any_case=tok != "[NAME]"), tok, src, kind))  # an everyday surname as written
+            out.append((name_finder(surface, any_case=tok != "[NAME]"), tok, src, kind))  # an everyday surname as written
         self._names = out
         return out
 
@@ -901,9 +953,9 @@ class Anonymiser:
     # ---------- core ----------
     def _known_matches(self, text: str):
         """(match, stand-in, source, kind) wherever a name that the app knows is in text."""
-        names, readings = self._known_names(), _readings(text)
-        for (pat, reading), tok, src, kind in names:
-            for m in pat.finditer(readings[reading]):
+        names, read = self._known_names(), readings(text)
+        for finder, tok, src, kind in names:
+            for m in finder.find(read):
                 yield m, tok, src, kind
 
     def _known_spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
