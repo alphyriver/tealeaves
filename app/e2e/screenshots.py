@@ -506,6 +506,14 @@ def _read_in_part(seeded: dict, on: bool) -> None:
                      (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
 
 
+def _outside_summary(seeded: dict, on: bool) -> None:
+    """The summary of the conversation shown, as written by an outside model (#545), or by your own."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE findings SET route = %s WHERE kind = 'summary' AND session_id = %s",
+                     ("outside" if on else "local", seeded["conversation"]))
+
+
 def _merged(seeded: dict, on: bool) -> None:
     """The record of a merge of two entries into Mei (#406), or none."""
     from tealeaves import db
@@ -784,6 +792,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
+        ("conversation-outside-summary", f"/conversations/{seeded['conversation']}", {"outside_summary": True}),
         ("chats", "/chats", {}),
         ("chats-dark", "/chats", {"dark": True}),
         ("chats-long-names", "/chats", {"long_names": True}),
@@ -992,6 +1001,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
+    _outside_summary(seeded, setup.get("outside_summary", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _setup_list(setup.get("setup_list", False))
     _merged(seeded, setup.get("merged", False))

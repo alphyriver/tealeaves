@@ -543,7 +543,7 @@ def _made(conn, sql: str, params: tuple, tz) -> dict | None:
             prompts.append(version)
     latest = max(r[4] for r in rows)
     return {"runs": run_ids, "unrecorded": any(r[0] is None for r in rows), "models": models,
-            "prompts": sorted(prompts), "latest": latest.astimezone(tz) if latest else None, "count": len(rows)}
+            "prompts": sorted(prompts), "routes": sorted({r[1] for r in rows}), "latest": latest.astimezone(tz) if latest else None, "count": len(rows)}
 
 
 def person_provenance(conn, pid: int, session_ids: list[int], tz) -> dict:
