@@ -369,6 +369,7 @@ details::details-content { opacity: 0; transform: translateY(-6px); }
 details[open]::details-content { opacity: 1; transform: none; transition: opacity var(--motion-open) var(--motion-ease), transform var(--motion-open) var(--motion-ease); }
 .coverage .squares i { transition: background-color var(--motion-open) var(--motion-ease); }
 .live-note { margin-top: -1.25rem; }
+.notice + .live-note { margin-top: 0; }
 .skip { position: absolute; left: 1rem; top: -4rem; z-index: 3; padding: 0.6rem 0.875rem; background: var(--paper); border: 1px solid var(--sencha); border-radius: 3px; color: var(--ink); }
 .skip:focus { top: 0.5rem; }  /* the first thing Tab reaches: past the menu to what the page says (#163) */
 #main:focus { outline: none; }
@@ -613,6 +614,10 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .role .tag { margin-left: 0; }
 .settings .role .tested { display: grid; gap: 0.4rem; }
 .settings .role .tested ul { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; overflow-wrap: anywhere; }
+.settings .role .switched { margin: 0.75rem 0; padding: 0.75rem 0.9rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
+.settings .role .switched h4 { margin: 0; font: 1.1rem/1.35 var(--serif); overflow-wrap: anywhere; }
+.settings .role .switched ul { margin: 0.5rem 0 0; padding-left: 1.1rem; font-size: 0.93rem; color: var(--ink-soft); }
+.settings .role .switched form { margin-top: 0.75rem; }
 .settings .role details { margin-top: 0.5rem; }
 .settings .role summary { font-size: 0.93rem; }
 .settings .role pre { margin: 0.4rem 0; padding: 0.6rem 0.75rem; background: var(--paper-deep); border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }

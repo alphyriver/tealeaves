@@ -191,14 +191,25 @@ def unindexed(conn, alias: str) -> bool:
         (alias,)).fetchone() is not None
 
 
+# Vectors of an earlier model, or made under another alias, of summaries the current one has no vector of yet.
+REPLACED = f"""FROM embeddings e JOIN findings f ON f.id = e.finding_id AND f.superseded_by IS NULL
+               WHERE e.scope = 'session' AND NOT EXISTS (
+                 SELECT 1 FROM embeddings n WHERE n.scope = 'session' AND n.model = %s AND n.finding_id = f.id
+                   AND n.embedding_model_id IS NOT DISTINCT FROM {CURRENT})"""
+
+
 def being_replaced(conn, alias: str) -> bool:
     """Whether vectors of an earlier model, or made under another alias, are still waiting to be made again."""
+    return conn.execute(f"SELECT 1 {REPLACED} LIMIT 1", (alias,)).fetchone() is not None
+
+
+def replaced(conn, alias: str) -> list[tuple[str, int]]:
+    """Those conversations by the model that indexed them last: (its name, how many), most first."""
     return conn.execute(
-        f"""SELECT 1 FROM embeddings e JOIN findings f ON f.id = e.finding_id AND f.superseded_by IS NULL
-            WHERE e.scope = 'session' AND NOT EXISTS (
-              SELECT 1 FROM embeddings n WHERE n.scope = 'session' AND n.model = %s AND n.finding_id = f.id
-                AND n.embedding_model_id IS NOT DISTINCT FROM {CURRENT}) LIMIT 1""",
-        (alias,)).fetchone() is not None
+        f"""SELECT coalesce(m.name, o.model), count(*)
+            FROM (SELECT DISTINCT ON (f.id) e.model, e.embedding_model_id {REPLACED} ORDER BY f.id, e.created_at DESC) o
+            LEFT JOIN embedding_models m ON m.id = o.embedding_model_id GROUP BY 1 ORDER BY 2 DESC, 1""",
+        (alias,)).fetchall()
 
 
 def queue_missing(conn, alias: str) -> None:

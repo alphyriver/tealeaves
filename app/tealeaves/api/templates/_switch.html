@@ -1,0 +1,54 @@
+{# Another model behind the reading or the search model (#393, #411): the old and the new one, what is made again and what
+   stays. The words are the same on Status, as notices, and on the Models page, beside the model. #}
+{% from "_notice.html" import notice %}{% from "_demo.html" import off, why %}
+{% macro title(what, s) %}The {{ what }} model changed from {{ s.old|join(' and ') }} to {{ s.new }}.{% endmacro %}
+
+{% macro count(n) %}{{ '{:,}'.format(n) }} conversation{{ 's' if n != 1 }}{% endmacro %}
+
+{% macro reading_left(s) -%}
+{% if s.running %}{{ count(s.left) }} still show{{ 's' if s.left == 1 }} a summary by the earlier model. They are being made again, {{ s.takes }} to go. Each old summary stays until its new one is there.
+{%- else %}{{ count(s.left) }} show{{ 's' if s.left == 1 }} a summary by the earlier model. {% if s.by_itself %}{{ 'They are' if s.by_itself == s.left else '{:,}'.format(s.by_itself) ~ ' of them ' ~ ('are' if s.by_itself != 1 else 'is') }} made again without asking, the next time messages are imported for their chat{% if s.reader_outside %}, because the new model counts as outside your network and reads stand-ins{% endif %}. You can also choose to make {{ 'them' if s.by_itself == s.left else 'all of them' }} again now, which would take {{ s.takes }}.
+{%- else %}None of them is made again unless you choose it, which would take {{ s.takes }}.{% endif %}{% endif %}
+{%- endmacro %}
+
+{# What leaves with them, and may cost money. #}
+{% macro outside(s) -%}
+{% if s.reader_outside %}Your own model counts as outside your network: it reads stand-ins, never names, and each request can cost money. {% endif %}
+{%- if s.outside or s.profile %}{% set what = (s.outside[:-1]|join(', ') ~ ' and ' ~ s.outside[-1]) if s.outside|length > 1 else s.outside|join %}
+{%- if what %}{{ what|capitalize }} of {{ '{:,}'.format(s.of) }} {{ 'people' if s.of != 1 else 'person' }}{{ ', and your own profile,' if s.profile }} go{% else %}Your own profile goes{% endif %} to the outside model you chose under Sharing, as stand-ins. That can cost money.{% endif %}
+{%- endmacro %}
+
+{% macro search_left(s) -%}
+{{ count(s.left) }} still {{ 'have' if s.left != 1 else 'has' }} to be indexed again. {{ 'That waits until text may be sent to the new model.' if s.waits else 'That happens by itself, in the background.' }} Until then a question finds only the others.
+{%- endmacro %}
+
+{# For Status. A kept one isn't asked about again. #}
+{% macro switched(reading, search, admin) -%}
+{% if reading and (reading.running or not reading.kept) %}{% call notice(title('reading', reading), reading_left(reading), '', 'reader-switched') %}{% if admin %}<a class="button-link" href="/settings/models#reader">See what changes</a>{% if not reading.running and not reading.by_itself %}<form class="inline" method="post" action="/settings/models/keep"><button>Keep the summaries as they are</button></form>{% endif %}{% endif %}{% endcall %}{% endif %}
+{% if search %}{% call notice(title('search', search), search_left(search), '', 'search-switched') %}{% if admin %}<a class="button-link" href="/settings/models#embeddings">See what changes</a>{% endif %}{% endcall %}{% endif %}
+{%- endmacro %}
+
+{# For the Models page: the same, with each kind of result. #}
+{% macro details(role, s) -%}
+<div class="switched" data-key="switched-{{ role }}">
+<h4>{{ title('reading' if role == 'reader' else 'search', s) }}</h4>
+{% if role == 'reader' %}
+<p>{{ reading_left(s) }}</p>
+<ul>
+<li><b>Summaries:</b> {{ 'being made again' if s.running else 'made again at the next import, or when you choose it' if s.by_itself == s.left else 'made again if you choose it' }}. A conversation's page names the model that wrote its summary.</li>
+<li><b>Topics, follow-ups and ratings:</b> made again for each person after their summaries, or when new conversations with them come in.{% if s.people %} The earlier model's are still there for {{ '{:,}'.format(s.people) }} {{ 'people' if s.people != 1 else 'person' }}.{% endif %}</li>
+<li><b>Search index:</b> stays. Only a new summary is indexed again.</li>
+<li><b>Moods, counts and saved answers:</b> stay.</li>
+</ul>
+{% if outside(s)|trim %}<p>{{ outside(s) }}</p>{% endif %}
+{% if not s.running %}<form method="post" action="/settings/models/again"><button{{ off('rewrite', 'demo-again') }}>Make the summaries again</button></form>{{ why('rewrite', 'demo-again') }}
+<p class="default">The next page says how long it takes, and asks before it starts.</p>{% endif %}
+{% else %}
+<p>{{ search_left(s) }}</p>
+<ul>
+<li><b>Search index:</b> {{ 'waits to be made again' if s.waits else 'being made again' }}. The earlier model's part isn't searched.</li>
+<li><b>Summaries, topics, ratings and saved answers:</b> stay.</li>
+</ul>
+{% endif %}
+</div>
+{%- endmacro %}
