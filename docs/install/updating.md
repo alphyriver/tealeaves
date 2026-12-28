@@ -1,6 +1,7 @@
 # Updating
 
-You can go straight from the version you have to the newest one, with [one exception](#from-an-older-version).
+You can go straight from the version you have to the newest one, with [one exception](#from-an-older-version). What
+to expect from an update is under [what each kind of release may change](../reference/stability.md#what-each-kind-of-release-may-change).
 
 These steps are for an install from the released compose file. If you run `app/docker-compose.yml` from a copy of the
 repository, follow [its own steps](older-installs.md#updating-it) instead, whichever version you have.

@@ -30,10 +30,12 @@ Delete this section if no page changed.
 ## Checklist
 - [ ] One issue, one PR, branched from main
 - [ ] Full suite passes locally with `DATABASE_URL` set; coverage stays above 90%
-- [ ] Page changes: before and after screenshots above; the reviewing agent merges once CI is green and they are verified
+- [ ] Page changes: before and after screenshots above; a maintainer checks them before merging
 - [ ] No real names or message content in the code, tests, screenshots or this description
 - [ ] Wording on pages stays professional and gender-neutral about other people
 - [ ] Docs updated where behaviour or setup changed
+- [ ] A setting or MCP tool added, retired or removed, or a migration that deletes data: `docs/reference/stability.md` says so
+- [ ] Any new migration: a line in `app/tests/stability/migrations.txt`
 
 Closes #
-Part of #  <!-- the milestone's tracker issue -->
+<!-- For a change in a milestone, add: Part of #N, its tracker issue -->
