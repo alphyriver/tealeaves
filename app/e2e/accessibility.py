@@ -46,7 +46,8 @@ NAMELESS = """() => [...document.querySelectorAll('table')].filter((t) => t.chec
 # What Tab should stop at: every control that shows, and one of each group of radio buttons.
 STOPS = """() => { const groups = new Set();
   window.stops = [...document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex="0"]')]
-    .filter((e) => !e.disabled && e.type !== 'hidden' && e.tabIndex >= 0 && e.checkVisibility({visibilityProperty: true}))
+    .filter((e) => !e.matches(':disabled') && e.type !== 'hidden'  /* also inside a disabled fieldset */
+     && e.tabIndex >= 0 && e.checkVisibility({visibilityProperty: true}))
     .filter((e) => { if (e.type !== 'radio') return true;
       const group = [...document.getElementsByName(e.name)].filter((r) => r.type === 'radio' && r.form === e.form);
       return e.checked || (!group.some((r) => r.checked) && group[0] === e); });

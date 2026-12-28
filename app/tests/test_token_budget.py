@@ -83,7 +83,7 @@ def _llm(monkeypatch, tmp_path, server="openai", url="http://gpu:8080/v1", route
 def test_context_from_the_servers_props(monkeypatch, tmp_path):
     llm = _llm(monkeypatch, tmp_path, routes={"/props": {"default_generation_settings": {"n_ctx": 65536}}})
     assert llm.context_tokens() == 65536 and llm.context_tokens() == 65536
-    assert [c[1] for c in llm.server_calls] == ["http://gpu:8080/props"]  # asked once, then kept
+    assert [c[1] for c in llm.server_calls if "gpu" in c[1]] == ["http://gpu:8080/props"]  # asked once, then kept
     assert llm.context_tokens("outside") == 200_000
     llm = _llm(monkeypatch, tmp_path, url="http://gpu:8080", routes={"/props": {"n_ctx": 32768}})
     assert llm.context_tokens() == 32768

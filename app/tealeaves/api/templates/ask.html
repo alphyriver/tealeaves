@@ -1,6 +1,6 @@
-{% extends "base.html" %}{% from "_notice.html" import notice, embedding_refused %}{% block title %}Ask{% endblock %}
+{% extends "base.html" %}{% from "_notice.html" import notice, embedding_refused %}{% from "_demo.html" import example, off, why %}{% block title %}Ask{% endblock %}
 {% macro state(r) -%}
-{%- if r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}{{ 'Waiting for ' ~ hold.by ~ ' to end' if hold else 'Waiting for the name check' if unchecked else 'Waiting for the model' }}{% else %}Not answered{% endif -%}
+{%- if is_demo() and r.state in ('waiting', 'answering') %}Waiting, as an example{% elif r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}{{ 'Waiting for ' ~ hold.by ~ ' to end' if hold else 'Waiting for the name check' if unchecked else 'Waiting for the model' }}{% else %}Not answered{% endif -%}
 {%- endmacro %}
 {% block body %}
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
@@ -11,23 +11,25 @@ summaries, and names the conversations it used. Nothing is sent to an outside mo
 {% if refused %}{{ embedding_refused("Questions can't be answered now.", refused) }}{% endif %}
 <h2 id="ask">Ask a question</h2>
 <form class="eventform askform" method="post" action="/ask">
-<label class="field span-all">Your question<textarea name="question" rows="2" maxlength="500" required
+<label class="field span-all">Your question<textarea name="question" rows="2" maxlength="500" required{{ off('ask', 'demo-ask') }}
 {%- if not form.q %} placeholder="When did we last talk about moving?"{% endif %}>{{ form.q }}</textarea></label>
-<label class="field">Conversations with<select name="person">
+<label class="field">Conversations with<select name="person"{{ off('ask', 'demo-ask') }}>
 <option value="">Anyone</option>
 {% for pid, name in people %}<option value="{{ pid }}"{{ ' selected' if form.person == pid|string }}>{{ name }}</option>{% endfor %}
 </select></label>
-<label class="field">From<input type="date" name="date_from" value="{{ form.date_from }}"></label>
-<label class="field">To<input type="date" name="date_to" value="{{ form.date_to }}"></label>
-<button class="primary"{{ ' disabled' if refused }}>Ask</button>
+<label class="field">From<input type="date" name="date_from" value="{{ form.date_from }}"{{ off('ask', 'demo-ask') }}></label>
+<label class="field">To<input type="date" name="date_to" value="{{ form.date_to }}"{{ off('ask', 'demo-ask') }}></label>
+<button class="primary"{% if demo_off('ask') %}{{ off('ask', 'demo-ask') }}{% elif refused %} disabled{% endif %}>Ask</button>
 </form>
+{{ why('ask', 'demo-ask') }}
 <p class="key" data-key="reach">{% if summarised %}{{ "{:,}".format(reachable) }} of {{ "{:,}".format(summarised) }} summarised conversation{{ 's' if summarised != 1 }} can be searched so far{% if refused %}{% elif reachable < summarised and not indexing %}. Indexing is off (<code>TEALEAVES__ANALYSIS__EMBEDDINGS</code> on the server), so a question can't find the rest{% elif replaced %}. The embedding model changed, so each is being indexed again before a question can find it{% elif reachable < summarised %}; the rest are searchable once the worker has indexed them{% endif %}.{% elif not kept_out %}No conversation has a summary yet, so there is nothing to answer from. Summaries are written for the people you track.{% else %}There is nothing to answer from.{% endif %}
 {% if kept_out %}{{ "{:,}".format(kept_out) }} summarised conversation{{ 's' if kept_out != 1 }} {{ 'are' if kept_out != 1 else 'is' }} left out, because you keep out the chat or the person.{% endif %}
-Questions go ahead of the model's background work, so an answer comes once the job it is doing now ends{% if hold %}, or once {{ hold.by }} ends while it holds the GPU{% endif %}. A person narrows the search to your chat with them and the group chats you share; dates narrow it to conversations that started between them.</p>
+{% if not is_demo() %}Questions go ahead of the model's background work, so an answer comes once the job it is doing now ends{% if hold %}, or once {{ hold.by }} ends while it holds the GPU{% endif %}. {% endif %}A person narrows the search to your chat with them and the group chats you share; dates narrow it to conversations that started between them.</p>
 
 <h2 id="questions">Your questions</h2>
 {% if hold %}{{ notice("Questions are paused for " ~ hold.by ~ ".", "Jobs on the GPU, questions included, wait until it ends; waiting questions go first then. If it stops without saying so, they carry on at " ~ hold.until ~ " at the latest.", '', 'gpu-hold') }}{% endif %}
 {% if rows %}
+{% if is_demo() %}<p class="key">These questions and answers came with the demo.{{ example() }}</p>{% endif %}
 <ul class="lifelog asked">
 {% for r in rows %}<li>
 <span class="mon">{{ r.asked.strftime('%-d %b %Y') }}</span>

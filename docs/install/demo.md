@@ -29,9 +29,9 @@ TEALEAVES_DEMO_PORT=8090 docker compose -f docker-compose.demo.yml up -d
 Three people are tracked, with summaries, topics, follow-ups, the models' readings of each person, life events, the
 reviewing model's checks and analysis runs. Everyone in the demo is invented.
 
-Only the web app and its database run. No worker, model or importer does, so nothing new is imported or analysed, and a
-question on Ask gets no answer. The Status page shows some steps as unfinished, and may say that the worker is busy with
-one. Don't upload chats of your own: they would be kept, unread, until you remove the demo.
+Only the web app and its database run. No worker, model or importer does, so nothing new is imported or analysed. Every
+page says so, what can't work is switched off with the reason beside it, and the backups, jobs and models you see are
+marked as examples. **Overview** starts with a short route through the demo.
 
 To run tealeaves on your own chats, [choose a setup](setups.md).
 

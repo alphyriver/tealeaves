@@ -15,7 +15,7 @@
 <p>Their messages, chats, group memberships, conversation summaries and life events move to the kept person, and
 nicknames are combined. {{ 'Both' if two else 'All' }} names stay known to the anonymiser.
 {% if m.rebuild %}Topics, suggested follow-ups and how they come across are worked out again from the combined summaries.{% endif %}
-Message counts and figures are counted again.{% if m.excluded %} The merged person stays kept out,
+{{ 'The demo runs no worker, so the figures stay as they are.' if is_demo() else 'Message counts and figures are counted again.' }}{% if m.excluded %} The merged person stays kept out,
 because {{ 'one of the two is' if two else 'at least one of them is' }}.{% elif m.rebuild %} The merged person is tracked.{% endif %}</p>
 {% if m.decided.total %}<p>What you decided about follow-ups moves too: {{ '{:,}'.format(m.decided.total) }} kept, snoozed or closed.
 {%- if m.decided.lost %} The message{{ 's' if m.decided.lost != 1 }} {{ '{:,}'.format(m.decided.lost) }} of them came from {{ 'are' if m.decided.lost != 1 else 'is' }} gone, so a later run may suggest {{ 'those' if m.decided.lost != 1 else 'that one' }} again.{% endif %}</p>{% endif %}

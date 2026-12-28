@@ -7,9 +7,9 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, photos, telegram_account as tg
+from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, photos, readiness, telegram_account as tg
 from ...metrics import push
-from .. import chats_page
+from .. import chats_page, demo_off
 from .imports import CHATS_IMPORTS, _imports, _last_pull, _pull_waiting
 from .shared import _go, _int_or_none, _page_of, render, templates
 
@@ -142,13 +142,15 @@ def _choose_picked(conn, c, choice: str, keys: list[str]) -> dict:
 
 
 @router.post("/chats/pulling")
-def chats_pulling(pull: str = Form(""), chat: str = Form(""), pid: str = Form(""), which: str = Form(""),
+def chats_pulling(request: Request, pull: str = Form(""), chat: str = Form(""), pid: str = Form(""), which: str = Form(""),
                   id: list[str] = Form([]), q: str = Form(""), show: str = Form(""), page: str = Form(""),
                   back: str = Form("")):
     """Choose what happens to one chat, to the chats selected, to every chat a filter and a search show, or to the new
     chats asked about."""
     if pull not in chats_page.CHOICES or (which in ("shown", "waiting") and pull not in ("night", "no")):
         return _chats_back(q, show, page, error="Choose whether to pull the chat or keep it out.")
+    if pull in ("night", "no") and demo_off.reason("telegram"):  # Keep out and Include again work in the demo
+        return demo_off.refusal(request, templates, "telegram")
     if which == "picked" and not 0 < len(id) <= chats_page.MOST:
         return _chats_back(q, show, page, error=f"Nothing changed: select up to {chats_page.MOST} chats at once." if id
                            else "No chat was selected, so nothing changed.")
@@ -202,7 +204,7 @@ def include_person(pid: int):
                               RETURNING display_name""", (pid,)).fetchone()
         if row:
             jobs.enqueue(conn, "rollups", {}, priority=30)
-    return _chats_back(show="out", msg="Included again. The figures count them from the next update." if row else "That person can't be included again.")
+    return _chats_back(show="out", msg="Included again. " + readiness.figures("The figures count them from the next update.") if row else "That person can't be included again.")
 
 
 @router.post("/chats/{chat_id}/include-again")

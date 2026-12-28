@@ -54,6 +54,9 @@ gateway's, and the app only shows them, under **Settings > Models**.
 | `OLLAMA_NUM_PARALLEL` | `1` | Requests the bundled Ollama answers at once, to match `analysis.model_slots` |
 | `NAMES_JOB_MEMORY` | `10g` | The memory limit of the job that trains the [name-detection model](../guides/name-model.md) |
 | `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1` |
+| `LLM_READER_API_BASE` | `LLM_API_BASE` | The first model's own address, when it runs on [another server](local-models.md#each-model-on-its-own-server) |
+| `LLM_READER_ALT_API_BASE` | `LLM_API_BASE` | The second model's |
+| `LLM_EMBED_API_BASE` | `LLM_API_BASE` | The embedding model's |
 | `LLM_READER` | `ollama_chat/qwen2.5:14b` | The model that writes summaries and ratings |
 | `LLM_READER_ALT` | `ollama_chat/qwen3:14b` | The second model, for comparing two |
 | `LLM_EMBED` | `ollama/bge-m3` | The embedding model, with 1024 dimensions |
@@ -67,7 +70,8 @@ Passwords, tokens and API keys are lines in `.env` too. Each one is needed only 
 | Line in `.env` | What it is |
 | --- | --- |
 | `ADMIN_PASSWORD` | The password of the built-in account, `admin`. Made on the first start if empty |
-| `MODEL_SERVER_API_KEY` | Your own model server's key, if it needs one |
+| `MODEL_SERVER_API_KEY` | Your own model server's key, if it needs one. It goes with every model at `LLM_API_BASE` |
+| `LLM_READER_API_KEY`, `LLM_READER_ALT_API_KEY`, `LLM_EMBED_API_KEY` | The key of one model's server, in place of the shared one. A model with an address of its own only ever gets its own key |
 | `BACKUP_AGE_RECIPIENT` | The public key that nightly backups are encrypted to ([backups](../guides/backups.md)). Not a secret |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | The Telegram app's id and hash from <https://my.telegram.org>, for the [Telegram pull](../guides/importing.md#pull-straight-from-telegram) |
 | `OUTSIDE_MODEL_API_KEY` | The outside model's key, if you route any job to it |

@@ -8,7 +8,7 @@ and its Undo, are worked out from the people as they are, so neither can claim s
 from __future__ import annotations
 
 from . import config as cfg
-from . import db, jobs, photos
+from . import db, jobs, photos, readiness
 
 MOST = 500  # people an action takes at once: their ids travel in the address of the page that says what happened
 UNDO = {"track": "untrack", "untrack": "track", "exclude": "include", "include": "exclude"}
@@ -87,10 +87,10 @@ def _what_next(conn, c: cfg.Config, action: str, ids) -> str:
                 "Summaries are still written for them, because Settings has summaries on for everyone.")
     if action == "exclude":
         return ("They are left out of every count and analysis and never sent anywhere. Their messages stay stored, "
-                "and you can include them again at any time."
+                "and you can include them again at any time." + f" {readiness.figures('')}".rstrip()
                 + (" Any profile picture of them is deleted. Undo doesn't bring it back, but the next Telegram pull "
                    "does for anyone you track again." if photos.on(c) else ""))
-    return "They are counted again from the next figures on."
+    return readiness.figures("They are counted again from the next figures on.")
 
 
 STATE = {"track": "tracked AND NOT excluded", "untrack": "NOT tracked", "exclude": "excluded",
@@ -122,7 +122,7 @@ def note(conn, c: cfg.Config, done: str, ids, tracked=(), same: int = 0, out: in
         row = conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL",
                            (list(ids),)).fetchone()
         return row and {"says": "Merged into", "people": [{"id": row[0], "name": row[1]}], "more": 0,
-                        "next": "Figures are counted again.", "left": [], "undo": None, "acted": True}
+                        "next": readiness.figures("Figures are counted again."), "left": [], "undo": None, "acted": True}
     if done not in SETS:
         return None
     rows = conn.execute(

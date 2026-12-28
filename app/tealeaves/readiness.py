@@ -31,6 +31,11 @@ def demo() -> bool:
     return os.environ.get("TEALEAVES_DEMO") == "1"
 
 
+def figures(promise: str) -> str:
+    """What a change that would have the figures counted again says: promise, or in the demo, that they stay (#502)."""
+    return "The demo runs no worker, so the figures stay as they are." if demo() else promise
+
+
 def _part(key: str, name: str, state: str, text: str, href: str = "", action: str = "") -> dict:
     return {"key": key, "name": name, "state": state, "word": STATES[state], "text": text, "href": href, "action": action}
 
@@ -169,11 +174,10 @@ def parts(conn, c, backup: dict) -> list[dict]:
 
 
 def setup(conn, c, found) -> dict | None:
-    """The steps of a new install, for the Overview: {"steps", "done", "demo"}, or None once every step is done or the
+    """The steps of a new install, for the Overview: {"steps", "done"}, or None once every step is done or the
     list is closed, and on an install that had data before there was a list. found: asked for parts() only while there is a list to show."""
-    away = demo()
     stands = cfg.get_state(conn, LIST)
-    if stands == "closed" or (stands is None and not away and conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]):
+    if stands == "closed" or (stands is None and conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]):
         return None
     by = {p["key"]: p for p in found()}
     names = c.get("me.names") or []
@@ -204,8 +208,8 @@ def setup(conn, c, found) -> dict | None:
              "Everyone you talk to one to one is read, as the server's settings say (analysis.tracked_only_llm)." if every else
              "Conversations with the people you track are summarised and described." if tracked else
              "Only people you track are read by a model. One person is enough to start with.", "/people", "Choose a person"),
-        step("models", "See that the models answer", answered, "off" if away else readings["state"] if readings["state"] in ("failed", "working") else "waiting",
-             "The local model has answered." if answered else LEFT_OUT if away else readings["text"] if readings["state"] == "failed" else
+        step("models", "See that the models answer", answered, readings["state"] if readings["state"] in ("failed", "working") else "waiting",
+             "The local model has answered." if answered else readings["text"] if readings["state"] == "failed" else
              _downloading(conn, "session_summary") or ("For the model server, which isn't answering. Check that it runs and has the model." if health.state(conn)["down_since"] else
               "For the first job. The worker calls the model once there is someone to describe."), "/status", "See Status"),
         step("summary", "Read a first summary", first is not None, readings["state"] if readings["state"] != "ready" else "waiting",
@@ -213,10 +217,10 @@ def setup(conn, c, found) -> dict | None:
              "/status", "See Status"),
         step("backups", "Set up backups", backups["state"] == "ready", backups["state"], backups["text"]),
     ]
-    if all(s["done"] for s in steps) and not away:
+    if all(s["done"] for s in steps):
         cfg.set_state(conn, LIST, "closed")  # done for good: untracking someone later doesn't bring it back
         return None
-    return {"steps": steps, "done": sum(s["done"] for s in steps), "demo": away, "first": first}
+    return {"steps": steps, "done": sum(s["done"] for s in steps), "first": first}
 
 
 def close(conn) -> None:

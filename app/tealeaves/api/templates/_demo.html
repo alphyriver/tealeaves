@@ -1,0 +1,12 @@
+{# The demo (#502). Each of these is empty on a real install. The reason something is switched off takes an id of its
+   own, for the control's aria-describedby. #}
+{% macro notice() %}{% if is_demo() %}<p class="demo-note" data-key="demo-note">{{ demo_notice }}</p>{% endif %}{% endmacro %}
+
+{% macro why(key, id) %}{% if demo_off(key) %}<p class="demo-why" id="{{ id }}" data-key="{{ id }}">{{ demo_off(key) }}</p>{% endif %}{% endmacro %}
+
+{% macro off(key, id) %}{% if demo_off(key) %} disabled aria-describedby="{{ id }}"{% endif %}{% endmacro %}
+
+{# Beside what came with the demo and only looks as if it ran: a backup, a job, a model. #}
+{% macro example() %}{% if is_demo() %} <span class="tag example">Example</span>{% endif %}{% endmacro %}
+
+{% macro examples(what) %}{% if is_demo() %}<p class="key demo-example" data-key="demo-example"><span class="tag example">Example</span> {{ what }}</p>{% endif %}{% endmacro %}

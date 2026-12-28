@@ -216,7 +216,7 @@ class LLM:
         root = self._server_root()
         if not root:
             return None
-        key = cfg_mod.read_secret("model_server_api_key", required=False)
+        key = cfg_mod.server_key(root)
         try:
             r = httpx.get(root + path, timeout=5, **gate.way_to(root), headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
@@ -241,7 +241,7 @@ class LLM:
         names = self.loaded_models() if root else []
         if not names:
             return []
-        key = cfg_mod.read_secret("model_server_api_key", required=False)
+        key = cfg_mod.server_key(root)
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         for name in names:
             try:
@@ -254,6 +254,17 @@ class LLM:
             time.sleep(1)
         return names
 
+    def _routes(self) -> list[dict]:
+        if self._litellm is None:
+            from .runs import litellm_routes
+            self._litellm = litellm_routes(self.c) or []
+        return self._litellm
+
+    def _serves(self, alias: str) -> bool:
+        """Whether the model server that is asked for sizes and counts is the one this model runs on (#397)."""
+        from .runs import serves
+        return self._server_root() is not None and serves(self.c, alias, self._routes())
+
     def server_id(self, alias: str) -> str | None:
         """The model server's own id for a LiteLLM alias (local-reader -> tealeaves-reader, #187): the setting
         llm.model_server.ids.<alias>, else the model LiteLLM routes the alias to (its provider prefix dropped), else
@@ -262,10 +273,7 @@ class LLM:
             given = (self.c.get("llm.model_server.ids") or {}).get(alias)
             found = str(given) if given else None
             if found is None:
-                if self._litellm is None:
-                    from .runs import litellm_routes
-                    self._litellm = litellm_routes(self.c) or []
-                for route in self._litellm:
+                for route in self._routes():
                     if route.get("alias") == alias and route.get("model"):
                         found = str(route["model"]).split("/", 1)[-1]
                         break
@@ -292,12 +300,13 @@ class LLM:
         """Tokens one request may use on a route: an outside model's window, or for one of your models (an alias; the reader by
         default) what the server reports for that model: llama-server /props on a single-model server, else that
         model's own entry in /v1/models, matched by server_id (#187). A shared router lists other apps' models too,
-        so an entry that isn't this model's is never used. Else analysis.context_tokens, else 16,384."""
+        so an entry that isn't this model's is never used, and a model on another server isn't asked about (#397). Else
+        analysis.context_tokens, else 16,384."""
         if route == "outside":
             return OUTSIDE_CONTEXT_TOKENS
         alias = model or self.local_alias
         if alias not in self._contexts:
-            self._contexts[alias] = (self.reported_context(alias)
+            self._contexts[alias] = (self._serves(alias) and self.reported_context(alias)
                                      or int(self.c.get("analysis.context_tokens") or DEFAULT_CONTEXT_TOKENS))
         return self._contexts[alias]
 
@@ -330,9 +339,9 @@ class LLM:
         (#485)."""
         if route == "local" and self._tokenize is not False and time.monotonic() >= self._tokenize_after:
             root = self._server_root()
-            if root and self._counts_on_your_network(root):
+            if root and self._counts_on_your_network(root) and self._serves(model or self.local_alias):
                 from . import config as cfg_mod
-                key = cfg_mod.read_secret("model_server_api_key", required=False)
+                key = cfg_mod.server_key(root)
                 body = {"content": text}
                 server_model = self.server_id(model or self.local_alias)
                 if server_model:
@@ -398,19 +407,24 @@ class LLM:
 
     # ---------------------------------------------------------------- slow, or down (#334)
 
-    def _server_up(self) -> bool | None:
-        """Whether the model server lists its models now, which it does while it works on an answer. None when no
-        server is set to ask (llm.model_server.kind none)."""
-        from .runs import model_server, model_server_models
+    def _server_up(self, alias: str) -> bool | None:
+        """Whether the server of one of your models lists its models now, which it does while it works on an answer, or
+        answers at all if it isn't the one asked about the reader (#397). None when no server is set to ask
+        (llm.model_server.kind none)."""
+        from . import runs
         try:
-            kind, url = model_server(self.c)
+            kind, url = runs.model_server(self.c)
         except ValueError:
             return None
-        return model_server_models(self.c) is not None if kind != "none" and url else None
+        if kind == "none" or not url:
+            return None
+        if runs.serves(self.c, alias, self._routes()):
+            return runs.model_server_models(self.c) is not None
+        return all(runs.answers(str(r.get("api_base") or "")) for r in self._routes() if r.get("alias") == alias)
 
-    def _no_answer(self, e: httpx.ReadTimeout, local: bool = True) -> LLMError:
+    def _no_answer(self, e: httpx.ReadTimeout, alias: str, local: bool = True) -> LLMError:
         """What a request that was sent and not answered in time means: a slow model, unless its server is down."""
-        up = self._server_up() if local else None
+        up = self._server_up(alias) if local else None
         if up is False:
             return ModelServerDown(f"the model server isn't answering: {type(e).__name__}")
         return ModelTooSlow(f"the model took longer than {self.timeout:g} seconds to answer (Model timeout in Settings)",
@@ -424,9 +438,9 @@ class LLM:
         return bool(_NO_MODEL.search(text)) and alias in model_download.in_use(self.c) \
             and bool(model_download.missing(self.c, [alias]))
 
-    def _check_gave_up(self, r: httpx.Response, seconds: float) -> None:
+    def _check_gave_up(self, r: httpx.Response, seconds: float, alias: str) -> None:
         """Raise ModelTooSlow when the gateway stopped waiting for a model server that is up."""
-        if seconds >= SLOW_SECONDS and _gave_up(r.status_code, r.text) and self._server_up():
+        if seconds >= SLOW_SECONDS and _gave_up(r.status_code, r.text) and self._server_up(alias):
             raise ModelTooSlow(f"the model gateway stopped waiting for the model after {seconds:.0f} seconds "
                                "(request_timeout in its config)", server_up=True)
 
@@ -459,7 +473,7 @@ class LLM:
             try:
                 r = self._post("/chat/completions", body, direct=self._straight())
             except httpx.ReadTimeout as e:  # asked once: another wait as long would hold up the jobs behind this one
-                raise self._no_answer(e, local) from e
+                raise self._no_answer(e, alias, local) from e
             except httpx.HTTPError as e:
                 if attempt == 2:
                     raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
@@ -468,7 +482,7 @@ class LLM:
             if why := _too_long(r.status_code, r.text):
                 raise PromptTooLong(why, status=r.status_code)
             if local:
-                self._check_gave_up(r, time.monotonic() - t0)
+                self._check_gave_up(r, time.monotonic() - t0, alias)
             if r.status_code >= 500 and attempt < 2:
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -551,7 +565,7 @@ class LLM:
         except httpx.HTTPError as e:
             raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
         try:
-            served = runs.model_server_models(self.c)
+            served = runs.models_behind(self.c, self.embed_alias, routes)
         except ValueError:  # a kind of server it doesn't know
             served = None
         return runs.model_behind(routes, served, self.embed_alias, runs.server_id(self.c, self.embed_alias))
@@ -570,10 +584,10 @@ class LLM:
             r = self._post("/embeddings", {"model": self.embed_alias, "input": texts, "disable_fallbacks": True},
                            direct=True)
         except httpx.ReadTimeout as e:
-            raise self._no_answer(e) from e
+            raise self._no_answer(e, self.embed_alias) from e
         except httpx.HTTPError as e:
             raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
-        self._check_gave_up(r, time.monotonic() - t0)
+        self._check_gave_up(r, time.monotonic() - t0, self.embed_alias)
         if r.status_code != 200 and _unreachable(r.status_code, r.text):
             raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
         if r.status_code != 200 and self._not_downloaded(self.embed_alias, r.text):

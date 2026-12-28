@@ -1,9 +1,10 @@
 {# Analysis runs: the table on Findings (the latest of each kind and pinned runs) and on /runs, and the line under
    a person page's sections saying which run made what is shown (#55). #}
+{% from "_demo.html" import example %}
 {% macro runs_table(runs, back, empty='No runs yet. The worker records one each time it counts messages or asks the model something.') %}
 <table class="runs" aria-label="Runs"><tr><th>Run</th><th>What it did</th><th>Made with</th><th><span class="visually-hidden">Pin or export</span></th></tr>
 {% for r in runs %}<tr data-run="{{ r.id }}" data-status="{{ r.status }}"{% if r.pinned %} data-pinned{% endif %}>
-<td><a href="/runs/{{ r.id }}">Run {{ r.id }}</a><br><span class="muted" style="white-space:nowrap">{{ r.started.strftime('%-d %b, %H:%M') if r.started }}</span></td>
+<td><a href="/runs/{{ r.id }}">Run {{ r.id }}</a>{{ example() }}<br><span class="muted" style="white-space:nowrap">{{ r.started.strftime('%-d %b, %H:%M') if r.started }}</span></td>
 <td>{% if r.href %}<a href="{{ r.href }}">{{ r.what }}</a>{% else %}{{ r.what }}{% endif %}{% if r.who %} <span class="muted">for {{ r.who }}</span>{% endif %}
 <br><span class="{{ 'bad' if r.status == 'failed' else 'muted' }}">{{ r.status_word }}{% if r.took %} in {{ r.took }}{% endif %}{% if r.pinned %}. Pinned{% endif %}</span>
 {%- if r.note %}<br><span class="runnote">{{ r.note }}</span>{% endif %}
@@ -26,7 +27,7 @@
 {% macro made_by(m) -%}
 {%- if m %}<p class="muted madeby" data-made-by>Made by {{ m.models|join(' and ') }} with prompt{{ 's' if m.prompts|length > 1 }} {{ m.prompts|join(', ') }}
 {%- if m.runs %} in {{ run_links(m.runs) }}{% if m.unrecorded %} and earlier, unrecorded work{% endif %}{% else %}, before tealeaves recorded runs{% endif %}
-{%- if m.latest %}{{ ', the latest' if m.count > 1 }} on {{ m.latest.strftime('%-d %b %Y') }}{% endif %}.</p>{% endif -%}
+{%- if m.latest %}{{ ', the latest' if m.count > 1 }} on {{ m.latest.strftime('%-d %b %Y') }}{% endif %}.{{ example() }}</p>{% endif -%}
 {%- endmacro %}
 
 {# How a line was made, from check_status.tag: the tag and, where models were compared, the sample and the day of the last check (#290). #}
