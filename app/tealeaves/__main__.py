@@ -748,6 +748,42 @@ def cmd_slots_check(a):
         sys.exit(1)
 
 
+def cmd_test_model(a):
+    """#392: test a model with invented text, and say which step failed and what to change. The worker runs it, as it
+    does for the button on the Models page."""
+    import time
+
+    from . import config as cfg
+    from . import db, model_test, models
+
+    by_name = {name: role for role, name in model_test.ROLES.items()}
+    with db.connect() as conn:
+        known = {r.id: r for r in models.roles(conn, cfg.Config.load(conn))}
+        wanted = [by_name[a.model]] if a.model else ["reader", "embeddings"]
+        failed = False
+        for role in wanted:
+            if not known[role].can_test:
+                sys.exit(f"{known[role].title}: there is none to test. {known[role].note}")
+            job = model_test.ask(conn, role)
+            conn.commit()
+            print(f"{known[role].title}: testing. It starts once the model has finished the job it is doing.", flush=True)
+            until = time.monotonic() + a.wait
+            while (status := conn.execute("SELECT status FROM jobs WHERE id = %s", (job,)).fetchone()[0]) in ("pending", "running"):
+                conn.commit()
+                if time.monotonic() > until:
+                    sys.exit("No result yet. Check that the worker runs, and look on the Models page later.")
+                time.sleep(1)
+            conn.commit()
+            if status != "done":
+                sys.exit("The test itself failed. Status says why.")
+            got = model_test.results(conn)[role]
+            for s in got["steps"]:
+                print(f"  {({True: 'ok', False: 'FAILED'}).get(s['ok'], 'not known'):<9}  {s['text']}")
+            failed = failed or not got["ok"]
+    if failed:
+        sys.exit(1)
+
+
 def cmd_pin(a):
     from . import db, runs
 
@@ -956,6 +992,11 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=20, help="conversations to summarise (default 20)")
     s.add_argument("--slots", type=int, default=0, help="requests at once (default: analysis.model_slots, at least 2)")
     s.set_defaults(fn=cmd_slots_check)
+    s = sub.add_parser("test-model", help="test a model with invented text (#392)")
+    s.add_argument("model", nargs="?", choices=["reading", "search", "second", "outside", "mood", "names"],
+                   help="which one; the reading and the search model when left out")
+    s.add_argument("--wait", type=int, default=1800, help="seconds to wait for the result")
+    s.set_defaults(fn=cmd_test_model)
     s = sub.add_parser("pin", help="pin an analysis run as a baseline, or unpin it")
     s.add_argument("run", type=int)
     s.add_argument("--note", help="why it is pinned (replaces the run's note)")

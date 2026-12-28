@@ -1,6 +1,8 @@
-{# The Models section of Settings (#391): one row for each thing a model does. Read-only, so it has no form. #}
+{# The Models section of Settings (#391): one row for each thing a model does. Nothing is changed here; the only form asks for a test (#392). #}
 {% from "_notice.html" import notice %}
 {% if wrong %}{{ notice(wrong, "The reason is given below.", 'bad', 'models-wrong') }}{% endif %}
+{% set testing = roles|selectattr('testing')|list %}
+<p class="key live-note" data-key="live-note" data-live-every="{{ 4 if testing else 'off' }}"{% if not testing %} hidden{% endif %}>This page shows the result when the test ends.</p>
 {% for r in roles %}
 <div class="set role" id="{{ r.id }}">
 <div class="what">
@@ -23,6 +25,16 @@
 {% if r.where %}<p class="default">{{ r.where }}</p>{% endif %}
 {% if r.last or r.never and r.state not in ('unset', 'off') %}<p class="default">{% if r.last %}Last used {{ r.last }}{% else %}{{ r.never }}{% endif %}</p>{% endif %}
 {% if r.note %}<p class="{{ 'warn' if r.state in ('failing', 'restart') else 'default' }}">{{ r.note }}</p>{% endif %}
+{% if r.testing %}<p class="default" data-key="testing-{{ r.id }}">Testing now. A test starts once the model has finished the job it is doing.</p>
+{% elif r.test %}<div class="tested" data-key="tested-{{ r.id }}">
+<p class="default">Tested {{ r.test.when }}</p>
+<p><span class="tag{{ ' agree' if r.test.server else ' bad' }}">{{ 'The server answers' if r.test.server else 'The server doesn\'t answer' }}</span>{% if r.test.server %} <span class="tag{{ ' agree' if r.test.job else ' bad' }}">{{ 'The model did the job' if r.test.job else 'The model didn\'t do the job' }}</span>{% endif %}</p>
+<details><summary>What was tested</summary><ul>
+{% for s in r.test.steps %}<li>{{ {true: 'Passed', false: 'Failed'}.get(s.ok, 'Not known') }}: {{ s.text }}</li>
+{% endfor %}</ul></details></div>{% endif %}
+{% if r.can_test and not r.testing %}<form method="post" action="/settings/models/test"><input type="hidden" name="role" value="{{ r.id }}">
+<button>Test {{ 'the outside model' if r.id == 'outside' else 'this model' }}</button></form>
+{% if r.id == 'outside' %}<p class="default">The test sends it one invented conversation, and nothing of yours.</p>{% endif %}{% endif %}
 </div>
 </div>
 {% endfor %}
@@ -47,3 +59,4 @@
 {% endif %}
 </div>
 </div>
+<script src="{{ asset('live.js') }}" defer data-key="live-script"></script>
