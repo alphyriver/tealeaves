@@ -51,7 +51,10 @@
 <h2>Your messages</h2>
 <p class="prose">{% if r.owner == 'apart' %}Your messages in this export are under a separate person here, not under you, because an earlier import stored them that way.
 {%- else %}This export doesn't say who you are, so tealeaves couldn't tell which of its messages are yours.{% endif %}
-To make them yours, upload an export of your account data with <b>Account information</b> ticked, or connect Telegram and pull. <a href="/import#upload">Upload an export</a></p>
+{% if i.source == 'desktop_html' %}
+An HTML export has names only. To make them yours, add your name, as the export shows it, to <a href="/settings/account">your names</a>, then upload a newer export of the chat, one with messages since this one.
+{%- else %}
+To make them yours, upload an export of your account data with <b>Account information</b> ticked, or connect Telegram and pull. <a href="/import#upload">Upload an export</a>{% endif %}</p>
 </section>{% endif %}
 
 {% if not r %}<p class="key" data-key="no-report">{% if i.chats_skipped %}{{ n(i.chats_skipped, 'chat was', 'chats were') }} skipped. {% endif %}{% if i.status == 'failed' and not i.chats_skipped %}It ended before it could count its chats, or say why it skipped any.

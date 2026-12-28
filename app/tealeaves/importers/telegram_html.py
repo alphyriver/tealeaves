@@ -24,7 +24,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .. import config as cfg
+from .. import config as cfg, db
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, queue_post_import,
                      start_import, write_chats)
 
@@ -269,6 +269,17 @@ def export_hash(root: Path) -> str:
     return h.hexdigest()
 
 
+def _may_be_you(conn, chats: list[ParsedChat]) -> bool:
+    """Whether some sender in these chats may be you without tealeaves knowing: someone other than a one-to-one chat's
+    other side wrote, and no name there is one already stored as yours. A name is all an HTML export has, and two people
+    can share one, so no other name is ever taken for yours."""
+    senders = {m.sender_platform_id for ch in chats for m in ch.messages
+               if m.sender_platform_id not in (None, ch.counterpart_platform_id)}
+    mine = {r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND person_id = %s",
+                                       (db.me_person_id(conn),))}
+    return bool(senders) and not senders & mine
+
+
 def import_dir(conn, root: Path, c: cfg.Config) -> dict:
     fh = export_hash(root)
     dup = conn.execute("SELECT id FROM imports WHERE file_hash = %s AND status = 'done' LIMIT 1", (fh,)).fetchone()
@@ -286,6 +297,8 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
         if me_id is None:
             log.warning("HTML export: could not tell which sender is you; set me.names in the settings")
         write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c, stats)
+        if me_id is None and _may_be_you(conn, [ch for ch in chats if ch.platform_chat_id in stats.chats]):
+            stats.owner = "unknown"
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)
         conn.commit()
