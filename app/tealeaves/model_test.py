@@ -245,7 +245,7 @@ def _server(t: Test, c, route: dict, model: str, where: str) -> None:
     if served is None:
         t.add("model", None, "The model server doesn't say which models it has.")
         return
-    keyed = kind != "ollama" and cfg.reader_key()
+    keyed = kind != "ollama" and cfg.server_key(url)
     t.add("key", True, "It accepts the key." if keyed else "It asks for no key.")
     has = models._has(served, url, route, None if own else (c.get("llm.model_server.ids") or {}).get(route["alias"]))
     if has:

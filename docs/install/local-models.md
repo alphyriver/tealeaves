@@ -111,6 +111,11 @@ LLM_EMBED_API_BASE=http://192.168.1.22:8080/v1
 - **To keep the embedding model in the bundled Ollama** and the reader on your own server, set `COMPOSE_PROFILES=ollama`,
     and give only the reader an address: `LLM_READER` and `LLM_READER_API_BASE`. The embedding model then downloads by
     itself, about 1 GB, and works without a graphics card.
+- **If `.env` has `TEALEAVES__LLM__MODEL_SERVER__URL` and `TEALEAVES__LLM__MODEL_SERVER__KIND`** from an earlier version,
+    remove both. They still win, so the app would go on asking the old address about the reader. It never sends that address
+    the reader's own key.
+- The app asks only the reader's server how much a model reads at once. If another reader has less than 16,384 tokens of
+    context, set `TEALEAVES__ANALYSIS__CONTEXT_TOKENS` to what it has.
 - When a model moves back to `LLM_API_BASE`, leave its key line there but empty. A line that is missing keeps the old key.
 
 ### With app/docker-compose.yml

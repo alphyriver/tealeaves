@@ -157,7 +157,8 @@ def test_answers_of_another_shape_and_a_wrong_setting_are_said_and_break_nothing
 
 
 def test_a_model_at_an_address_of_its_own_is_told_its_own_lines(conn, stack, monkeypatch):
-    monkeypatch.setenv("LLM_READER_API_BASE", stack.url)
+    for line in ("LLM_READER_API_BASE", "READER_API_BASE"):   # .env's, and the one docker-compose.yml makes of it
+        monkeypatch.setenv(line, stack.url)
     monkeypatch.setenv("READER_OWN_SERVER", "yes")
     (stack.secrets / "model_server_api_key").write_text("shared")   # for another server, so not sent to this one
     stack.says["/v1/models"] = (401, {})
@@ -166,8 +167,13 @@ def test_a_model_at_an_address_of_its_own_is_told_its_own_lines(conn, stack, mon
     assert stack.keys["/v1/models"] is None
     stack.says["/api/tags"] = (503, {})
     assert _failed(_run(conn, stack))[1].endswith("Check that it runs, and LLM_READER_API_BASE in .env.")
-    stack.says["/v1/embeddings"] = (401, {})   # the embedding model has none, so it goes by the shared lines
-    assert "MODEL_SERVER_API_KEY in .env" in _failed(_run(conn, stack, "embeddings", llm__model_server__kind="none"))[1]
+    stack.says["/v1/embeddings"] = (401, {})   # the embedding model has none, and the worker can't see if it has a key
+    assert _failed(_run(conn, stack, "embeddings", llm__model_server__kind="none"))[1].endswith(
+        "Put the right one in MODEL_SERVER_API_KEY in .env, or in LLM_EMBED_API_KEY if this model has a key of its own.")
+    monkeypatch.delenv("LLM_READER_API_BASE")   # at the shared address, with a key of its own
+    (stack.secrets / "llm_reader_api_key").write_text("own")
+    assert _failed(_run(conn, stack, llm__model_server__kind="openai"))[1].endswith("in LLM_READER_API_KEY in .env.")
+    assert stack.keys["/v1/models"] == "Bearer own"
 
 
 def test_the_bundled_ollama_is_asked_also_when_the_reader_runs_elsewhere(conn, stack, monkeypatch):

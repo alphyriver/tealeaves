@@ -45,10 +45,14 @@ x-key: &key { type: volume, source: keys, read_only: true }
 # Models. Nothing to change here.
 x-settings: &settings
   SETTINGS_FROM_COMPOSE: |
+    ${LLM_API_BASE+LLM_API_BASE=}${LLM_API_BASE-}
     ${LLM_EMBED+LLM_EMBED=}${LLM_EMBED-}
+    ${LLM_EMBED_API_BASE+LLM_EMBED_API_BASE=}${LLM_EMBED_API_BASE-}
     ${LLM_OUTSIDE+LLM_OUTSIDE=}${LLM_OUTSIDE-}
     ${LLM_READER+LLM_READER=}${LLM_READER-}
     ${LLM_READER_ALT+LLM_READER_ALT=}${LLM_READER_ALT-}
+    ${LLM_READER_ALT_API_BASE+LLM_READER_ALT_API_BASE=}${LLM_READER_ALT_API_BASE-}
+    ${LLM_READER_API_BASE+LLM_READER_API_BASE=}${LLM_READER_API_BASE-}
     ${LLM_REQUEST_TIMEOUT+LLM_REQUEST_TIMEOUT=}${LLM_REQUEST_TIMEOUT-}
     ${TEALEAVES__ANALYSIS__ASK_SESSIONS+TEALEAVES__ANALYSIS__ASK_SESSIONS=}${TEALEAVES__ANALYSIS__ASK_SESSIONS-}
     ${TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND+TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=}${TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND-}
@@ -441,7 +445,9 @@ services:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
         [ -s /run/secrets/tealeaves/outside_model_api_key ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/outside_model_api_key)";
-        key() { k="$$(cat /run/secrets/tealeaves/$$1)"; [ -n "$$k$$2" ] || k="$$(cat /run/secrets/tealeaves/model_server_api_key)"; echo "$${k:-no-key}"; };
+        export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
+        [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
+        key() { k="$$(cat /run/secrets/tealeaves/$$1)"; [ -n "$$k$$2" ] || k="$$MODEL_SERVER_API_KEY"; echo "$${k:-no-key}"; };
         export LLM_READER_API_KEY="$$(key llm_reader_api_key ${LLM_READER_API_BASE:+own})";
         export LLM_READER_ALT_API_KEY="$$(key llm_reader_alt_api_key ${LLM_READER_ALT_API_BASE:+own})";
         export LLM_EMBED_API_KEY="$$(key llm_embed_api_key ${LLM_EMBED_API_BASE:+own})";

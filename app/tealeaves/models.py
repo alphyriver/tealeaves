@@ -15,7 +15,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlparse
 
 from . import config as cfg, health, model_download, runs
 from .privacy import gate
@@ -158,10 +157,7 @@ def _served(ask: Callable[[], dict | None]) -> dict | str | None:
 
 def same_server(url: str, route: dict) -> bool:
     """Whether a route goes to the model server the app knows (llm.model_server)."""
-    try:
-        return urlparse(str(route.get("api_base") or "")).netloc == urlparse(url).netloc
-    except ValueError:  # not an address, such as an IPv6 one with a bracket missing: the worker's pass goes on
-        return False
+    return cfg.same_server(str(route.get("api_base") or ""), url)
 
 
 def _has(served: dict | str | None, url: str, route: dict, own_id: str | None = None) -> bool | str | None:
@@ -241,9 +237,16 @@ def gateway_address(alias: str) -> str:
 
 
 def key_place(secret: str, alias: str = "") -> str:
-    """Where a key for a model is set, in a few words. alias: a model that has a key of its own if it has an address."""
-    secret = own_address(alias).replace("_BASE", "_KEY").lower() or secret
-    return f"app/secrets/{secret}" if cfg.older_install() else f"{secret.upper()} in .env"
+    """Where a key for a model is set, in a few words. alias: a model that can have a key of its own (#397), which is the
+    only one it gets at an address of its own. At the shared one, the worker can only see whether the reader has one."""
+    if cfg.older_install():
+        return f"app/secrets/{secret}"
+    if secret != "model_server_api_key" or alias not in LINES:
+        return f"{secret.upper()} in .env"
+    own = f"{LINES[alias][0]}_API_KEY"
+    if own_address(alias) or alias == "local-reader" and cfg.read_secret(own.lower(), required=False):
+        return f"{own} in .env"
+    return f"{secret.upper()} in .env" + ("" if alias == "local-reader" else f", or in {own} if this model has a key of its own")
 
 
 def setting_place(key: str) -> str:

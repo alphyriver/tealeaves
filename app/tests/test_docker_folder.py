@@ -206,6 +206,7 @@ def test_every_setting_can_come_from_the_environment_that_runs_compose():
     files = {cfg.secret_env_name(k) for k in {*keys.GENERATED, *keys.OUTSIDE} - elsewhere}
     want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values()) | files
     want |= {line for line, _model in models.LINES.values()} | {models.TIMEOUT_LINE}  # what the Models page shows (#391)
+    want |= {"LLM_API_BASE"} | {f"{models.LINES[a][0]}_API_BASE" for a in models.LINES if a != "outside-reader"}  # and tests (#397)
     for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
         env = _services()[name]["environment"]
         assert not [k for k, v in env.items() if v is None], name
@@ -273,7 +274,7 @@ def test_the_gateway_starts_again_with_a_changed_key_or_model():
 def test_the_shared_key_goes_to_no_model_with_an_address_of_its_own(tmp_path):
     """#397: the gateway picks each model's key as it starts, by the script in its command."""
     command = _services()["litellm"]["command"][0]
-    pick = re.search(r"key\(\) \{.*?\}; (?=export)", command, re.S)[0] + " ".join(re.findall(r"export LLM_\w+=.*?;", command))
+    pick = command[command.index("export MODEL_SERVER_API_KEY"):command.index("keys()")]
     pick = pick.replace("/run/secrets/tealeaves", str(tmp_path)).replace("$$", "$")
     (tmp_path / "model_server_api_key").write_text("shared")
     for name in MODEL_KEYS:
@@ -282,11 +283,13 @@ def test_the_shared_key_goes_to_no_model_with_an_address_of_its_own(tmp_path):
 
     def given(*own_address: str) -> list[str]:
         script = re.sub(r"\$\{(\w+):\+own\}", lambda m: "own" if m[1] in own_address else "", pick)
-        return subprocess.run(["sh", "-c", script + ' echo "$LLM_READER_API_KEY $LLM_READER_ALT_API_KEY $LLM_EMBED_API_KEY"'],
+        return subprocess.run(["sh", "-c", script + ' echo "$LLM_READER_API_KEY $LLM_READER_ALT_API_KEY $LLM_EMBED_API_KEY $MODEL_SERVER_API_KEY"'],
                               capture_output=True, text=True, check=True).stdout.split()
 
-    assert given() == ["own", "shared", "shared"]
-    assert given("LLM_READER_API_BASE", "LLM_EMBED_API_BASE") == ["own", "shared", "no-key"]
+    assert given() == ["own", "shared", "shared", "shared"]   # the last is for a gateway configuration of one's own
+    assert given("LLM_READER_API_BASE", "LLM_EMBED_API_BASE") == ["own", "shared", "no-key", "shared"]
+    (tmp_path / "model_server_api_key").write_text("")
+    assert given() == ["own", "no-key", "no-key", "no-key"]
 
 
 def test_the_example_env_sets_only_settings_tealeaves_reads():

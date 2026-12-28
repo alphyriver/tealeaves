@@ -136,7 +136,7 @@ def model_server_models(c) -> dict[str, Any] | None:
 
     ollama: every pulled model with its digest (/api/tags). openai: every model id from /v1/models on any
     OpenAI-compatible server (llama.cpp, vLLM, ...), with the fields that identify its weights when the
-    server gives them. The key, if the server needs one, is the reader's (config.reader_key).
+    server gives them. The key, if the server needs one, is config.server_key.
     None when the kind is none, no URL is set, or the server can't be reached: the run still goes ahead.
     """
     model_server(c)  # a kind that isn't one is a mistake in the settings, and stays an error
@@ -158,7 +158,7 @@ def read_model_server(c) -> dict[str, Any] | None:
     if kind == "ollama":
         models = _pulled(url)
     else:
-        key = cfg.reader_key()
+        key = cfg.server_key(url)
         r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3, **way_to(url),
                       headers={"Authorization": f"Bearer {key}"} if key else {})
         r.raise_for_status()
@@ -170,6 +170,43 @@ def bundled_models() -> dict[str, Any]:
     """What the bundled Ollama has, whatever server the reader runs on: each model can have an address of its own (#397).
     Raises httpx.HTTPError or ValueError when it doesn't answer."""
     return _pulled(BUNDLED_OLLAMA)
+
+
+def serves(c, alias: str, routes: list[dict] | None) -> bool:
+    """Whether the server of model_server is the one that one of your models runs on, by the gateway's routes (#397). Where
+    docker-compose.yml doesn't say where the reader is, that server is the reader's, under whatever name it is asked, and
+    so that of each model at the reader's address. True when the gateway names no address."""
+    def at(name: str) -> set[str]:
+        return {str(r["api_base"]) for r in routes or [] if r.get("alias") == name and r.get("api_base")}
+
+    url, mine = model_server(c)[1], at(alias)
+    if not mine or all(cfg.same_server(a, url) for a in mine):
+        return True
+    return not os.environ.get("READER_API_BASE") and mine == at(c.get("analysis.models.local") or "local-reader")
+
+
+def models_behind(c, alias: str, routes: list[dict] | None) -> dict[str, Any] | None:
+    """What the server that one of your models runs on has, as model_server_models gives it: the known one or the bundled
+    Ollama. None for another, as only the gateway has its key."""
+    if serves(c, alias, routes):
+        return model_server_models(c)
+    if any(cfg.same_server(str(r.get("api_base") or ""), BUNDLED_OLLAMA) for r in routes or [] if r.get("alias") == alias):
+        try:
+            return {"kind": "ollama", "models": bundled_models()}
+        except Exception:
+            pass
+    return None
+
+
+def answers(url: str) -> bool:
+    """Whether anything answers at a model server's address, asked without a key. A proxy that can't reach it doesn't count."""
+    import httpx
+
+    from .privacy.gate import way_to
+    try:
+        return httpx.get(url, timeout=3, **way_to(url)).status_code not in (502, 503, 504)
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return False
 
 
 def _pulled(url: str) -> dict[str, Any]:

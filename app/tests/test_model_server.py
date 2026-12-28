@@ -132,14 +132,103 @@ def test_the_server_follows_the_readers_address_unless_it_is_set(monkeypatch, se
     assert runs.model_server(conf({})) == ("ollama", runs.BUNDLED_OLLAMA)
 
 
-def test_the_readers_own_key_comes_before_the_shared_one(monkeypatch, secrets):
-    assert cfg.reader_key() is None
+def test_each_server_gets_only_the_key_that_is_for_it(monkeypatch, secrets):
+    reader, other = "http://gpu:8080/v1", "http://gpu:8081"
+    assert cfg.server_key(reader) is None
     (secrets / "model_server_api_key").write_text("shared")
-    assert cfg.reader_key() == "shared"
+    assert cfg.server_key(reader) == "shared"
+    monkeypatch.setenv("READER_API_BASE", reader)
+    assert cfg.server_key("http://gpu:8080") == "shared"
     monkeypatch.setenv("READER_OWN_SERVER", "yes")
-    assert cfg.reader_key() is None   # the shared key is for another server
+    assert cfg.server_key(reader) is None and cfg.server_key(other) == "shared"
     (secrets / "llm_reader_api_key").write_text("own")
-    assert cfg.reader_key() == "own"
+    assert cfg.server_key(reader) == "own" and cfg.server_key(other) == "shared"
+    assert cfg.server_key("https://gpu:8080") == cfg.server_key("http://[::1") == "shared"
+
+
+def test_an_address_set_for_an_earlier_version_never_gets_the_readers_key(monkeypatch, secrets):
+    """#397: TEALEAVES__LLM__MODEL_SERVER__URL still wins as the address, and names the old server once the reader has moved."""
+    from tealeaves import llm as llm_mod
+    (secrets / "model_server_api_key").write_text("shared")
+    (secrets / "llm_reader_api_key").write_text("own")
+    monkeypatch.setenv("READER_API_BASE", "http://new:8080/v1")
+    monkeypatch.setenv("READER_MODEL", "openai/r")
+    monkeypatch.setenv("READER_OWN_SERVER", "yes")
+    monkeypatch.setenv("LLM_BASE_URL", "http://gateway:4000/v1")
+    asked = []
+
+    def answer(url, **kw):
+        asked.append((url, (kw.get("headers") or {}).get("Authorization")))
+        said = {"data": [{"model_name": "local-reader", "litellm_params": {"model": "openai/r", "api_base": "http://new:8080/v1"}}]} \
+            if "gateway" in url else {"n_ctx": 4096, "tokens": [1]}
+        return httpx.Response(200, json=said, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx, "get", answer)
+    monkeypatch.setattr(httpx, "post", answer)
+    monkeypatch.setattr("tealeaves.privacy.gate.address_place", lambda url: "lan")
+    c = conf({"model_server": {"kind": "openai", "url": "http://old:8080"}})
+    runs.model_server_models(c)
+    client = llm_mod.LLM(c)
+    client.loaded_models()
+    assert {k for u, k in asked if "old" in u} == {"Bearer shared"}
+    asked.clear()
+    assert client.context_tokens() == 16_384 and client.count_tokens("some text") == llm_mod.estimate_tokens("some text")
+    assert not [u for u, _ in asked if "old" in u]   # nor is it asked about a model that runs elsewhere
+    client = llm_mod.LLM(conf({}))
+    assert client.context_tokens() == 4096 and client.count_tokens("some text") == 1
+    assert {k for u, k in asked if "new" in u} == {"Bearer own"}
+
+
+ROUTES = [{"alias": "local-reader", "model": "openai/r", "api_base": "http://gpu:8080/v1"},
+          {"alias": "local-reader-alt", "model": "openai/s", "api_base": "http://second:8080/v1"},
+          {"alias": "local-embed", "model": "ollama/e", "api_base": runs.BUNDLED_OLLAMA}]
+
+
+def test_a_model_on_another_server_isnt_taken_for_one_on_the_readers(monkeypatch, secrets):
+    from tealeaves import llm as llm_mod
+    monkeypatch.setenv("READER_API_BASE", "http://gpu:8080/v1")
+    monkeypatch.setenv("READER_MODEL", "openai/r")
+    monkeypatch.setattr(runs, "read_routes", lambda c, timeout=3: ROUTES)
+    monkeypatch.setattr(runs, "read_model_server", lambda c: {"kind": "openai", "models": {"r": {}, "e": {"meta": {"size": 1}}}})
+    monkeypatch.setattr(runs, "bundled_models", lambda: {"e:latest": "abc"})
+    c = conf({})
+    assert [runs.serves(c, a, ROUTES) for a in ("local-reader", "local-reader-alt", "local-embed", "unlisted")] == [
+        True, False, False, True]
+    client = llm_mod.LLM(c)
+    monkeypatch.setattr(client, "reported_context", lambda alias: 65_536)
+    assert client.context_tokens() == 65_536 and client.context_tokens(model="local-reader-alt") == 16_384
+    assert client.embed_identity() == ("ollama/e", "abc")   # the bundled Ollama's version of the weights
+    assert runs.models_behind(c, "local-reader-alt", ROUTES) is None
+
+    def down():
+        raise httpx.ConnectError("refused")
+    monkeypatch.setattr(runs, "bundled_models", down)
+    assert client.embed_identity() == ("ollama/e", None)
+    # An older install can name the reader's server otherwise than the gateway does, and so for a model beside it.
+    monkeypatch.delenv("READER_API_BASE")
+    older = conf({"model_server": {"kind": "openai", "url": "http://192.168.1.20:8080"}})
+    assert runs.serves(older, "local-reader", ROUTES) and not runs.serves(older, "local-reader-alt", ROUTES)
+
+
+@pytest.mark.parametrize("status, down", [(200, False), (401, False), (404, False), (502, True), (None, True)])
+def test_a_model_that_hangs_waits_only_when_its_own_server_is_down(monkeypatch, secrets, status, down):
+    from tealeaves import llm as llm_mod
+    monkeypatch.setenv("READER_API_BASE", "http://gpu:8080/v1")
+    monkeypatch.setenv("READER_MODEL", "openai/r")
+    monkeypatch.setattr(runs, "litellm_routes", lambda c: ROUTES)
+    monkeypatch.setattr(runs, "model_server_models", lambda c: {"kind": "openai", "models": {}})
+    asked = []
+
+    def answer(url, **kw):
+        asked.append((url, kw.get("headers")))
+        if status is None:
+            raise httpx.ReadTimeout("hangs")
+        return httpx.Response(status, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx, "get", answer)
+    client = llm_mod.LLM(conf({}))
+    said = client._no_answer(httpx.ReadTimeout("slow"), "local-reader-alt")
+    assert isinstance(said, llm_mod.ModelServerDown if down else llm_mod.ModelTooSlow)
+    assert asked == [("http://second:8080/v1", None)]   # asked without a key, as only the gateway has it
+    assert isinstance(client._no_answer(httpx.ReadTimeout("slow"), "local-reader"), llm_mod.ModelTooSlow)
 
 
 def test_settings_name_a_kind_it_does_not_know():

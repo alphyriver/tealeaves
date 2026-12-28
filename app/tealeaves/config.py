@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -322,12 +323,22 @@ def read_secret(name: str, required: bool = True) -> str | None:
     return value
 
 
-def reader_key() -> str | None:
-    """The key of the server your reader model runs on, if it needs one: the reader's own, or the shared one unless
-    docker-compose.yml gives the reader an address of its own (#397)."""
-    own = read_secret("llm_reader_api_key", required=False)
-    if own or os.environ.get("READER_OWN_SERVER"):
-        return own
+def same_server(a: str, b: str) -> bool:
+    """Whether two addresses are of one server, whatever path they have. False for one that is no address."""
+    try:
+        one, other = urlsplit(a), urlsplit(b)
+        return bool(one.hostname) and (one.scheme, one.hostname, one.port) == (other.scheme, other.hostname, other.port)
+    except ValueError:  # such as an IPv6 address with a bracket missing
+        return False
+
+
+def server_key(url: str) -> str | None:
+    """The key for the model server at url, if it needs one. The reader's own only goes to the address that
+    docker-compose.yml sends the reader to, and the shared one not there when that is the reader's own address (#397)."""
+    if same_server(url, os.environ.get("READER_API_BASE") or ""):
+        own = read_secret("llm_reader_api_key", required=False)
+        if own or os.environ.get("READER_OWN_SERVER"):
+            return own
     return read_secret("model_server_api_key", required=False)
 
 
