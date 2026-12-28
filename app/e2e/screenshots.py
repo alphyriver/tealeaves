@@ -1049,6 +1049,18 @@ def arrange(page, setup: dict) -> None:
         page.wait_for_load_state("networkidle")
 
 
+def shoot(page, path: Path) -> None:
+    """The whole page in one picture, the same wherever opening a fold or following a link had scrolled it to (#558):
+    what stays in view while scrolling (the menu, the "On this page" list and its mark) is drawn at the top, and a bar
+    that stays at the foot of the screen goes where it rests."""
+    page.evaluate("""() => {
+        document.querySelectorAll('.savebar, #chats-said').forEach(b => b.style.position = 'static');
+        scrollTo({top: 0, left: 0, behavior: 'instant'});
+        return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));  // the mark follows
+    }""")
+    page.screenshot(path=str(path), full_page=True)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
@@ -1088,9 +1100,7 @@ def main(argv=None) -> int:
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
-                # A whole page in one picture has no scrolling, so a bar that stays in view goes where it rests.
-                page.evaluate("document.querySelectorAll('.savebar').forEach(b => b.style.position = 'static')")
-                page.screenshot(path=str(out / file), full_page=True)
+                shoot(page, out / file)
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()
