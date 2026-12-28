@@ -570,6 +570,7 @@ def test_the_models_page_says_why_it_reads_stand_ins(conn, one_env, monkeypatch)
 
     def note():
         return _roles(conn)["reader"].note
+    assert _roles(conn)["reader"].where == ""  # it would say "your own server", from the gateway's last list
     assert note() == ("The app can't tell where it runs. The model gateway has to answer and list it with an address on your "
                       "network." + then)
     conn.execute("DELETE FROM settings")
@@ -578,7 +579,8 @@ def test_the_models_page_says_why_it_reads_stand_ins(conn, one_env, monkeypatch)
         _record(conn, _cfg(), [{**ROUTES[0], "api_base": "http://reader.internal:8080/v1"}])
     assert "Its address can't be looked up from here: check LLM_API_BASE in .env." + then in note()
     monkeypatch.setattr(gate, "gateway_place", lambda c: "unknown")
-    assert "The model gateway's address can't be looked up from here: check TEALEAVES__LLM__BASE_URL in .env." + then in note()
+    assert "The model gateway's address can't be looked up from here: check that the gateway runs, and TEALEAVES__LLM__BASE_URL in " \
+           ".env." + then in note()
     monkeypatch.setenv("TEALEAVES_DEMO", "1")
     assert "can't tell" not in note()
 

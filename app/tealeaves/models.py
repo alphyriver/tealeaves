@@ -421,6 +421,8 @@ def _reader(conn, c, routes, server, fresh) -> Role:
     here = gate.reader_place(c)
     if here == "outside" or (here == "unknown" and os.environ.get("TEALEAVES_DEMO") != "1"):  # no model runs in the demo
         place = (routes.get(alias) or {}).get("place")
+        if here == "unknown":
+            role.where = ""  # from the last list the gateway gave, which doesn't count any more
         why = (_place_unknown(c, alias, place) if here == "unknown" else
                "The model gateway is at an address outside your network." if gate.gateway_outside(c) else
                "It is at an address outside your network." if place == "outside" else
@@ -436,7 +438,8 @@ def _reader(conn, c, routes, server, fresh) -> Role:
 def _place_unknown(c, alias: str, place: str | None) -> str:
     """What to check while the app can't tell where your own model runs (#464). place: as described() has it."""
     if gate.gateway_place(c) != "lan":
-        what = f"The model gateway's address can't be looked up from here: check {setting_place('llm.base_url')}."
+        what = f"The model gateway's address can't be looked up from here: check that the gateway runs, and " \
+               f"{setting_place('llm.base_url')}."
     elif place == "unknown":
         what = f"Its address can't be looked up from here: check {gateway_address(alias)}."
     else:
