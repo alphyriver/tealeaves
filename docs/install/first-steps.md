@@ -32,6 +32,10 @@ time which parts are ready, and what the others wait for.
     [backups](../guides/backups.md#setting-it-up) makes one and takes the first copy. Status then shows when the last backup was
     made.
 
+**What leaves your server:** nothing from your chats, until you connect something. The app sends no telemetry, and an outside
+model or an AI client gets only what you set it up for, with names replaced.
+[Every outside connection](../reference/privacy.md#every-outside-connection) has the whole list, downloads included.
+
 If something looks different, see [troubleshooting](../guides/troubleshooting.md). After that, each part has its own guide:
 [signing in](../guides/signing-in.md), a [reverse proxy](../guides/reverse-proxy.md), the
 [name-detection model](../guides/name-model.md) and

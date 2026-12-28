@@ -152,15 +152,14 @@ class Ctx:
     def stand_ins(self) -> bool:
         """Your own model reads stand-ins too (analysis.own_model_reads), and always when the model gateway sends it
         to an outside address (#3)."""
-        from ..privacy import gate
-
-        return self.c.get("analysis.own_model_reads") == "stand_ins" or gate.reader_outside(self.c)
+        return _reads_stand_ins(self.c, gate.reader_outside(self.c))
 
     def model_for(self, route: str) -> str:
-        """The model a finding records. Local runs on stand-ins are marked, so switching reruns every summary."""
+        """The model a finding would record now, for a job's key and for what is still to do; a finding records the one
+        that run() returns. Local runs on stand-ins are marked, so switching reruns every summary."""
         if route == "outside":
             return self.llm.outside_alias
-        return self.llm.local_alias + (STAND_INS_MARK if self.stand_ins else "")
+        return _marked(self.llm.local_alias, self.stand_ins)
 
     def budget(self, job_type: str, system: str, kind: str | None = None) -> tb.Budget:
         """The token budget of one call of this job on its route (#81); kind names the call when it isn't the
@@ -208,11 +207,15 @@ class Ctx:
                                           person_ids, session_ids, optional=optional, holds=holds)
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
-        if self.stand_ins:
+        # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
+        # Only pseudonymise() asks again, and is stricter when it has moved outside by then.
+        outside = gate.reader_outside(self.c)
+        stand_ins = _reads_stand_ins(self.c, outside)
+        if stand_ins:
             # Same replacements as for the reviewing model, but with no preview, log or extra check.
             try:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                               sweep=False, numbered=True)
+                                               sweep=False, numbered=True, leaves=outside)
             except NameModelUnavailable as e:  # only for one outside your network
                 if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
                     # Slow, as the service may still be busy with it: a job of many texts then stops after two.
@@ -227,20 +230,26 @@ class Ctx:
             system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")
-        if self.stand_ins:
+        if stand_ins:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
-        return res, route, self.model_for(route)
+        return res, route, _marked(self.llm.local_alias, stand_ins)
+
+
+def _reads_stand_ins(c: cfg.Config, outside: bool) -> bool:
+    """Whether your own model reads stand-ins, given whether it is outside your network."""
+    return outside or c.get("analysis.own_model_reads") == "stand_ins"
+
+
+def _marked(alias: str, stand_ins: bool) -> str:
+    return alias + (STAND_INS_MARK if stand_ins else "")
 
 
 def current_model(c: cfg.Config, job_type: str) -> str:
     """The model a new finding of this job records now (Ctx.model_for, without a model client): findings that
     record another one are from before a model change and are being, or will be, written again."""
-    from ..privacy import gate
-
     if cfg.route(c, job_type) == "outside":
         return c.get("analysis.models.outside") or "outside-reader"
-    stand_ins = c.get("analysis.own_model_reads") == "stand_ins" or gate.reader_outside(c)
-    return (c.get("analysis.models.local") or "local-reader") + (STAND_INS_MARK if stand_ins else "")
+    return _marked(c.get("analysis.models.local") or "local-reader", _reads_stand_ins(c, gate.reader_outside(c)))
 
 
 def _map_strings(v, fn):
