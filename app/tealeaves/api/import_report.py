@@ -88,8 +88,18 @@ def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
             "gone": _list([_count(not_pulled[k], SKIPPED[k][:2]) for k in ("deleted", "forgotten") if not_pulled.get(k)]),
             "before": left_out.get("before", 0), "since": _setting_day(since),
             "forgotten": left_out.get("forgotten", 0),
+            "owner": rep.get("owner"), "guess": _guess(conn, rep.get("owner_guess")),
             "unread": [_count(n, words) for words, n in sorted(others.items(), key=lambda x: (-x[1], x[0]))],
             "same_name": _same_name(conn, rep.get("same_name") or [])}
+
+
+def _guess(conn, guess: dict | None) -> dict | None:
+    """Who was taken as you, with the title the chat that showed it has now: none once that chat is deleted."""
+    if not guess:
+        return None
+    row = conn.execute("SELECT title FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s "
+                       "AND deleted_at IS NULL", (guess["chat"],)).fetchone()
+    return guess | {"number": guess["id"].removeprefix("user"), "title": row and row[0]}
 
 
 def _same_name(conn, groups: list[list[int]]) -> list[dict]:

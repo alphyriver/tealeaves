@@ -241,8 +241,8 @@ def test_a_broken_file_is_recorded_as_failed(conn, tmp_path):
 
 
 @needs_db
-def test_without_an_owner_id_no_message_is_yours(conn, tmp_path):
-    res = td.import_file(conn, _write(tmp_path, _export(_direct(), owner=None)), _config())
+def test_without_an_owner_id_no_message_of_a_group_is_yours(conn, tmp_path):
+    res = td.import_file(conn, _write(tmp_path, _export(_group(60, 3), owner=None)), _config())
     assert res["status"] == "done"
     assert conn.execute("SELECT count(*) FROM messages WHERE is_me").fetchone()[0] == 0
     # with the owner id set in the settings, a single-chat export knows which messages are yours

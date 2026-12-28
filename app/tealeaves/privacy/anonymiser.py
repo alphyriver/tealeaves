@@ -1145,7 +1145,8 @@ class Anonymiser:
 
     def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
                      keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
-                     own: dict[str, frozenset[str]] | None = None, numbered: bool = False) -> CleanPayload:
+                     own: dict[str, frozenset[str]] | None = None, numbered: bool = False,
+                     leaves: bool = False) -> CleanPayload:
         """Every string in payload with stand-ins. keep: dict keys, at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
         everyday word can't alter them (#56). The caller checks those values hold no names.
@@ -1155,6 +1156,8 @@ class Anonymiser:
         the extra check, and capitalised words that aren't known ordinary words become [NAME] (#60). When one of them
         can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
+        leaves: the caller knows that this leaves the server, as your own model was outside when it asked (#488). It only
+        ever adds: without it, a text for your own model ("local:") still leaves when that is outside by now.
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
         answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside
@@ -1198,7 +1201,7 @@ class Anonymiser:
         self.name_model_down = None  # each payload tries the name model and the extra check again
         self.sweep_down = None
         self.presidio_down, self._presidio_read = None, False
-        leaves = self._leaves = purpose.startswith(name_model.LEAVES_SERVER) \
+        leaves = self._leaves = leaves or purpose.startswith(name_model.LEAVES_SERVER) \
             or (purpose.startswith("local:") and gate.reader_outside(self.c))
         self._ask_name_model(list(strings(payload)))
         if self.name_model_down and leaves:

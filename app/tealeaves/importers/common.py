@@ -65,7 +65,8 @@ class ImportStats:
     messages_updated: int = 0
     chats_skipped: int = 0
     changed_chat_ids: set = field(default_factory=set)
-    # For the import's own page (#404): report() makes counts of these, so no title or name is stored with an import.
+    # For the import's own page (#404): report() makes counts of these, so no title or name is stored with an import, but
+    # for owner_guess, which has the name of the sender taken as you.
     chats: dict = field(default_factory=dict)            # {platform chat id: kind} of the chats it read
     skipped: dict = field(default_factory=dict)          # {platform chat id: why} of the chats it skipped
     not_pulled: Counter = field(default_factory=Counter)  # chats Telegram listed that weren't asked for, by why
@@ -74,6 +75,8 @@ class ImportStats:
     first: datetime | None = None                        # the oldest and the newest message it saw
     last: datetime | None = None
     history_from: str | None = None                      # the setting that left older messages out, as it was
+    owner: str | None = None                             # unknown or apart, where your messages may not count as yours
+    owner_guess: dict | None = None                      # who was taken as you, and the chat that showed it
     new_people: set = field(default_factory=set)
 
     def skip(self, platform_chat_id: str, why: str) -> None:
@@ -109,7 +112,8 @@ class ImportStats:
                 "skipped": dict(Counter(why.partition(">")[0] for why in self.skipped.values())),
                 "group_limit": int(over[0].partition(">")[2]) if over else None,
                 "not_pulled": dict(self.not_pulled), "unread": dict(self.unread), "left_out": dict(self.left_out),
-                "history_from": self.history_from, "same_name": same_name(conn, self.new_people)}
+                "history_from": self.history_from, "owner": self.owner, "owner_guess": self.owner_guess,
+                "same_name": same_name(conn, self.new_people)}
 
 
 def same_name(conn, new_people: set) -> list[list[int]]:
