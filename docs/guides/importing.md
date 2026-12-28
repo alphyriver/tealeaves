@@ -6,8 +6,8 @@ be used together. WhatsApp and Instagram exports are planned.
 ## Upload an export
 
 1. In Telegram Desktop, open Settings, Advanced, Export Telegram data.
-2. Tick personal chats and private groups, choose **Machine-readable JSON**, and set the dates to all time. Leave photos,
-    videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
+2. Tick "Account information", so the export says which messages are yours, and personal chats and private groups. Leave
+    photos, videos and files unticked to keep it small. Choose **Machine-readable JSON**, and set the dates to all time.
 3. On the Import page, upload `result.json`, or the export's folder as a `.zip`. The importer picks it up within a minute.
 
 If an upload breaks off, upload the export again. The half that was saved is deleted by itself within a quarter of an hour.

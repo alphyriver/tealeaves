@@ -36,7 +36,7 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 
 | Page | What it covers |
 |---|---|
-| [Privacy and anonymisation](reference/privacy.md) | What can leave the server and how, and what Forget and Delete remove |
+| [Privacy and anonymisation](reference/privacy.md) | A summary, every outside connection, what can leave the server and how, and what Forget and Delete remove |
 | [Threat model](reference/threat-model.md) | What tealeaves protects, from whom, what is left to you, replacing secrets |
 | [Metrics reference](reference/metrics-reference.md) | Every metric and rating, the research behind it, how far to trust it |
 | [What 1.x keeps stable](reference/stability.md) | Config keys, migrations and MCP tools, and how one is retired |
