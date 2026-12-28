@@ -535,7 +535,7 @@ def test_a_job_whose_connection_is_lost_goes_back_to_pending(conn, fake_llm, mon
     from tealeaves import jobs, worker
     jid = jobs.enqueue(conn, "metrics_push", {})
 
-    def cut_off(wconn, c, llm, job_id, job_type, scope, run_id=None):
+    def cut_off(wconn, *_a, **_k):
         with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as other:
             other.execute("SELECT pg_terminate_backend(%s)", (wconn.info.backend_pid,))
         wconn.execute("SELECT 1")

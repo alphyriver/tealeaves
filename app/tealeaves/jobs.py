@@ -34,7 +34,8 @@ def dedupe_key(job_type: str, scope: dict) -> str:
 def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
             delay_seconds: int = 0) -> int:
     """Queue a job, or raise the priority of the same job already waiting. What a waiting job needs of the outside
-    model budget is forgotten, since what it would send has changed. Returns the job's id either way."""
+    model budget is forgotten, since what it would send has changed, and so is which conversations failed before it gave
+    way: they are tried again. Returns the job's id either way."""
     scope = scope or {}
     key = dedupe_key(job_type, scope)
     run_after = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
@@ -43,7 +44,8 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
            VALUES (%s, %s, %s, %s, %s, %s)
            ON CONFLICT (dedupe_key)
              WHERE status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
-           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority), budget_tokens = NULL
+           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority), budget_tokens = NULL,
+             progress = jobs.progress - 'failed'
            RETURNING id""",
         (queue_for(job_type), job_type, Jsonb(scope), key, priority, run_after),
     ).fetchone()
@@ -73,29 +75,59 @@ def claim(conn, queue: str, leave: tuple[str, ...] = ()):
 
 
 def finish(conn, job_id: int, status: str = "done", error: str | None = None) -> None:
+    ended = status in ENDED
     conn.execute(
-        "UPDATE jobs SET status = %s, finished_at = now(), last_error = %s WHERE id = %s",
-        (status, logs.clean_addresses(error)[:4000] if error else error, job_id),
+        """UPDATE jobs SET status = %s, finished_at = now(), last_error = %s, progress = CASE WHEN %s THEN NULL ELSE progress END
+           WHERE id = %s""",
+        (status, logs.clean_addresses(error)[:4000] if error else error, ended, job_id),
     )
+    if ended:
+        drop_answers(conn)
+
+
+ENDED = ("done", "failed", "cancelled")
+
+
+def drop_answers(conn) -> None:
+    """Delete the outside model's answers kept for jobs that have ended (#477). The worker does it every minute too, for
+    any that a stopped process left."""
+    conn.execute("DELETE FROM outside_answers a USING jobs j WHERE j.id = a.job_id AND j.status = ANY(%s)", (list(ENDED),))
 
 
 def _copy_queued(conn, job_id: int, error: str) -> bool:
     """Close a running job that was to go back in the queue when the same work was queued again meanwhile: two
     waiting copies aren't allowed, and the newer one does the work (#307)."""
-    if not conn.execute(
-            """SELECT 1 FROM jobs j JOIN jobs l ON l.dedupe_key = j.dedupe_key AND l.id <> j.id
-               WHERE j.id = %s AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
-               LIMIT 1""",
-            (job_id,)).fetchone():
+    if (copy := _waiting_copy(conn, job_id)) is None:
         return False
+    _hand_on(conn, job_id, copy)
     finish(conn, job_id, "done", f"{logs.clean_addresses(error)[:3900]}; a newer copy is queued")
     return True
+
+
+def _waiting_copy(conn, job_id: int) -> int | None:
+    row = conn.execute(
+        """SELECT l.id FROM jobs j JOIN jobs l ON l.dedupe_key = j.dedupe_key AND l.id <> j.id
+           WHERE j.id = %s AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
+           LIMIT 1""",
+        (job_id,)).fetchone()
+    return row[0] if row else None
+
+
+def _hand_on(conn, job_id: int, copy: int) -> None:
+    """The newer copy goes on from where this job got: with the outside model's answers so far (#477), and what was done.
+    Not which conversations failed: the work was asked for again, so they are tried again. The answers are moved and not
+    copied, so that a Forget at the same moment finds them under either job."""
+    conn.execute("""UPDATE outside_answers a SET job_id = %(copy)s WHERE job_id = %(job)s AND NOT EXISTS (
+                      SELECT 1 FROM outside_answers b WHERE b.job_id = %(copy)s AND b.key = a.key)""",
+                 {"copy": copy, "job": job_id})
+    conn.execute("""UPDATE jobs l SET progress = j.progress - 'failed' FROM jobs j
+                    WHERE l.id = %s AND j.id = %s AND l.progress IS NULL""", (copy, job_id))
 
 
 def again(conn, job_id: int, why: str) -> None:
     """Run a job's work again from the start, when what it read went away while it ran: not a failed try."""
     job_type, scope = conn.execute("SELECT type, scope FROM jobs WHERE id = %s", (job_id,)).fetchone()
-    enqueue(conn, job_type, scope)
+    _hand_on(conn, job_id, enqueue(conn, job_type, scope))
     finish(conn, job_id, "done", f"{why}; a newer copy is queued")
 
 
@@ -118,6 +150,47 @@ def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
                   run_after = now() + make_interval(secs => %s) WHERE id = %s""", (logs.clean_addresses(error)[:4000], seconds, job_id))
 
 
+class GaveWay(Exception):
+    """A job of many model calls stops between two of them, with everything so far stored, for one that goes first (#429).
+    progress: what it needs to know when it carries on."""
+
+    def __init__(self, to: str, progress: dict):
+        self.progress = progress
+        super().__init__("gave way to " + ("a question" if to == "ask" else "the search index") + ", and carries on after it")
+
+
+INDEX_AFTER = timedelta(minutes=5)  # how long a new summary waits for its indexing at most, while others are written. It
+#                                     has the search model loaded this often, and not after each conversation
+INDEX_PRIORITY = 30  # then: after questions (25), before summaries (40)
+
+
+def index_soon(conn) -> None:
+    """Put the indexing ahead of the summaries once it has waited INDEX_AFTER: it is queued with the first summary that
+    has no vector (#429)."""
+    conn.execute("""UPDATE jobs SET priority = %s WHERE type = 'embed_sessions' AND status = 'pending' AND priority > %s
+                      AND created_at <= now() - %s""", (INDEX_PRIORITY, INDEX_PRIORITY, INDEX_AFTER))
+    conn.commit()
+
+
+def goes_first(conn, job_id: int, leave: tuple[str, ...]) -> str | None:
+    """The type of the question, or of the indexing that is due, that claim() would take before this running job, were it
+    waiting; or None."""
+    row = conn.execute(
+        """SELECT o.type FROM jobs o, jobs j WHERE j.id = %s AND o.queue = j.queue AND o.status = 'pending'
+             AND o.run_after <= now() AND (o.type = 'ask' OR o.type = 'embed_sessions' AND o.created_at <= now() - %s) AND NOT (o.type = ANY(%s))
+             AND (o.priority, o.id) < (j.priority, j.id) ORDER BY o.priority, o.id LIMIT 1""",
+        (job_id, INDEX_AFTER, list(leave))).fetchone()
+    return row[0] if row else None
+
+
+def give_way(conn, job_id: int, e: GaveWay) -> None:
+    """Back to pending at once, in its old place: the try doesn't count."""
+    conn.execute("UPDATE jobs SET progress = %s WHERE id = %s", (Jsonb(e.progress), job_id))
+    if not _copy_queued(conn, job_id, str(e)):
+        conn.execute("""UPDATE jobs SET status = 'pending', attempts = greatest(attempts - 1, 0), last_error = NULL,
+                               run_after = now() WHERE id = %s""", (job_id,))
+
+
 MAX_TRIES = 3  # a job that fails this many times is over
 
 
@@ -126,7 +199,7 @@ def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = MAX_T
         finish(conn, job_id, "failed", error)
     elif not _copy_queued(conn, job_id, error):
         conn.execute(
-            """UPDATE jobs SET status = 'pending', last_error = %s,
+            """UPDATE jobs SET status = 'pending', progress = NULL, last_error = %s,
                       run_after = now() + make_interval(secs => %s) WHERE id = %s""",
             (logs.clean_addresses(error)[:4000], 60 * attempts * attempts, job_id),
         )
@@ -185,9 +258,15 @@ def recover_stale(conn, minutes: int | None = 120, max_attempts: int = MAX_TRIES
                    finished_at = CASE WHEN o.spent OR o.queued THEN now() END,
                    last_error = %(err)s || CASE WHEN o.queued THEN '; a newer copy is queued' ELSE '' END,
                    run_after = now()
-            FROM orphan o WHERE jobs.id = o.id RETURNING jobs.id""",
+            FROM orphan o WHERE jobs.id = o.id RETURNING jobs.id, jobs.status""",
         {"minutes": minutes, "max": max_attempts, "err": ORPHAN_ERROR},
     ).fetchall()
+    for job_id, status in rows:
+        if status == "failed":
+            if (copy := _waiting_copy(conn, job_id)) is not None:
+                _hand_on(conn, job_id, copy)
+            conn.execute("UPDATE jobs SET progress = NULL WHERE id = %s", (job_id,))
+    drop_answers(conn)
     return len(rows)
 
 

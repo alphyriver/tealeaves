@@ -78,9 +78,10 @@ def test_the_indexer_makes_the_vector_again_for_a_summary_written_again(conn, ch
     assert llm_jobs.job_embed_sessions(_ctx(conn, llm=EmbedLLM()), {}) == {"embedded": 0}
 
 
-def test_a_vector_made_from_an_older_summary_is_left_out_of_searches(conn, chat):
+def test_a_vector_made_from_an_older_summary_is_left_out_of_searches(conn, chat, monkeypatch):
     from tealeaves import ask
     from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "ASK_INDEXES", 0)   # of those a question indexes itself (#429), none here
     _chat_id, _pid, sids = chat
     _rewrite(conn, sids[2], "reader")   # not indexed again yet
     qid = ask.ask(conn, "about 2")

@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db
+from ... import config as cfg, db, jobs
 from ...privacy import gate, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
@@ -440,8 +440,7 @@ def _decide(pid: int, action: str) -> str:
             row = conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s
                                   RETURNING scope ? 'check'""", (job_id,)).fetchone()
             return "Declined. Nothing was sent." + ("" if row and row[0] else " The rest of the job goes on without it.")
-        conn.execute("UPDATE jobs SET status = 'failed', last_error = 'payload rejected by you' WHERE id = %s",
-                     (job_id,))
+        jobs.finish(conn, job_id, "failed", "payload rejected by you")
         return "Declined. Nothing was sent."
 
 

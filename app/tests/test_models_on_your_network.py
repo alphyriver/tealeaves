@@ -1320,6 +1320,36 @@ def test_once_a_prompt_was_refused_the_whole_job_reads_stand_ins(conn, wire):
     assert _llm_ctx(conn).run("session_summary", "", f"{SECRET} said hello", [])[2] == "local-reader"  # another job
 
 
+@needs_db
+def test_a_refusal_holds_for_one_summary_and_not_for_the_next(conn, wire):
+    """Each conversation is a finding of its own, and the model may be home again by the next one."""
+    chat_id, _pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    _now(conn, wire)
+    assert gate.reader_place(_cfg()) == "lan"
+
+    def happens(path):
+        if path == ASK:
+            wire.at["local-reader"] = AWAY if len(wire.prompts()) == 1 else HOME
+    wire.happens = happens
+    assert [SECRET in p for p in _read(conn, wire, chat_id)] == [True, False, True, True]
+    assert _written_by(conn) == ["local-reader"] * 3 + ["local-reader+stand-ins"]
+
+
+@needs_db
+@pytest.mark.parametrize("says", [*SLOW_LIST, httpx.ConnectError("no")])
+def test_a_summary_job_goes_on_when_a_slow_gateway_cant_say_if_a_question_may_go_first(conn, wire, says):
+    from tealeaves import ask, jobs, worker
+    chat_id, _pid = _seed(conn)
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+    jobs.claim(conn, "gpu", ())
+    ask.ask(conn, "When was lunch?")
+    conn.commit()
+    assert worker._goes_first(conn, job, models_only=False) == "ask"
+    wire.info = says
+    assert worker._goes_first(conn, job, models_only=False) is None
+
+
 def test_the_place_is_asked_without_using_up_the_tries_of_the_request(wire, no_waits):
     misses = {"/model/info": [1, 1], ASK: [1, 1]}
 
