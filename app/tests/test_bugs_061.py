@@ -80,7 +80,7 @@ class FlakyModel:
     def __init__(self):
         self.calls, self.down = 0, True
 
-    def complete_json(self, job_type, messages, schema, route):
+    def complete_json(self, job_type, messages, schema, route, with_names=True):
         self.calls += 1
         if self.down:
             raise RuntimeError("model down")

@@ -315,7 +315,7 @@ def _summary(t: Test, conn, c, llm, role: str, model: str, where: str, job_id: i
         if role == "outside":
             got = outbound.send_test(conn, c, llm, job_id, asked, SCHEMAS["session_summary"])
         else:
-            got = llm.complete_json(JOB, asked, SCHEMAS["session_summary"])
+            got = llm.complete_json(JOB, asked, SCHEMAS["session_summary"], with_names=False)  # an invented chat
     except outbound.OverBudget as e:
         t.add("answers", False, f"Nothing was sent: it {e}.")
     except ODD:
@@ -373,7 +373,7 @@ def _context(t: Test, c, llm, name: str, model: str, where: str, role: str, mine
     started = time.monotonic()  # the first words differ each time, so nothing is answered from the server's cache
     try:
         _text, usage = llm.chat(name, [{"role": "user", "content": f"{time.time_ns()}" + " the" * words}],
-                                json_mode=False, max_tokens=4)
+                                json_mode=False, max_tokens=4, with_names=False)
     except ModelTooSlow as e:
         t.add("context", False, f"A request of {words:,} words was too slow: {e}. A smaller model reads faster, or allow "
                                 "more time.")

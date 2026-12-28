@@ -43,7 +43,7 @@ class Model:
     def close(self):
         pass
 
-    def complete_json(self, job_type, messages, schema=None, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema=None, route="local", gate=None, with_names=True):
         said = messages[-1]["content"]
         if job_type == "anonymiser_sweep":
             SWEPT.append(said)

@@ -614,7 +614,7 @@ def test_check_next_sweeps_with_the_local_model_where_that_is_on(conn, keys, mon
             self.http = type("H", (), {"close": lambda _self: closed.append(True)})()
             self.base = "x"
 
-        def complete_json(self, job_type, messages, schema, route="local", gate=None):
+        def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
             return {"items": [{"text": "the hills", "kind": "place"}]}
 
     monkeypatch.setattr(tealeaves.llm, "LLM", Sweeper)

@@ -23,7 +23,7 @@ from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
+from ..privacy.anonymiser import Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -212,32 +212,50 @@ class Ctx:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
-        # Only pseudonymise() asks again, and is stricter when it isn't known to be on your network any more.
+        # pseudonymise() asks again, and is stricter when it isn't known to be on your network any more. So does the
+        # model client, right before each request, for a text that may hold names (#480).
         place = gate.reader_place(self.c)
-        stand_ins = _reads_stand_ins(self.c, place != "lan")
-        if stand_ins:
-            # Same replacements as for the reviewing model, but with no preview, log or extra check.
-            try:
-                clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                               sweep=False, numbered=True, leaves=place != "lan")
-            except NameModelUnavailable as e:  # only for one that isn't known to be on your network
-                unsent = _unsent(place, e)
-                if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
-                    # Slow, as the service may still be busy with it: a job of many texts then stops after two.
-                    raise ModelTooSlow(unsent) from e
-                if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
-                    raise LLMError(unsent) from e
-                raise NamesUnchecked(unsent) from e
-            except PresidioUnavailable as e:  # the same, for the other name finder (#454)
-                raise NamesUnchecked(_unsent(place, e)) from e
-            except PresidioFailed as e:  # this text alone
-                raise LLMError(_unsent(place, e)) from e
-            system, user = clean.payload["system"], clean.payload["user"]
-        res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
-                                                {"role": "user", "content": user}], schema, route="local")
-        if stand_ins:
+        clean = self._cleaned(job_type, system, user, place) if _reads_stand_ins(self.c, place != "lan") else None
+        try:
+            res = self._ask_your_own(job_type, clean, system, user, schema, place)
+        except (NotOnYourNetwork, PlaceUnknown) as e:
+            if place != "lan":
+                raise
+            log.info("%s: your own model isn't known to be on your network any more, so it is asked with stand-ins", job_type)
+            place = "unknown" if isinstance(e, PlaceUnknown) else "outside"
+            clean = self._cleaned(job_type, system, user, place)
+            res = self._ask_your_own(job_type, clean, system, user, schema, place)
+        if clean:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
-        return res, route, _marked(self.llm.local_alias, stand_ins)
+        return res, route, _marked(self.llm.local_alias, clean is not None)
+
+    def _cleaned(self, job_type: str, system: str, user: str, place: str) -> CleanPayload:
+        """A prompt for your own model with stand-ins: the same replacements as for the reviewing model, but with no
+        preview, log or extra check. As strictly as text that leaves, unless place is lan."""
+        try:
+            return self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
+                                          sweep=False, numbered=True, leaves=place != "lan")
+        except NameModelUnavailable as e:  # only for one that isn't known to be on your network
+            unsent = _unsent(place, e)
+            if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
+                # Slow, as the service may still be busy with it: a job of many texts then stops after two.
+                raise ModelTooSlow(unsent) from e
+            if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
+                raise LLMError(unsent) from e
+            raise NamesUnchecked(unsent) from e
+        except PresidioUnavailable as e:  # the same, for the other name finder (#454)
+            raise NamesUnchecked(_unsent(place, e)) from e
+        except PresidioFailed as e:  # this text alone
+            raise LLMError(_unsent(place, e)) from e
+
+    def _ask_your_own(self, job_type: str, clean: CleanPayload | None, system: str, user: str, schema: dict,
+                      place: str) -> dict:
+        """One call of your own model. place: the one the text was made for. Stand-ins for a model at home, which the
+        setting asks for, are cleaned less strictly, so names may be left in them."""
+        if clean:
+            system, user = clean.payload["system"], clean.payload["user"]
+        return self.llm.complete_json(job_type, [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                      schema, route="local", with_names=place == "lan")
 
 
 def _unsent(place: str, e: Exception) -> str:

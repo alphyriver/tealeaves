@@ -373,7 +373,7 @@ def test_open_loops_chunks_fit_with_chinese_text(conn):
 class NotesLLM(SmallLLM):
     """Writes period notes when asked for them, citing the first session reference it was given."""
 
-    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         if "notes" in schema.get("required", []):
             self.calls.append({"job_type": "period_notes", "route": route, "messages": messages})
             refs = re.findall(r"\bS\d+\b", messages[1]["content"])

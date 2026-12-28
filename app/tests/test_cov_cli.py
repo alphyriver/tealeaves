@@ -235,7 +235,7 @@ def test_anonymiser_eval_on_the_archive_keeps_contacts_unknown_after_a_sweep_fin
         def __init__(self, c, conn=None):
             pass
 
-        def complete_json(self, job_type, messages, schema=None, route=None):
+        def complete_json(self, job_type, messages, schema=None, route=None, with_names=True):
             text = messages[-1]["content"]
             return {"items": [{"text": "Esperanza", "kind": "person"}] if "Esperanza is" in text else []}
 
@@ -390,7 +390,7 @@ def test_anonymiser_eval_says_when_the_extra_check_didnt_answer(conn, secrets, n
         def __init__(self, c, conn=None):
             pass
 
-        def complete_json(self, job_type, messages, schema=None, route=None):
+        def complete_json(self, job_type, messages, schema=None, route=None, with_names=True):
             if "is here" in messages[-1]["content"]:
                 raise RuntimeError("down")
             return {"items": []}
@@ -736,7 +736,7 @@ def test_anonymiser_eval_with_the_model_sweep(conn, secrets, testset, monkeypatc
         def __init__(self, c, conn=None):
             pass
 
-        def complete_json(self, job_type, messages, schema=None, route=None):
+        def complete_json(self, job_type, messages, schema=None, route=None, with_names=True):
             text = messages[-1]["content"]
             return {"items": [{"text": "Zorblax Quint", "kind": "person"}] if "Zorblax Quint" in text else []}
 

@@ -24,16 +24,20 @@ SECRET = "Wilhelmina Quaresma"  # an invented name in every text that must stay 
 
 
 class Wire:
-    """What the app puts on the network, answered as the model gateway and a model server would."""
+    """What the app puts on the network, answered as the model gateway and a model server would. happens(path) is called
+    before each answer: it can change what is so, or give or raise an answer of its own."""
 
     def __init__(self, embed=HOME, reader=HOME, alt=HOME):
         self.sent, self.at = [], {"local-embed": embed, "local-reader": reader, "local-reader-alt": alt}
+        self.happens = lambda path: None
         self.info = None  # an answer of its own to /model/info: a response, or an exception to raise
 
     def __call__(self, request):
         body = request.content.decode()
         self.sent.append((request.method, str(request.url), body))
         path = request.url.path
+        if (own := self.happens(path)) is not None:
+            return own
         if path == "/model/info":
             if isinstance(self.info, Exception):
                 raise self.info
@@ -57,6 +61,9 @@ class Wire:
     def bodies(self):
         return "\n".join(body for _method, _url, body in self.sent)
 
+    def prompts(self):
+        return [body for _method, url, body in self.sent if url.endswith("/chat/completions")]
+
     def paths(self):
         return {httpx.URL(url).path for _method, url, _body in self.sent}
 
@@ -71,6 +78,14 @@ def wire(monkeypatch, tmp_path):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     return w
+
+
+@pytest.fixture()
+def no_waits(monkeypatch):
+    """The waits between tries, noted in place of waited for."""
+    waits = []
+    monkeypatch.setattr(llm_mod.time, "sleep", waits.append)
+    return waits
 
 
 REFUSED = [("outside", {"local-embed": AWAY}, "runs at an address outside your network"),
@@ -126,7 +141,7 @@ def test_the_gateway_is_told_never_to_fall_back_to_another_model(wire):
     client = llm_mod.LLM(_cfg())
     client.embed([SECRET])
     client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
-    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
+    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False)
     asked = [json.loads(body) for method, _url, body in wire.sent if method == "POST"]
     assert [a.get("disable_fallbacks") for a in asked] == [True, True, True]
 
@@ -323,7 +338,7 @@ def test_a_gateway_outside_your_network_may_need_the_proxy(proxied, monkeypatch)
     way, _find = proxied
     monkeypatch.setenv("LLM_BASE_URL", "http://8.8.8.8:4000/v1")
     client = llm_mod.LLM(_cfg())
-    client.chat(client.local_alias, [{"role": "user", "content": "Person_001"}])
+    client.chat(client.local_alias, [{"role": "user", "content": "Person_001"}], with_names=False)
     assert way == {"straight": [], "by proxy": ["/v1/chat/completions"]}
 
 
@@ -332,11 +347,11 @@ def test_text_with_names_waits_when_only_the_proxy_could_find_the_gateway(proxie
     way, _find = proxied
     monkeypatch.setenv("LLM_BASE_URL", "http://gateway.internal:4000/v1")
     client = llm_mod.LLM(_cfg())
-    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
-    assert way == {"straight": ["/v1/chat/completions"], "by proxy": []}  # a real one isn't found that way
-    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
-    runs.litellm_routes(_cfg())  # nor is the gateway's key sent that way
-    assert way == {"straight": ["/v1/chat/completions"] * 2 + ["/model/info"], "by proxy": []}
+    with pytest.raises(llm_mod.PlaceUnknown, match="nothing was sent, because the address of the model gateway"):
+        client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
+    assert way == {"straight": ["/model/info"], "by proxy": []}  # nor is the gateway's key sent by the proxy
+    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False)
+    assert way == {"straight": ["/model/info", "/v1/chat/completions"], "by proxy": []}  # a real one isn't found that way
 
 
 def test_the_gateways_way_can_change_while_it_is_used(proxied, monkeypatch):
@@ -345,7 +360,7 @@ def test_the_gateways_way_can_change_while_it_is_used(proxied, monkeypatch):
     monkeypatch.setattr(gate, "gateway_place", lambda c: place[0])
     client = llm_mod.LLM(_cfg())
     for place[0] in ("lan", "outside", "unknown"):
-        client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
+        client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False)
     assert way == {"straight": ["/v1/chat/completions"] * 2, "by proxy": ["/v1/chat/completions"]}
 
 
@@ -654,7 +669,7 @@ def moving(conn, wire, monkeypatch):
                 now[0] = after
 
         class Reader(FakeLLM):
-            def complete_json(self, job_type, messages, schema, route="local"):
+            def complete_json(self, job_type, messages, schema, route="local", with_names=True):
                 sent.append(messages[1]["content"])
                 moves("while it reads")
                 return {"summary": messages[1]["content"], "mood": "warm", "topics": []}
@@ -770,10 +785,14 @@ def test_your_own_model_reads_stand_ins_while_its_place_isnt_known(conn, wire, c
 
 
 @needs_db
-def test_a_gateway_that_misses_an_answer_changes_nothing(conn, wire):
-    """The record of the last half hour still counts then."""
+def test_a_gateway_that_misses_an_answer_changes_nothing(conn, wire, no_waits):
+    """The record of the last half hour still counts then, so the text keeps its names and waits for the answer (#480)."""
     chat_id, _pid = _seed(conn, sessions=1, name=SECRET, body_me=f"hi {SECRET}")
     _now(conn, wire, says=httpx.ConnectError("no"), age=60)
+    with pytest.raises(llm_mod.ModelServerDown):
+        _read(conn, wire, chat_id)
+    assert SECRET not in wire.bodies() and _written_by(conn) == []
+    wire.info = None
     [sent] = _read(conn, wire, chat_id)
     assert SECRET in sent and _written_by(conn) == ["local-reader"]
 
@@ -1033,6 +1052,212 @@ def test_jobs_wait_for_the_name_check_while_the_place_isnt_known(conn, wire, mon
     gate.clear_unchecked(conn, c)
     assert not gate.unchecked(conn)
 
+
+# ---------------------------------------------------------------- where it runs is asked before each prompt (#480)
+
+ASK = "/v1/chat/completions"
+
+
+def test_a_caller_that_says_nothing_of_names_is_checked_before_each_request(wire, no_waits):
+    client, said = llm_mod.LLM(_cfg()), [{"role": "user", "content": SECRET}]
+    client.chat(client.local_alias, said)
+    assert [httpx.URL(url).path for _m, url, _b in wire.sent] == ["/model/info", ASK]
+    wire.at["local-reader"] = AWAY
+    wire.sent.clear()
+    for call in (lambda: client.chat(client.local_alias, said), lambda: client.chat(client.outside_alias, said),
+                 lambda: client.complete_json("session_summary", said, {"type": "object"})):
+        with pytest.raises(llm_mod.NotOnYourNetwork, match="nothing was sent"):
+            call()
+    assert wire.paths() == {"/model/info"} and no_waits == []  # refused at once
+    client.complete_json("session_summary", [{"role": "user", "content": "Person_001"}], {"type": "object"}, with_names=False)
+    assert len(wire.prompts()) == 1
+
+
+def test_only_the_model_test_says_that_its_text_has_no_names():
+    """Another caller that says so sends names wherever the gateway leads: Ctx.run says it only of strictly cleaned text."""
+    from pathlib import Path
+    app = Path(llm_mod.__file__).parent
+    says = {str(p.relative_to(app)): t.count("with_names=") for p in app.rglob("*.py") if "with_names=" in (t := p.read_text())}
+    assert says == {"llm.py": 1, "model_test.py": 2, "analysis/llm_jobs.py": 1}
+
+
+MOVES = [("outside", {"at": AWAY}), ("its address isn't shown", {"at": ""}), ("no list", {"says": NO_LIST}),
+         ("an address that can't be looked up", {"at": "http://reader.internal:8080/v1"})]
+
+
+@needs_db
+@pytest.mark.parametrize("own_reads", ["names", "stand_ins"])
+@pytest.mark.parametrize("case, now", MOVES)
+def test_a_prompt_with_names_isnt_sent_once_the_model_is_outside(conn, wire, no_waits, case, now, own_reads):
+    _seed(conn, name=SECRET)
+    ctx = _llm_ctx(conn, analysis__own_model_reads=own_reads)
+    assert gate.reader_place(ctx.c) == "lan"  # and that is remembered for a minute
+    wire.at["local-reader"], wire.info = now.get("at", HOME), now.get("says")
+    res, _route, model = ctx.run("session_summary", "", f"{SECRET} said hello", [])
+    [sent] = wire.prompts()
+    assert "Person_" in sent and SECRET not in wire.bodies() and model == "local-reader+stand-ins"
+    assert res["summary"] == "they talked" and no_waits == []
+    assert gate.reader_place(ctx.c) != "lan"  # what was remembered is forgotten
+
+
+@needs_db
+@pytest.mark.parametrize("first", [httpx.ConnectError("no"), httpx.Response(500, text="odd"),
+                                   httpx.Response(200, json={"choices": [{"message": {"content": "no JSON"}}]})])
+def test_a_prompt_with_names_isnt_sent_on_the_second_try(conn, wire, no_waits, first):
+    """The first try goes to a model at home, which then moves."""
+    _seed(conn, name=SECRET)
+    ctx, tries = _llm_ctx(conn), []
+
+    def happens(path):
+        if path != ASK:
+            return None
+        tries.append(1)
+        if len(tries) > 1:
+            return None
+        wire.at["local-reader"] = AWAY
+        if isinstance(first, Exception):
+            raise first
+        return first
+    wire.happens = happens
+    assert ctx.run("session_summary", "", f"{SECRET} said hello", [])[2] == "local-reader+stand-ins"
+    one, two = wire.prompts()
+    assert SECRET in one and SECRET not in two and "Person_" in two
+
+
+@needs_db
+def test_a_prompt_with_names_isnt_sent_once_the_gateway_is_outside(conn, wire, monkeypatch):
+    """Its name leads to another address by now."""
+    _seed(conn, name=SECRET)
+    at = ["192.168.1.9"]
+    monkeypatch.setenv("LLM_BASE_URL", "http://gateway.example:4000/v1")
+    real = gate.socket.getaddrinfo
+    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda host, *a, **kw: (
+        [(2, 1, 6, "", (at[0], 0))] if host == "gateway.example" else real(host, *a, **kw)))
+    ctx = _llm_ctx(conn)
+    assert gate.reader_place(ctx.c) == "lan"
+    ctx.run("session_summary", "", f"{SECRET} said hello", [])
+    at[0] = "8.8.8.8"
+    ctx.run("session_summary", "", f"{SECRET} said hello", [])
+    home, away = wire.prompts()
+    assert SECRET in home and SECRET not in away and "Person_" in away
+
+
+@needs_db
+def test_the_prompt_is_built_again_without_using_a_try(conn, wire, monkeypatch):
+    """The model moves in the middle of a job of four calls: the first two answers are kept."""
+    from tealeaves import jobs, worker
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _cfg()))
+    chat_id, _pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+
+    def happens(path):
+        if path == ASK and len(wire.prompts()) == 2:
+            wire.at["local-reader"] = AWAY
+    wire.happens = happens
+    llm = llm_mod.LLM(_cfg(), conn)
+    monkeypatch.setattr(worker, "LLM", lambda c, conn: llm)
+    worker._run("gpu", conn, _cfg(), job, "session_summary", {"chat_id": chat_id}, 1)
+    assert conn.execute("SELECT status, last_error FROM jobs WHERE id = %s", (job,)).fetchone() == ("done", None)
+    assert [SECRET in p for p in wire.prompts()] == [True, True, False, False]
+    assert _written_by(conn) == ["local-reader"] * 2 + ["local-reader+stand-ins"] * 2
+
+
+@needs_db
+def test_lax_stand_ins_count_as_names(conn, wire, monkeypatch):
+    """The setting's stand-ins for a model at home are made without a check that can't be done, so names may be left in
+    them. Once the model is outside the text is cleaned strictly, or not sent."""
+    from tealeaves.privacy.anonymiser import Anonymiser, UnreadableFinds
+    _seed(conn, name=SECRET)
+    strict, clean = [], Anonymiser.pseudonymise
+
+    def pseudonymise(self, *a, **kw):
+        out = clean(self, *a, **kw)
+        strict.append(self._leaves)
+        return out
+    monkeypatch.setattr(Anonymiser, "pseudonymise", pseudonymise)
+    ctx = _llm_ctx(conn, analysis__own_model_reads="stand_ins")
+    ctx.run("session_summary", "", f"{SECRET} said hello", [])
+    assert strict == [False] and len(wire.prompts()) == 1
+
+    def moves(path):  # once the text is cleaned, as this is asked right before it is sent
+        if path == "/model/info":
+            wire.at["local-reader"] = AWAY
+    wire.happens = moves
+    ctx.run("session_summary", "", f"{SECRET} said hello", [])
+    assert strict == [False, False, True] and len(wire.prompts()) == 2
+    wire.happens = lambda path: None
+    wire.at["local-reader"] = HOME
+    gate._forget_place()
+    assert gate.reader_place(ctx.c) == "lan"
+    conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
+                 "VALUES ('person', 'made with another key', 'x', 'Person_900', 'presidio')")
+    conn.commit()
+    wire.happens = moves
+    ctx = _llm_ctx(conn, analysis__own_model_reads="stand_ins")
+    with pytest.raises(UnreadableFinds):
+        ctx.run("session_summary", "", f"{SECRET} said hello", [])
+    assert strict == [False, False, True, False] and len(wire.prompts()) == 2
+
+
+def test_the_extra_check_never_reads_what_was_missed_outside(wire):
+    from tealeaves.privacy import anonymiser
+    client = llm_mod.LLM(_cfg())
+    assert gate.reader_place(client.c) == "lan"
+    wire.at["local-reader"] = AWAY
+    with pytest.raises(anonymiser.SweepFailed):
+        anonymiser._sweep_piece(client, f"{SECRET} said hello")
+    assert wire.prompts() == [] and gate.reader_place(client.c) == "outside"
+
+
+SLOW_LIST = [httpx.ReadTimeout("slow"), httpx.Response(500), httpx.Response(429)]
+
+
+@needs_db
+@pytest.mark.parametrize("says, down", [*((s, False) for s in SLOW_LIST),
+                                        *((s, True) for s in (httpx.ConnectError("no"), httpx.Response(503)))])
+def test_a_gateway_that_misses_an_answer_makes_the_job_wait(conn, wire, no_waits, monkeypatch, says, down):
+    """One that is there but slow to list its models, as while it is busy, holds that job alone, and nothing is shown as
+    down. One that can't be reached pauses them all, as before."""
+    from tealeaves import health, jobs, worker
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _cfg()))
+    chat_id, _pid = _seed(conn, sessions=1, name=SECRET, body_me=f"hi {SECRET}")
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    _now(conn, wire)
+    assert gate.reader_place(_cfg()) == "lan"
+
+    def run():
+        conn.execute("UPDATE jobs SET run_after = now(), status = 'running', attempts = 1 WHERE id = %s", (job,))
+        conn.commit()
+        worker._run("gpu", conn, _cfg(), job, "session_summary", {"chat_id": chat_id}, 1)
+        return conn.execute("SELECT status, attempts, last_error FROM jobs WHERE id = %s", (job,)).fetchone()
+    wire.sent.clear()
+    wire.info = says
+    status, tries, why = run()
+    assert (status, tries) == ("pending", 0) and wire.prompts() == [] and SECRET not in wire.bodies()
+    assert [httpx.URL(url).path for _m, url, _b in wire.sent].count("/model/info") >= 3 and no_waits == [5, 10]
+    assert health.waiting(conn) is down and bool(health.state(conn)["down_since"]) is down
+    assert ("the model gateway isn't answering" if down else "the model gateway is too slow, or fails, to say where") in why
+    assert conn.execute("SELECT status FROM analysis_runs").fetchall() == [("held",)]
+    wire.info = None
+    assert run()[0] == "done" and SECRET in wire.prompts()[0] and _written_by(conn) == ["local-reader"]
+
+
+def test_a_gateway_that_misses_one_answer_is_asked_again_and_given_time(wire, no_waits, monkeypatch):
+    """Its list can take a while when it is busy (#390)."""
+    client, waited, real = llm_mod.LLM(_cfg()), [], runs.read_routes
+    monkeypatch.setattr(runs, "read_routes", lambda c, timeout=3: waited.append(timeout) or real(c, timeout=timeout))
+    says = [httpx.ReadTimeout("slow")]
+
+    def happens(path):
+        if path == "/model/info" and says:
+            raise says.pop()
+    wire.happens = happens
+    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
+    assert waited == [llm_mod.ROUTES_TIMEOUT] * 2 and no_waits == [5] and len(wire.prompts()) == 1
+
+
+# ---------------------------------------------------------------- the environment
 
 def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):
     import certifi
@@ -1551,11 +1776,11 @@ def test_a_model_that_moves_out_meanwhile_gets_nothing_more(conn, wire, monkeypa
     asked = []
     real = gate.require_on_network
 
-    def moving(c, alias):
+    def moving(c, alias, **kw):
         asked.append(alias)
         if len(asked) == checks + 2:  # the checks at the start, then the first conversation
             wire.at["local-reader"] = AWAY
-        return real(c, alias)
+        return real(c, alias, **kw)
 
     monkeypatch.setattr(gate, "require_on_network", moving)
     with pytest.raises(SystemExit, match=f"{command}: .*outside your network"):
@@ -1574,11 +1799,11 @@ def test_a_gateway_that_misses_one_answer_doesnt_end_a_bakeoff(conn, wire, monke
     real = gate.require_on_network
     monkeypatch.setattr("tealeaves.__main__.time.sleep", lambda s: None)
 
-    def once(c, alias):
+    def once(c, alias, **kw):
         asked.append(alias)
         if 3 <= len(asked) <= 5:  # three times in a row, for one conversation
             raise llm_mod.ModelServerDown("the model gateway isn't answering (502)")
-        return real(c, alias)
+        return real(c, alias, **kw)
 
     monkeypatch.setattr(gate, "require_on_network", once)
     main(["model-bakeoff", "-n", "2"])
@@ -1593,7 +1818,7 @@ def test_a_gateway_that_stays_away_ends_a_slots_check_in_a_sentence(conn, wire, 
     conn.commit()
     asked = []
     monkeypatch.setattr("tealeaves.__main__.time.sleep", lambda s: None)
-    monkeypatch.setattr(gate, "network_place", lambda c, alias: asked.append(alias) or "lan" if len(asked) < 2 else _gone())
+    monkeypatch.setattr(gate, "network_place", lambda c, alias, *_a: asked.append(alias) or "lan" if len(asked) < 2 else _gone())
     with pytest.raises(SystemExit, match="slots-check: the model gateway isn't answering: ReadTimeout. Run it again once"):
         main(["slots-check", "-n", "2"])
 

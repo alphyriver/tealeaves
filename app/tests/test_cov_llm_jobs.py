@@ -45,7 +45,7 @@ class FakeLLM:
     def __init__(self, answers=None, dims=1024):
         self.calls, self.answers, self.dims = [], answers or {}, dims
 
-    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         self.calls.append({"job_type": job_type, "route": route, "messages": messages})
         user = "\n".join(m["content"] for m in messages if m["role"] == "user")
         if job_type == "anonymiser_sweep":
@@ -526,7 +526,7 @@ class TopicsLLM(SmallLLM):
         super().__init__(context)
         self.steps, self.schemas = iter(steps), []
 
-    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+    def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         if job_type != "topics":
             return super().complete_json(job_type, messages, schema, route, gate)
         self.calls.append({"job_type": job_type, "route": route, "messages": messages})

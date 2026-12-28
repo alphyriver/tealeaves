@@ -61,7 +61,7 @@ def test_own_model_on_stand_ins_reads_and_records_them():
     class Model:
         local_alias, outside_alias = "local-reader", "outside-reader"
 
-        def complete_json(self, job_type, messages, schema, route):
+        def complete_json(self, job_type, messages, schema, route, with_names=True):
             self.seen = messages
             return {"summary": "Person_001 asked about Saturday", "topics": [], "mood": "warm"}
 
