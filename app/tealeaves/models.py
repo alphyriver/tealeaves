@@ -15,8 +15,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import config as cfg, health, model_download, runs
+from .analysis import retrieval
 from .privacy import gate
 
 KEY = "models"             # the worker's record, in app state
@@ -86,7 +88,8 @@ def record(conn, c) -> None:
     old = cfg.get_state(conn, KEY) or {}
     age = time.time() - float(old.get("at") or 0)
     known = old.get("routes") or []
-    if ([{k: v for k, v in r.items() if k != "has"} for r in known] == mine and age < SERVER_SECONDS
+    looks_for = [a for a in _local(c) if health.missing(conn, a)]
+    if ([{k: v for k, v in r.items() if k != "has"} for r in known] == mine and age < SERVER_SECONDS and not looks_for
             and all(r.get("has") in (True, None) for r in known)):  # one that is missing may be there by now
         return
     try:
@@ -106,6 +109,12 @@ def record(conn, c) -> None:
             r["has"] = _has(its, at, route, None if own else ids.get(route.get("alias")))
     if known != mine or age >= gate.RECORD_REFRESH_SECONDS:
         cfg.set_state(conn, KEY, {"routes": mine, "server": kind, "at": time.time()})
+    now = by_name(mine)
+    for alias in looks_for:  # it is there, or another one is set in its place
+        if (now.get(alias) or {}).get("has") is True or short(str((now.get(alias) or {}).get("model"))) != health.missing(conn, alias):
+            health.found(conn, alias)
+    if known != mine:
+        health.forget_others(conn, {r["at"] for r in now.values() if r["at"]})
 
 
 def _place(route: dict, gateway: str) -> str:
@@ -116,11 +125,11 @@ def _place(route: dict, gateway: str) -> str:
 
 
 def described(c, routes: list[dict]) -> list[dict]:
-    """What the record keeps of each route: the gateway's name, the model, where it runs, server_mark and whether that is
-    the bundled Ollama."""
+    """What the record keeps of each route: the gateway's name, the model, where it runs, server_mark, address_mark and
+    whether that is the bundled Ollama."""
     at = gate.gateway_place(c)
     return [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, at), "server": server_mark(r),
-             "bundled": on_bundled(r)} for r in routes]
+             "at": address_mark(r), "bundled": on_bundled(r)} for r in routes]
 
 
 def on_bundled(route: dict) -> bool:
@@ -131,6 +140,16 @@ def on_bundled(route: dict) -> bool:
 def server_mark(route: dict) -> str:
     """A short mark that changes with a route's address, which itself isn't kept."""
     return hashlib.sha256(f"{route.get('api_base') or ''} {route.get('base_url') or ''}".encode()).hexdigest()[:8]
+
+
+def address_mark(route: dict) -> str:
+    """A short mark that two routes share when one server answers for both, whatever path they have (config.same_server).
+    "" when the gateway gives no address."""
+    try:
+        at = urlsplit(str(route.get("api_base") or route.get("base_url") or ""))
+        return hashlib.sha256(f"{at.scheme} {at.hostname} {at.port}".encode()).hexdigest()[:8] if at.hostname else ""
+    except ValueError:  # such as an IPv6 address with a bracket missing
+        return ""
 
 
 BUSY = "busy"
@@ -174,6 +193,24 @@ def _has(served: dict | str | None, url: str, route: dict, own_id: str | None = 
     return None if served.get("kind") != "ollama" and len(there) == 1 else False
 
 
+def listed(c, routes: list[dict]) -> bool | None:
+    """Whether the model that routes, all of one name, lead to is on its server's list now. None when that isn't known: only
+    the server the app knows and the bundled Ollama are asked, as only the gateway has another one's key."""
+    try:
+        _kind, url = runs.model_server(c)
+    except ValueError:
+        url = ""
+    ids, found = c.get("llm.model_server.ids") or {}, []
+    for route in routes:
+        if on_bundled(route):
+            got = _has(_served(lambda: {"kind": "ollama", "models": runs.bundled_models()}), runs.BUNDLED_OLLAMA, route)
+        else:
+            its = _served(lambda: runs.read_model_server(c)) if url and same_server(url, route) else None
+            got = None if its == BUSY else _has(its, url, route, ids.get(route.get("alias")))
+        found.append(None if got == DOWN else got)
+    return False if False in found else None if None in found or not found else True
+
+
 def recorded(conn) -> dict[str, dict]:
     """{gateway name: what the worker last recorded of its route}."""
     return _routes(conn)[0]
@@ -197,6 +234,8 @@ def by_name(records: list[dict]) -> dict[str, dict]:
         one["model"] = " and ".join(sorted({*str(one["model"]).split(" and "), str(r["model"])}))
         one["server"] = " ".join(sorted({*str(one.get("server")).split(), str(r.get("server"))}))
         one["place"] = gate._strictest([one["place"], r["place"]])
+        one["at"] = " ".join(sorted({*str(one.get("at") or "").split(), *str(r.get("at") or "").split()})) \
+            if one.get("at") and r.get("at") else ""
         one["bundled"] = one.get("bundled") and r.get("bundled")
         one["has"] = next((h for h in (DOWN, False, None) if h in (one.get("has"), r.get("has"))), True)
     return out
@@ -298,7 +337,8 @@ def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, 
 
 
 def _local(c) -> tuple[str, str]:
-    """The gateway's names for the models that your own server runs all day; health.state() is about that server."""
+    """The gateway's names for the models that your own servers run all day, the reading model first; health.state() is
+    about their servers."""
     return c.get("analysis.models.local") or "local-reader", c.get("analysis.models.embed") or "local-embed"
 
 
@@ -308,6 +348,98 @@ def _worked_today(role: Role) -> bool:
 
 
 SERVER_DOWN = "The model server isn't answering. Its jobs wait, and carry on once it does."
+
+
+# ---------------------------------------------------------------- what stops the jobs (#428, #533)
+
+def _needed(c) -> list[tuple[str, str]]:
+    """The models that jobs wait for: the gateway's name of each and its use, a key of model_download.NEEDED_BY."""
+    return list(zip(_local(c), ("reading", "search")))
+
+
+def held(conn, c) -> set[str]:
+    """The types of job that wait now, because a model they need isn't there or its server isn't answering."""
+    out = model_download.held(conn)
+    for alias, use in _needed(c):
+        if health.waiting(conn, alias):
+            out |= model_download.NEEDED_BY[use]
+    if _also_search(c) and "embed_sessions" in out:
+        out |= retrieval.QUERIES.keys()
+    return out
+
+
+def _also_search(c) -> bool:
+    """Whether follow-ups, ratings and your own profile ask the search model which conversations to read (#87)."""
+    return retrieval.on(c)
+
+
+def lacking(conn, c, alias: str) -> dict | None:
+    """The model behind a gateway name when its server is known not to have it: {"model", "fix", "command"}, with what puts it there.
+    A request that was refused shows that, or the list of an Ollama; another server may answer to a name it doesn't list.
+    None while the worker downloads it, which model_download.state says."""
+    routes, server, fresh = _routes(conn)
+    route = routes.get(alias) or {}
+    model = health.missing(conn, alias)
+    ollama = route.get("bundled") or server == "ollama"
+    if not model and fresh and route.get("has") is False and ollama:
+        model = short(str(route.get("model")))
+    if not model or model in (model_download.state(conn) or {"for": {}})["for"]:
+        return None
+    if route.get("bundled") and alias in _local(c) and _by_ollama(route):
+        return {"model": model, "fix": COMES, "command": ""}
+    fix, command = _pull(_kind(route, server), model)
+    return {"model": model, "fix": f"{fix}:" if command else f"Check the name, which is {model_place(alias)}, or add the model there.",
+            "command": command}
+
+
+def _by_ollama(route: dict) -> bool:
+    return str(route.get("model")).split("/")[0] in runs.OLLAMA_PROVIDERS
+
+
+def _kind(route: dict, server: str) -> str:
+    """get_it's word for the server of a route: the record's, when that one was asked for its list, else what the route
+    says of itself."""
+    return BUNDLED if route.get("bundled") else server if route.get("has") is not None else "ollama" if _by_ollama(route) else ""
+
+
+def stops(conn, c) -> list[dict]:
+    """What stops the reading and the search model, for the notices on Overview and Status: {"kind": "missing", "model",
+    "reads", "fix", "command"} or {"kind": "model", "model", "reads", "last_ok"}, the second with "model" empty when the
+    gateway or the one server is down. reads: whether it is the reading model. also: whether more than questions and
+    search wait for the search model (retrieval)."""
+    routes = _routes(conn)[0]
+    wanted = [(a, use == "reading") for a, use in _needed(c) if use == "reading" or _also_search(c)
+              or c.get("analysis.embeddings", True)]
+    apart = len({health.server_of(conn, a) for a, _reads in wanted}) > 1
+    out = []
+    for alias, reads in wanted:
+        also = not reads and _also_search(c)
+        if gone := lacking(conn, c, alias):
+            out.append({"kind": "missing", "reads": reads, "also": also, **gone})
+            continue
+        s = health.state(conn, alias)
+        whole = not apart or health.server_down_for_all(conn)
+        # Not while it is downloading: the server is up, and has no model to answer with yet
+        if not s["down_since"] or model_download.held_by(conn, "session_summary" if reads or whole else "embed_sessions"):
+            continue
+        if whole and any(o["kind"] == "model" for o in out):  # said already
+            continue
+        model = "" if whole else short(str((routes.get(alias) or {}).get("model") or alias))
+        out.append({"kind": "model", "last_ok": s["last_ok"], "model": model, "reads": reads or whole, "also": also})
+    return out
+
+
+def stopped(conn, c, job_type: str) -> str:
+    """What this type of job waits for while a model it needs isn't there, in words for the parts list, or ""."""
+    for alias, use in _needed(c):
+        if job_type not in model_download.NEEDED_BY[use]:
+            continue
+        if gone := lacking(conn, c, alias):
+            return f"For the {'language' if use == 'reading' else 'search'} model {gone['model']}, which the model server " \
+                   "doesn't have. The notice on Status says how it gets there."
+        if health.state(conn, alias)["down_since"]:
+            return "For the model server, which isn't answering. The worker tries it again every minute."
+    return ""
 
 
 def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str, fresh: bool) -> Role:
@@ -331,24 +463,40 @@ def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str,
     elif given and given != model:
         role.state = "restart"
         role.note = f"{LINES[alias][0]} says {given}, but the model gateway still runs {model}. Run the command under Change it."
-    elif route.get("has") == DOWN or alias in _local(c) and health.state(conn)["down_since"] \
+    elif route.get("has") == DOWN or alias in _local(c) and health.state(conn, alias)["down_since"] \
             and not (route.get("has") is False and short(model) in (model_download.state(conn) or {"for": {}})["for"]):
         role.state, role.note = "failing", SERVER_DOWN
+    elif alias in _local(c) and (gone := health.missing(conn, alias)):
+        role.state, role.note = "failing", f"{NOT_THERE} {get_it(_kind(route, server), gone)}"
     elif route.get("has") is False and not (
             not route.get("bundled") and server != "ollama" and _worked_today(role)):
         role.state = "failing"
         if route.get("bundled") and alias in _local(c) and model.split("/")[0] in runs.OLLAMA_PROVIDERS:
             role.state, role.note = _download(conn, short(model))
             return role
-        role.note = f"The model server doesn't have this model. {get_it(BUNDLED if route.get('bundled') else server, short(model))}"
+        role.note = f"{NOT_THERE} {get_it(_kind(route, server), short(model))}"
     return role
+
+
+NOT_THERE = "The model server doesn't have this model."
+COMES = "The worker downloads it within a minute or two."
 
 
 def get_it(server: str, model: str) -> str:
     """What puts a missing model on a model server, by the record's word for its kind."""
-    return (f"Download it with docker compose exec ollama ollama pull {model}" if server == BUNDLED else
-            f"Download it there with ollama pull {model}" if server == "ollama" else
-            "Check the name, or add the model there.")
+    fix, command = _pull(server, model)
+    return f"{fix} {command}" if command else "Check the name, or add the model there."
+
+
+def pull_command(model: str) -> str:
+    """The command that downloads a model to the bundled Ollama."""
+    return _pull(BUNDLED, model)[1]
+
+
+def _pull(server: str, model: str) -> tuple[str, str]:
+    """The words before the command that downloads a model to a server, and the command; two empty ones where there is none."""
+    return ("Download it with", f"docker compose exec ollama ollama pull {model}") if server == BUNDLED else \
+        ("Download it there with", f"ollama pull {model}") if server == "ollama" else ("", "")
 
 
 def _download(conn, name: str) -> tuple[str, str]:
@@ -358,7 +506,7 @@ def _download(conn, name: str) -> tuple[str, str]:
         return "failing", f"It couldn't be downloaded: {why}. The worker tries again every minute."
     if name in (now.get("model"), *now.get("next", [])):
         return "downloading", "The worker is downloading it. The Status page shows how far it is."
-    return "downloading", "The model server doesn't have this model yet. The worker downloads it within a minute or two."
+    return "downloading", f"The model server doesn't have this model yet. {COMES}"
 
 
 def _shipped(alias: str) -> str:
@@ -367,8 +515,9 @@ def _shipped(alias: str) -> str:
 
 
 def short(model: str) -> str:
-    """A model's own name, without the provider LiteLLM wants in front."""
-    return model.split("/", 1)[-1]
+    """A model's own name, without the provider LiteLLM wants in front. Of several that share one of the gateway's names
+    (by_name), each one's."""
+    return " and ".join(sorted({m.split("/", 1)[-1] for m in model.split(" and ")}))
 
 
 # ---------------------------------------------------------------- the roles
@@ -412,7 +561,7 @@ def _reader(conn, c, routes, server, fresh) -> Role:
                        "then offers to make the summaries again and says how long that takes.")
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type IS DISTINCT FROM 'embed'", alias)
     _through_gateway(role, conn, c, alias, routes, server, fresh)
-    down = health.state(conn)["down_since"]
+    down = health.state(conn, alias)["down_since"]
     mine = [j for j in (*cfg.JOB_TYPES_WITH_ROUTE, *cfg.OWN_MODEL_ONLY.values()) if cfg.route(c, j) == "local"]
     if role.state == "unknown" and down:
         role.state, role.note = "failing", SERVER_DOWN

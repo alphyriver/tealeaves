@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 # In app state while models are missing: {"model": the one being downloaded, or None, "next": those after it, "done", "total",
 # "failed": {model: why}, "for": {each missing model: what it is used for, as in NEEDED_BY}, "at"}
 KEY = "model_download"
-NEEDED_BY = {"reading": jobs.CHAT_TYPES, "search": {"embed_sessions", "ask"}}  # a question is embedded first
+NEEDED_BY = {"reading": jobs.CHAT_TYPES, "search": {"embed_sessions", "ask", jobs.GROUPING}}  # a question is embedded first
 CHECK_SECONDS = 60
 SAVE_SECONDS = 5
 STALE_SECONDS = 600     # a state this old was left by a worker that stopped: jobs and Status no longer go by it

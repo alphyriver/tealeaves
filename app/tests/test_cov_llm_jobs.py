@@ -40,6 +40,7 @@ class FakeLLM:
     """Answers each job type with valid JSON that cites the S-refs it was given; records every call."""
 
     local_alias, outside_alias, embed_alias = "local-reader", "outside-reader", "local-embed"
+    answered = frozenset()
 
     def __init__(self, answers=None, dims=1024):
         self.calls, self.answers, self.dims = [], answers or {}, dims

@@ -18,8 +18,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import config as cfg, jobs, logs, model_download, models, rebuild, runs
-from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelServerDown, ModelTooSlow, PromptTooLong
+from . import config as cfg, health, jobs, logs, model_download, models, rebuild, runs
+from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelMissing, ModelServerDown, ModelTooSlow, PromptTooLong
 from .privacy import gate, names, outbound
 
 KEY = "model_tests"        # in app state: {role: the last result}
@@ -69,6 +69,8 @@ class Test:
     def __init__(self):
         self.steps: list[Step] = []
         self.routes: dict[str, dict] = {}  # the gateway's, as models.by_name has them
+        self.missing: ModelMissing | None = None  # the server said that it doesn't have the model (#428)
+        self.there = False                 # whether the server has the model, though it gave no answer to use
         self.unlisted = False              # whether the model server lists no such model, and may answer to it all the same
 
     def add(self, key: str, ok: bool | None, text: str) -> None:
@@ -98,6 +100,8 @@ def run(conn, c, role: str, job_id: int = 0, auto: bool = False) -> dict:
             _gateway_model(t, conn, c, role, job_id, auto)
     except _Stop:
         pass
+    if t.missing and role in AUTO and not t.missing.comes:  # its jobs wait for it, and Status says so (#428)
+        health.mark_missing(conn, alias(c, role), t.missing.model)
     return t.result(about(c, role, t.routes))
 
 
@@ -154,6 +158,8 @@ def _gateway_model(t: Test, conn, c, role: str, job_id: int, auto: bool) -> None
                     return
                 _context(t, c, llm, name, model, where, role, mine)
     finally:
+        if role in AUTO and (t.there or name in llm.answered):
+            health.found(conn, name)
         llm.http.close()
 
 
@@ -254,6 +260,7 @@ def _server(t: Test, c, route: dict, model: str, where: str) -> None:
         if url == runs.BUNDLED_OLLAMA and route["alias"] in model_download.in_use(c):
             t.add("model", False, f"It doesn't have {model} yet. The worker downloads it by itself, and the Status page shows how "
                                   "far it is. Test it again once it is there.")
+        t.missing = ModelMissing(alias=route["alias"], model=model)
         t.add("model", False, f"It doesn't have {model}. " + models.get_it(
             models.BUNDLED if url == runs.BUNDLED_OLLAMA else kind, model))
     else:
@@ -271,8 +278,13 @@ def _host(route: dict) -> str:
 
 def _refused(t: Test, e: LLMError, model: str, where: str, role: str, name: str) -> None:
     """A request that got no answer to use: which step that is, and what to change."""
+    # Too slow, or out of memory: it has the model. A refused key or a limit says nothing of that.
+    t.there = not (isinstance(e, ModelServerDown) or e.status in (401, 403, 404, 429) or (t.unlisted and e.status == 400))
     if isinstance(e, ModelTooSlow):
         t.add("answers", False, f"{str(e)[:1].upper()}{str(e)[1:]}. A smaller model answers sooner, or allow more time.")
+    if isinstance(e, ModelMissing):
+        t.missing = e
+        t.add("model", False, f"{models.NOT_THERE} {models.get_it(models._kind(t.routes[name], ''), model)}")
     if isinstance(e, ModelServerDown):
         t.add("address", False, "The model gateway couldn't reach the model's server. Check that it runs, and "
                                 f"{models.gateway_address(name)}.")
@@ -467,7 +479,7 @@ def running(conn) -> set[str]:
 def after_change(conn, c) -> None:
     """The worker's part, once a minute, after models.record: test the reading and the search model by itself when it
     hasn't yet, when the model or its address changed, once more when one that was missing has been added, and every
-    RETRY_SECONDS while nothing answered at its address, as when the model server starts later than the worker, or the
+    RETRY_SECONDS while nothing answered at its address or a server without a list doesn't have the model, as when the model server starts later than the worker, or the
     gateway didn't say which model it is. Never at an address outside your network, and not outside the hours model jobs
     may run; handle checks both again. Nor while the bundled Ollama hasn't downloaded the model yet: the worker does that by
     itself (model_download), and Status says so."""
@@ -484,8 +496,10 @@ def after_change(conn, c) -> None:
         last = done.get(role) or {}
         wrong = next((s["key"] for s in last.get("steps") or [] if s["ok"] is False), "")
         late = time.time() - last.get("at", 0) > RETRY_SECONDS
+        # No list says when it is there, and the jobs that would find out may all wait for the extra check, which needs it
+        unseen = route.get("has") is not False and (wrong == "model" or health.missing(conn, alias(c, role)) is not None)
         if late if not last.get("of") else (last["of"] != about(c, role, routes) or (wrong == "address" and late)
-                                            or (wrong == "model" and route.get("has") is True)):
+                                            or (wrong == "model" and route.get("has") is True) or (unseen and late)):
             wanted.append(role)
     busy = running(conn) if wanted else set()
     for role in wanted:

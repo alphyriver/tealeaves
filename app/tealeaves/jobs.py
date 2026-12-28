@@ -53,19 +53,20 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
 # Jobs that run a language model. Outside analysis.llm_hours they wait, and while the model server is down; classification
 # still runs, and so does a model's test, which says what is wrong with it.
 MODEL_TYPES = GPU_TYPES - {"classify", "model_test"}
+GROUPING = "topics:group"  # for claim's leave: a topics job that only groups stored topics, which asks the search model first
 CHAT_TYPES = MODEL_TYPES - {"embed_sessions"}  # chat calls to the reader model; extra model slots take only these
 
 
 def claim(conn, queue: str, leave: tuple[str, ...] = ()):
-    """The next pending job on a queue, marked running. Job types in leave stay pending."""
+    """The next pending job on a queue, marked running. Job types in leave, and GROUPING if it is there, stay pending."""
     row = conn.execute(
         """UPDATE jobs SET status = 'running', attempts = attempts + 1, started_at = now()
            WHERE id = (
                SELECT id FROM jobs WHERE queue = %s AND status = 'pending' AND run_after <= now()
-                 AND NOT (type = ANY(%s))
+                 AND NOT (type = ANY(%s)) AND NOT (%s AND type = 'topics' AND scope ? 'group')
                ORDER BY priority, id FOR UPDATE SKIP LOCKED LIMIT 1)
            RETURNING id, type, scope, attempts""",
-        (queue, list(leave)),
+        (queue, list(leave), GROUPING in leave),
     ).fetchone()
     conn.commit()
     return row

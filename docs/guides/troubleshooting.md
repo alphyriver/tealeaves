@@ -74,9 +74,16 @@ it in the same way. With `app/docker-compose.yml`, `WORKER_RUNTIME` does nothing
 model wait. It is tried again every minute. Only the bundled Ollama downloads by itself:
 on a model server of your own, load the models the `LLM_*` lines name there.
 
+**"The model server doesn't have the language model"**, or the search model. The server in `LLM_API_BASE`, or in the model's own
+address line, answers, but has no model of that name. On an Ollama, run the command that Status shows. On another server, compare the
+name in `LLM_READER` or `LLM_EMBED` with what it lists at `/v1/models`. Only the jobs that need that model wait. One of them
+tries every minute, and they carry on by themselves once it is there. A server that refuses a request in words the app
+can't be sure about makes the job fail after three tries instead, and Status shows its answer.
+
 **"Summaries are paused: the model server isn't answering."** Nothing is lost, and they carry on by themselves once it
 answers. Check that Ollama runs (it starts only with `ollama` in `COMPOSE_PROFILES`), or that the server in `LLM_API_BASE`, or in the model's
-own address line such as `LLM_READER_API_BASE`, can be reached from a container. `127.0.0.1` there means the container itself: use the machine's own address.
+own address line such as `LLM_READER_API_BASE`, can be reached from a container. `127.0.0.1` there means the container itself: use the machine's own address. When the
+models have servers of their own, the notice names the model whose server is down, and only the jobs that need it wait.
 
 **A job fails after three slow tries.** The model took over 10 minutes for one answer, which happens to long conversations
 [without a GPU](../install/local-models.md#without-an-nvidia-gpu). The timeout is under Settings, Server.

@@ -549,6 +549,7 @@ details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .notice .title, .firstrun .title { margin: 0; font: 1.25rem/1.4 var(--serif); font-variation-settings: "opsz" 20; color: var(--ink); }
 .notice p:not(.title), .firstrun p:not(.title) { margin: 0.25rem 0 0; color: var(--ink-soft); }
 .notice .acts, .firstrun .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }
+.notice .acts pre { flex: 1 1 100%; margin: 0; padding: 0.5rem 0.75rem; background: var(--paper); }
 .firstrun { border-left-color: var(--sencha); padding: 1.25rem 1.4rem; margin-bottom: 2.25rem; }
 .firstrun .title { font-size: 1.6rem; }
 .firstrun p:not(.title) { font: 1.1rem/1.55 var(--serif); }
