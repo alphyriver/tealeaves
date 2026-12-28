@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, health, jobs, model_switch, rebuild
+from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable, composed
@@ -123,8 +123,9 @@ SLOW_ANSWERS = 2  # how many slow answers one try of a job of many calls waits f
 
 
 class Ctx:
-    def __init__(self, conn, c: cfg.Config, llm, job_id: int, run_id: int | None = None):
+    def __init__(self, conn, c: cfg.Config, llm, job_id: int, run_id: int | None = None, goes_first=None):
         self.conn, self.c, self.llm, self.job_id, self.run_id = conn, c, llm, job_id, run_id
+        self.goes_first = goes_first or (lambda: None)  # the job to stop for between two calls (jobs.goes_first), if any
         self.tz = cfg.tz(c)
         self.me = db.me_person_id(conn)
         row = conn.execute("SELECT display_name FROM persons WHERE id = %s", (self.me,)).fetchone()
@@ -133,6 +134,7 @@ class Ctx:
         self.me_name = row[0]
         self._anon = None
         self.slow: list[ModelTooSlow] = []  # the slow answers of this try, for a job that carries on after one
+        self.slow_before = 0  # and those from before the job gave way to another
         self.group_later = False  # topics stay ungrouped for now, and the worker is to see to them again (#408, #472)
 
     @property
@@ -182,7 +184,11 @@ class Ctx:
     def stop_asking(self) -> bool:
         """Whether this try has had its share of slow answers (#334): each waits the whole Model timeout, and the jobs
         behind this one wait with it."""
-        return len(self.slow) >= SLOW_ANSWERS
+        return self.slow_answers >= SLOW_ANSWERS
+
+    @property
+    def slow_answers(self) -> int:
+        return self.slow_before + len(self.slow)
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
             schema: str | None = None, answer_schema: dict | None = None,
@@ -377,6 +383,27 @@ def _summarised_before(ctx: Ctx, scope: dict) -> bool:
                           WHERE f.kind = 'summary' AND r.job_id = %s)""", (ctx.job_id,)).fetchone()[0]
 
 
+def _progress(ctx: Ctx) -> dict:
+    """How far this job got before it gave way to another, or nothing."""
+    row = ctx.conn.execute("SELECT progress FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
+    return (row[0] if row else None) or {}
+
+
+def _add_up(a: dict, b: dict) -> dict:
+    return {k: a.get(k, 0) + n for k, n in b.items()}
+
+
+def _kind(e: LLMError) -> str:
+    """What kept a conversation from being summarised, in our own words: the gateway's text may quote the prompt."""
+    if isinstance(e, ModelTooSlow):
+        return "the model was too slow"
+    if isinstance(e, tb.PromptTooLong):
+        return "too long for the model"
+    if isinstance(e.__cause__, (PresidioFailed, PresidioUnavailable, NameModelUnavailable)):
+        return "it couldn't be checked for names, so it wasn't sent"
+    return f"the model gateway answered {e.status}" if e.status else "the model gave no usable answer"
+
+
 def _last_try(ctx: Ctx) -> bool:
     row = ctx.conn.execute("SELECT attempts FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
     return row is None or row[0] >= jobs.MAX_TRIES
@@ -398,7 +425,9 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
 def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str], bool]:
     """What the job did, the models it wrote as, and whether the rest goes on in another job. Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
     is counted and passed over (#341); the job fails only when none could be. After two slow answers the conversations
-    not read yet get a job of their own (scope "rest"), and the later steps wait for the last of those."""
+    not read yet get a job of their own (scope "rest"), and the later steps wait for the last of those. Between two
+    conversations the job gives way to a waiting question, or to indexing that is due (#429): each time at least one more
+    was asked about, and none is asked about twice, so it ends. What it then reports is for all of it."""
     chat_id = scope["chat_id"]
     version, template = load_prompt("session_summary")
     chat = ctx.conn.execute("SELECT kind, counterpart_person_id, excluded, skipped_reason FROM chats WHERE id = %s",
@@ -417,14 +446,33 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         todo, again = (todo, {}) if more is None else (more, again)
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
+    before = _progress(ctx)
+    failures: dict[str, str] = before.get("failed", {})  # {conversation: what kind of error}, as kept with the job
+    why = dict(failures)  # and this run's own errors in full, for its result
+    todo = [t for t in todo if not (t[3] and str(t[0]) in failures)]
+    ctx.slow_before = before.get("slow", 0)
+    pending_before = before.get("pending_before", len(todo))
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
-    done, reads, wrote = 0, [], set()
-    failed: Counter[str] = Counter()  # why conversations weren't summarised, in counts only
-    not_asked, unread = 0, False
+    done, wrote = before.get("done", 0), set(before.get("wrote", []))
+    read_before, reads = before.get("read", {}), []
+    not_asked, unread, asked = 0, False, 0
+
+    def progress() -> dict:
+        return {"done": done, "read": _add_up(read_before, read_totals(reads)), "wrote": sorted(wrote), "failed": failures,
+                "slow": ctx.slow_answers, "pending_before": pending_before}
+
+    def checkpoint() -> None:
+        """A crash loses at most one conversation, also of the counts of a job that gave way before."""
+        if before:
+            ctx.conn.execute("UPDATE jobs SET progress = %s WHERE id = %s", (Jsonb(progress()), ctx.job_id))
+        ctx.conn.commit()
+
     for n, (sid, started, chash, failed_before) in enumerate(todo):
         if ctx.stop_asking:
             not_asked, unread = len(todo) - n, not failed_before  # the ones never asked about come first
             break
+        if asked and (first := ctx.goes_first()):
+            raise jobs.GaveWay(first, progress())
         whole = session_messages(ctx.conn, sid)
         rows = ends(whole, limit)
         if not any(r[4] for r in rows):
@@ -436,14 +484,15 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
         user = fitted
         ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
+        asked += 1
         try:
             res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid],
                                         holds={"messages": len(sent)})
         except LLMError as e:
             ctx.carry_on(e)
-            failed[str(e)] += 1
+            failures[str(sid)], why[str(sid)] = _kind(e), str(e)
             ctx.conn.execute("UPDATE sessions SET summary_failed_at = now() WHERE id = %s", (sid,))
-            ctx.conn.commit()
+            checkpoint()
             continue
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
@@ -456,15 +505,18 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         if ctx.c.get("analysis.embeddings", True):
             # A new summary has no vector yet, and one written again has lost its own (#278). Queued with each one, so
             # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
-            # they come first; otherwise indexing runs once, after everything else.
+            # they come first; otherwise indexing waits a few minutes for more of them (jobs.index_soon).
             jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
-        ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
         reads.append(read)
         wrote.add(model)
+        failures.pop(str(sid), None)  # it changed since it failed, and was asked about again
+        why.pop(str(sid), None)
+        checkpoint()
+    failed = Counter(why.values())  # in counts only
     errors = [f"{n} conversation{'s' if n != 1 else ''}: {why}" for why, n in failed.items()]
     if not_asked:
-        errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {len(ctx.slow)} slow answers")
+        errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {ctx.slow_answers} slow answers")
     if failed and not done:
         # Nothing new. With summaries from before, another try is only worth it for conversations not read yet, and
         # the last one goes on to the reduce steps, which those summaries still wait for.
@@ -481,7 +533,8 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
                 jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=model_switch.READ_PRIORITY if again else 60)
         jobs.enqueue(ctx.conn, "self_profile", {}, priority=model_switch.PROFILE_PRIORITY if again else 80, delay_seconds=300)
         jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
-    out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo), "read": read_totals(reads)}
+    out = {"chat_id": chat_id, "summarised": done, "pending_before": pending_before,
+           "read": _add_up(read_before, read_totals(reads))}
     if out["read"]["in_part"]:
         out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
     if errors:
@@ -1445,36 +1498,51 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     except (NotOnYourNetwork, PlaceUnknown) as e:
         gate.note_skipped(ctx.conn)
         return {"embedded": 0, "skipped": str(e)}
-    rows = ctx.conn.execute(
-        """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
-             SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-               AND e.finding_id = f.id AND e.embedding_model_id = %s)
-           ORDER BY f.id LIMIT %s""", (ctx.llm.embed_alias, model, INDEX_AT_ONCE)).fetchall()
+    rows = _unindexed(ctx, model, INDEX_AT_ONCE)
     n = 0
     for i in range(0, len(rows), 32):
-        batch = rows[i:i + 32]
         try:
-            made_by, vecs = embedding.vectors(ctx.conn, ctx.llm, [t or "" for _f, _s, t in batch])
+            n += _index(ctx, rows[i:i + 32])
         except (NotOnYourNetwork, PlaceUnknown) as e:
             gate.note_skipped(ctx.conn)
             return {"embedded": n, "skipped": str(e)}
-        for (fid, sid, _t), v in zip(batch, vecs):
-            n += ctx.conn.execute(
-                """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
-                   SELECT 'session', %s, %s, %s::vector, f.id, %s FROM findings f WHERE f.id = %s
-                   ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector,
-                       finding_id = EXCLUDED.finding_id, embedding_model_id = EXCLUDED.embedding_model_id,
-                       created_at = now()""",
-                (sid, ctx.llm.embed_alias, json.dumps(v), made_by, fid)).rowcount
-        ctx.conn.commit()
     if len(rows) == INDEX_AT_ONCE:
         # The rest keeps this one's place, before the jobs that rank by the vectors when it was put there (#390), and
-        # takes that place when this one is what found another model.
+        # takes that place when this one is what found another model. Not a place it got for having waited (#429): one
+        # part at a time, so that the summaries go on in between.
         own = ctx.conn.execute("SELECT priority FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
-        again = embedding.PRIORITY if embedding.being_replaced(ctx.conn, ctx.llm.embed_alias) else 95
-        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=min(own[0] if own else 95, again))
+        ranks = retrieval.on(ctx.c) or embedding.being_replaced(ctx.conn, ctx.llm.embed_alias)
+        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=min(
+            own[0] if own and own[0] > jobs.INDEX_PRIORITY else 95, embedding.PRIORITY if ranks else 95))
     return {"embedded": n}
+
+
+def _unindexed(ctx: Ctx, model: int, limit: int, newest: bool = False) -> list[tuple[int, int, str]]:
+    """(summary id, conversation, text) of current summaries that have no vector made from them by this model."""
+    return ctx.conn.execute(
+        f"""SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
+             SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
+               AND e.finding_id = f.id AND e.embedding_model_id = %s)
+           ORDER BY f.id {'DESC' if newest else ''} LIMIT %s""", (ctx.llm.embed_alias, model, limit)).fetchall()
+
+
+def _index(ctx: Ctx, batch: list[tuple[int, int, str]]) -> int:
+    """Store a vector for each of these summaries that is still there, and commit. Returns how many. Always in the order of
+    the conversations: a question may index the same ones at that moment, and each waits for the other's rows."""
+    batch = sorted(batch, key=lambda b: b[1])
+    made_by, vecs = embedding.vectors(ctx.conn, ctx.llm, [t or "" for _f, _s, t in batch])
+    n = 0
+    for (fid, sid, _t), v in zip(batch, vecs):
+        n += ctx.conn.execute(
+            """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
+               SELECT 'session', %s, %s, %s::vector, f.id, %s FROM findings f WHERE f.id = %s
+               ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector,
+                   finding_id = EXCLUDED.finding_id, embedding_model_id = EXCLUDED.embedding_model_id,
+                   created_at = now()""",
+            (sid, ctx.llm.embed_alias, json.dumps(v), made_by, fid)).rowcount
+    ctx.conn.commit()
+    return n
 
 
 # ---------------------------------------------------------------- questions (#68)
@@ -1517,6 +1585,22 @@ def _closest(ctx: Ctx, vector: list[float], model: int, person_id: int | None, s
          "v": json.dumps(vector), "n": limit}).fetchall()
 
 
+ASK_INDEXES = 64  # summaries a question indexes before it looks
+
+
+def _index_newest(ctx: Ctx, model: int) -> None:
+    """Index the newest summaries, so that a question finds what was written up to now, also while a summary job waits for
+    it (#429). The search model is loaded for the question already. A summary that can't be indexed doesn't stop it."""
+    try:
+        rows = _unindexed(ctx, model, ASK_INDEXES, newest=True)
+        for i in range(0, len(rows), 32):
+            _index(ctx, rows[i:i + 32])
+    except (ModelServerDown, NotOnYourNetwork):
+        raise
+    except LLMError as e:
+        log.warning("a question goes on without the newest summaries: %s", logs.what(e))
+
+
 def job_ask(ctx: Ctx, scope: dict) -> dict:
     """Answer one question from the conversation summaries closest to it (#68), with your own model only. The
     question is embedded, the closest summaries that fit the budget are read in date order, and the answer cites
@@ -1531,6 +1615,8 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
     system = fill(template, owner=ctx.me_name)
     bud = ctx.budget("ask", system)
     model, (vector,) = embedding.vectors(ctx.conn, ctx.llm, [question])
+    if ctx.c.get("analysis.embeddings", True):
+        _index_newest(ctx, model)
     not_indexed = ask_store.not_indexed(ctx.conn, ctx.llm.embed_alias, model, pid, start, end, str(ctx.tz))
     found = _closest(ctx, vector, model, pid, start, end, ask_sessions(ctx.c))
     head = f"Question: {question}\n\nConversations:\n"
