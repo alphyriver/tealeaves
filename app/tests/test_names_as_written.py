@@ -351,3 +351,12 @@ def test_what_is_written_onto_a_given_name(conn, name, after):
     tok = a.person_token(_person(conn, name))
     assert a.clean_text(name[-2:] + after, False)[0] == tok + after
 
+
+
+def test_what_is_found_with_accents_apart_covers_whole_letters():
+    text = "q\u0303 e\u0316\u0301x 가 josé"  # an accent that no letter takes, and two whose order changes
+    view = an.ApartView(an.composed(text))
+    assert len(view.starts) == len(view.ends) == len(view.text)
+    at = view.text.index("jose")
+    (span,) = view.composed_spans([(at, at + 4)])
+    assert an.composed(text)[slice(*span)] == "josé" and view.composed_spans([(0, 1)]) == [(0, 2)]
