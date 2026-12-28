@@ -10,7 +10,7 @@
 # commit, and a clone of this repository doesn't download them (#436). The folder main has every picture. The folder pr-<N>,
 # or the branch's name, has only those that differ from main's, with a README that shows both side by side; the run's summary
 # lists them (#442). That works because the pages are taken with the clock held still (e2e/clock.py): the same page gives the
-# same file, byte for byte.
+# same file, byte for byte, but for a few pixels a shade lighter on another machine, which e2e/unchanged.py takes back.
 name: Screenshots
 
 on:
@@ -113,6 +113,11 @@ jobs:
           "$RUNNER_TEMP/docs/bin/pip" install --quiet --require-hashes -r requirements/docs.txt
           (cd .. && "$RUNNER_TEMP/docs/bin/zensical" build --strict)
           python -m e2e.docs_site --site ../site --out screenshots
+
+      - name: Keep main's picture where only a shade nobody can see differs
+        if: ${{ !cancelled() && matrix.part != 'accessibility' }}   # which takes no pictures
+        continue-on-error: true   # it only tidies: no page is wrong when it can't
+        run: python -m e2e.unchanged --out screenshots
 
       - name: List them in the job summary   # folded, as the job that saves them lists the ones that changed
         if: ${{ !cancelled() && matrix.part == 'pictures' }}

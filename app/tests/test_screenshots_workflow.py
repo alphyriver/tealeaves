@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from e2e import unchanged
+
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "screenshots.yml"
 
 
@@ -40,9 +42,9 @@ def test_every_browser_check_runs_in_a_part_that_exists():
     assert part["strategy"]["fail-fast"] is False
     names, run = set(part["strategy"]["matrix"]["part"]), {}
     for step in part["steps"]:
-        for check in re.findall(r"python -m e2e\.(\w+)", str(step.get("run"))):
+        for check in set(re.findall(r"python -m e2e\.(\w+)", str(step.get("run")))) - {"unchanged"}:  # after each part's pictures
             run[check] = re.findall(r"matrix\.part == '(\w+)'", step["if"])
-    checks = {p.stem for p in (WORKFLOW.parents[2] / "app" / "e2e").glob("*.py") if "__main__" in p.read_text()} - {"seed"}
+    checks = {p.stem for p in (WORKFLOW.parents[2] / "app" / "e2e").glob("*.py") if "__main__" in p.read_text()} - {"seed", "unchanged"}
     assert set(run) == checks and all(len(p) == 1 and p[0] in names for p in run.values())
     assert {p[0] for p in run.values()} == names
 
@@ -157,3 +159,23 @@ def test_it_says_when_mains_pictures_are_of_another_commit(shots):
     assert "of aaaaaaaa, and this run has main at bbbbbbbb" in said
     assert "aaaaaaaa" in shots.git("-C", str(shots.repo), "show", "main:pr-7/README.md")
     assert "aaaaaaaa" not in shots.save({"people": "2"}, pr="7", main="a" * 40)
+
+
+def test_a_picture_that_differs_by_a_shade_only_is_mains(shots, tmp_path):
+    main = tmp_path / "main"
+    shots.git("clone", "-q", str(shots.repo), str(main))
+    out = tmp_path / "taken"
+    out.mkdir()
+    for name, what in (("people", "a shade"), ("chats", "1"), ("you", "wide"), ("events", "new")):
+        (out / f"{name}.png").write_text(what)
+    asked = []
+
+    def compare(was, now):
+        asked.append((was, now))
+        return {b"a shade": (2, 34), b"wide": (1, 5000)}[now]
+
+    assert unchanged.put_back(out, main, compare) == ["people.png"]
+    assert asked == [(b"1", b"a shade"), (b"1", b"wide")]  # not the one that is the same, nor the new one
+    assert [(out / f"{n}.png").read_text() for n in ("people", "chats", "you", "events")] == ["1", "1", "wide", "new"]
+    (out / "people.png").write_text("another size")
+    assert unchanged.put_back(out, main, lambda was, now: None) == []

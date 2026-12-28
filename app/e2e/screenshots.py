@@ -884,6 +884,7 @@ def start() -> tuple:
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
     os.environ.setdefault("TEALEAVES_DEMO", "1")  # so the pages show what an install with one .env sees
 
+    os.environ.setdefault("TEALEAVES_COMMIT", "7ea1ea5" + "0" * 33)  # a run's page names its commit, another for each push
     clock.stop()
     clock.same_tokens()
     from tealeaves.demo import seed
