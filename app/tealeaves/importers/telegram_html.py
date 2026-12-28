@@ -25,7 +25,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
-from .common import ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import, write_chats
+from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, queue_post_import,
+                     start_import, write_chats)
 
 log = logging.getLogger(__name__)
 
@@ -292,8 +293,5 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
                 "messages_updated": stats.messages_updated, "messages_seen": stats.messages_seen,
                 "chats_skipped": stats.chats_skipped, "owner_known": me_id is not None}
     except Exception as e:
-        conn.rollback()
-        # The chats before the one that failed are stored, so they count
-        finish_import(conn, iid, stats if stats.chats or stats.skipped else None, "failed", repr(e)[:2000])
-        conn.commit()
+        fail_import(conn, iid, stats, e)
         raise
