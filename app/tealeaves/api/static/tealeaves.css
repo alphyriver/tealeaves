@@ -233,6 +233,7 @@ section.wide > .pair, #wording > .pair { margin-top: 1rem; }
   main > .withlist:has(> .onpage) { display: grid; grid-template-columns: minmax(0, 1fr) 11rem; column-gap: 2.5rem; align-items: start; max-width: calc(var(--page) + 13.5rem); }
   .onpage { grid-column: 2; grid-row: 1; position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); overflow-y: auto; margin: 1.5rem 0 0; border: 0; }
   .withlist:has(> .onpage) > .withlist-body { grid-column: 1; grid-row: 1; }
+  .withlist .ratings { grid-template-columns: minmax(22rem, 1fr) minmax(0, 1.5fr); }  /* the tie table's words stay whole */
 }
 table.wording { table-layout: fixed; font-size: 0.9rem; margin: 0.25rem 0 0.75rem; }
 table.wording th:first-child { width: 52%; }
