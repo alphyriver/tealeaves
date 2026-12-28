@@ -145,6 +145,9 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     """
     if not conn.execute("SELECT 1 FROM chats WHERE id = %s", (chat_id,)).fetchone():
         raise LookupError(chat_id)
+    # An import that took you from this chat keeps the sender's name (importers/telegram_desktop.py), which goes with it.
+    conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
+                      (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
     people = [p[0] for p in _people_only_here(conn, chat_id, db.me_person_id(conn))] if delete_people else []
     import_ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT import_id FROM messages WHERE chat_id = %s AND import_id IS NOT NULL", (chat_id,))]
