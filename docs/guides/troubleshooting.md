@@ -14,7 +14,8 @@ can hold addresses and host names. Never attach a chat export to a bug report.
 ## Starting
 
 **"unknown or invalid runtime name: nvidia".** The worker or Ollama asks for an NVIDIA GPU, and Docker has no `nvidia`
-runtime. [Register it](../install/local-models.md#the-graphics-card), or
+runtime. [Register it](../install/local-models.md#the-graphics-card), give them the card
+[as a CDI device](#the-graphics-card-as-a-cdi-device) instead, or
 [run without a GPU](../install/local-models.md#without-an-nvidia-gpu).
 
 **Compose says the file isn't valid, or doesn't know `subpath` or `content`.** It is too old for the file. `docker compose
@@ -33,6 +34,38 @@ version` should say 2.30 or later. The older command `docker-compose`, with a hy
 
 **The API stops with "API_AUTH_HEADER is set without API_TRUSTED_PROXIES".** Set the proxy's address too, or remove the
 header ([why](reverse-proxy.md#if-the-proxy-signs-people-in)).
+
+### The graphics card as a CDI device
+
+The NVIDIA container toolkit can describe the card in a CDI spec, a file that Docker reads. Version 1.18 and later makes one
+when it is installed. With it, `docker-compose.yml` doesn't need the `nvidia` runtime, and from Engine 28.2 Docker needs no
+change and no restart. An older Engine needs `"features": {"cdi": true}` in `/etc/docker/daemon.json` and a restart first.
+
+1. `nvidia-ctk cdi list` should list `nvidia.com/gpu=all`.
+2. In `.env`, set the card, and Docker's ordinary runtime for both services:
+
+    ```bash
+    GPU=nvidia
+    WORKER_RUNTIME=runc
+    OLLAMA_RUNTIME=runc
+    ```
+
+3. Save this as `docker-compose.override.yml`, beside `docker-compose.yml`. Compose reads both, unless you name the files
+    yourself with `-f` or `COMPOSE_FILE`: then add this one there too.
+
+    ```yaml
+    services:
+      worker:
+        devices: ["nvidia.com/gpu=all"]
+      ollama:
+        devices: ["nvidia.com/gpu=all"]
+    ```
+
+4. Run `docker compose up -d`. Then `docker compose exec worker nvidia-smi` should list the card.
+
+Without that second file, `runc` means the processor. If you train the [name-detection model](name-model.md), add `names-job` to
+it in the same way. With `app/docker-compose.yml`, `WORKER_RUNTIME` does nothing: put `runtime: runc` beside `devices` for
+`worker` and `names-job` in the second file.
 
 ## Summaries and other model jobs
 
