@@ -39,7 +39,7 @@ class Gateway:
         run = worker.start_run(self.conn, c or _cfg(), None, "session_summary")
         res = llm_jobs.job_session_summary(_ctx(self.conn, llm=llm, c=c, run_id=run), scope)
         self.conn.commit()
-        return res["summarised"]
+        return res.get("summarised", 0)
 
 
 @pytest.fixture
@@ -115,7 +115,7 @@ def test_the_owner_is_told_how_many_and_how_long_before_they_are_made_again(conn
     assert len(_asked(conn)) == 1
 
     assert gateway.work(scope) == 4 and _by(conn) == {OTHER: 4}
-    assert conn.execute("SELECT min(priority) FROM jobs WHERE type = 'embed_sessions'").fetchone()[0] == 55
+    assert conn.execute("SELECT min(priority) FROM jobs WHERE type = 'embed_sessions'").fetchone()[0] == 95
     assert {"open_loops", "topics", "person_labels"} <= {t for (t,) in conn.execute("SELECT type FROM jobs")}
     assert _switch(conn) is None and "model changed" not in _page("/status")
     assert "No+summary+is+left" in client.post("/settings/models/again", follow_redirects=False).headers["location"]
@@ -150,7 +150,7 @@ def test_the_rest_after_slow_answers_is_still_what_was_asked_for(conn, gateway, 
             return super().complete_json(job_type, messages, schema, route)
     asked = {"chat_id": chat, "again": [OTHER, None]}
     assert gateway.work(asked, llm=Slow()) == 1
-    assert conn.execute("SELECT scope, priority FROM jobs WHERE scope ? 'rest'").fetchall() == [({**asked, "rest": True}, 70)]
+    assert conn.execute("SELECT scope, priority FROM jobs WHERE scope ? 'rest'").fetchall() == [({**asked, "rest": True}, 96)]
     assert gateway.work({**asked, "rest": True}) == 1 and _by(conn) == {OLD: 2, OTHER: 2}
 
 
@@ -292,3 +292,125 @@ def test_the_upgrade_reads_the_model_of_earlier_runs_from_their_own_record(conn)
     sql = resources.files("tealeaves.migrations").joinpath("058_run_reader.sql").read_text()
     conn.execute(sql[sql.index("UPDATE analysis_runs"):])
     assert [m for (m,) in conn.execute("SELECT reader_model FROM analysis_runs ORDER BY id")] == [m for *_x, m in lists]
+
+
+# ---------------------------------------------------------------- from the review of #546
+
+def _set(conn, **settings):
+    from tealeaves import config as cfg
+    for key, value in settings.items():
+        cfg.set_ui_setting(conn, key.replace("__", "."), value)
+    conn.commit()
+
+
+def test_what_goes_to_the_outside_model_with_them_is_said_with_its_cost(conn, gateway, chat, monkeypatch):
+    from tealeaves.privacy import gate
+    gateway.put(OTHER)
+    assert "cost money" not in _page("/settings/models") + _words(_client().post("/settings/models/again").text)
+    _set(conn, analysis__outside__enabled=True, analysis__routes__topics="outside", analysis__routes__person_labels="outside",
+         analysis__routes__self_profile="outside")
+    said = "Topics and ratings of 1 person, and your own profile, go to the outside model you chose under Sharing, as stand-ins. That can cost money."
+    for page in (_page("/settings/models"), _words(_client().post("/settings/models/again").text)):
+        assert said in page
+    _set(conn, analysis__routes__topics="local", analysis__routes__person_labels="local")
+    assert "Your own profile goes to the outside model" in _page("/settings/models")
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    assert "each request can cost money" in _words(_client().post("/settings/models/again").text)
+
+
+def test_a_job_left_over_when_the_old_model_is_back_queues_nothing(conn, gateway, chat):
+    gateway.put(OTHER)
+    gateway.put(OLD)
+    from tealeaves import worker
+    from tealeaves.analysis import llm_jobs
+    scope = {"chat_id": chat, "again": [OTHER, None]}
+    run = worker.start_run(conn, _cfg(), None, "session_summary")
+    assert "skipped" in llm_jobs.job_session_summary(_ctx(conn, run_id=run), scope)
+    assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+    llm_jobs.job_session_summary(_ctx(conn, run_id=run), {**scope, "rest": True})  # what was made waits for its steps
+    assert conn.execute("SELECT priority FROM jobs WHERE type = 'topics'").fetchone()[0] == 60
+
+
+def test_summaries_a_reader_outside_makes_again_by_itself_are_not_said_to_stay(conn, gateway, chat, monkeypatch):
+    from tealeaves import config as cfg, model_switch
+    from tealeaves.privacy import gate
+    gateway.put(OTHER)
+    client = _client()
+    client.post("/settings/models/keep")
+    assert "reading model changed" not in _page("/status")
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    page = _page("/status")
+    assert "They are made again without asking, the next time messages are imported for their chat, because the new model counts as outside your network and reads stand-ins." in page
+    assert "unless you choose it" not in page and "Keep the summaries as they are" not in page
+    assert "made again at the next import, or when you choose it" in _page("/settings/models")
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{model_switch.KEPT}",))
+    conn.commit()
+    assert "can%27t+all+be+kept" in client.post("/settings/models/keep", follow_redirects=False).headers["location"]
+    assert cfg.get_state(conn, model_switch.KEPT) is None
+    conn.execute("UPDATE findings SET model = 'local-reader+stand-ins' WHERE id > (SELECT min(id) FROM findings)")
+    conn.commit()
+    assert "1 of them is made again without asking" in _page("/status")
+
+
+def test_a_silent_model_server_doesnt_undo_keep(conn, gateway, chat):
+    from tealeaves import model_switch
+    gateway.put(OTHER, "bbbb")
+    model_switch.keep(conn, _cfg())
+    assert _switch(conn)["kept"]
+    conn.execute("DELETE FROM settings WHERE key = 'state.reader_model'")  # its revision is too old to go by
+    gateway.put(OTHER)
+    assert _switch(conn)["kept"]
+    gateway.put(OTHER, "cccc")
+    assert not _switch(conn)["kept"]
+
+
+@pytest.mark.parametrize("known", ["the record", "the job"])
+def test_new_weights_are_used_when_the_server_doesnt_say_at_the_start(conn, gateway, known):
+    chat_id, _pid = _seed(conn, sessions=2)
+    gateway.put(OLD, "aaaa")
+    gateway.work({"chat_id": chat_id})
+    gateway.put(OLD, "bbbb")
+    if known == "the job":
+        conn.execute("DELETE FROM settings WHERE key = 'state.reader_model'")
+    gateway.revision = None
+    asked = "bbbb" if known == "the job" else None
+    assert gateway.work({"chat_id": chat_id, "again": [OLD, asked]}) == 2
+
+
+def test_new_conversations_go_first_and_your_profile_once_at_the_end(conn, gateway, chat):
+    from tealeaves import model_switch
+    gateway.put(OTHER)
+    model_switch.make_again(conn, _cfg())
+    scope, = _asked(conn)
+    assert conn.execute("SELECT priority FROM jobs WHERE scope ? 'again'").fetchone()[0] > 90  # worker._queue_llm's last
+    conn.execute("DELETE FROM jobs")
+    assert gateway.work(scope) == 4
+    by = dict(conn.execute("SELECT type, priority FROM jobs").fetchall())
+    assert {by[t] for t in ("topics", "open_loops", "person_labels", "embed_sessions")} == {95} and by["self_profile"] == 97
+
+
+def test_only_jobs_for_these_weights_count_as_running(conn, gateway):
+    from tealeaves import model_switch
+    chat_id, _pid = _seed(conn, sessions=2)
+    gateway.put(OLD, "aaaa")
+    gateway.work({"chat_id": chat_id})
+    gateway.put(OLD, "bbbb")
+    model_switch.make_again(conn, _cfg())
+    assert _switch(conn)["running"]
+    gateway.put(OLD, "cccc")
+    assert not _switch(conn)["running"]
+
+
+def test_an_old_record_or_another_gateways_says_nothing(conn, gateway, chat):
+    gateway.put(OTHER)
+    assert _switch(conn) and _switch(conn, _cfg(llm__base_url="http://another/v1")) is None
+    conn.execute("UPDATE settings SET value = jsonb_set(value, '{at}', '1') WHERE key = 'state.reader_model'")
+    assert _switch(conn) is None
+
+
+def test_one_word_for_one_thing_and_no_zero_seconds(conn, gateway, chat):
+    from tealeaves.api.pages.settings import _each
+    gateway.put(OTHER)
+    page = _words(_client().post("/settings/models/again").text)
+    assert "Make the summaries again?" in page and "ewrite" not in page and "about 13 seconds each" in page
+    assert [_each(s) for s in (0.2, 1.2, 13)] == ["less than a second", "about 1 second", "about 13 seconds"]

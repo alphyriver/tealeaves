@@ -369,6 +369,7 @@ details::details-content { opacity: 0; transform: translateY(-6px); }
 details[open]::details-content { opacity: 1; transform: none; transition: opacity var(--motion-open) var(--motion-ease), transform var(--motion-open) var(--motion-ease); }
 .coverage .squares i { transition: background-color var(--motion-open) var(--motion-ease); }
 .live-note { margin-top: -1.25rem; }
+.notice + .live-note { margin-top: 0; }
 .skip { position: absolute; left: 1rem; top: -4rem; z-index: 3; padding: 0.6rem 0.875rem; background: var(--paper); border: 1px solid var(--sencha); border-radius: 3px; color: var(--ink); }
 .skip:focus { top: 0.5rem; }  /* the first thing Tab reaches: past the menu to what the page says (#163) */
 #main:focus { outline: none; }

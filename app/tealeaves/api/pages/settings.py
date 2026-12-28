@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, jobs, model_switch, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
-from ...privacy import gate, outbound
+from ...privacy import outbound
 from .. import demo_off, guard, settings_page, signin
 from .shared import _go, render
 from .status import _day_and_time
@@ -126,15 +126,13 @@ def make_again(request: Request, confirmed: str = Form("")):
         if confirmed != "1":
             n, each = switch["left"], switch["each"]
             lines = [f"{n:,} conversation{'s get' if n != 1 else ' gets'} a new summary, {switch['takes']} on your own model.",
-                     "Until each one is rewritten, its old summary stays. Topics, follow-ups and ratings follow for each person, "
+                     "Until each one is made again, its old summary stays. Topics, follow-ups and ratings follow for each person, "
                      "and your own profile at the end."]
-            if gate.reader_outside(c):
-                lines.append("Your own model counts as outside your network, so it reads stand-ins, never names.")
             if not switch["own_pace"]:
                 lines.append(f"{switch['new']} may be faster or slower: it hasn't written enough summaries yet to time it.")
             return render(request, "settings_confirm.html", sec=settings_page.BY_ID["models"], action="/settings/models/again",
                           items=[{"title": f"Summaries by {' and '.join(switch['old'])}, made again with {switch['new']}", "lines": lines}],
-                          fields=[], window=_window(c, n * each), each=round(each),
+                          switch=switch, fields=[], window=_window(c, n * each), each=_each(each),
                           measured=each != rebuild.FALLBACK_SECONDS, saves=False)
         n = model_switch.make_again(conn, c)
     return RedirectResponse("/settings/models?msg=" + quote_plus(
@@ -145,7 +143,11 @@ def make_again(request: Request, confirmed: str = Form("")):
 def keep_earlier():
     """Leave the earlier model's summaries as they are, so that Status stops asking (#411)."""
     with db.tx() as conn:
-        model_switch.keep(conn, cfg.Config.load(conn))
+        c = cfg.Config.load(conn)
+        if (switch := model_switch.reading(conn, c)) and switch["by_itself"]:  # a page from before that was so
+            return RedirectResponse("/status?msg=" + quote_plus("They can't all be kept: some are made again by themselves."),
+                                    status_code=303)
+        model_switch.keep(conn, c)
     return RedirectResponse("/status?msg=" + quote_plus("The earlier summaries stay as they are. Settings, under Models, can "
                                                         "still make them again."), status_code=303)
 
@@ -215,8 +217,13 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
                           "seconds": n * secs})
     fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
     return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields,
-                  window=_window(c, sum(i["seconds"] for i in items)), each=round(secs),
+                  window=_window(c, sum(i["seconds"] for i in items)), each=_each(secs),
                   measured=secs != rebuild.FALLBACK_SECONDS, saves=True)
+
+
+def _each(seconds: float) -> str:
+    n = round(seconds)
+    return f"about {n} second{'s' if n != 1 else ''}" if n else "less than a second"
 
 
 def _window(c, seconds: float) -> str | None:

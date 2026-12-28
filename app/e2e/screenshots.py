@@ -447,14 +447,19 @@ def _reader_switched(state: str | None) -> None:
     made again, or None, as the seed left it."""
     from tealeaves import config as cfg
     from tealeaves import db, model_switch, models
+    from tealeaves.analysis.llm_jobs import load_prompt
     from tealeaves.privacy import gate
     with db.tx() as conn:
         conn.execute("DELETE FROM settings WHERE key = ANY(%s)", ([f"state.{gate.READER_KEY}", f"state.{model_switch.KEPT}"],))
         conn.execute("DELETE FROM jobs WHERE scope ? 'again'")
         conn.execute("UPDATE analysis_runs SET reader_model = 'openai/qwen2.5-14b-instruct' WHERE reader_model IS NOT NULL")
+        # An older prompt's summaries are made again by themselves, and the seed's have made-up versions (v1, and one v2)
+        conn.execute("""UPDATE findings SET prompt_version = coalesce(%s, CASE WHEN job_key LIKE '%%|v2' THEN 'v2' ELSE 'v1' END)
+                        WHERE kind = 'summary'""", (load_prompt("session_summary")[0] if state else None,))
         if state is None:
             return
-        cfg.set_state(conn, gate.READER_KEY, {"alias": "local-reader", "model": "openai/qwen3-14b", "revision": None,
+        base, alias = gate._whose(cfg.Config.load(conn))
+        cfg.set_state(conn, gate.READER_KEY, {"base_url": base, "alias": alias, "model": "openai/qwen3-14b", "revision": None,
                                               "at": clock.time()})
         conn.execute("""UPDATE analysis_runs SET reader_model = 'openai/qwen3-14b'
                         WHERE kind = 'session_summary' AND id % 3 = 0""")
@@ -862,6 +867,11 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-switched-running", "/settings/models", {"models": "ready", "reader_switched": "running"}),
         ("settings-models-make-again", "/settings/models",
          {"models": "ready", "reader_switched": "offered", "press": 'form[action="/settings/models/again"] button'}),
+        ("settings-models-make-again-outside", "/settings/models",  # what follows the summaries is routed to an outside model
+         {"models": "ready", "reader_switched": "offered", "press": 'form[action="/settings/models/again"] button',
+          "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANALYSIS__ROUTES__TOPICS": "outside",
+                  "TEALEAVES__ANALYSIS__ROUTES__SELF_PROFILE": "outside"}}),
+        ("status-models-switched-outside", "/status", {"reader_switched": "offered", "reader": "outside"}),
         ("status-models-switched", "/status", {"models": "ready", "reader_switched": "offered", "indexing_again": True}),
         ("status-models-switched-dark", "/status",
          {"models": "ready", "reader_switched": "offered", "indexing_again": True, "dark": True}),

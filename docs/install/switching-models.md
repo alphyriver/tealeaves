@@ -37,6 +37,13 @@ No summary is made again by itself, as a long history can take days. **Make the 
 says how many there are and about how long they take. **Keep the summaries as they are**, on Status, stops Status from asking. The
 Models page can still make them again later.
 
+There is one exception. When the new model counts as [outside your network](../reference/privacy.md#how-pseudonymising-works),
+it reads stand-ins, and every summary written from real names is then made again without asking, the next time messages
+are imported for its chat. Status says so, and has no button to keep them. The same happens on the way back.
+
+If topics, follow-ups, ratings or your profile go to an outside model, they follow there for each person whose summaries
+are made again, which can cost money. The page says for how many people before you confirm.
+
 An old summary stays on the pages until its new one is there. A conversation's page names the model that wrote its
 summary, and on a person's page **How this was made** names the models behind each section.
 

@@ -365,7 +365,10 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
     again = {"again": scope["again"]} if scope.get("again") else {}
     if again:  # and those by an earlier model, which you asked for (#411)
-        todo = model_switch.with_earlier(ctx.conn, ctx.c, ctx.run_id, scope, todo)
+        more = model_switch.with_earlier(ctx.conn, ctx.c, ctx.run_id, scope, todo)
+        if more is None and not todo and not _summarised_before(ctx, scope):
+            return {"skipped": "another model is in place than the one this was asked for"}
+        todo, again = (todo, {}) if more is None else (more, again)
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
@@ -408,8 +411,7 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
             # A new summary has no vector yet, and one written again has lost its own (#278). Queued with each one, so
             # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
             # they come first; otherwise indexing runs once, after everything else.
-            # Made again for days, they are indexed after each chat, as search wouldn't find them until the end.
-            jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) or again else 95)
+            jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
         reads.append(read)
@@ -429,8 +431,8 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     if not goes_on:
         if chat[0] == "direct" and chat[1]:
             for t in ("open_loops", "topics", "person_labels"):
-                jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=60)
-        jobs.enqueue(ctx.conn, "self_profile", {}, priority=80, delay_seconds=300)
+                jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=model_switch.READ_PRIORITY if again else 60)
+        jobs.enqueue(ctx.conn, "self_profile", {}, priority=model_switch.PROFILE_PRIORITY if again else 80, delay_seconds=300)
         jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
     out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo), "read": read_totals(reads)}
     if out["read"]["in_part"]:
