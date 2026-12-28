@@ -9,7 +9,7 @@ tealeaves holds years of private conversations, most of them half written by oth
 - **What they get has stand-ins for names.** Names, phone numbers, addresses and places are replaced first. Conversations, and what a model wrote about them, go out only while every privacy check passes. Otherwise a connected AI client still gets figures and dates, and nothing else is sent. The first request of each kind to an outside model waits for your approval. The Requests page lists everything that was sent.
 - **Stand-ins hide who it is, not what happened.** A detailed story can still point to a person, and now and then a name is missed.
 - **The dashboards show figures and people's names**, never what anyone wrote.
-- **Forget and Delete work on this server only.** They can't be undone here, but earlier backups, exported files and what was already sent stay as they are.
+- **Forget and Delete can't be undone, but don't reach everything.** They clear this server, and for everyone who goes also the figures in your VictoriaMetrics and the pictures in your S3 server. Earlier backups, exported files, and what an outside model or an AI client already got stay as they are.
 - **Some things are left to you:** an encrypted disk, HTTPS before you open it to other devices, a safe place for the keys, and who can sign in. The [threat model](threat-model.md#what-is-left-to-you) has the list.
 
 ## Every outside connection
@@ -19,8 +19,9 @@ What tealeaves connects to outside your server, and what goes there. The web pag
 | Connects to | When | What goes there |
 |---|---|---|
 | `ghcr.io` and Docker Hub | You install or update | Nothing of yours: Docker downloads the images |
-| GitHub (`raw.githubusercontent.com`) | The model gateway, LiteLLM, starts | Nothing of yours: it fetches a public list of models and their prices, and uses the copy it comes with when it can't |
-| Hugging Face (`huggingface.co`) | The worker starts to score moods with the mood model: with `GPU=nvidia`, with an `.env` from before 0.13.0 that has no `GPU` line, or with `app/docker-compose.yml`. Also when you train a name model or use GLiNER | The name of the model it downloads. The mood model is about 1 GB, once; after that it only asks whether there is a newer one |
+| PyPI, `download.pytorch.org`, GitHub, and the package servers of Debian and Postgres | You [build from source](../developer/build-from-source.md) | Nothing of yours: the build downloads what goes into the images |
+| GitHub (`raw.githubusercontent.com`) | The model gateway, LiteLLM, starts | Nothing of yours: it fetches a public list of models and their prices, and with some outside models one of request headers. It uses the copies it comes with when it can't |
+| Hugging Face (`huggingface.co`) | The worker starts to score moods with the mood model: with `GPU=nvidia`, with an `.env` from before 0.13.0 that has no `GPU` line, or with `app/docker-compose.yml`. Also when you train a name model or use GLiNER | The name of the model it downloads. The mood model is about 2 GB, once, as its library fetches it in two formats; after that it only asks whether there is a newer one |
 | Ollama (`registry.ollama.ai`, `ollama.com`) | With the bundled Ollama: a model is missing. Every few hours it also fetches a public list of suggested models | The name of the model it downloads |
 | Telegram | You connect your account to pull chats | Your login, and which chats to fetch. Nothing that tealeaves made |
 | Your model server | You set `LLM_API_BASE` | What your own model reads: real names at an address on your network, stand-ins at any other |
