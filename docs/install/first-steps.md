@@ -16,8 +16,9 @@ time which parts are ready, and what the others wait for.
     You should see one line of 44 characters. Keep it apart from the backups, for example in your password manager.
     [Keeping the keys](../guides/backups.md#keeping-the-keys) has the other two.
 
-2. **Export your chats.** In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick personal chats and private
-    groups, leave photos and files out, and choose **Machine-readable JSON**. You should get a folder with a `result.json`.
+2. **Export your chats.** In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick "Account
+    information", so the export says which messages are yours, and personal chats and private groups. Leave photos and files
+    out, and choose **Machine-readable JSON**. You should get a folder with a `result.json`.
 3. **Import them.** Upload `result.json` on the Import page. The importer picks it up within a minute, and Status then
     shows the number of messages under Imported. [Importing](../guides/importing.md) has the other kinds of export and the nightly
     pull.
