@@ -13,7 +13,10 @@ What a machine needs to run tealeaves. When yours has it, go on to [installing](
     together, and the worker's own peak was just under 6 GB. Models that don't fit on the GPU need more.
 - **GPU memory:** a 14B reading model at the default context length used about 10 GB, so a 16 GB card has room for it,
     the mood model and the search model. A second reading model is only loaded for a [model comparison](local-models.md#compare-two-models).
-- **Disk:** about 5 GB to download for the images, which take roughly twice that unpacked, and about 10 GB for the
-    bundled Ollama's two models. The database of those 800,000 messages was about 600 MB.
+    A card with 8 GB needs [a smaller reading model](setups.md#a-card-with-8-gb).
+- **Disk:** the images are about 5 GB to download, or about 9 GB with the bundled Ollama, and take roughly twice that
+    unpacked. The bundled Ollama's two models are about 10 GB more. The database of those 800,000 messages was about 600 MB.
+- **Internet access** for the downloads. [Every outside connection](../reference/privacy.md#every-outside-connection) lists
+    what tealeaves connects to, and when.
 
 The memory and database figures come from one install (0.11.0), so take them as a guide.
