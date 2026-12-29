@@ -54,5 +54,8 @@
 .logo-line { fill: var(--ink); }
 /* The picture at the top of the install page is for GitHub: here the name is already in the header. */
 .md-content picture { display: none; }
+/* A picture for one of light and dark, by the end of its address, as on GitHub. This follows the reader's choice here too. */
+[data-md-color-scheme="slate"] img[src$="#gh-light-mode-only"],
+[data-md-color-scheme="default"] img[src$="#gh-dark-mode-only"] { display: none; }
 /* A name in a table cell stays whole; a table that gets too wide scrolls. */
 .md-typeset td code { word-break: normal; }

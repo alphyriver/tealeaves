@@ -1,0 +1,53 @@
+# Quick start
+
+One path, from an empty folder to your first imported chat. You need a machine with Docker and Compose, and Telegram Desktop.
+No graphics card and no language model are needed yet: [requirements](install/requirements.md) has the details.
+
+1. **Make a folder and download two files:**
+
+    ```bash
+    mkdir tealeaves && cd tealeaves
+    curl -fsSLo docker-compose.yml https://github.com/kissahq/tealeaves/releases/latest/download/compose.yaml
+    curl -fsSLo .env https://github.com/kissahq/tealeaves/releases/latest/download/example.env
+    ```
+
+    `ls -A` should list `.env` and `docker-compose.yml`.
+
+2. **Choose a password and set your time zone.** Open `.env` in a text editor. After `ADMIN_PASSWORD=`, write a password of at
+    least 12 characters. Remove the `#` in front of `TZ` and `TEALEAVES__TIMEZONE`, and set both, for example to
+    `Europe/Berlin`. `docker compose config --quiet` should print nothing.
+
+3. **Start tealeaves:**
+
+    ```bash
+    docker compose up -d
+    ```
+
+    The first start downloads about 5 GB. `docker compose ps` should then list every service as `Up`.
+
+4. **Sign in.** Open <http://127.0.0.1:8080> on the same machine. The user name is `admin`, with your password. You should see
+    the Overview, with "Nothing has been read yet."
+
+5. **Export one chat.** In Telegram Desktop, open a chat with one other person, then its three-dot menu, then **Export chat
+    history**. Leave photos and files out, and choose JSON as the format. You should get a folder with a `result.json` in it.
+
+6. **Upload it.** In tealeaves, open **Import** and go to **Upload an export**. Choose the `result.json` and press **Upload**.
+    You should see "Export saved." The importer picks the file up within a minute.
+
+7. **Check that it knows who you are.** Open **Chats** and select the import under **Recent imports**. When it is done, the page
+    should show how many messages were added and, under **Who you are**, your own name.
+    [Someone else was taken as you](guides/importing.md#if-someone-else-was-taken-as-you) says what to do if it is another name.
+
+8. **Open the person.** Go to **People** and select their name. You should see how many messages you have exchanged and since
+    when. Charts of when you talk, and who writes more, follow within minutes.
+
+That is a working install. It counts your messages, and nothing from your chats has left your server.
+
+## Next
+
+- [First steps](install/first-steps.md): copy the key that can't be made again, import the rest of your chats and turn on
+    backups.
+- [Three ways to set up](install/setups.md): add a language model, for summaries, follow-ups and answers to questions.
+- [A person's page](using/person.md): what the page you just opened can show.
+
+If a step shows something else, see [troubleshooting](guides/troubleshooting.md).

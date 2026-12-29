@@ -11,7 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
-FOLDERS = {"install", "guides", "reference", "developer"}
+FOLDERS = {"using", "install", "guides", "reference", "developer"}
+START = {"quick-start.md", "help.md"}  # for someone new, beside docs/README.md (#603)
 MOVED = DOCS / "postgres.md"  # where the 0.12.0 Postgres image sends its reader: two lines that lead on
 # Written once and never edited, so they keep the paths of their time: the release notes, the migrations already
 # merged, and the first design documents.
@@ -88,17 +89,17 @@ def test_every_docs_path_the_code_names_is_a_page():
 
 def test_every_page_is_in_a_folder_for_its_reader_and_listed():
     pages = {p.relative_to(DOCS) for p in DOCS.rglob("*.md")} - {Path("README.md"), MOVED.relative_to(DOCS)}
-    assert {p.parts[0] for p in pages} == FOLDERS | {"logo"}
+    assert {p.parts[0] for p in pages} == FOLDERS | START | {"logo"}
     index, history = DOCS / "README.md", DOCS / "developer" / "history" / "README.md"
     listed = {(page.parent / link.partition("#")[0]).resolve() for page in (index, history) for link in _links(_prose(page))}
     assert not {p for p in pages if (DOCS / p).resolve() not in listed}
 
 
 def test_nobody_installing_is_sent_to_the_developer_pages():
-    for folder in ("install", "guides"):
-        for page in (DOCS / folder).glob("*.md"):
-            sent = [link for link in _links(_prose(page)) if "developer/" in link or link.endswith("app/README.md")]
-            assert not sent, f"{page.name}: {sent}"
+    pages = [page for folder in ("using", "install", "guides") for page in (DOCS / folder).glob("*.md")]
+    for page in [*pages, *(DOCS / name for name in START)]:
+        sent = [link for link in _links(_prose(page)) if "developer/" in link or link.endswith("app/README.md")]
+        assert not sent, f"{page.name}: {sent}"
 
 
 def test_the_pages_in_the_history_say_they_are_no_longer_current():
@@ -244,10 +245,24 @@ def test_a_list_the_website_would_break_is_found():
 
 def test_the_website_has_every_page_in_a_menu():
     menus = {title: pages for entry in _site()["nav"] for title, pages in entry.items()}
-    assert menus.pop("Home") == "README.md" and set(map(str.lower, menus)) == FOLDERS
-    listed = [page for pages in menus.values() for page in pages]
-    here = {p.relative_to(DOCS).as_posix() for folder in FOLDERS for p in (DOCS / folder).glob("*.md")}
+    assert menus["Start"][0] == {"Home": "README.md"}
+    listed = [page for pages in menus.values() for page in pages if isinstance(page, str)]
+    here = {p.relative_to(DOCS).as_posix() for folder in FOLDERS for p in (DOCS / folder).glob("*.md")} | START
     assert set(listed) == here and len(listed) == len(here)
+
+
+def test_a_picture_has_a_light_and_a_dark_one_that_the_website_and_github_choose_between():
+    """GitHub goes by the end of the address, and site.css does the same. One without the other would show both or none."""
+    css = (DOCS / "assets" / "site.css").read_text()
+    assert all(f'img[src$="#gh-{mode}-mode-only"]' in css for mode in ("light", "dark"))
+    shown = 0
+    for name in SITE_PAGES:
+        pictures = re.findall(r"!\[([^\]]*)\]\((\S+?)-(light|dark)\.png(\S*)\)", _prose(ROOT / name))
+        for light, dark in zip(pictures[::2], pictures[1::2], strict=True):
+            assert light[0] and light[:2] == dark[:2], f"{name}: the same text and picture"
+            assert (light[2:], dark[2:]) == (("light", "#gh-light-mode-only"), ("dark", "#gh-dark-mode-only")), name
+            shown += 1
+    assert shown >= 5
 
 
 def test_the_website_asks_no_other_site_for_anything():
