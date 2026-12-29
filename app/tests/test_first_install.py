@@ -102,6 +102,36 @@ def test_only_the_words_change_and_never_what_may_be_sent(conn):
 
 
 @pytest.mark.no_model
+@pytest.mark.real_reader_place
+def test_a_connected_app_reads_that_there_is_no_model(conn):
+    """#587: it read that your own model is at an outside address. Only the words differ: the gate is as shut as before."""
+    from types import SimpleNamespace
+
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    c = cfg.Config.load(conn)
+    for place, says in (("unknown", "where your own model runs couldn't be checked"), ("outside", "the model gateway doesn't list it")):
+        _as_the_worker_finds_it(conn, place)
+        gate._forget_place()
+        before = gate.status(conn, c)
+        told, by_default = gate.reasons(before, models.set_up(conn, c)), gate.reasons(before)
+        assert told.count(gate.NO_MODEL) == 1 and not any("own model" in why for why in told)
+        assert gate.NO_MODEL not in by_default and any(says in why for why in by_default)
+        assert set(told) - {gate.NO_MODEL} == {why for why in by_default if "own model" not in why}
+        assert gate.status(conn, c) == before and not before["open"]   # shut, with no model and with either words
+        assert {ch["key"] for ch in before["checks"] if not ch["ok"]} >= {"extra_check", "reader"}
+    with pytest.raises(server.Refused, match=gate.NO_MODEL):
+        server._gate(conn, c)
+    assert gate.NO_MODEL in server._withheld(conn, c)
+    assert gate.NO_MODEL in check_jobs.next_tasks(SimpleNamespace(conn=conn, c=c))["notes"][0]
+
+
+def test_an_extra_check_that_is_off_still_says_so():
+    st = {"checks": [{"key": "extra_check", "ok": False, "state": "off"}, {"key": "reader", "ok": True, "state": "lan"}]}
+    assert gate.reasons(st) == gate.reasons(st, model=False) == ["the extra check is off"]
+
+
+@pytest.mark.no_model
 def test_the_worker_asks_no_model_until_there_is_one(conn, fake_llm):  # noqa: F811
     """#587: each minute it tried a job again, and the gateway's log filled with what that raised there."""
     kinds = ("session_summary", "topics", "embed_sessions")

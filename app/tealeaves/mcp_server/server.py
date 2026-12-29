@@ -729,11 +729,12 @@ QUERY_CHARS = 300
 
 def _gate(conn, c) -> None:
     """The free-text tools answer only while every check before free text leaves passes (#3)."""
+    from .. import models
     from ..privacy import gate
     st = gate.status(conn, c)
     if not st["open"]:
         raise Refused("This tool answers only once every privacy check before free text leaves passes, and now "
-                      + "; ".join(gate.reasons(st)) + ". The Requests page in tealeaves shows the checks.")
+                      + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in tealeaves shows the checks.")
 
 
 _WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no stand-ins needed
@@ -742,12 +743,13 @@ _WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no 
 def _withheld(conn, c) -> str | None:
     """None while every privacy check before free text leaves passes; else what the structured tools leave out of
     their answers, and why (#234). They still answer with scores, counts and dates, which carry no words."""
+    from .. import models
     from ..privacy import gate
     st = gate.status(conn, c)
     if st["open"]:
         return None
     return ("Quotes, summaries, topic names and the words of open loops are left out until every privacy check "
-            "before free text leaves passes, and now " + "; ".join(gate.reasons(st)) + ". The Requests page in "
+            "before free text leaves passes, and now " + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in "
             "tealeaves shows the checks.")
 
 
