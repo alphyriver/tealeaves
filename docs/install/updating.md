@@ -97,9 +97,30 @@ going back to the backup from step 2, and losing what was imported and analysed 
     With a compose file of your own, undo the changes you made for the new version, the image address included, and set
     `TEALEAVES_TAG` to the older version.
 
-2. **[Restore the backup](../guides/backups.md#restoring)** from step 2 in place of the live database. Its last commands start the
-    older version on it.
-3. **Redo what the backup doesn't know about,** such as access you withdrew: [after a restore](../guides/backups.md#after-a-restore)
+2. **To 0.12.0 only, keep the newer Postgres.** 0.12.0's own doesn't start on a database that is there already, so starting the
+    older version after the restore would fail, with `postgres_password: Permission denied` in the log of `postgres`. Save this as
+    `docker-compose.override.yml`, beside the compose file, with the version you are leaving in place of `X.Y.Z`. If you
+    have that file already, add the `postgres` part to it:
+
+    ```yaml
+    services:
+      postgres:
+        image: ghcr.io/kissahq/tealeaves/app-postgres:X.Y.Z
+    ```
+
+    Then start Postgres. The second command should say `healthy`:
+
+    ```bash
+    docker compose up -d --wait postgres
+    docker compose ps postgres
+    ```
+
+    With your next update to 0.13.0 or later, take the `postgres` part out again before you start the new version, or
+    delete the file if nothing else is in it.
+
+3. **[Restore the backup](../guides/backups.md#restoring)** you made before the update in place of the live database. Its last
+    commands start the older version on it.
+4. **Redo what the backup doesn't know about,** such as access you withdrew: [after a restore](../guides/backups.md#after-a-restore)
     has the list.
 
 With `app/docker-compose.yml`, [going back](older-installs.md#going-back) has its own steps.

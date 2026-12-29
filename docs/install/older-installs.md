@@ -80,7 +80,29 @@ imported and analysed since is lost.
     `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app`. Then run `docker compose pull` in place of the build, and add
     `--no-build` to every `docker compose up` below.
 
-3. [Restore the backup](../guides/backups.md#restoring) in place of the live database, and go through
+3. Going back to 0.8.0 to 0.12.0, keep the newer Postgres. Their own doesn't start on a database that is there already, so
+    starting the older version after the restore would fail, with `postgres_password: Permission denied` in the log of `postgres`.
+    Save this as `docker-compose.override.yml` in `app`, with the version you are leaving in place of `X.Y.Z`. If you have
+    that file already, add the `postgres` part to it:
+
+    ```yaml
+    services:
+      postgres:
+        image: ghcr.io/kissahq/tealeaves/app-postgres:X.Y.Z
+        build: !reset null
+    ```
+
+    Then start Postgres. The second command should say `healthy`:
+
+    ```bash
+    docker compose up -d --wait postgres
+    docker compose ps postgres
+    ```
+
+    With your next update to 0.13.0 or later, take the `postgres` part out again before you build or pull the new version, or
+    delete the file if nothing else is in it.
+
+4. [Restore the backup](../guides/backups.md#restoring) in place of the live database, and go through
     [after a restore](../guides/backups.md#after-a-restore). Add `--profile ollama` to the last `docker compose up -d` if you use it. A
     `tealeaves.dump` from before 0.8.0 isn't encrypted, so it skips the `age` line.
 
