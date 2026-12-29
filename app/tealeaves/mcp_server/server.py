@@ -20,6 +20,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import time
 from collections import deque
 from collections.abc import Callable
@@ -1121,6 +1122,8 @@ def build_app():
     gate.PROCESS = "mcp"
     c = cfg.Config.load()
     allowed = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    # Port 80 is http's own, so clients leave it out of the Host header (#586)
+    allowed += [m[1] for h in allowed if (m := re.fullmatch(r"([^:\[\]]+|\[[^\[\]]+\]):80", h))]
     security = TransportSecuritySettings(enable_dns_rebinding_protection=bool(allowed),
                                          allowed_hosts=allowed, allowed_origins=[])
     mcp_app = server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,

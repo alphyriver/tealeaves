@@ -64,7 +64,7 @@ def _setting_day(value: str | None) -> str:
 
 def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
     """The report as the page shows it, or None for an import without one. pull: it came from Telegram itself."""
-    if not rep:
+    if not rep or rep.keys() == {"owner_guess"}:  # kept before anything was counted, by one that hasn't ended or was stopped
         return None
     read, skipped, unread = rep.get("read") or {}, rep.get("skipped") or {}, rep.get("unread") or {}
     not_pulled, left_out = rep.get("not_pulled") or {}, rep.get("left_out") or {}

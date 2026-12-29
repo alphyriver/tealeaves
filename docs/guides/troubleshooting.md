@@ -82,7 +82,9 @@ can't be sure about makes the job fail after three tries instead, and Status sho
 
 **"No language model is set up."** That is right for an install with [counts only](../install/setups.md#counts-only). If you did
 set one up, its lines don't reach the app: they go in the `.env` next to your compose file, without a `#` in front, and take
-effect with `docker compose up -d`.
+effect with `docker compose up -d`. If you started the bundled Ollama with `--profile ollama`, it hasn't answered yet, and the
+app can't see that flag. Put `COMPOSE_PROFILES=ollama` in `.env` and run `docker compose up -d`: Status then says what it
+waits for.
 
 **"Summaries are paused: the model server isn't answering."** Nothing is lost, and they carry on by themselves once it
 answers. Check that Ollama runs (it starts only with `ollama` in `COMPOSE_PROFILES`), or that the server in `LLM_API_BASE`, or in the model's

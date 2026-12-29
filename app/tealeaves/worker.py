@@ -348,9 +348,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
                       goes_first=lambda: _goes_first(conn, job_id, models_only))
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        # One that stopped early, or had nothing to index, may have asked no model, or none that answered
-        if job_type in jobs.MODEL_TYPES and not {"skipped", "model_server"} & {*(res or {})} \
-                and (res or {}).get("embedded") != 0:
+        # One that stopped early, or had nothing to read or index, may have asked no model, or none that answered
+        if llm.answered and job_type in jobs.MODEL_TYPES and not {"skipped", "model_server"} & {*(res or {})}:
             health.mark_ok(conn, *llm.answered)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)

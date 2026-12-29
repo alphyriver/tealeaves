@@ -1,15 +1,19 @@
 """What a new user meets first (#586): another port for connected apps, an install without a language model, and who you are.
 Invented names and numbers only. The tests with conn need DATABASE_URL."""
 import json
+import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tealeaves import ask, chats, health, model_download, models, readiness
+from tealeaves import ask, chats, health, jobs, model_download, models, readiness, worker
 from tealeaves import config as cfg
 from tealeaves import telegram_account as tg
 from tealeaves.importers import telegram_desktop
+from tealeaves.importers.common import recover_interrupted
 from tealeaves.privacy import gate
+from test_cov_worker import fake_llm  # noqa: F401  (a fixture)
 from test_overview import _client, _flat
 from test_run_pins import needs_db
 from test_single_chat_owner import KAI, ME, _chat, _full
@@ -70,6 +74,9 @@ def test_an_install_without_a_model_says_so_calmly(conn):
         assert "No language model is set up" in pages[path], path
     assert pages["/status"].count(CALM) == 1 and "ratings, search by meaning and Ask need one" in pages["/status"]
     assert 'href="/settings/models">Add a model</a>' in c.get("/status").text
+    # the app can't see a flag, so Status says what to do after one, and the other pages don't
+    assert [path for path in pages if "--profile ollama" in pages[path]] == ["/status"]
+    assert "it hasn't answered yet. Put COMPOSE_PROFILES=ollama in .env" in pages["/status"]
     parts = {p["key"]: p for p in readiness.parts(conn, cfg.Config.load(conn), NONE)}
     assert {k: parts[k]["word"] for k in ("readings", "search", "ask")} == dict.fromkeys(("readings", "search", "ask"), "Not set up")
     assert parts["outside"]["text"] == "Nothing goes to an outside model."
@@ -136,6 +143,39 @@ def test_a_model_that_was_ever_seen_counts_though_no_line_names_it(conn, what):
         assert models.set_up(conn, cfg.Config.load(conn))
 
 
+def _a_tracked_chat(conn, body):
+    """A conversation of two messages with someone you track, photos where body is None, and the job that summarises it."""
+    from tealeaves.analysis.sessions import build_sessions
+    from tealeaves.importers.common import ParsedChat, ParsedMessage, finish_import, start_import, write_chats
+    c, iid, at = cfg.Config.load(conn), start_import(conn, "telegram", "api", None, None), datetime.now(timezone.utc) - timedelta(days=2)
+    stats = write_chats(conn, "telegram", "api", [ParsedChat(
+        platform_chat_id="555", kind="direct", title="Ana", member_count=2, member_count_source="api",
+        counterpart_platform_id="user555", counterpart_name="Ana", messages=[ParsedMessage(
+            platform_message_id=str(i), sent_at=at + timedelta(minutes=i), sender_platform_id="user1" if i % 2 else "user555",
+            sender_name="x", body=body, media_type=None if body else "photo") for i in (1, 2)])], "user1", iid, c)
+    finish_import(conn, iid, stats, "done", None)
+    chat, person = conn.execute("SELECT id, counterpart_person_id FROM chats").fetchone()
+    conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (person,))
+    build_sessions(conn, chat, 6)
+    conn.execute("DELETE FROM jobs")
+    jobs.enqueue(conn, "session_summary", {"chat_id": chat})
+    conn.commit()
+
+
+@pytest.mark.no_model
+@pytest.mark.parametrize("body, asked", [(None, False), ("We can meet at the station", True)])
+def test_a_job_that_asked_no_model_doesnt_say_that_one_answered(conn, fake_llm, monkeypatch, body, asked):  # noqa: F811
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__SUMMARY_MIN_MESSAGES", "1")
+    _a_tracked_chat(conn, body)
+    worker.loop("gpu", threading.Event(), once=True)
+    assert conn.execute("SELECT status FROM jobs WHERE type = 'session_summary'").fetchone()[0] == "done"
+    assert any(llm.calls for llm in fake_llm) is asked
+    assert (health.state(conn)["last_ok"] is not None) is asked
+    assert models.set_up(conn, cfg.Config.load(conn)) is asked
+    if not asked:
+        assert CALM in _flat(_client().get("/status").text)
+
+
 @pytest.mark.no_model
 def test_the_steps_of_an_import_say_what_needs_a_model(conn, monkeypatch):
     from test_reading_pages import _seed
@@ -189,6 +229,28 @@ def test_a_guess_from_one_chat_isnt_enough_until_something_says_it(conn, tmp_pat
     data["personal_information"] = {"user_id": ME, "first_name": "Sam", "last_name": "Orlo"}
     _load(conn, tmp_path, data, "second.json")
     assert _who(conn)
+
+
+def test_a_guess_stays_one_when_its_import_is_killed(conn, tmp_path, monkeypatch):
+    real = telegram_desktop.write_chats
+
+    def killed(*a, **k):
+        real(*a, **k)
+        raise SystemExit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(telegram_desktop, "write_chats", killed)
+        with pytest.raises(SystemExit):
+            _load(conn, tmp_path, _chat(KAI, [KAI, ME]))
+    conn.rollback()
+    iid, status = conn.execute("SELECT id, status FROM imports").fetchone()
+    assert status == "running" and conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+    assert not _who(conn)
+    recover_interrupted(conn)
+    conn.commit()
+    assert "It ended before it could count its chats" in _flat(_client().get(f"/import/history/{iid}").text)
+    _load(conn, tmp_path, _chat(KAI, [KAI, ME]))   # the same file again: you are known by then, by the same guess
+    assert not _who(conn)
 
 
 @pytest.mark.parametrize("line, value, done", [
