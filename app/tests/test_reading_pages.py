@@ -177,7 +177,7 @@ def test_person_figures_from_the_rollups(conn):
     together = figures.years_together(conn, pid)
     assert together["unit"] == "week" and len(together["cols"]) >= 58
     assert max(c["up"] for c in together["cols"]) <= 100
-    events = figures.life_events(conn, pid, together["first"], together["span"])
+    events = figures.life_events(conn, pid, together["first"], together["span"], timezone.utc)
     assert [e["text"] for e in events] == ["Ana moves house"] and 0 < events[0]["left"] < 100
     rows = {r["label"]: r for r in figures.give_and_take(conn, pid, TODAY)}
     assert {"Messages", "Questions asked", "Conversations started", "Typical reply time"} <= set(rows)

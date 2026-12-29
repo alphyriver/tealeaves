@@ -143,13 +143,14 @@ def _on_the_left(left: float, text: str) -> bool:
     return left > 70 or left > 50 and len(text) * EVENT_CHAR_PX + EVENT_PAD_PX > room
 
 
-def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
-    """Life events about this person or about you, placed along the years strip."""
+def life_events(conn, pid: int, first: date, span_days: int, tz: ZoneInfo) -> list[dict]:
+    """Life events about this person or about you, placed along the years strip by their day in your time zone."""
     rows = conn.execute(
         """SELECT at, text FROM annotations
            WHERE kind = 'life_event' AND (person_id = %s OR person_id IS NULL) ORDER BY at""", (pid,)).fetchall()
     out = []
     for at, text in rows:
+        at = at.astimezone(tz)
         left = (at.date() - first).days / span_days * 100
         if 0 <= left <= 100:
             out.append({"left": round(left, 1), "text": text, "at": at, "flip": _on_the_left(left, text)})
@@ -350,8 +351,8 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
     for day, n in conn.execute(
             f"""SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-               WHERE m.sent_at >= %s AND {eligible.CONVERSATION} GROUP BY 1""",
-            (tz, starts[0])).fetchall():
+               WHERE m.sent_at >= %s::date::timestamp AT TIME ZONE %s AND {eligible.CONVERSATION} GROUP BY 1""",
+            (tz, starts[0], tz)).fetchall():
         per[week_start(day)] += n
     q = _quiet([per.get(s, 0) for s in starts])
     if q is None:
@@ -975,8 +976,8 @@ def loops_read(conn, pid: int) -> dict | None:
     return row[0] if row else None
 
 
-def self_summary(conn, me: int, today: date) -> dict:
-    """The You page's opening line: what you sent one to one and in groups, to how many people, since when,
+def self_summary(conn, me: int, today: date, tz: ZoneInfo) -> dict:
+    """The You page's opening line: what you sent one to one and in groups, to how many people, since when (in tz),
     and a sparkline of the words you sent per month over the last 12 months."""
     sent, people, first = conn.execute(
         f"""SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
@@ -988,5 +989,5 @@ def self_summary(conn, me: int, today: date) -> dict:
     monthly = dict(conn.execute(
         """SELECT period_start, value FROM metric_rollups WHERE scope = 'self' AND period = 'month'
              AND metric = 'words.sent' AND period_start >= %s""", (months[0],)).fetchall())
-    return {"sent": sent, "people": people, "first": first,
+    return {"sent": sent, "people": people, "first": first and first.astimezone(tz),
             "spark": spark_points([monthly.get(m) for m in months]) if monthly else None}

@@ -534,7 +534,7 @@ def cmd_model_bakeoff(a):
         pairs = []
         for sid, started, pid, name in picked:
             if sid in outputs["a"] and sid in outputs["b"]:
-                pairs.append({"subject": f"a conversation with {name}, {started:%-d %b %Y}", "person_ids": [pid],
+                pairs.append({"subject": checks.conversation_subject(name, started, ctx.tz), "person_ids": [pid],
                               "session_id": sid, "text_a": checks.summary_text(outputs["a"][sid]),
                               "text_b": checks.summary_text(outputs["b"][sid])})
         for key, side in sides.items():

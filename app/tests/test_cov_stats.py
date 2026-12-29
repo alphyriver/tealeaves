@@ -280,12 +280,12 @@ def test_your_totals_leave_out_what_is_kept_out_and_come_back(conn, how):
     chat_id, ana = ids["ana"]
     me = db.me_person_id(conn)
     mine = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s AND is_me", (chat_id,)).fetchone()[0]
-    before = figures.self_summary(conn, me, D2.date())
+    before = figures.self_summary(conn, me, D2.date(), timezone.utc)
     conn.execute(LEAVE_OUT[how].format("true"), {"chat": chat_id, "person": ana})
-    after = figures.self_summary(conn, me, D2.date())
+    after = figures.self_summary(conn, me, D2.date(), timezone.utc)
     assert (after["sent"], after["people"]) == (before["sent"] - mine, before["people"] - 1)
     conn.execute(LEAVE_OUT[how].format("false"), {"chat": chat_id, "person": ana})
-    assert figures.self_summary(conn, me, D2.date()) == before
+    assert figures.self_summary(conn, me, D2.date(), timezone.utc) == before
 
 
 @needs_db
