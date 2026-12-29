@@ -8,7 +8,7 @@ An HTML export names senders only by display name, so it creates its own person 
 deleting the uploaded copy should take that duplicate person with it.
 
 With keep_out, a stub of the chat stays behind: its platform id and kind, nothing that names anyone, and
-deleted_at set. Importers skip a chat whose stub exists (importers.common.upsert_chat). Without keep_out, a
+deleted_at set. Importers skip a chat whose stub exists (importers.common.gone). Without keep_out, a
 later pull or upload brings the chat back.
 """
 from __future__ import annotations
@@ -21,6 +21,12 @@ _WAITING = ("pending", "awaiting_approval", "waiting_budget", "waiting_gate", "f
 
 # Why an import leaves a chat out by its kind (chats.skipped_reason); a group over the limit says group_size>N.
 LEFT_OUT = ("channel", "bot", "saved_messages")
+
+
+def hold(conn, platform: str, platform_chat_id: str) -> None:
+    """Wait until nobody else imports, deletes or forgets this chat, and keep them waiting until the transaction ends. An
+    import that is in the middle of the chat would otherwise bring back what was just deleted."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"tealeaves.chat:{platform}:{platform_chat_id}",))
 
 
 def _requeue(conn, chat_id: int) -> None:
@@ -143,8 +149,10 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     VictoriaMetrics series are the caller's to remove, after commit) and counts for the message shown
     afterwards. Raises LookupError if the chat does not exist.
     """
-    if not conn.execute("SELECT 1 FROM chats WHERE id = %s", (chat_id,)).fetchone():
+    row = conn.execute("SELECT platform, platform_chat_id FROM chats WHERE id = %s", (chat_id,)).fetchone()
+    if not row:
         raise LookupError(chat_id)
+    hold(conn, *row)
     # An import that took you from this chat keeps the sender's name (importers/telegram_desktop.py), which goes with it.
     conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
                       (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))

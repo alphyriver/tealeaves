@@ -8,8 +8,9 @@
 3. **The log of the service that has the problem:** `docker compose logs --tail 100 worker`. The others are `api` (the web
     app), `importer`, `mcp`, `litellm`, `ollama`, `postgres` and `backup`.
 
-Before you share a log, read it through. tealeaves leaves names and messages out of its own logs, but other programs' logs
-can hold addresses and host names. Never attach a chat export to a bug report.
+Before you share a log, read it through. tealeaves leaves names, chat titles, searches and messages out of its own logs, but
+other programs' logs can hold addresses and host names, and a reverse proxy's log can hold
+[names and searches](reverse-proxy.md#what-the-proxys-log-can-hold). Never attach a chat export to a bug report.
 
 ## Starting
 

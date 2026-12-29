@@ -65,7 +65,9 @@ def config_hash(conf: dict[str, Any]) -> str:
 def start(conn, kind: str, c, job_id: int | None = None, models: dict | None = None,
           versions: dict | None = None) -> int:
     """Record a run and commit it, so it is kept even if the work then fails and rolls back."""
-    conf, models = run_config(c), models or {}
+    from .privacy.forget import hide_chats
+
+    conf, models = hide_chats(conn, run_config(c)), models or {}
     alias = c.get("analysis.models.local") or "local-reader"
     reader, revision = model_behind(models.get("litellm"), models.get("model_server"), alias, server_id(c, alias))
     run_id = conn.execute(

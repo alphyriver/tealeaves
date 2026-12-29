@@ -209,7 +209,7 @@ class _ChatParser(HTMLParser):
         self.messages.append(m)
 
 
-def _title_hash(title: str) -> str:
+def title_hash(title: str) -> str:
     return "html-" + hashlib.sha256(title.casefold().encode()).hexdigest()[:16]
 
 
@@ -235,7 +235,7 @@ def parse_chat_dir(folder: Path, tz: ZoneInfo) -> tuple[ParsedChat, str | None]:
             sender_platform_id=f"name:{m.sender}" if m.sender else None, sender_name=m.sender,
             body=body, edited_at=None, reply_to=m.reply_to, forwarded=m.forwarded, media_type=m.media))
     chat = ParsedChat(
-        platform_chat_id=_title_hash(title), kind=kind, title=title,
+        platform_chat_id=title_hash(title), kind=kind, title=title,
         member_count=len(names) if kind == "group" else None, member_count_source="distinct_senders",
         counterpart_platform_id=f"name:{title}" if kind == "direct" else None,
         counterpart_name=title if kind == "direct" else None, messages=msgs)

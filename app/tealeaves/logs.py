@@ -10,6 +10,9 @@ either, only its kind (model_errors, #568).
 An address in the settings may have a name and password in it (http://user:password@host). httpx logs every request
 with its whole address and quotes it in its errors, so clean_addresses() takes them out of every log line (setup()) and
 of the errors that are kept (#479).
+
+The address of a page can hold what was searched for, and a name in what the page says after a change, so the access log
+of the web app, the MCP server and the names service has it without the query (#585).
 """
 from __future__ import annotations
 
@@ -47,14 +50,31 @@ def plain_address(url: str) -> str:
     return (re.match(r"(https?://)?", head, re.I)[0] + rest) if sep else url
 
 
+def _traceback(e: BaseException, seen: frozenset = frozenset()) -> str:
+    """The error's traceback as Python writes it, with what(e) in place of each message."""
+    seen |= {id(e)}
+    before = e.__cause__ or (None if e.__suppress_context__ else e.__context__)
+    out = ""
+    if before is not None and id(before) not in seen:
+        out = _traceback(before, seen) + ("\n\nThe above exception was the direct cause of the following exception:\n\n"
+                                          if e.__cause__ else
+                                          "\n\nDuring handling of the above exception, another exception occurred:\n\n")
+    out += "Traceback (most recent call last):\n" + "".join(traceback.format_tb(e.__traceback__)) + what(e)
+    for one in getattr(e, "exceptions", ()):  # a group's own errors
+        out += "\n" + _traceback(one, seen)
+    return out
+
+
 def _record(*args, **kwargs) -> logging.LogRecord:
-    """A log record without the passwords of addresses, in its message and its traceback."""
+    """A log record without the passwords of addresses and the messages of errors, and a request's without its query."""
     r = logging.LogRecord(*args, **kwargs)
     if r.name == "httpx" and isinstance(r.args, tuple) and len(r.args) == 5:  # its line of a request ends in the server's words
         r.args = (*r.args[:4], responses.get(r.args[3], ""))
-    if r.exc_info:
-        r.exc_text = clean_addresses(logging.Formatter().formatException(r.exc_info))  # formatters use it as it is
+    if r.exc_info and r.exc_info[1] is not None:
+        r.exc_text = clean_addresses(_traceback(r.exc_info[1]))  # formatters use it as it is
     if r.name == "uvicorn.access":  # a request to this app, whose formatter needs the arguments
+        if isinstance(r.args, tuple) and len(r.args) == 5:
+            r.args = (*r.args[:2], str(r.args[2]).partition("?")[0], *r.args[3:])
         return r
     try:
         said = r.getMessage()

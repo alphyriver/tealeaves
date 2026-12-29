@@ -16,8 +16,9 @@ from datetime import datetime
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
+from .. import chats as chat_store
 from .. import db, jobs, logs, people_merge
-from ..privacy.forget import forgotten_ids, suppression_key
+from ..privacy.forget import chat_key, forgotten_ids, suppression_key
 
 log = logging.getLogger(__name__)
 
@@ -159,7 +160,8 @@ class PersonResolver:
         )
         self.cache[platform_user_id] = person_id
 
-    def resolve(self, platform_user_id: str | None, name: str | None) -> int | None:
+    def known(self, platform_user_id: str | None) -> int | None:
+        """The person with this id, if there is one already."""
         if not platform_user_id:
             return None
         if platform_user_id in self.cache:
@@ -178,6 +180,13 @@ class PersonResolver:
         if row:
             self.cache[platform_user_id] = row[0]
             return row[0]
+        return None
+
+    def resolve(self, platform_user_id: str | None, name: str | None) -> int | None:
+        """The person with this id, who is added when there is none: only for a chat that is stored."""
+        found = self.known(platform_user_id)
+        if found is not None or not platform_user_id:
+            return found
         display = (name or "").strip() or f"Unknown {platform_user_id}"
         pid = self.conn.execute(
             "INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (display,)
@@ -185,6 +194,23 @@ class PersonResolver:
         self._link(platform_user_id, pid, None)
         self.added.add(pid)
         return pid
+
+
+def gone(conn, platform: str, pc: ParsedChat) -> str | None:
+    """Why nothing of this chat may be stored, not even its title or its person: "deleted" with "Keep it out of future
+    imports", or "forgotten", a one-to-one chat (a bot's too) with someone you forgot. None for any other chat."""
+    other = pc.counterpart_platform_id or (f"user{pc.platform_chat_id}" if pc.kind == "bot" else None)
+    if other and conn.execute(
+            """SELECT 1 FROM handles h JOIN persons p ON p.id = h.person_id
+               WHERE h.platform = %s AND h.platform_user_id = ANY(%s) AND p.forgotten_at IS NOT NULL""",
+            (platform, [other, suppression_key(platform, other)])).fetchone():
+        return "forgotten"
+    # The stub of a forgotten person's chat has a hash in place of the id; those from before 0.13.0 have the id itself.
+    row = conn.execute(
+        """SELECT coalesce(skipped_reason, 'deleted') FROM chats
+           WHERE platform = %s AND platform_chat_id = ANY(%s) AND deleted_at IS NOT NULL""",
+        (platform, [pc.platform_chat_id, chat_key(platform, pc.platform_chat_id)])).fetchone()
+    return row[0] if row else None
 
 
 def _skip_reason(pc: ParsedChat, c: cfg.Config, excluded_ids: set[str]) -> str | None:
@@ -214,11 +240,6 @@ _REASON = "CASE WHEN chats.excluded THEN 'excluded' ELSE EXCLUDED.skipped_reason
 
 def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids: set[str],
                 counterpart_id: int | None) -> tuple[int, str | None]:
-    stub = conn.execute(
-        "SELECT id, skipped_reason FROM chats WHERE platform = %s AND platform_chat_id = %s AND deleted_at IS NOT NULL",
-        (platform, pc.platform_chat_id)).fetchone()
-    if stub:  # deleted (or a forgotten person's): leave the stub as it is, title included
-        return stub[0], stub[1]
     known = conn.execute(
         "SELECT member_count FROM chats WHERE platform = %s AND platform_chat_id = %s AND member_count_source = 'confirmed'",
         (platform, pc.platform_chat_id)).fetchone()
@@ -275,18 +296,21 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
 
     for pc in chats:
         stats = ImportStats()
-        counterpart = None
-        if pc.kind == "direct" and pc.counterpart_platform_id:
-            counterpart = resolver.resolve(pc.counterpart_platform_id, pc.counterpart_name or pc.title)
-        if counterpart in forgotten:  # a direct chat with someone you forgot is never stored
-            total.skip(pc.platform_chat_id, "forgotten")
-            log.info("skipping a direct chat with a forgotten person")
-            continue
-        chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
+        chat_store.hold(conn, platform, pc.platform_chat_id)
+        other = pc.counterpart_platform_id if pc.kind == "direct" else None
+        reason = gone(conn, platform, pc)
+        if reason is None:
+            # Someone new is added only once the chat is to be stored (#583)
+            counterpart = resolver.known(other)
+            chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
         if reason:
             total.skip(pc.platform_chat_id, reason)
-            log.info("skipping chat %s (%s): %s", pc.title, pc.kind, reason)
+            log.info("skipping a chat (%s): %s", pc.kind, reason)
+            conn.commit()
             continue
+        if other and counterpart is None:
+            conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s AND counterpart_person_id IS NULL",
+                         (resolver.resolve(other, pc.counterpart_name or pc.title), chat_id))
         stats.chats[pc.platform_chat_id] = pc.kind
 
         members: dict[int, list[datetime]] = {}
@@ -404,7 +428,7 @@ def recover_interrupted(conn) -> list[dict]:
                UNION SELECT DISTINCT chat_id FROM messages WHERE import_id = %(i)s""", {"i": iid}))
         stored = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (iid,)).fetchone()[0]
         conn.execute(
-            """UPDATE imports SET status = 'failed', finished_at = now(), messages_new = %s,
+            """UPDATE imports SET status = 'failed', finished_at = now(), messages_new = %s, current_chat = NULL,
                       error = 'interrupted: the importer stopped before this import finished'
                WHERE id = %s""", (stored, iid))
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (now(), 'import', %s)",

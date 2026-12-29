@@ -395,8 +395,9 @@ def test_one_that_cant_be_looked_at_or_measured_holds_up_nothing(conn, inbox, mo
     monkeypatch.setattr(svc, "_size", measured)
     _scan(conn)
     assert _imports(conn) == [("next.json", "done")]
-    assert "hidden.json in the inbox can't be looked at" in caplog.text
-    assert "gone.json in the inbox couldn't be handled" in caplog.text
+    assert "in the inbox can't be looked at: PermissionError" in caplog.text
+    assert "in the inbox couldn't be handled: FileNotFoundError" in caplog.text
+    assert "hidden.json" not in caplog.text and "gone.json" not in caplog.text  # a file's name can be a chat's (#585)
 
 
 def test_a_signature_of_what_is_gone_is_empty(tmp_path):

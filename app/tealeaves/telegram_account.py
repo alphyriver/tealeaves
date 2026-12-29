@@ -19,6 +19,7 @@ from typing import Any, Callable, Protocol
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import config as cfg
+from .privacy.forget import suppression_key
 
 # How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Chats page;
 # a chat with neither is undecided, and the mode says what happens to it: all_except pulls it, only and ask
@@ -279,7 +280,11 @@ def logged_in_session(conn) -> str | None:
 
 def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: int | None,
                   last_message_at: datetime | None) -> None:
-    # A chat you deleted (or one with a forgotten person) is listed without its title.
+    # A chat you deleted is listed without its title, and one with a forgotten person isn't listed: its id is theirs.
+    if kind in ("direct", "bot") and conn.execute(
+            "SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s",
+            (suppression_key("telegram", f"user{pid}"),)).fetchone():
+        return
     conn.execute(
         """INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at)
            VALUES (%(pid)s, %(kind)s,

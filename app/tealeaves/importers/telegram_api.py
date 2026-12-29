@@ -193,7 +193,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     restore = _cancel_on_sigterm()
     try:
         from ..privacy import own_names
-        from ..privacy.forget import suppression_key
+        from ..privacy.forget import chat_key, suppression_key
         from ..telegram_account import pullable, record_dialog, selection, wanted
 
         mode = c.get("import.platforms.telegram.selection") or "all"
@@ -222,7 +222,8 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             def _left_alone(ent) -> str | None:
                 """Why this pull doesn't ask for a chat: deleted, forgotten, or not chosen (off)."""
                 pid = _peer_id(ent)
-                if _kind(ent) == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed:
+                if (_kind(ent) in ("direct", "bot") and suppression_key("telegram", f"user{ent.id}") in suppressed
+                        or chat_key("telegram", pid) in deleted):
                     return "forgotten"  # first: Forget deletes the chat too
                 if pid in deleted:
                     return "deleted"
@@ -253,8 +254,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 if not want:
                     why = _left_alone(ent)
                     if count is None:  # Telegram leaves it out of the list for some groups: go by an earlier pull's
-                        count = conn.execute("SELECT member_count FROM telegram_dialogs WHERE platform_chat_id = %s",
-                                             (pid,)).fetchone()[0]
+                        row = conn.execute("SELECT member_count FROM telegram_dialogs WHERE platform_chat_id = %s",
+                                           (pid,)).fetchone()
+                        count = row[0] if row else None  # a forgotten person's chat isn't listed
                     if why == "off" and (pid in kept_out or not pullable(kind, count, limit)):
                         total.skip(pid, _never_pulled(kind, pid in kept_out, limit))  # no switch would bring it in
                     else:
@@ -295,7 +297,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                                 page = []
                         break
                     except FloodWaitError as e:
-                        log.warning("FloodWait %ss on %s; sleeping", e.seconds, title)
+                        log.warning("FloodWait %ss on a chat (%s); sleeping", e.seconds, kind)
                         if page:
                             _write_page(conn, base, page, me_id, iid, c, total)
                             min_id = int(page[-1].platform_message_id)

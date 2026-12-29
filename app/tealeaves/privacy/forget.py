@@ -20,6 +20,10 @@ rewritten to suppression_key() hashes. An import that meets one of their ids res
 tombstone, and importers.common.write_chats then leaves their messages and their direct chats out. The
 hash needs the original id to match, so the tombstone itself names nobody.
 
+A one-to-one chat's id is the person's own, so the stubs keep only chat_key() of it, Telegram's chat list loses its row,
+and the id is taken out of the imports and runs that have it (#584). That holds for people forgotten since 0.13.0: the
+rows that earlier versions left are as they were, and importers know both.
+
 Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
 anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
 mentions in other people's messages out of what it learns instead of teaching their names as ordinary words
@@ -44,6 +48,72 @@ def suppression_key(platform: str, platform_user_id: str) -> str:
     return PREFIX + hashlib.sha256(f"{platform}:{platform_user_id}".encode()).hexdigest()
 
 
+def chat_key(platform: str, platform_chat_id: str) -> str:
+    """What the stub of a forgotten person's chat has in place of its id."""
+    return suppression_key(platform, f"chat:{platform_chat_id}")
+
+
+def hide_chats(conn, conf: dict) -> dict:
+    """A run's settings with forgotten people's chats in filters.exclude.chats as chat_key() has them: config.yaml can
+    still list the id."""
+    out = ((conf.get("filters") or {}).get("exclude") or {}).get("chats")
+    if out:
+        keys = {x: chat_key("telegram", str(x)) for x in out}
+        theirs = {x: suppression_key("telegram", f"user{x}") for x in out}  # someone forgotten whose chat was never met
+        known = {r[0] for r in conn.execute(
+            """SELECT platform_chat_id FROM chats WHERE platform_chat_id = ANY(%s)
+               UNION SELECT platform_user_id FROM handles WHERE platform_user_id = ANY(%s)""",
+            (list(keys.values()), list(theirs.values())))}
+        conf["filters"]["exclude"]["chats"] = [keys[x] if known & {keys[x], theirs[x]} else x for x in out]
+    return conf
+
+
+def _own_chats(conn, pid: int) -> tuple[list[tuple[int, str, str, bool]], set[tuple[str, str]]]:
+    """The one-to-one chats with this person, bots included, as (id, platform, platform id, already deleted), and
+    (platform, id) of every such chat they could have, stored or not. A chat you deleted or kept out before anything
+    of it was stored isn't linked to them, but its id is theirs."""
+    from ..importers.telegram_html import title_hash
+
+    ids = set()
+    for platform, uid in conn.execute("SELECT platform, platform_user_id FROM handles WHERE person_id = %s", (pid,)):
+        if uid.startswith("user"):
+            ids.add((platform, uid.removeprefix("user")))
+        elif uid.startswith("name:"):  # an HTML export knows a chat by its title, which is the person's name
+            ids.add((platform, title_hash(uid.removeprefix("name:"))))
+    found = conn.execute(
+        """SELECT id, platform, platform_chat_id, deleted_at IS NOT NULL FROM chats
+           WHERE counterpart_person_id = %s OR (kind IN ('direct', 'bot') AND (platform, platform_chat_id) IN
+                 (SELECT * FROM unnest(%s::text[], %s::text[]))) ORDER BY id""",
+        (pid, [p for p, _ in ids], [i for _, i in ids])).fetchall()
+    return found, ids | {(platform, cid) for _, platform, cid, _ in found if not cid.startswith(PREFIX)}
+
+
+def _hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
+    """Take the ids of a forgotten person's chats out of every table that has them; a stub keeps chat_key()."""
+    for platform, cid in sorted(ids):
+        key = chat_key(platform, cid)
+        # One you had deleted before can't be included again either now
+        conn.execute("""UPDATE chats SET platform_chat_id = %s, skipped_reason = 'forgotten'
+                        WHERE platform = %s AND platform_chat_id = %s AND kind IN ('direct', 'bot')
+                          AND deleted_at IS NOT NULL""", (key, platform, cid))
+        if platform != "telegram":
+            continue
+        conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = %s AND kind IN ('direct', 'bot')", (cid,))
+        conn.execute("UPDATE imports SET current_chat = NULL WHERE current_chat = %s", (cid,))
+        conn.execute("""UPDATE imports SET report = jsonb_set(report, '{owner_guess,chat}', to_jsonb(%s::text))
+                        WHERE report->'owner_guess'->>'chat' = %s""", (key, cid))
+        if cid.isdecimal():  # an error can quote it, as Telegram's client does
+            conn.execute("""UPDATE imports SET error = regexp_replace(error, %(id)s, '(an id)', 'g')
+                            WHERE status = 'failed' AND error ~ %(id)s""", {"id": f"(?<![0-9]){cid}(?![0-9])"})
+        conn.execute(
+            """UPDATE analysis_runs SET config = jsonb_set(config, '{filters,exclude,chats}',
+                      (SELECT jsonb_agg(CASE WHEN x #>> '{}' = %(id)s THEN to_jsonb(%(key)s::text) ELSE x END ORDER BY n)
+                       FROM jsonb_array_elements(config #> '{filters,exclude,chats}') WITH ORDINALITY AS l(x, n)))
+               WHERE jsonb_typeof(config #> '{filters,exclude,chats}') = 'array'
+                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(config #> '{filters,exclude,chats}') v
+                             WHERE v = %(id)s)""", {"id": cid, "key": key})
+
+
 def forgotten_ids(conn) -> set[int]:
     return {r[0] for r in conn.execute("SELECT id FROM persons WHERE forgotten_at IS NOT NULL")}
 
@@ -59,8 +129,10 @@ def forget(conn, pid: int) -> dict:
     if not conn.execute("SELECT 1 FROM persons WHERE id = %s", (pid,)).fetchone():
         raise LookupError(pid)
 
-    direct = [r[0] for r in conn.execute(
-        "SELECT id FROM chats WHERE counterpart_person_id = %s AND deleted_at IS NULL", (pid,))]
+    for platform, cid in sorted(_own_chats(conn, pid)[1]):
+        chats.hold(conn, platform, cid)  # an import in the middle of one is waited for, and what it stored is found
+    own, own_ids = _own_chats(conn, pid)
+    direct = [chat_id for chat_id, _, _, deleted in own if not deleted]
     # The conversations they were in, for the questions whose answers read them (#68), deleted below.
     their_sessions = [r[0] for r in conn.execute(
         """SELECT s.id FROM sessions s WHERE s.chat_id = ANY(%s) OR EXISTS (
@@ -113,6 +185,8 @@ def forget(conn, pid: int) -> dict:
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
+
+    _hash_chat_ids(conn, own_ids)
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as

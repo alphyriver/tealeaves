@@ -167,14 +167,18 @@ def test_a_traceback_in_the_log_has_no_password(log, capsys):
         logging.getLogger("uvicorn").exception("Exception in ASGI application")
         sys.excepthook(type(e), e, e.__traceback__)   # the error that ends a command
     ended = capsys.readouterr().err
+    assert "ValueError: http://host/x" in ended
     for text in (log.getvalue(), ended):
-        assert "ValueError: http://host/x" in text and "Traceback" in text and "hunter2" not in text
+        assert "ValueError" in text and "Traceback" in text and "hunter2" not in text
 
 
 def test_lines_with_other_arguments_are_left_to_logging(log):
     from tealeaves import logs
-    args = ("1.2.3.4:5", "GET", "/x?next=http://a:b@host", "1.1", 200)
-    assert logs._record("uvicorn.access", logging.INFO, "f", 1, '%s "%s %s %s" %s', args, None).args == args
+    args = ("1.2.3.4:5", "GET", "/x", "1.1", 200)
+    for path in ("/x", "/x?next=http://a:b@host", "/x?q=a?b"):  # the formatter of uvicorn needs all five
+        said = logs._record("uvicorn.access", logging.INFO, "f", 1, '%s "%s %s %s" %s', (*args[:2], path, *args[3:]), None)
+        assert said.args == args
+    assert logs._record("uvicorn.access", logging.INFO, "f", 1, "%s", ("x?y",), None).args == ("x?y",)
     assert logs._record("tealeaves", logging.INFO, "f", 1, "%d", ("x",), None).args == ("x",)
 
 
