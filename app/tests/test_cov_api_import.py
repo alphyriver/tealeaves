@@ -209,7 +209,7 @@ def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     fake = telegram(FakeTelegram(list(e.values()), histories))
     res = _run(conn, started_by="pull_now")
     assert res["status"] == "done" and res["messages_new"] == 120 + 3 + 1 + 1
-    assert fake.client_args == (12345, "abcdef", {"flood_sleep_threshold": 0})
+    assert fake.client_args == (12345, "abcdef", {"flood_sleep_threshold": 0, "receive_updates": False})
 
     iid = res["import_id"]
     row = conn.execute("SELECT status, source, started_by, chats_total, chats_done, current_chat, chats_skipped "

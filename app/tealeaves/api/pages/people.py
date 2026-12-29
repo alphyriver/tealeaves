@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import check_status, config as cfg, db, eligible, leftovers, model_errors, people_actions, people_merge, photos, readiness, runs
+from ... import chats as chat_store, check_status, config as cfg, db, eligible, leftovers, model_errors, people_actions, people_merge, photos, readiness, runs
 from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
@@ -478,16 +478,19 @@ def forget(pid: int, confirm: str = Form("")):
     if confirm.strip().lower() != "forget":
         return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
     model_errors.clear_stored()
-    with db.tx() as conn:
-        c = cfg.Config.load(conn)
-        left = leftovers.can_stay(conn, c, person=True)
-        gate.before_a_delete(conn, c)
-        try:
-            res = forget_store.forget(conn, pid)
-        except ValueError:
-            return _go(f"/people/{pid}?error=You+can%27t+forget+yourself.", "/people")
-        except LookupError:
-            return RedirectResponse("/people?error=No+such+person.", status_code=303)
+    try:
+        with db.tx() as conn:
+            c = cfg.Config.load(conn)
+            left = leftovers.can_stay(conn, c, person=True)
+            gate.before_a_delete(conn, c)
+            try:
+                res = forget_store.forget(conn, pid)
+            except ValueError:
+                return _go(f"/people/{pid}?error=You+can%27t+forget+yourself.", "/people")
+            except LookupError:
+                return RedirectResponse("/people?error=No+such+person.", status_code=303)
+    except chat_store.Busy as e:
+        return _go(f"/people/{pid}?error=" + quote_plus(str(e)), "/people")
     still_there = push.forget_people(c, [pid])
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
            "and later imports leave this person out." + still_there + leftovers.words(left))

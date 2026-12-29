@@ -13,6 +13,8 @@ later pull or upload brings the chat back.
 """
 from __future__ import annotations
 
+import psycopg
+
 from . import ask, db, eligible, jobs
 from .privacy import outbound
 
@@ -23,10 +25,41 @@ _WAITING = ("pending", "awaiting_approval", "waiting_budget", "waiting_gate", "f
 LEFT_OUT = ("channel", "bot", "saved_messages")
 
 
-def hold(conn, platform: str, platform_chat_id: str) -> None:
+# How long a page waits for an import that is storing a chat, which can take minutes for a very long one.
+PAGE_WAITS_S = 20
+BUSY = "An import is storing a long chat right now, so nothing was deleted. Try again in a few minutes."
+
+
+class Busy(RuntimeError):
+    """An import held a lock for longer than a page waits. The transaction can only be rolled back."""
+
+
+def _lock(conn, name: str, shared: bool = False, wait_s: int | None = None) -> None:
+    """An advisory lock until the transaction ends. wait_s: raise Busy after that long, instead of waiting for good."""
+    if wait_s is not None:
+        before = conn.execute("SELECT current_setting('lock_timeout')").fetchone()[0]
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{wait_s}s",))
+    try:
+        conn.execute(f"SELECT pg_advisory_xact_lock{'_shared' if shared else ''}(hashtextextended(%s, 0))", (name,))
+    except psycopg.errors.LockNotAvailable as e:
+        raise Busy(BUSY) from e
+    if wait_s is not None:
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (before,))
+
+
+# Everyone takes these in one order, so that nobody waits in a circle: hold_people, then hold, then any row.
+
+def hold_people(conn, alone: bool = False, wait_s: int | None = None) -> None:
+    """Keep anyone from being forgotten until the transaction ends. What stores something about people takes this before it
+    reads who is forgotten: an import for each chat, and Telegram's chat list for each row. Forget takes it alone, so it
+    waits for one chat of a running import at most, and what comes after it finds the person forgotten."""
+    _lock(conn, "tealeaves.people", shared=not alone, wait_s=wait_s)
+
+
+def hold(conn, platform: str, platform_chat_id: str, wait_s: int | None = None) -> None:
     """Wait until nobody else imports, deletes or forgets this chat, and keep them waiting until the transaction ends. An
     import that is in the middle of the chat would otherwise bring back what was just deleted."""
-    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"tealeaves.chat:{platform}:{platform_chat_id}",))
+    _lock(conn, f"tealeaves.chat:{platform}:{platform_chat_id}", wait_s=wait_s)
 
 
 def _requeue(conn, chat_id: int) -> None:
@@ -147,12 +180,15 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     reason is the stub's skipped_reason: "deleted", or "forgotten" when Forget deletes a forgotten person's
     chats (that stub cannot be included again). Returns the ids of the deleted people (their
     VictoriaMetrics series are the caller's to remove, after commit) and counts for the message shown
-    afterwards. Raises LookupError if the chat does not exist.
+    afterwards. Raises LookupError if the chat does not exist, and Busy when an import doesn't let go of it.
     """
-    row = conn.execute("SELECT platform, platform_chat_id FROM chats WHERE id = %s", (chat_id,)).fetchone()
+    from .privacy import forget
+
+    row = conn.execute("SELECT platform, platform_chat_id, kind FROM chats WHERE id = %s", (chat_id,)).fetchone()
     if not row:
         raise LookupError(chat_id)
-    hold(conn, *row)
+    platform, platform_chat_id, kind = row
+    hold(conn, platform, platform_chat_id, wait_s=PAGE_WAITS_S)
     # An import that took you from this chat keeps the sender's name (importers/telegram_desktop.py), which goes with it.
     conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
                       (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
@@ -199,6 +235,9 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
                  (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
     else:
         conn.execute("DELETE FROM chats WHERE id = %s", (chat_id,))  # everything else cascades
+    # A bot you forgot before 0.13.0 kept its chat, which has the bot's own id: now that goes as Forget would have done it.
+    if reason != "forgotten" and kind in ("direct", "bot") and forget.is_forgotten(conn, platform, f"user{platform_chat_id}"):
+        forget.hash_chat_ids(conn, {(platform, platform_chat_id)})
 
     if people:
         # Handles, pseudonyms, findings, rollups and annotations cascade from persons.

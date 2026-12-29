@@ -20,8 +20,8 @@ from zoneinfo import ZoneInfo
 
 from .. import config as cfg, db
 from ..privacy import own_names
-from ..privacy.forget import chat_key, suppression_key
-from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, gone, queue_post_import,
+from ..privacy.forget import suppression_key
+from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, queue_post_import,
                      start_import, write_chats)
 
 log = logging.getLogger(__name__)
@@ -220,6 +220,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         own_names.keep_from_export(conn, data.get("personal_information"))
+        conn.commit()  # before write_chats, which waits for a Forget: that can wait for these names
         tz = cfg.tz(c)
         chats, me_id = parse_export(data, tz, c.get("me.telegram_user_id"))
         apart, told_by = False, None
@@ -233,10 +234,6 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
         if told_by:  # kept with the import, so that its page can say who was taken as you
             name = next((m.sender_name for m in told_by.messages if m.sender_platform_id == me_id and m.sender_name), None)
             stats.owner_guess = {"id": me_id, "name": name, "chat": told_by.platform_chat_id, "kind": told_by.kind}
-            if why := gone(conn, "telegram", told_by):  # nothing of that chat is kept, so not the name in it either
-                del stats.owner_guess["name"]
-                if why == "forgotten":
-                    stats.owner_guess["chat"] = chat_key("telegram", told_by.platform_chat_id)
         write_chats(conn, "telegram", "desktop_json", chats, me_id, iid, c, stats)
         read = [ch for ch in chats if ch.platform_chat_id in stats.chats]
         if apart and read:

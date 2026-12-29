@@ -256,19 +256,22 @@ def delete_chat_page(request: Request, chat_id: int):
 
 @router.post("/chats/{chat_id}/delete")
 def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form("")):
-    with db.tx() as conn:
-        c = cfg.Config.load(conn)
-        row = conn.execute("SELECT title FROM chats WHERE id = %s", (chat_id,)).fetchone()
-        if row and confirm.strip().casefold() != (row[0] or "delete").strip().casefold():
-            return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
-                "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
-        left = leftovers.can_stay(conn, c)
-        model_errors.clear_stored()
-        gate.before_a_delete(conn, c)
-        try:
-            res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
-        except LookupError:
-            return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    try:
+        with db.tx() as conn:
+            c = cfg.Config.load(conn)
+            row = conn.execute("SELECT title FROM chats WHERE id = %s", (chat_id,)).fetchone()
+            if row and confirm.strip().casefold() != (row[0] or "delete").strip().casefold():
+                return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
+                    "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
+            left = leftovers.can_stay(conn, c)
+            model_errors.clear_stored()
+            gate.before_a_delete(conn, c)
+            try:
+                res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
+            except LookupError:
+                return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    except chat_store.Busy as e:
+        return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(str(e)), "/chats")
     still_there = push.forget_people(c, res["people"])
     people = len(res["people"])
     msg = f"Deleted {res['messages']:,} message{'s' if res['messages'] != 1 else ''}"

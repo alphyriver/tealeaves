@@ -21,8 +21,8 @@ tombstone, and importers.common.write_chats then leaves their messages and their
 hash needs the original id to match, so the tombstone itself names nobody.
 
 A one-to-one chat's id is the person's own, so the stubs keep only chat_key() of it, Telegram's chat list loses its row,
-and the id is taken out of the imports and runs that have it (#584). That holds for people forgotten since 0.13.0: the
-rows that earlier versions left are as they were, and importers know both.
+and the id is taken out of the settings, imports, runs and jobs that have it, with the name where an error or a file name
+has that (#584). Migration 061 did the same for people forgotten before 0.13.0.
 
 Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
 anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
@@ -35,14 +35,20 @@ name model check counts the people forgotten since it was trained (gate.forgotte
 from __future__ import annotations
 
 import hashlib
+import re
 
 from psycopg.types.json import Jsonb
 
 from .. import ask, chats, db, jobs, photos
+from ..model_errors import ERRORS
 from . import outbound
 
 PREFIX = "forgotten:"
 
+
+# Plain SHA-256 on purpose: a key that gets lost would let everyone forgotten come back at the next import. It hides an id
+# from whoever reads a page or a row, not from someone who has the database or a backup and tries every number there is
+# (docs/reference/privacy.md, "Forgetting someone").
 
 def suppression_key(platform: str, platform_user_id: str) -> str:
     return PREFIX + hashlib.sha256(f"{platform}:{platform_user_id}".encode()).hexdigest()
@@ -53,19 +59,46 @@ def chat_key(platform: str, platform_chat_id: str) -> str:
     return suppression_key(platform, f"chat:{platform_chat_id}")
 
 
+def is_forgotten(conn, platform: str, platform_user_id: str) -> bool:
+    return conn.execute(
+        """SELECT 1 FROM handles h JOIN persons p ON p.id = h.person_id
+           WHERE h.platform = %s AND h.platform_user_id = ANY(%s) AND p.forgotten_at IS NOT NULL""",
+        (platform, [platform_user_id, suppression_key(platform, platform_user_id)])).fetchone() is not None
+
+
+def _group_ids(conn, ids: list[str]) -> set[str]:
+    """Which of these numbers are a group's or a channel's here. Telegram numbers those on their own, so one can be the
+    same as a person's."""
+    return {r[0] for r in conn.execute(
+        """SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND platform_chat_id = ANY(%(i)s)
+             AND kind NOT IN ('direct', 'bot')
+           UNION SELECT platform_chat_id FROM telegram_dialogs WHERE platform_chat_id = ANY(%(i)s)
+             AND kind NOT IN ('direct', 'bot')""", {"i": ids})}
+
+
+def hide_excluded(conn, exclude):
+    """filters.exclude as it may be stored: with chat_key() for each forgotten person's chat, as config.yaml can still list
+    the id. A number that is a group's here too stays."""
+    out = exclude.get("chats") if isinstance(exclude, dict) else None
+    if not out or not isinstance(out, list):
+        return exclude
+    keys = {str(x): chat_key("telegram", str(x)) for x in out}
+    theirs = {x: suppression_key("telegram", f"user{x}") for x in keys}  # someone forgotten whose chat was never met
+    known = {r[0] for r in conn.execute(
+        """SELECT platform_chat_id FROM chats WHERE platform_chat_id = ANY(%s)
+           UNION SELECT platform_user_id FROM handles WHERE platform_user_id = ANY(%s)""",
+        (list(keys.values()), list(theirs.values())))}
+    groups = _group_ids(conn, list(keys))
+    return {**exclude, "chats": [keys[str(x)] if str(x) not in groups and known & {keys[str(x)], theirs[str(x)]} else x
+                                 for x in out]}
+
+
 def hide_chats(conn, conf: dict) -> dict:
-    """A run's settings with forgotten people's chats in filters.exclude.chats as chat_key() has them: config.yaml can
-    still list the id."""
-    out = ((conf.get("filters") or {}).get("exclude") or {}).get("chats")
-    if out:
-        keys = {x: chat_key("telegram", str(x)) for x in out}
-        theirs = {x: suppression_key("telegram", f"user{x}") for x in out}  # someone forgotten whose chat was never met
-        known = {r[0] for r in conn.execute(
-            """SELECT platform_chat_id FROM chats WHERE platform_chat_id = ANY(%s)
-               UNION SELECT platform_user_id FROM handles WHERE platform_user_id = ANY(%s)""",
-            (list(keys.values()), list(theirs.values())))}
-        conf["filters"]["exclude"]["chats"] = [keys[x] if known & {keys[x], theirs[x]} else x for x in out]
-    return conf
+    """A run's settings as they may be stored with it (hide_excluded)."""
+    filters = conf.get("filters")
+    if not isinstance(filters, dict) or not filters.get("exclude"):
+        return conf
+    return {**conf, "filters": {**filters, "exclude": hide_excluded(conn, filters["exclude"])}}
 
 
 def _own_chats(conn, pid: int) -> tuple[list[tuple[int, str, str, bool]], set[tuple[str, str]]]:
@@ -80,16 +113,22 @@ def _own_chats(conn, pid: int) -> tuple[list[tuple[int, str, str, bool]], set[tu
             ids.add((platform, uid.removeprefix("user")))
         elif uid.startswith("name:"):  # an HTML export knows a chat by its title, which is the person's name
             ids.add((platform, title_hash(uid.removeprefix("name:"))))
+    # A chat linked to someone else is theirs: two people of an HTML export can differ only in the case of their names
+    ids -= {(r[0], r[1]) for r in conn.execute(
+        """SELECT platform, platform_chat_id FROM chats WHERE counterpart_person_id <> %s AND platform_chat_id LIKE 'html-%%'
+             AND (platform, platform_chat_id) IN (SELECT * FROM unnest(%s::text[], %s::text[]))""",
+        (pid, [p for p, _ in ids], [i for _, i in ids]))}
     found = conn.execute(
         """SELECT id, platform, platform_chat_id, deleted_at IS NOT NULL FROM chats
-           WHERE counterpart_person_id = %s OR (kind IN ('direct', 'bot') AND (platform, platform_chat_id) IN
+           WHERE counterpart_person_id = %s OR (counterpart_person_id IS NULL AND kind IN ('direct', 'bot') AND (platform, platform_chat_id) IN
                  (SELECT * FROM unnest(%s::text[], %s::text[]))) ORDER BY id""",
         (pid, [p for p, _ in ids], [i for _, i in ids])).fetchall()
     return found, ids | {(platform, cid) for _, platform, cid, _ in found if not cid.startswith(PREFIX)}
 
 
-def _hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
+def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
     """Take the ids of a forgotten person's chats out of every table that has them; a stub keeps chat_key()."""
+    groups = _group_ids(conn, [cid for _, cid in ids])
     for platform, cid in sorted(ids):
         key = chat_key(platform, cid)
         # One you had deleted before can't be included again either now
@@ -99,12 +138,12 @@ def _hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
         if platform != "telegram":
             continue
         conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = %s AND kind IN ('direct', 'bot')", (cid,))
-        conn.execute("UPDATE imports SET current_chat = NULL WHERE current_chat = %s", (cid,))
         conn.execute("""UPDATE imports SET report = jsonb_set(report, '{owner_guess,chat}', to_jsonb(%s::text))
-                        WHERE report->'owner_guess'->>'chat' = %s""", (key, cid))
-        if cid.isdecimal():  # an error can quote it, as Telegram's client does
-            conn.execute("""UPDATE imports SET error = regexp_replace(error, %(id)s, '(an id)', 'g')
-                            WHERE status = 'failed' AND error ~ %(id)s""", {"id": f"(?<![0-9]){cid}(?![0-9])"})
+                        WHERE report->'owner_guess'->>'chat' = %s
+                          AND coalesce(report->'owner_guess'->>'kind', 'direct') IN ('direct', 'bot')""", (key, cid))
+        if cid in groups:  # nothing says which of the two is meant
+            continue
+        conn.execute("UPDATE imports SET current_chat = NULL WHERE current_chat = %s", (cid,))
         conn.execute(
             """UPDATE analysis_runs SET config = jsonb_set(config, '{filters,exclude,chats}',
                       (SELECT jsonb_agg(CASE WHEN x #>> '{}' = %(id)s THEN to_jsonb(%(key)s::text) ELSE x END ORDER BY n)
@@ -112,6 +151,67 @@ def _hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
                WHERE jsonb_typeof(config #> '{filters,exclude,chats}') = 'array'
                  AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(config #> '{filters,exclude,chats}') v
                              WHERE v = %(id)s)""", {"id": cid, "key": key})
+    if row := conn.execute("SELECT value FROM settings WHERE key = 'filters.exclude'").fetchone():
+        if (hidden := hide_excluded(conn, row[0])) != row[0]:
+            conn.execute("UPDATE settings SET value = %s WHERE key = 'filters.exclude'", (Jsonb(hidden),))
+
+
+def _all_names(conn, pid: int, chat_ids: list[int]) -> set[str]:
+    """Every name this person has here, read before Forget takes them away: also the titles of their one-to-one chats, what
+    an HTML export called them, and the names of whoever was merged into them."""
+    found = conn.execute(
+        """SELECT unnest(display_name || coalesce(nicknames, '{}')) FROM persons WHERE id = %(p)s AND forgotten_at IS NULL
+           UNION SELECT username FROM handles WHERE person_id = %(p)s
+           UNION SELECT substr(platform_user_id, 6) FROM handles WHERE person_id = %(p)s AND platform_user_id LIKE 'name:%%'
+           UNION SELECT title FROM chats WHERE id = ANY(%(c)s)
+           UNION SELECT e->>'name' FROM person_merges, jsonb_array_elements(entries) e WHERE person_id = %(p)s""", {"p": pid, "c": chat_ids})
+    names = {(n or "").strip().lstrip("@") for (n,) in found}
+    return {n for n in names if len(n) > 1 and not n.lower().startswith("unknown ")}
+
+
+def _finder(names, ids) -> re.Pattern | None:
+    """Finds any of these names and numbers as a whole, a name also with other signs between its words ("ana_vell")."""
+    from .anonymiser import UNSPACED
+
+    def edge(ch: str, look: str) -> str:  # no other letter or digit beside it, in a script that has spaces
+        return "" if UNSPACED.match(ch) else look
+    # by length, so that a longer name goes before one inside it
+    forms = [edge(n[0], r"(?<![^\W_])") + r"[\W_]+".join(map(re.escape, re.findall(r"[^\W_]+", n)))
+             + edge(n[-1], r"(?![^\W_])") for n in sorted(names, key=len, reverse=True) if re.search(r"[^\W_]", n)]
+    numbers = [rf"(?P<id>(?<![0-9])(?:{'|'.join(sorted(ids))})(?![0-9]))"] if ids else []
+    return re.compile("|".join(numbers + forms), re.IGNORECASE) if numbers or forms else None
+
+
+def _clean_texts(conn, names: set[str], ids: set[str]) -> None:
+    """Take the names and the ids out of the error texts and file names that are kept with jobs, runs and imports. An error
+    can quote either, and an export's file is often called after its chat."""
+    from .names_train import person_forms
+
+    # In an error, only what isn't an ordinary word as well: it is there to be read
+    in_error = _finder({n for n in names if person_forms(None, [n], None, forgotten=True)}, ids)
+    in_name = _finder(names, ids)
+    if in_name is None:
+        return
+
+    def clean(text, find=in_error):
+        if isinstance(text, list):
+            return [clean(x, find) for x in text]
+        return find.sub(lambda m: "(an id)" if m.groupdict().get("id") else "(forgotten)", text) \
+            if find and isinstance(text, str) else text
+
+    for iid, name, error in conn.execute(
+            "SELECT id, file_name, error FROM imports WHERE file_name IS NOT NULL OR error IS NOT NULL ORDER BY id").fetchall():
+        if (new := (clean(name, in_name), clean(error))) != (name, error):
+            conn.execute("UPDATE imports SET file_name = %s, error = %s WHERE id = %s", (*new, iid))
+    for rid, result in conn.execute("SELECT id, result FROM analysis_runs WHERE result ?| %s ORDER BY id",
+                                    (list(ERRORS),)).fetchall():
+        if (new := {k: clean(v) if k in ERRORS else v for k, v in result.items()}) != result:
+            conn.execute("UPDATE analysis_runs SET result = %s WHERE id = %s", (Jsonb(new), rid))
+    # Only the rows that change are held, and not a running job's, whose end writes its error anew (model_errors.clear_stored)
+    for jid, error in conn.execute("SELECT id, last_error FROM jobs WHERE last_error IS NOT NULL AND status <> 'running' "
+                                   "ORDER BY id").fetchall():
+        if (new := clean(error)) != error:
+            conn.execute("UPDATE jobs SET last_error = %s WHERE id = %s", (new, jid))
 
 
 def forgotten_ids(conn) -> set[int]:
@@ -121,17 +221,19 @@ def forgotten_ids(conn) -> set[int]:
 def forget(conn, pid: int) -> dict:
     """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
 
-    The caller removes their VictoriaMetrics series after commit (metrics.push.forget_people) and shows what it returns:
+    Raises chats.Busy when an import holds one chat for longer than a page waits. The caller removes their VictoriaMetrics series after commit (metrics.push.forget_people) and shows what it returns:
     what is left to do where that failed.
     """
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
+    chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
     if not conn.execute("SELECT 1 FROM persons WHERE id = %s", (pid,)).fetchone():
         raise LookupError(pid)
 
     for platform, cid in sorted(_own_chats(conn, pid)[1]):
-        chats.hold(conn, platform, cid)  # an import in the middle of one is waited for, and what it stored is found
+        chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     own, own_ids = _own_chats(conn, pid)
+    names = _all_names(conn, pid, [r[0] for r in own])
     direct = [chat_id for chat_id, _, _, deleted in own if not deleted]
     # The conversations they were in, for the questions whose answers read them (#68), deleted below.
     their_sessions = [r[0] for r in conn.execute(
@@ -186,7 +288,6 @@ def forget(conn, pid: int) -> dict:
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
 
-    _hash_chat_ids(conn, own_ids)
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as
@@ -205,6 +306,10 @@ def forget(conn, pid: int) -> dict:
             conn.execute(
                 "UPDATE handles SET platform_user_id = %s, username = NULL, phone_hash = NULL WHERE id = %s",
                 (suppression_key(platform, uid), hid))
+
+    hash_chat_ids(conn, own_ids)  # after the handles, by which hide_excluded knows them
+    numbers = {cid for platform, cid in own_ids if platform == "telegram" and cid.isdecimal()}
+    _clean_texts(conn, names, numbers - _group_ids(conn, list(numbers)))
 
     conn.execute(
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,

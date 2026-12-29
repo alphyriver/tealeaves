@@ -65,6 +65,12 @@ def _traceback(e: BaseException, seen: frozenset = frozenset()) -> str:
     return out
 
 
+def _short(said: str) -> str:
+    """The first line of what asyncio logs, up to the task or the call: it goes on with that, which quotes the error."""
+    first = said.partition("\n")[0]
+    return re.split(r"(?<=Exception in callback) | ?<", first, maxsplit=1)[0]
+
+
 def _record(*args, **kwargs) -> logging.LogRecord:
     """A log record without the passwords of addresses and the messages of errors, and a request's without its query."""
     r = logging.LogRecord(*args, **kwargs)
@@ -72,6 +78,9 @@ def _record(*args, **kwargs) -> logging.LogRecord:
         r.args = (*r.args[:4], responses.get(r.args[3], ""))
     if r.exc_info and r.exc_info[1] is not None:
         r.exc_text = clean_addresses(_traceback(r.exc_info[1]))  # formatters use it as it is
+    if r.name.partition(".")[0] == "telethon":  # what would fill its lines are ids, requests and what the server sent
+        r.msg, r.args = str(r.msg), ()
+        return r
     if r.name == "uvicorn.access":  # a request to this app, whose formatter needs the arguments
         if isinstance(r.args, tuple) and len(r.args) == 5:
             r.args = (*r.args[:2], str(r.args[2]).partition("?")[0], *r.args[3:])
@@ -80,7 +89,7 @@ def _record(*args, **kwargs) -> logging.LogRecord:
         said = r.getMessage()
     except Exception:  # arguments that don't fit: logging reports it when it writes the line
         return r
-    if (clean := clean_addresses(said)) != said:
+    if (clean := clean_addresses(_short(said) if r.name == "asyncio" else said)) != said:
         r.msg, r.args = clean, ()
     return r
 
@@ -90,9 +99,10 @@ def _uncaught(kind, e, tb) -> None:
 
 
 def _uncaught_in_thread(args) -> None:
+    """A thread of a running container, so without the message, as in the rest of the log."""
     if args.exc_type is not SystemExit:
-        sys.stderr.write(f"Exception in thread {args.thread.name if args.thread else '?'}:\n")
-        _uncaught(args.exc_type, args.exc_value, args.exc_traceback)
+        said = args.exc_type.__name__ if args.exc_value is None else clean_addresses(_traceback(args.exc_value))
+        sys.stderr.write(f"Exception in thread {args.thread.name if args.thread else '?'}:\n{said}\n")
 
 
 def setup() -> None:
@@ -100,6 +110,7 @@ def setup() -> None:
     loggers with handlers of their own, such as uvicorn's, and for the error that ends the process or a thread."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.setLogRecordFactory(_record)
+    logging.getLogger("telethon").setLevel(logging.WARNING)
     sys.excepthook = _uncaught
     threading.excepthook = _uncaught_in_thread
 

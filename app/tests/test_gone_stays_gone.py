@@ -4,6 +4,7 @@ of the person in any table (#584), and the log has no name, title or search (#58
 Needs DATABASE_URL (see conftest.py); the tests of the log's format alone don't.
 """
 import asyncio
+import gc
 import io
 import json
 import logging
@@ -332,21 +333,397 @@ def test_include_again_brings_back_a_deleted_chat_and_never_a_forgotten_ones(con
     assert conn.execute("SELECT id, title FROM chats ORDER BY id").fetchall() == [(ana, None), (ben, "Ben Orlo")]
 
 
+def _ana(conn):
+    return _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = %s", f"user{ANA}")
+
+
+def _forget_before(monkeypatch, conn, cid):
+    """Someone forgets Ana in the web app when the running import has stored a chat and comes to the one with this id."""
+    real, done = chats.hold_people, []
+    stored = []
+
+    def hold(c, alone=False, **kw):
+        if not alone and c is conn and not done and _one(c, "SELECT count(*) FROM chats") >= cid:
+            stored.append(1)
+            if len(stored) == 1:
+                done.append(1)
+                with db.tx() as other:
+                    forget.forget(other, _ana(other))
+        return real(c, alone, **kw)
+    monkeypatch.setattr(chats, "hold_people", hold)
+    return done
+
+
 @needs_db
-def test_a_stub_from_before_with_the_plain_id_is_left_and_still_known(conn, tmp_path, telegram):  # noqa: F811
-    """Older versions left the id; those rows need the owner's OK, so nothing changes them."""
-    person = _one(conn, "INSERT INTO persons (display_name, excluded, forgotten_at) VALUES ('Forgotten person', true, now()) RETURNING id")
-    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)",
-                 (person, forget.suppression_key("telegram", f"user{ANA}")))
-    conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
-                    VALUES ('telegram', %s, 'direct', true, 'forgotten', now())""", (str(ANA),))
-    conn.execute("INSERT INTO telegram_dialogs (platform_chat_id, kind) VALUES (%s, 'direct')", (str(ANA),))
-    conn.commit()
-    rows = "SELECT to_jsonb(t) FROM {} t"
-    before = [conn.execute(rows.format(t)).fetchall() for t in ("chats", "telegram_dialogs")]
+def test_forgetting_someone_during_an_import_leaves_their_group_messages_out(conn, tmp_path, monkeypatch):
+    done = _forget_before(monkeypatch, conn, 1)
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    assert done and _one(conn, "SELECT count(*) FROM messages") == 2  # Ben's and yours, in the group
+    assert _one(conn, "SELECT count(*) FROM messages m JOIN persons p ON p.id = m.sender_person_id WHERE p.forgotten_at IS NOT NULL") == 0
+
+
+@needs_db
+def test_forget_waits_for_the_chat_that_an_import_is_storing(conn, tmp_path, monkeypatch):
+    from tealeaves.importers import common
     _import(conn, _export(tmp_path, ONE_TO_ONE))
+    ana, real, ran = _ana(conn), common.word_count, {}
+
+    def forgets():
+        with db.tx() as other:
+            forget.forget(other, ana)
+
+    def count(text):
+        if text == "line 3" and not ran:  # the group is half stored, in an open transaction
+            ran["t"] = threading.Thread(target=forgets)
+            ran["t"].start()
+            ran["t"].join(0.7)
+            ran["waited"] = ran["t"].is_alive()
+        return real(text)
+    monkeypatch.setattr(common, "word_count", count)
+    _import(conn, _export(tmp_path, GROUP))
+    ran["t"].join(20)
+    assert ran["waited"] and not ran["t"].is_alive()
+    assert _one(conn, "SELECT count(*) FROM messages WHERE sender_person_id = %s", ana) == 0
+    assert _one(conn, "SELECT count(*) FROM messages") == 2
+
+
+@needs_db
+def test_a_page_that_waits_too_long_for_an_import_says_so_and_deletes_nothing(conn, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    chat, ana, web = _one(conn, "SELECT id FROM chats"), _ana(conn), TestClient(app)
+    chats.hold_people(conn)  # as an import has them, in the middle of a chat
+    chats.hold(conn, "telegram", str(ANA))
+    for path, said in ((f"/people/{ana}/forget", "forget"), (f"/chats/{chat}/delete", "Ana Vell")):
+        page = web.post(path, data={"confirm": said, "keep_out": "1"})
+        assert "nothing was deleted. Try again in a few minutes" in page.text, path
+    conn.rollback()
+    assert _one(conn, "SELECT count(*) FROM messages") == 2 and _ana(conn) == ana
+    before = _one(conn, "SELECT current_setting('lock_timeout')")
+    forget.forget(conn, ana)
+    assert _one(conn, "SELECT current_setting('lock_timeout')") == before  # the rest of the transaction waits as ever
+
+
+@needs_db
+def test_who_you_are_is_checked_again_when_the_import_ends(conn, tmp_path, monkeypatch):
+    """The chat that shows who you are is stored, then its person is forgotten while the next one is read."""
+    for broken in (False, True):
+        conn.execute("TRUNCATE persons, chats, imports, settings RESTART IDENTITY CASCADE")
+        conn.commit()
+        with monkeypatch.context() as m:
+            done = _forget_before(m, conn, 1)
+            path = _export(tmp_path, ONE_TO_ONE, (BEN, "Ben Orlo"), owner=False)
+            if broken:
+                m.setattr(telegram_desktop, "queue_post_import", lambda *a: 1 / 0)
+                with pytest.raises(ZeroDivisionError):
+                    _import(conn, path)
+            else:
+                _import(conn, path)
+        assert done and _one(conn, "SELECT status FROM imports") == ("failed" if broken else "done")
+        guess = _one(conn, "SELECT report->'owner_guess' FROM imports")
+        assert guess == {"id": "user1", "kind": "direct", "chat": forget.chat_key("telegram", str(ANA))}
+        assert _tables_with(conn, str(ANA)) == []
+
+
+@needs_db
+def test_a_chat_list_that_is_being_read_doesnt_bring_the_row_back(conn, tmp_path):
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    tg.record_dialog(conn, str(ANA), "direct", "Ana Vell", None, None)
+    conn.commit()
+    forget.forget(conn, _ana(conn))  # not committed yet
+
+    def reads():
+        with db.tx() as other:
+            tg.record_dialog(other, str(ANA), "direct", "Ana Vell", None, None)
+    reader = threading.Thread(target=reads)
+    reader.start()
+    reader.join(0.7)
+    waited = reader.is_alive()
+    conn.commit()
+    reader.join(20)
+    assert waited and _tables_with(conn, str(ANA)) == []
+    # a row that is there all the same goes
+    conn.execute("INSERT INTO telegram_dialogs (platform_chat_id, kind, title) VALUES (%s, 'direct', 'Ana Vell')", (str(ANA),))
+    tg.record_dialog(conn, str(ANA), "direct", "Ana Vell", None, None)
+    assert _tables_with(conn, str(ANA)) == []
+
+
+@needs_db
+def test_the_chat_list_is_saved_row_by_row(conn, monkeypatch):
+    """So a Forget doesn't wait until Telegram has sent the whole list."""
+    seen = []
+
+    class Client:
+        async def connect(self): pass
+        async def disconnect(self): pass
+
+        async def iter_dialogs(self):
+            for x in (_entity(ANA, "Ana Vell"), _entity(BEN, "Ben Orlo")):
+                yield type("Dialog", (), {"entity": x, "date": None})
+                with db.tx() as other:
+                    seen.append(_one(other, "SELECT count(*) FROM telegram_dialogs"))
+                    chats.hold_people(other, alone=True, wait_s=5)
+    monkeypatch.setattr(tg, "logged_in_session", lambda conn: "a session")
+    assert asyncio.run(tg.refresh_dialogs(conn, lambda session: Client())) == 2 and seen == [1, 2]
+
+
+@needs_db
+def test_a_contact_whose_chat_you_keep_out_is_still_a_known_name(conn, tmp_path, monkeypatch):
+    """Nobody is added for a chat that isn't stored, but others can name them: everything that reads the known names has
+    them as it would with the person (#583)."""
+    from cryptography.fernet import Fernet
+    from tealeaves.privacy import names_train
+    from tealeaves.privacy.anonymiser import Anonymiser
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "pseudonym.key").write_bytes(Fernet.generate_key())
+    monkeypatch.setattr(cfg, "secrets_dir", lambda: tmp_path / "secrets")
+    monkeypatch.setenv("TEALEAVES_SECRETS_DIR", str(tmp_path / "secrets"))
+    monkeypatch.setenv("TEALEAVES__FILTERS__EXCLUDE__CHATS", f"[{ANA}]")
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    text = "dinner with Ana Vell at eight, and ana is late"
+
+    def known():
+        anon = Anonymiser(conn, cfg.Config.load(conn))
+        names = sorted((str(getattr(find, "pattern", find)), src, kind) for find, _tok, src, kind in anon._known_names())
+        return names, set(names_train.name_forms(conn)), set(names_train.measured_names(conn)), \
+            [(f, len(p)) for f, p in sorted(names_train.name_forms(conn).items())]
+    by_title = known()
+    anon = Anonymiser(conn, cfg.Config.load(conn))
+    token = next(tok for _find, tok, _src, _kind in anon._known_names())
+    assert token.startswith("Person_") and "ana vell" in by_title[1] and "ana" in by_title[2]
+    assert anon.known_left(text) and anon.detokenise(f"with {token}") == "with Ana Vell"
+    assert "Ana Vell" not in str(conn.execute("SELECT * FROM pseudonyms").fetchall())
+    conn.commit()
+    # as every version before made it: a person, linked to the chat
+    pid = _one(conn, "INSERT INTO persons (display_name) VALUES ('Ana Vell') RETURNING id")
+    conn.execute("UPDATE chats SET counterpart_person_id = %s", (pid,))
+    assert known() == by_title
+    conn.execute("UPDATE chats SET counterpart_person_id = NULL, title = NULL")
+    conn.execute("DELETE FROM persons WHERE id = %s", (pid,))
+    assert known()[1] == set() and anon.detokenise(f"with {token}") == f"with {token}"
+
+
+@needs_db
+def test_forget_takes_the_id_and_the_name_out_of_settings_errors_and_file_names(conn, tmp_path, monkeypatch):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP, name=f"chat_ANA-vell_{ANA}.json"))
+    _import(conn, _export(tmp_path, (BEN, "Ben Orlo"), name="Diana Vella.json"))
+    monkeypatch.setattr(cfg, "load_yaml", lambda *a, **k: {"filters": {"exclude": {"chats": [77, ANA, str(CLUB)]}}})
+    cfg.sync_yaml_to_settings(conn)
+    said = f"UniqueViolation: Key (platform, platform_chat_id)=(telegram, {ANA}) already exists for Ana Vell; 1{ANA}"
+    conn.execute("""INSERT INTO analysis_runs (kind, status, code_version, config_hash, config, result)
+                    VALUES ('rollups', 'failed', 'x', 'y', '{}', %s)""", (json.dumps({"error": said, "errors": [said, 3], "done": 2}),))
+    conn.execute("INSERT INTO jobs (queue, type, status, dedupe_key, last_error) VALUES ('cpu', 'rollups', 'failed', 'x', %s)", (said,))
+    conn.commit()
+    forget.forget(conn, _ana(conn))
+    cfg.sync_yaml_to_settings(conn)  # the next start, with the id still in the file
+    conn.commit()
+    assert _tables_with(conn, str(ANA)) == [] and _tables_with(conn, "(?i)ana.vell[^a]") == []
+    clean = f"UniqueViolation: Key (platform, platform_chat_id)=(telegram, (an id)) already exists for (forgotten); 1{ANA}"
+    assert _one(conn, "SELECT result FROM analysis_runs") == {"error": clean, "errors": [clean, 3], "done": 2}
+    assert _one(conn, "SELECT last_error FROM jobs WHERE status = 'failed'") == clean
+    assert [r[0] for r in conn.execute("SELECT file_name FROM imports ORDER BY id")] == ["chat_(forgotten)_(an id).json", "Diana Vella.json"]
+    assert _one(conn, "SELECT value FROM settings WHERE key = 'filters.exclude'") == \
+        {"chats": [77, forget.chat_key("telegram", str(ANA)), str(CLUB)]}
+
+
+@needs_db
+def test_forget_leaves_a_group_with_the_same_number(conn, tmp_path, telegram, monkeypatch):  # noqa: F811
+    """Telegram numbers groups on their own. Ana is known from one group only, and another has her number."""
+    same = (ANA, "Tern Club", "private_group", [(BEN, "Ben Orlo"), (1, "Me")])
+    _import(conn, _export(tmp_path, GROUP, same))
+    monkeypatch.setenv("TEALEAVES__FILTERS__EXCLUDE__CHATS", f"[{ANA}]")
+    forget.forget(conn, _ana(conn))
+    conn.commit()
+    assert _run(conn) == [ANA]
+    monkeypatch.delenv("TEALEAVES__FILTERS__EXCLUDE__CHATS")
+    _import(conn, _export(tmp_path, same))
+    assert conn.execute("SELECT kind, skipped_reason FROM chats WHERE title = 'Tern Club'").fetchall() == [("group", None)]
+    # and a group that comes after her one-to-one chat is gone
+    conn.execute("TRUNCATE persons, chats, imports, settings RESTART IDENTITY CASCADE")
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    forget.forget(conn, _ana(conn))
+    conn.commit()
+    _import(conn, _export(tmp_path, same))
+    assert _one(conn, "SELECT count(*) FROM messages") == 2 and _one(conn, "SELECT count(*) FROM chats") == 2
+
+
+@needs_db
+def test_forget_leaves_a_chat_of_someone_whose_name_differs_only_in_case(conn, tmp_path):
+    root = tmp_path / "ChatExport"
+    root.mkdir()
+    (root / "messages.html").write_text(_page("Ana Vell", _html(1, "Ana Vell", "hello"), _html(2, "Me", "ok")))
+    svc.import_path(root, cfg.Config.load(conn), tmp_path)
+    other = _one(conn, "INSERT INTO persons (display_name) VALUES ('ana vell') RETURNING id")
+    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'name:ana vell')", (other,))
+    chat = conn.execute("SELECT to_jsonb(c) FROM chats c").fetchall()
+    assert forget.forget(conn, other)["chats"] == 0
+    assert conn.execute("SELECT to_jsonb(c) FROM chats c").fetchall() == chat and _one(conn, "SELECT count(*) FROM messages") == 2
+
+
+# ---------- people forgotten before (061, allowed by the owner) ----------
+
+def _migrate(conn):
+    from importlib import resources
+    conn.execute((resources.files("tealeaves.migrations") / "061_forgotten_ids.sql").read_text())
+
+
+def _older(conn, uid, name="Forgotten person"):
+    """Someone forgotten with an older version: only the person's own id is hashed."""
+    pid = _one(conn, "INSERT INTO persons (display_name, excluded, forgotten_at) VALUES (%s, true, now()) RETURNING id", name)
+    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)",
+                 (pid, forget.suppression_key("telegram", f"user{uid}")))
+    return pid
+
+
+def _chat(conn, cid, kind="direct", reason=None, title=None, deleted=False, person=None):
+    return _one(conn, """INSERT INTO chats (platform, platform_chat_id, kind, title, member_count, excluded, skipped_reason,
+                                            deleted_at, counterpart_person_id)
+                         VALUES ('telegram', %s, %s, %s, 2, %s, %s, CASE WHEN %s THEN now() END, %s) RETURNING id""",
+                str(cid), kind, title, reason is not None, reason, deleted, person)
+
+
+@needs_db
+def test_the_upgrade_hides_the_ids_and_names_of_people_forgotten_before(conn, tmp_path, telegram):  # noqa: F811
+    from tealeaves.importers.telegram_html import title_hash
+    dot, same, old_bot = 5550007777, 5550008888, 5550004444
+    for uid in (ANA, BEN, dot, same, old_bot):
+        _older(conn, uid)
+    mine = _one(conn, "INSERT INTO persons (display_name) VALUES ('Cleo Marsh') RETURNING id")  # not forgotten
+    cleo = 5550002222
+    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (mine, f"user{cleo}"))
+
+    # what is theirs
+    _chat(conn, ANA, reason="forgotten", deleted=True)
+    _chat(conn, BEN, reason="deleted", deleted=True)
+    _chat(conn, dot, reason="excluded", title="Dot Fenn")
+    _chat(conn, title_hash("Ana Vell"), reason="forgotten", deleted=True)
+    key = {x: forget.chat_key("telegram", str(x)) for x in (ANA, BEN, dot, same)}
+    # what isn't: Cleo's, a group with the number of someone forgotten, a deleted HTML chat, a forgotten bot's with a message
+    kept = [_chat(conn, cleo, title="Cleo Marsh", person=mine), _chat(conn, same, "group", title="Tern Club"),
+            _chat(conn, title_hash("Someone Else"), reason="deleted", deleted=True), _chat(conn, old_bot, "bot", title="Tide Bot")]
+    conn.execute("INSERT INTO messages (chat_id, platform_message_id, sent_at, body) VALUES (%s, '1', now(), 'hello')", (kept[3],))
+    for cid, kind, title in ((ANA, "direct", "Ana Vell"), (cleo, "direct", "Cleo Marsh"), (same, "group", "Tern Club")):
+        conn.execute("INSERT INTO telegram_dialogs (platform_chat_id, kind, title) VALUES (%s, %s, %s)", (str(cid), kind, title))
+
+    def an_import(name, error=None, current=None, guess=None):
+        return _one(conn, """INSERT INTO imports (platform, source, file_name, status, error, current_chat, report)
+                             VALUES ('telegram', 'desktop_json', %s, 'failed', %s, %s, %s) RETURNING id""",
+                    name, error, current, json.dumps({"read": {}, "owner_guess": guess}))
+    guess = {"id": "user1", "name": "Ana Vell", "kind": "direct", "chat": str(ANA)}
+    first = an_import("Dot_Fenn (2).json", f"PeerUser(user_id={ANA}) 1{ANA}", str(BEN), guess)
+    second = an_import(f"ana vell {ANA}.zip")
+    others = [an_import("Cleo Marsh.json", f"PeerUser(user_id={cleo})", str(cleo), {**guess, "name": "Me", "chat": str(cleo)}),
+              an_import("Hana Vella.json", f"PeerChannel({same})", str(same), {**guess, "name": "Me", "kind": "group", "chat": str(same)})]
+    listed = [cleo, ANA, str(BEN), 77, same, "x"]
+    hidden = [cleo, key[ANA], key[BEN], 77, same, "x"]
+    said = f"no entity {ANA}, {cleo}"
+    conn.execute("""INSERT INTO analysis_runs (kind, status, code_version, config_hash, config, result)
+                    VALUES ('rollups', 'failed', 'x', 'y', %s, %s), ('rollups', 'done', 'x', 'y', '{}', NULL)""",
+                 (json.dumps({"filters": {"exclude": {"chats": listed}, "group_size_limit": 50}}),
+                  json.dumps({"error": said, "errors": [said, 5], "n": ANA % 7})))
+    conn.execute("INSERT INTO jobs (queue, type, status, dedupe_key, last_error) VALUES ('cpu', 'rollups', 'failed', 'x', %s)", (said,))
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('filters.exclude', %s, 'yaml')", (json.dumps({"chats": listed}),))
+    conn.commit()
+
+    def rows(table, ids):
+        return conn.execute(f"SELECT to_jsonb(t) FROM {table} t WHERE id = ANY(%s) ORDER BY id", (ids,)).fetchall()
+
+    def everything():
+        return {t: conn.execute(f'SELECT to_jsonb(t)::text FROM "{t}" t ORDER BY 1').fetchall() for (t,) in conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()}
+    left = rows("chats", kept), rows("imports", others), conn.execute("SELECT to_jsonb(p) FROM persons p ORDER BY id").fetchall()
+    _migrate(conn)
+    conn.commit()
+    assert (rows("chats", kept), rows("imports", others),
+            conn.execute("SELECT to_jsonb(p) FROM persons p ORDER BY id").fetchall()) == left
+    assert _one(conn, "SELECT count(*) FROM messages") == 1
+
+    for said_before in (str(ANA), str(BEN), str(dot), "Ana Vell", "Dot.Fenn", title_hash("Ana Vell")):
+        assert _tables_with(conn, said_before) == [], said_before
+    stubs = conn.execute("""SELECT platform_chat_id, title, member_count, skipped_reason, excluded, deleted_at IS NOT NULL
+                            FROM chats WHERE NOT id = ANY(%s) ORDER BY id""", (kept,)).fetchall()
+    assert stubs == [(k, None, None, "forgotten", True, True) for k in
+                     (key[ANA], key[BEN], key[dot], forget.chat_key("telegram", title_hash("Ana Vell")))]
+    assert conn.execute("SELECT title FROM telegram_dialogs ORDER BY 1").fetchall() == [("Cleo Marsh",), ("Tern Club",)]
+    assert conn.execute("SELECT file_name, error, current_chat, report->'owner_guess' FROM imports WHERE id = %s", (first,)).fetchone() == \
+        ("(forgotten) (2).json", f"PeerUser(user_id=(an id)) 1{ANA}", None, {"id": "user1", "kind": "direct", "chat": key[ANA]})
+    assert _one(conn, "SELECT file_name FROM imports WHERE id = %s", second) == "(forgotten) (an id).zip"
+    assert conn.execute("SELECT config, result FROM analysis_runs ORDER BY id LIMIT 1").fetchone() == (
+        {"filters": {"exclude": {"chats": hidden}, "group_size_limit": 50}},
+        {"error": f"no entity (an id), {cleo}", "errors": [f"no entity (an id), {cleo}", 5], "n": ANA % 7})
+    assert _one(conn, "SELECT last_error FROM jobs") == f"no entity (an id), {cleo}"
+    assert _one(conn, "SELECT value FROM settings WHERE key = 'filters.exclude'") == {"chats": hidden}
+
+    once = everything()
+    _migrate(conn)
+    conn.commit()
+    assert everything() == once
+
+    # still kept out, in both formats and by a pull
+    people = _people(conn)
+    _import(conn, _export(tmp_path, ONE_TO_ONE, (BEN, "Ben Orlo"), (dot, "Dot Fenn")))
+    root = tmp_path / "ChatExport"
+    root.mkdir()
+    (root / "messages.html").write_text(_page("Ana Vell", _html(1, "Ana Vell", "hi")))
+    svc.import_path(root, cfg.Config.load(conn), tmp_path)
     assert not _pull(conn, telegram, _entity(ANA, "Ana Vell"), histories={ANA: [_msg(1, sid=ANA)]}).min_ids
-    assert [conn.execute(rows.format(t)).fetchall() for t in ("chats", "telegram_dialogs")] == before
+    assert [name for pid, name in _people(conn)[0] if (pid, name) not in people[0]] == ["Me"]
+    assert _one(conn, "SELECT count(*) FROM messages") == 1
+
+
+@needs_db
+def test_the_upgrade_drops_an_empty_stub_whose_hash_is_there_already(conn):
+    _older(conn, ANA)
+    hashed = _chat(conn, forget.chat_key("telegram", str(ANA)), reason="forgotten", deleted=True)
+    _chat(conn, ANA, reason="forgotten", deleted=True)
+    _migrate(conn)
+    assert conn.execute("SELECT id FROM chats").fetchall() == [(hashed,)]
+    held = _chat(conn, ANA, reason="excluded", title="Ana Vell")
+    conn.execute("INSERT INTO messages (chat_id, platform_message_id, sent_at, body) VALUES (%s, '1', now(), 'hello')", (held,))
+    _migrate(conn)
+    assert _one(conn, "SELECT count(*) FROM chats") == 2 and _one(conn, "SELECT title FROM chats WHERE id = %s", held) == "Ana Vell"
+
+
+@needs_db
+def test_the_upgrade_leaves_a_file_named_after_someone_else_too(conn):
+    _older(conn, ANA)
+    _chat(conn, ANA, reason="excluded", title="Ana")
+    conn.execute("INSERT INTO persons (display_name) VALUES ('Ana Smithers')")
+    conn.execute("INSERT INTO imports (platform, source, file_name) VALUES ('telegram', 'desktop_json', 'Ana Smithers.json')")
+    _migrate(conn)
+    assert _one(conn, "SELECT file_name FROM imports") == "Ana Smithers.json" and _one(conn, "SELECT title FROM chats") is None
+
+
+@needs_db
+def test_an_error_of_the_upgrade_quotes_no_id(conn):
+    import psycopg
+    _older(conn, ANA)
+    _chat(conn, ANA, reason="forgotten", deleted=True)
+    conn.execute("ALTER TABLE chats ADD CONSTRAINT plain_only CHECK (platform_chat_id !~ '^forgotten')")
+    with pytest.raises(psycopg.Error) as e:
+        _migrate(conn)
+    conn.rollback()
+    assert "(23514)" in str(e.value) and str(ANA) not in str(e.value) and "forgotten:" not in str(e.value)
+
+
+@needs_db
+@pytest.mark.parametrize("keep_out", [True, False])
+def test_a_forgotten_bots_chat_from_before_can_be_deleted_on_its_page(conn, tmp_path, monkeypatch, keep_out):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    monkeypatch.setenv("TEALEAVES__FILTERS__INCLUDE_BOTS", "true")
+    _older(conn, BOT)
+    chat = _chat(conn, BOT, "bot", title="Tide Bot")
+    conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body) VALUES (%s, '1', true, now(), 'hello')", (chat,))
+    conn.commit()
+    web = TestClient(app)
+    assert "Tide Bot" in web.get(f"/chats/{chat}/delete").text
+    web.post(f"/chats/{chat}/delete", data={"confirm": "Tide Bot", **({"keep_out": "1"} if keep_out else {})})
+    assert _tables_with(conn, str(BOT)) == [] and _tables_with(conn, "Tide Bot") == []
+    _import(conn, _export(tmp_path, (BOT, "Tide Bot", "bot_chat", [(BOT, "Tide Bot"), (1, "Me")])))
+    assert _one(conn, "SELECT count(*) FROM messages") == 0 and _tables_with(conn, "Tide Bot") == []
 
 
 @needs_db
@@ -499,3 +876,28 @@ def test_an_export_that_is_gone_has_no_name_in_the_log_either(tmp_path):
     assert svc._called(tmp_path / "Ana Vell.json") == "an export that is gone or can't be looked at"
     assert svc._called(tmp_path).startswith("the folder that arrived 20")
     assert svc._called(_zip(tmp_path / "Ana Vell.zip", {})).startswith("the zip that arrived 20")
+
+
+def test_what_asyncio_a_thread_and_telethon_log_quotes_nothing(container_log):
+    async def fails():
+        raise ValueError("Ana " + "Vell")
+
+    async def main():
+        task = asyncio.ensure_future(fails())
+        await asyncio.sleep(0.01)
+        del task
+        gc.collect()
+        asyncio.get_running_loop().call_soon(lambda who: 1 / 0, "Ana " + "Vell")
+        await asyncio.sleep(0.01)
+    asyncio.run(main())
+    thread = threading.Thread(target=lambda: asyncio.run(fails()), name="reader")
+    thread.start()
+    thread.join()
+    telethon = logging.getLogger("telethon.client.updates")
+    telethon.info("Got difference for channel %d updates", CLUB)
+    telethon.warning("No access_hash in cache for channel %s, will not catch up", CLUB)
+    said = container_log()
+    assert "Task exception was never retrieved" in said and "Exception in callback" in said and "ZeroDivisionError" in said
+    assert "Exception in thread reader:" in said and "\nValueError\n" in said
+    assert "No access_hash in cache for channel %s" in said and "Got difference" not in said
+    assert str(CLUB) not in said and "Ana Vell" not in said

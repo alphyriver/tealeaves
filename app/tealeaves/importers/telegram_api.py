@@ -207,7 +207,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         suppressed = {r[0] for r in conn.execute(
             "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id LIKE 'forgotten:%'")}
         async with TelegramClient(StringSession(load_session(conn)), api_id, api_hash,
-                                  flood_sleep_threshold=0) as client:
+                                  flood_sleep_threshold=0, receive_updates=False) as client:
             if not await client.is_user_authorized():
                 raise SignedOut("the stored session is not logged in")
             me = await client.get_me()
@@ -223,7 +223,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 """Why this pull doesn't ask for a chat: deleted, forgotten, or not chosen (off)."""
                 pid = _peer_id(ent)
                 if (_kind(ent) in ("direct", "bot") and suppression_key("telegram", f"user{ent.id}") in suppressed
-                        or chat_key("telegram", pid) in deleted):
+                        or _kind(ent) in ("direct", "bot") and chat_key("telegram", pid) in deleted):
                     return "forgotten"  # first: Forget deletes the chat too
                 if pid in deleted:
                     return "deleted"

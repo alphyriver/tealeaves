@@ -237,7 +237,7 @@ def test_the_error_that_ends_a_thread_has_no_password(log, capsys):
         t.join()
     err = capsys.readouterr().err
     assert err.count("Exception in thread") == 1 and "Exception in thread worker-cpu:" in err
-    assert "ValueError: http://host/x" in err and "hunter2" not in err
+    assert "\nValueError\n" in err and "host" not in err.splitlines()[-1] and "hunter2" not in err
 
 
 def test_httpxs_line_of_a_request_has_the_status_in_our_words(log):
