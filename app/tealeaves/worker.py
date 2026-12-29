@@ -12,10 +12,9 @@ import json
 import logging
 import threading
 import time
-import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_test, models, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -132,6 +131,7 @@ GPU_HANDLERS = {"classify": h_classify, "model_test": model_test.handle}
 
 # Jobs whose output is analysis results get a run record (tealeaves.runs).
 RECORDED_JOBS = {"rollups"} | set(llm_jobs.HANDLERS)
+ASKS_MODEL = jobs.MODEL_TYPES | {"model_test"}
 
 
 def start_run(conn, c, job_id, job_type) -> int | None:
@@ -154,7 +154,7 @@ def finish_run(conn, run_id, status, result=None) -> None:
     try:
         kind = conn.execute("SELECT kind FROM analysis_runs WHERE id = %s", (run_id,)).fetchone()[0]
         models, versions = runs.finding_provenance(conn, run_id) if kind != "rollups" else ({}, {})
-        runs.finish(conn, run_id, status, result=result, models=models, versions=versions)
+        runs.finish(conn, run_id, status, result=model_errors.marked(result), models=models, versions=versions)
         if status == "done" and kind in check_status.REFRESH_KINDS:  # how far each metric is checked (#36)
             check_status.refresh_quietly(conn, run_id)
     except Exception as e:
@@ -431,12 +431,12 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise
         conn.rollback()
-        finish_run(conn, run_id, "failed", {"error": logs.clean_addresses(str(e))[:500]})
-        jobs.fail(conn, job_id, attempts, f"{e}\n{logs.clean_addresses(traceback.format_exc())[-1500:]}")
+        finish_run(conn, run_id, "failed", {"error": model_errors.told(e, job_type in ASKS_MODEL)[:500]})
+        jobs.fail(conn, job_id, attempts, model_errors.whole(e, job_type in ASKS_MODEL))
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
             health.mark_ok(conn, *llm.answered)
         conn.commit()
-        # the whole message is in jobs.last_error; the log gets its kind and where (#212)
+        # the message is in jobs.last_error, as model_errors.told has it; the log gets its kind and where (#212)
         log.error("[%s] %s job %s failed (attempt %s): %s\n%s", queue, job_type, job_id, attempts,
                   logs.what(e), logs.where(e))
     finally:

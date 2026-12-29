@@ -308,6 +308,15 @@ def secret_file(name: str) -> Path:
     return alt if not p.exists() and alt.exists() else p
 
 
+class SettingError(ValueError):
+    """A setting has a value that can't be used. The message names the setting and that value only, so it may be kept and
+    shown (model_errors.told)."""
+
+
+class SecretMissing(RuntimeError):
+    """A secret that is needed isn't there. The message is its path."""
+
+
 def read_secret(name: str, required: bool = True) -> str | None:
     """The secret in SECRETS_DIR/<name>, or in the file TEALEAVES_SECRET_<NAME>_FILE names (secret_env_name), for a
     secret kept elsewhere. A secret's value never comes from this process's environment, which docker inspect and logs
@@ -318,7 +327,7 @@ def read_secret(name: str, required: bool = True) -> str | None:
     value = p.read_text().strip() if p.is_file() else ""
     if not value:  # missing, or empty: tools/make_secrets.sh creates unused secrets as empty files (#208)
         if required:
-            raise RuntimeError(f"secret file missing or empty: {p}")
+            raise SecretMissing(f"secret file missing or empty: {p}")
         return None
     return value
 

@@ -4,7 +4,8 @@ An exception's message can carry data: a database error's DETAIL line quotes the
 error body can echo the request, and a file error names the file. Container logs often go to a log store, where
 they are kept longer and read more widely than the database, so a log line names the error's class (with the
 SQLSTATE for a database error) and the code it went through. The whole message is kept where the app already shows
-it to signed-in users: a job's last_error, an import's error, a run's details.
+it to signed-in users: a job's last_error, an import's error, a run's details. A model call's is not kept there
+either, only its kind (model_errors, #568).
 
 An address in the settings may have a name and password in it (http://user:password@host). httpx logs every request
 with its whole address and quotes it in its errors, so clean_addresses() takes them out of every log line (setup()) and
@@ -17,6 +18,7 @@ import re
 import sys
 import threading
 import traceback
+from http.client import responses
 
 _WORD = re.compile(r"\S+")
 # Errors that quote a password on its own: httpx reads one with a / or # in it as a port, and psycopg quotes one that
@@ -48,6 +50,8 @@ def plain_address(url: str) -> str:
 def _record(*args, **kwargs) -> logging.LogRecord:
     """A log record without the passwords of addresses, in its message and its traceback."""
     r = logging.LogRecord(*args, **kwargs)
+    if r.name == "httpx" and isinstance(r.args, tuple) and len(r.args) == 5:  # its line of a request ends in the server's words
+        r.args = (*r.args[:4], responses.get(r.args[3], ""))
     if r.exc_info:
         r.exc_text = clean_addresses(logging.Formatter().formatException(r.exc_info))  # formatters use it as it is
     if r.name == "uvicorn.access":  # a request to this app, whose formatter needs the arguments

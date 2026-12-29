@@ -9,6 +9,8 @@ What goes:
 - questions asked about them, and questions whose answers read a conversation they were in;
 - their profile picture, findings, the follow-ups you saved with them, rollups, pseudonyms, annotations, graph edges, chat memberships and
   waiting jobs about them;
+- the error text that runs and jobs kept from model servers before 0.13.0, whoever they were about, which the page has
+  cleared before it calls forget() (model_errors.clear_stored);
 - check items that show them or a group conversation they wrote in, and the requests on the Requests page made from
   their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
   log keeps only a hash, counts and size of what was sent.

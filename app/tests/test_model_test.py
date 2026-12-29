@@ -132,6 +132,14 @@ def test_the_gateway_and_the_server_each_say_what_is_wrong(conn, stack):
     assert stack.asked == []  # nothing was asked of a model that can't answer
 
 
+def test_counts_written_as_text_dont_end_a_test_without_a_result(conn, stack):
+    stack.answer = "not JSON"
+    chat = stack.chat
+    stack.says["/v1/chat/completions"] = (200, lambda body: chat(body) | {"usage": {"prompt_tokens": 5, "completion_tokens": "12"}})
+    key, _text = _failed(_run(conn, stack))
+    assert key == "job"
+
+
 def test_answers_of_another_shape_and_a_wrong_setting_are_said_and_break_nothing(conn, stack, monkeypatch):
     from tealeaves import llm, models
     for said in ({"data": None}, ["reader"], {"choices": []}, {}):
@@ -143,7 +151,7 @@ def test_answers_of_another_shape_and_a_wrong_setting_are_said_and_break_nothing
     def chat(self, a, m, json_mode=True, **k):
         if json_mode:
             return good, {}
-        raise KeyError("choices")
+        raise llm.OddAnswer("the model answered, but not as a model server does")
     monkeypatch.setattr(llm.LLM, "chat", chat)
     assert _run(conn, stack)["steps"][-1]["ok"] is None
     bad = {"llm__model_server__kind": "lmstudio"}

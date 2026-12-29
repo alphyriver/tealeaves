@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 
 from . import __version__
 from . import config as cfg
-from . import logs
+from . import logs, model_errors
 from . import words as vocab
 
 # Settings that change what the analysis produces. Connection details, secrets and UI-only keys stay out.
@@ -131,7 +131,7 @@ def model_server(c) -> tuple[str, str]:
         provider = (os.environ.get("READER_MODEL") or "").partition("/")[0]
         return "ollama" if provider in ("", *OLLAMA_PROVIDERS) else "openai", reader.rstrip("/")
     if kind not in MODEL_SERVER_KINDS:
-        raise ValueError(f"llm.model_server.kind must be one of {', '.join(MODEL_SERVER_KINDS)}, not {kind!r}")
+        raise cfg.SettingError(f"llm.model_server.kind must be one of {', '.join(MODEL_SERVER_KINDS)}, not {kind!r}")
     url = c.get("llm.model_server.url") or (BUNDLED_OLLAMA if kind == "ollama" else None) or ""
     return kind, url.rstrip("/")
 
@@ -471,6 +471,8 @@ def describe(conn, row, tz) -> dict:
     (rid, kind, status, pinned, notes, started, finished, models, versions, result, code, chash, scope, check) = row
     if isinstance(result, dict) and isinstance(result.get("error"), str):  # one kept before #479 may have a password
         result = {**result, "error": logs.clean_addresses(result["error"])}
+    if isinstance(result, dict):
+        result = {k: v for k, v in result.items() if k != model_errors.OWN_WORDS}
     return {
         "id": rid, "kind": kind, "what": RUN_KINDS.get(kind, kind.replace("_", " ").capitalize()),
         "who": _who(conn, scope), "status": status, "status_word": STATUS_WORDS.get(status, status.capitalize()),
