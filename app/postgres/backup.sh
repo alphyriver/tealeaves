@@ -92,8 +92,9 @@ once() (
   fi
   bytes=$(stat -c %s "$part") && mv -- "$part" "$BACKUP_DIR/daily/$name" \
     || { discard "$part"; gave_up "the finished backup couldn't be put in $BACKUP_DIR/daily"; }
-  # A weekly copy when the newest one is six days old or more: one every seven days, counted from the first.
-  if [ "$KEEP_WEEKLY" != 0 ] && [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mtime -6 -print -quit)" ]; then
+  # A weekly copy when the newest one is six and a half days old or more: one every seven days, counted from the first.
+  # The limit lies between two nights, since a backup's age also depends on how long the dumps took.
+  if [ "$KEEP_WEEKLY" != 0 ] && [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mmin -9360 -print -quit)" ]; then
     keep_weekly "$name" || weekly=lost
   fi
   prune "$BACKUP_DIR/daily" "$KEEP_DAILY" "$name"
