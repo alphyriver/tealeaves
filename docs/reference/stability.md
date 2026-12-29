@@ -126,13 +126,12 @@ a test compares the tools with it.
 | `check_next` | `kind`?, `batch`?, `limit`? |
 | `check_submit` | `task`, `answer`, `model`? |
 
-### Retired MCP tools
+### Removed MCP tools
 
-Each answers as the tool that replaced it, with a warning in the MCP server's log, until it is removed. Tokens given
-a retired tool were moved to its new name by the migration that retired it. The `work_*` names go before 1.0.0, so 1.x
-never has them.
+No tool is retired at the moment. The names below are gone, so 1.x never has them. A call to one is refused, with an
+error that says which tool to use instead. A token that was given one keeps its access under the new name.
 
-| Retired tool | Answers as | Retired in | Removed in |
+| Removed tool | Use instead | Retired in | Removed in |
 | --- | --- | --- | --- |
 | `work_list` | `check_list` | 0.12.0 | 0.13.0 |
 | `work_next` | `check_next` | 0.12.0 | 0.13.0 |

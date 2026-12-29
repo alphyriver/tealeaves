@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-import tealeaves
 import tealeaves.config as cfg
 from conftest import checks_that_run
 from test_check_jobs import keys  # noqa: F401 - a config and the pseudonym key, as a fixture
@@ -151,23 +150,16 @@ def _tools() -> dict[str, str]:
 
 def test_the_page_lists_every_mcp_tool_with_its_parameters():
     from tealeaves.mcp_server import tokens
-    current, retired = _section("MCP tools").split("### Retired MCP tools")
+    current, removed = _section("MCP tools").split("### Removed MCP tools")
     on_page = {r[0].strip("`"): r[1] for r in _rows(current)}
-    assert on_page == {name: params for name, params in _tools().items() if name not in tokens.RETIRED_TOOLS}
-    assert {r[0].strip("`"): r[1].strip("`") for r in _rows(retired)} == tokens.RETIRED_TOOLS
+    assert on_page == _tools()
+    assert {r[0].strip("`"): r[1].strip("`") for r in _rows(removed)} == tokens.REMOVED_TOOLS
 
 
 def test_every_tool_on_the_page_is_one_a_token_can_be_given():
     from tealeaves.mcp_server import tokens
-    assert set(_tools()) == set(tokens.TOOLS) | set(tokens.RETIRED_TOOLS)
-    assert set(tokens.RETIRED_TOOLS.values()) <= set(tokens.TOOLS)
-
-
-def test_a_retired_tool_takes_the_same_parameters_as_its_new_name():
-    from tealeaves.mcp_server import tokens
-    tools = _tools()
-    for old, new in tokens.RETIRED_TOOLS.items():
-        assert tools[old] == tools[new], old
+    assert set(_tools()) == set(tokens.TOOLS)
+    assert set(tokens.REMOVED_TOOLS.values()) <= set(tokens.TOOLS) and not set(tokens.REMOVED_TOOLS) & set(tokens.TOOLS)
 
 
 def _too_early(retired: str, removed: str) -> bool:
@@ -185,10 +177,9 @@ def test_the_rule_keeps_a_retired_name_until_the_next_major_release():
     assert not _too_early("0.12.0", "1.0.0") and _too_early("0.12.0", "1.1.0") and not _too_early("0.12.0", "2.0.0")
 
 
-def test_a_retired_tool_is_removed_when_the_page_says_and_no_earlier():
-    for old, _new, retired, removed in _rows(_section("MCP tools").split("### Retired MCP tools")[1]):
-        assert not _too_early(retired, removed), f"{old} must keep working longer (the deprecation rule)"
-        assert _version(tealeaves.__version__) < _version(removed), f"remove {old} before {removed} is released"
+def test_no_tool_was_removed_earlier_than_the_rule_allows():
+    for old, _new, retired, removed in _rows(_section("MCP tools").split("### Removed MCP tools")[1]):
+        assert not _too_early(retired, removed), f"{old} had to keep working longer (the deprecation rule)"
 
 
 # ---------- what the MCP tools answer ----------

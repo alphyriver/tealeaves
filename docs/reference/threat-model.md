@@ -22,7 +22,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 - **A signed-in user who isn't an admin.** The user role reads pages and changes nothing.
 - **An AI client with an MCP token.** A token lists and calls only the tools in its scope.
 - **A Grafana user** who can query the tealeaves data source in Explore.
-- **The outside model provider**, if you route a job to it or give a token the reviewing model's work tools.
+- **The outside model provider**, if you route a job to it or give a token the reviewing model's check tools.
 - **Whoever reads the container logs**, such as a log shipper or a shared log server.
 - **A compromised dependency or a bug in one service.** It gets what that container can read.
 - **Someone with root on the server.** Out of scope: they can read every secret file and the database. Encrypt the disk, keep the server patched, and keep the backup key off it.
@@ -73,7 +73,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 ### The outside model
 
-- **Off by default.** Nothing goes to an outside model unless you route a job type to it or give a token the work tools.
+- **Off by default.** Nothing goes to an outside model unless you route a job type to it or give a token the check tools.
 - **What goes out.** Payloads are pseudonymised, checked for names the app knows, and sent only while the privacy checks pass (#3). The first of each kind waits for your approval.
 - **Records.** The outbound log records each one by hash. [privacy.md](privacy.md) has the details.
 
