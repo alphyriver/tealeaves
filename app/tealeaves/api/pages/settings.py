@@ -31,6 +31,7 @@ def _settings(request: Request, section: str, index: bool):
                "signin_now": signin.summary(conn) if section == "account" else "",
                "place": gate.reader_place(c) if section == "sharing" else "",
                "at": _times(conn, c) if section == "schedules" else {},
+               "model": models.set_up(conn, c),
                "roles": models.roles(conn, c) if section == "models" else [],
                "timeouts": models.timeouts(c) if section == "models" else None,
                "switched": {"reader": model_switch.reading(conn, c), "embeddings": model_switch.search(conn, c)}

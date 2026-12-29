@@ -412,8 +412,10 @@ def pipeline(conn) -> dict:
            LEFT JOIN (SELECT DISTINCT message_id FROM message_scores) s ON s.message_id = m.id
            WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     from ..analysis.llm_jobs import current_models
+    from ..models import set_up
 
     c = cfg.Config.load(conn)
+    model = set_up(conn, c)
     skipped_sql, models = tiny.skipped_sql(c), current_models(c, "session_summary")
     # done: conversations whose summary is by the model in use now. older: those still showing a summary by an
     # earlier model (after a model change), which stays on the page until it is written again.
@@ -464,17 +466,17 @@ def pipeline(conn) -> dict:
          "note": ("Every message with text" if scored >= texts else f"{scored:,} of {texts:,} messages with text"
                   + ("; the rest once the import ends" if importing else "")),
          "busy": bool(pending.get("classify"))},
-        {"name": "Summarised", "pct": pct(done, want),
-         "note": ((f"{done:,} of {want:,}" if want else "Track someone to start")
+        {"name": "Summarised", "pct": pct(done, want) if model else 0,
+         "note": "Needs a language model" if not model else ((f"{done:,} of {want:,}" if want else "Track someone to start")
                   + (f" by the current model; {older:,} by an earlier model show{'s' if older == 1 else ''} until each is written again"
                      if older else "")
                   + (f"; {tiny_n:,} short one{'s' if tiny_n != 1 else ''} need{'s' if tiny_n == 1 else ''} none"
                      if tiny_n else "")),
-         "busy": bool(pending.get("session_summary"))},
-        {"name": "Profiles", "pct": pct(profiled, tracked),
-         "note": ("Waits for summaries" if tracked and pending.get("session_summary")
+         "busy": model and bool(pending.get("session_summary"))},
+        {"name": "Profiles", "pct": pct(profiled, tracked) if model else 0,
+         "note": "Needs a language model" if not model else ("Waits for summaries" if tracked and pending.get("session_summary")
                   else f"{profiled} of {tracked} people" if tracked else "Nobody tracked yet"),
-         "busy": any(pending.get(t) for t in ("open_loops", "topics", "person_labels"))},
+         "busy": model and any(pending.get(t) for t in ("open_loops", "topics", "person_labels"))},
     ]
     left = want - done
     eta = None

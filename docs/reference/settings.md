@@ -164,8 +164,8 @@ Addresses, ports, backups, sign-in and storage.
 | `API_TRUSTED_PROXIES` | empty | The addresses your [reverse proxy](../guides/reverse-proxy.md) connects from. Requests from anywhere else are then refused. |  |
 | `API_AUTH_HEADER` | empty | A header your proxy sets once someone has signed in there. Requests without it are refused. |  |
 | `MCP_BIND` | `127.0.0.1` | The address the server for connected apps listens on. |  |
-| `MCP_PUBLISH_PORT` | `8081` | That server's port. |  |
-| `MCP_ALLOWED_HOSTS` | `localhost:8081,127.0.0.1:8081` | The host names apps may reach it by. |  |
+| `MCP_PUBLISH_PORT` | `8081` | That server's port, also in the address on the Apps page. |  |
+| `MCP_ALLOWED_HOSTS` | `localhost:8081,127.0.0.1:8081` | The host names apps may reach it by. By default, only this machine at `MCP_PUBLISH_PORT`. |  |
 | `MCP_TRUSTED_PROXIES` | empty | The addresses the proxy in front of it connects from. |  |
 | `POSTGRES_BIND` | `127.0.0.1` | The address Postgres listens on, for a Grafana outside this stack. |  |
 | `POSTGRES_PUBLISH_PORT` | `5433` | Postgres' port. |  |

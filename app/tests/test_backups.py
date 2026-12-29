@@ -284,13 +284,16 @@ def test_an_old_copy_that_cant_be_deleted_doesnt_fail_the_backup(tmp_path):
 
 
 def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_that_works():
-    # Debian 12's age (1.1.1) can't encrypt to the post-quantum keys that age 1.4 makes by default (#87).
+    # The image's age, Debian's own, can't encrypt to the post-quantum keys that age 1.4 makes by default (#87).
     text = (APP / "postgres" / "backup.sh").read_text()
     assert "grep -q '^age1pq1' \"$RECIPIENT\"" in text
     assert "the public key is a post-quantum one; make a new key with age-keygen -pq=false" in text
     docs = (APP.parent / "docs" / "guides" / "backups.md").read_text()
     assert "age-keygen -pq=false -o tealeaves-backup-key.txt" in docs
     assert "age-keygen -o" not in docs
+    # The image takes whatever age its Debian has, so a version here goes stale (#586)
+    assert not re.search(r"Debian 1\d|\b1\.[12]\.\d", docs)
+    assert "docker compose exec -T backup cat /backups/daily/" in docs.split("## Restoring")[1].split("\n## ")[0]
 
 
 def test_make_secrets_prepares_the_key_file_and_the_folder():
