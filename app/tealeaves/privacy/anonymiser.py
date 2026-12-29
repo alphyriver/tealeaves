@@ -542,7 +542,7 @@ class Locale:
 def locale(regions: tuple[str, ...] = ()) -> Locale:
     unknown = sorted(set(regions) - REGIONS)
     if unknown:
-        raise ValueError(f"anonymiser.regions: no patterns for {', '.join(unknown)} (known: {', '.join(sorted(REGIONS))})")
+        raise cfg.SettingError(f"anonymiser.regions: no patterns for {', '.join(unknown)} (known: {', '.join(sorted(REGIONS))})")
     towns = frozenset().union(*(REGION_TOWNS.get(r, frozenset()) for r in regions))
     return Locale(regions=tuple(regions), towns=towns,
                   patterns=tuple((k, p) for k, p, r in PATTERNS if r is None or r in regions),

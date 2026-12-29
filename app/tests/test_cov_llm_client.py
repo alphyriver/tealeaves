@@ -11,6 +11,7 @@ import pytest
 
 from tealeaves import config as cfg
 from tealeaves import llm as llm_mod
+from tealeaves import model_errors
 from tealeaves.privacy import gate, outbound
 
 SCHEMA = {"type": "object", "properties": {"mood": {"type": "string"}}, "required": ["mood"]}
@@ -147,7 +148,7 @@ def test_a_real_server_error_is_an_error_not_a_wait(make):
     client = make(Gateway(*[httpx.Response(500, text="KeyError: choices")] * 3))
     with pytest.raises(llm_mod.LLMError) as e:
         client.chat("local-reader", [])
-    assert not isinstance(e.value, llm_mod.ModelServerDown) and "KeyError" in str(e.value)
+    assert not isinstance(e.value, llm_mod.ModelServerDown) and "had an error" in str(e.value)
 
 
 def test_outside_unreachable_is_an_error_not_a_wait(make):
@@ -157,11 +158,12 @@ def test_outside_unreachable_is_an_error_not_a_wait(make):
     assert not isinstance(e.value, llm_mod.ModelServerDown)
 
 
-def test_a_bad_request_fails_at_once_with_the_gateway_text(make):
-    gw = Gateway(httpx.Response(400, text="unknown field " + "x" * 1000))
-    with pytest.raises(llm_mod.LLMError, match="LiteLLM 400: unknown field") as e:
+def test_a_bad_request_fails_at_once(make):
+    gw = Gateway(httpx.Response(400, text="unknown field"))
+    with pytest.raises(llm_mod.LLMError) as e:
         make(gw).chat("local-reader", [])
-    assert len(gw.requests) == 1 and len(str(e.value)) < 530  # gateway text is cut to 500 characters
+    assert str(e.value) == "the model's server refused the request, and its own log says why (gateway said 400)"
+    assert len(gw.requests) == 1
     assert not isinstance(e.value, llm_mod.PromptTooLong)
 
 
@@ -318,17 +320,17 @@ def test_embeddings_when_the_gateway_is_down_or_refuses(make):
         make(Gateway(httpx.ConnectError("no"))).embed(["a"])
     with pytest.raises(llm_mod.ModelServerDown, match="502"):
         make(Gateway(httpx.Response(502, text="bad gateway"))).embed(["a"])
-    with pytest.raises(llm_mod.LLMError, match="embeddings 400: wrong model") as e:
+    with pytest.raises(llm_mod.LLMError, match="^the search model's server refused the request") as e:
         make(Gateway(httpx.Response(400, text="wrong model"))).embed(["a"])
     assert not isinstance(e.value, llm_mod.ModelServerDown) and e.value.status == 400  # the status on its own (#69)
     assert llm_mod.LLMError("no status").status is None
 
 
 def test_unreachable_wording_check():
-    assert llm_mod._unreachable(503, "")
-    assert llm_mod._unreachable(500, "httpx.CONNECTERROR")
-    assert not llm_mod._unreachable(500, "ValueError")
-    assert not llm_mod._unreachable(429, "rate limited")
+    assert model_errors.unreachable(503, "")
+    assert model_errors.unreachable(500, "httpx.CONNECTERROR")
+    assert not model_errors.unreachable(500, "ValueError")
+    assert not model_errors.unreachable(429, "rate limited")
 
 
 # ---------- settings that come with the model switch (#82) ----------
