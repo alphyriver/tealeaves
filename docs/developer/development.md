@@ -82,9 +82,9 @@ with `--profile ollama`, or point LiteLLM at the stand-in).
 
 ## Docs
 
-The docs are sorted by who reads them, and [`docs/README.md`](../README.md) lists every page:
+The docs are sorted by who reads them, and `docs/README.md` lists every page, for people reading on GitHub:
 
-- `quick-start.md` and `help.md` are for someone new, and `using/` has a page for each thing the app does.
+- `index.md`, the quick start, and `help.md` are for someone new, and `using/` has a page for each thing the app does.
 - `install/` and `guides/` are for someone running tealeaves. Nobody using or running it needs a page under `developer/`.
 - `reference/` says exactly what the app does and promises. Tests compare parts of it with the code.
 - `developer/` is for changing the code, and `developer/history/` for what is no longer current.
@@ -92,11 +92,14 @@ The docs are sorted by who reads them, and [`docs/README.md`](../README.md) list
 The menu of the website, and the lists in `docs/README.md`, go by what a reader wants to do, not by folder. So a page can change its
 place in the menu without a new address.
 
+The website opens on the quick start. `exclude_docs` in `zensical.toml` keeps `docs/README.md` out of it, as both would have the front
+address, so the strict build fails on a link to that page. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
+
 Ten rules for a page:
 
 1. It answers one question, and its first sentence says which.
 2. What most people need comes first. Exceptions come last, or on a page of their own.
-3. Steps are numbered. Each says what to do, then what you should see.
+3. Steps are numbered, as a list or, on the quick start, as headings. Each says what to do, then what you should see.
 4. It has up to about 1,000 words. Split a longer one, except a reference list.
 5. A page in `using/` has the same parts each time: what it is for, where it is, how to use it, what it needs, how far to trust it.
 6. Features have the names that they have in the app's menu.
