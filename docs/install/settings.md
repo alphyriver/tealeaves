@@ -5,64 +5,27 @@ Everything you can set in an install is a line in `.env`: settings, and the keys
 
 ## Settings
 
-Every config key can be set in `.env`:
+[Every setting](../reference/settings.md) says what each one does, its default, and what a change makes again. Those in capitals,
+such as `BACKUP_AT` and `LLM_READER`, are lines in `.env` as they stand. The others are settings of the app, and each can be a
+line in `.env` too:
 
 - The name is `TEALEAVES__` followed by the key in capitals, with a double underscore for each dot.
     `storage.photos` becomes `TEALEAVES__STORAGE__PHOTOS`, and `analysis.session_gap_hours` becomes
     `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS`. A single underscore stays part of the name.
 - Values are read as YAML: `true`, `4`, `[Alex, Al]`, `{local-reader: my-reader}`. A key whose value is text keeps
     exactly what you wrote, so `TEALEAVES__IMPORT__SCHEDULE=0 3 * * *` needs no quotes.
+- Put a value with a `$`, a `#` or a backslash in it between single quotes, or Compose can read it as something else. The lines
+    that the Settings page shows are quoted where they need it.
 - A key set in the environment wins over the Settings page and over `config.yaml`. The Settings page shows it as
     set in the server's environment and can't change it.
 - After a change of `timezone` in `config.yaml`, run `docker compose restart`, as `up -d` restarts nothing when only that
     file changed. The importer reads it when it starts, and pulls keep to the old time zone until then.
-- Every key and its name are listed in [What 1.x keeps stable](../reference/stability.md#config-keys), and what each one
-    does is in [`config.example.yaml` on GitHub](https://github.com/kissahq/tealeaves/blob/main/app/config/config.example.yaml).
+- For the settings it has a control for, the Settings page shows the line with the value now, under Details. Server lists the
+    others.
 - If a name matches no key, is retired, or has a value the key can't take, the log and the Status page say so.
 
 Single sign-on keeps the names it already had: `TEALEAVES_OIDC_ISSUER`, `TEALEAVES_OIDC_CLIENT_ID` and the
 others in [Signing in](../guides/signing-in.md#set-up-in-the-deploy-config). Its client secret is `OIDC_CLIENT_SECRET`.
-
-### The stack's own settings
-
-These lines in `.env` set up the containers. None has the name of a setting of the app. The `LLM_*` ones are the model
-gateway's, and the app only shows them, under **Settings > Models**.
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `TEALEAVES_TAG` | this file's release | The release to run |
-| `COMPOSE_PROJECT_NAME` | `tealeaves` | The name the containers and volumes start with. Set another for a second install on the same machine |
-| `TZ` | `UTC` | The time zone `BACKUP_AT` is in |
-| `BACKUP_AT` | `02:30` | When the nightly backup runs |
-| `BACKUP_DIR` | `./backups` | Where the backups go, best on another disk |
-| `BACKUP_KEEP_DAILY` | `7` | Nightly copies to keep, at least 1 |
-| `BACKUP_KEEP_WEEKLY` | `4` | Weekly copies to keep, 0 for none |
-| `API_BIND` | `127.0.0.1` | The address the web app listens on |
-| `API_PUBLISH_PORT` | `8080` | The web app's port |
-| `API_TRUSTED_PROXIES` | empty | The addresses your [reverse proxy](../guides/reverse-proxy.md) connects from. Requests from anywhere else are then refused |
-| `API_AUTH_HEADER` | empty | A header your proxy sets once someone has signed in there. Requests without it are refused |
-| `MCP_BIND` | `127.0.0.1` | The address the MCP server listens on |
-| `MCP_PUBLISH_PORT` | `8081` | The MCP server's port |
-| `MCP_ALLOWED_HOSTS` | `localhost:8081,127.0.0.1:8081` | The host names AI clients may reach the MCP server by |
-| `MCP_TRUSTED_PROXIES` | empty | The addresses the proxy in front of the MCP server connects from |
-| `POSTGRES_BIND` | `127.0.0.1` | The address Postgres listens on, for a Grafana outside this stack |
-| `POSTGRES_PUBLISH_PORT` | `5433` | Postgres' port |
-| `GPU` | empty | `nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used |
-| `COMPOSE_PROFILES` | empty | What else to run, with commas between: `ollama`, `obs`, and `names` for the [name-detection model](../guides/name-model.md) |
-| `WORKER_RUNTIME` | as GPU | `runc` runs the worker alone on the processor. Set `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon` with it, or the mood model runs there too, which takes days for a long history |
-| `OLLAMA_RUNTIME` | as GPU | `runc` runs the bundled Ollama alone on the processor, slowly |
-| `OLLAMA_NUM_PARALLEL` | `1` | Requests the bundled Ollama answers at once, to match `analysis.model_slots` |
-| `OLLAMA_NO_CLOUD` | `1` | The bundled Ollama's cloud models are off, and it fetches no list of suggested models from `ollama.com`. `0` allows both |
-| `NAMES_JOB_MEMORY` | `10g` | The memory limit of the job that trains the [name-detection model](../guides/name-model.md) |
-| `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1` |
-| `LLM_READER_API_BASE` | `LLM_API_BASE` | The first model's own address, when it runs on [another server](local-models.md#each-model-on-its-own-server) |
-| `LLM_READER_ALT_API_BASE` | `LLM_API_BASE` | The second model's |
-| `LLM_EMBED_API_BASE` | `LLM_API_BASE` | The embedding model's |
-| `LLM_READER` | `ollama_chat/qwen2.5:14b` | The model that writes summaries and ratings |
-| `LLM_READER_ALT` | `ollama_chat/qwen3:14b` | The second model, for comparing two |
-| `LLM_EMBED` | `ollama/bge-m3` | The embedding model, with 1024 dimensions |
-| `LLM_REQUEST_TIMEOUT` | `600` | Seconds the model gateway waits for one answer. The app has its own limit in Settings, Server, and the lower of the two applies |
-| `LLM_OUTSIDE` | `anthropic/claude-sonnet-5-5` | The outside model, used only by jobs you route to it. Any model LiteLLM supports, as `provider/model` |
 
 ## Keys
 

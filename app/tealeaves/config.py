@@ -445,7 +445,8 @@ def in_yaml(key: str) -> bool:
     return p.exists() and key in (yaml.safe_load(p.read_text()) or {})
 
 
-def load_yaml() -> dict:
+def own_yaml() -> dict:
+    """What config.yaml sets, without the defaults. Retired names are read as the new ones."""
     global _warned_old_names, _warned_unknown
     p = config_path()
     data = yaml.safe_load(p.read_text()) if p.exists() else {}
@@ -462,7 +463,7 @@ def load_yaml() -> dict:
         _warned_unknown = True
         log.warning("config.yaml has keys tealeaves doesn't read: %s. Check their spelling against "
                     "config.example.yaml.", ", ".join(unknown))
-    return _deep_merge(_defaults_here(), data or {})
+    return data or {}
 
 
 def no_gpu() -> bool:
@@ -470,7 +471,11 @@ def no_gpu() -> bool:
     return not os.environ.get("TEALEAVES_GPU", "nvidia")
 
 
-def _defaults_here() -> dict:
+def load_yaml() -> dict:
+    return _deep_merge(defaults_here(), own_yaml())
+
+
+def defaults_here() -> dict:
     """DEFAULTS, with the word list in place of the mood model where the compose file says there is no graphics card
     (GPU in .env, #369): on a processor the model would take days for a long history. A backend you set wins."""
     if not no_gpu():
@@ -591,7 +596,7 @@ def _warn_env(env: EnvSettings) -> None:
             ("retired", env.retired, "The environment uses retired names, read as the new ones: %s. Rename them; a "
                                      "retired name stops working in a later release (docs/reference/stability.md)."),
             ("unknown", env.unknown, "The environment sets names tealeaves doesn't read: %s. Check their spelling "
-                                     "against docs/install/settings.md."),
+                                     "against docs/reference/settings.md."),
             ("problems", env.problems, "The environment sets values tealeaves can't use, so those keys keep their "
                                        "config.yaml or Settings value: %s.")):
         text = ", ".join(items)
@@ -621,6 +626,27 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
 CHOSEN = ("timezone", "metrics.victoriametrics_url")
 
 
+def _quoted(text: str) -> str:
+    """Text as a .env file takes it, so that Compose reads back the same. It takes a $, a # after a space, a quote at the
+    start and spaces at the ends for something else. Between single quotes nothing changes, but they can't hold a quote
+    of their own or end in a backslash."""
+    if text and text == text.strip() and not re.search(r"""[$#'"\\\n]""", text):
+        return text
+    if text and not re.search(r"'|\n|\\$", text) and text == text.strip():
+        return f"'{text}'"
+    for plain, escaped in (("\\", "\\\\"), ('"', '\\"'), ("$", "\\$"), ("\n", "\\n")):
+        text = text.replace(plain, escaped)
+    return f'"{text}"'
+
+
+def env_line(key: str, value: Any) -> str:
+    """The TEALEAVES__* line that sets key to value."""
+    text = value if isinstance(value, str) else yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).strip()
+    if text.endswith("\n..."):
+        text = text[:-4].strip()
+    return f"{env_name(key)}={_quoted(text)}"
+
+
 def env_lines(c: "Config") -> list[str]:
     """TEALEAVES__* lines for every key whose effective value differs from its default, and those of CHOSEN that are set,
     to move a config.yaml (and the Settings page's values) into a compose file. Secrets are files and never config
@@ -634,12 +660,7 @@ def env_lines(c: "Config") -> list[str]:
             continue
         if key not in defaults and value is None:
             continue
-        text = value if isinstance(value, str) else yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).strip()
-        if text.endswith("\n..."):
-            text = text[:-4].strip()
-        if isinstance(value, str) and (not value or value != value.strip() or "\n" in value):
-            text = json.dumps(value)  # quoted, so compose keeps it exactly
-        lines.append(f"{env_name(key)}={text}")
+        lines.append(env_line(key, value))
     return lines
 
 

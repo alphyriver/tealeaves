@@ -654,9 +654,19 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
 .server-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .server-table th, .server-table td { text-align: left; padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--vein); vertical-align: top; overflow-wrap: anywhere; }
 .server-table thead th { font-weight: 500; font-size: 0.82rem; color: var(--ink-soft); border-bottom-color: var(--ink); }
-.server-table tbody th { font: 1rem var(--serif); width: 10rem; overflow-wrap: normal; }  /* names break between words only */
-.server-table .cfgkey { white-space: nowrap; }  /* each key whole, with its comma; a cell with several wraps between them */
-.server-table td:last-child { width: 14.5rem; }  /* about the longest key, so the values keep the room */
+.server-table tbody th { width: 58%; font: 1rem var(--serif); }
+.server-table th .what, .server-table th > code, .server-table td .muted, .server-table td a { display: block; margin-top: 0.2rem; }
+.server-table th .what { font: 0.87rem/1.45 var(--sans); color: var(--ink-soft); }
+.server-table th > code { font-size: 0.76rem; }  /* its line; a command in the text beside it stays in the text */
+.server-table td .muted { font-size: 0.82rem; }
+.server-table td:last-child { width: 11rem; }
+.server-table .label { display: none; }
+.settings .facts { margin-top: 0.45rem; font-size: 0.87rem; }
+.settings .facts summary { width: fit-content; color: var(--ink-soft); }
+.settings .facts dl { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 0.3rem 0.9rem; margin: 0.45rem 0 0; }
+.settings .facts dt { color: var(--ink-soft); }
+.settings .facts dd { margin: 0; }
+.settings .facts .lines code { display: block; }
 
 @media (max-width: 760px) {
   .ratings { grid-template-columns: minmax(0, 1fr); }
@@ -688,6 +698,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .server-table tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--vein); }
   .server-table th, .server-table td { border: 0; padding: 0.1rem 0; }
   .server-table tbody th, .server-table td:last-child { width: auto; }
+  .server-table .label { display: inline; }
   .eventform .span2 { grid-column: auto; }
   .lifelog li { grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; }
   .sample { grid-template-columns: 1fr; }

@@ -48,7 +48,7 @@ Fixes are made for [the newest release only, as the policy on GitHub says](https
 
 ## Config keys
 
-Every key below is read from `config.yaml` (see `app/config/config.example.yaml` for what each one does), and those
+Every key below is read from `config.yaml` ([what each one does](settings.md)), and those
 on the Settings page can also be set there. On start, the log warns about a retired key (read as its new name) and
 about a key tealeaves doesn't read, such as a misspelling.
 

@@ -2,19 +2,24 @@
 
 Every control writes one key in UI_KEYS (config.py). A value changed here wins over config.yaml from then on: the
 row says "Changed here", and one line per section counts them and offers to go back to config.yaml. A key set in the
-server's environment (TEALEAVES__*, #271) wins over both: its control is shown but can't be changed. Settings the
-server reads only when it starts are listed read-only, with their config.yaml key. Sign-in has a page of its own,
+server's environment (TEALEAVES__*, #271) wins over both: its control is shown but can't be changed. Each row's Details
+say its default, where its value comes from and what a change does, from settings_list.py (#395), which also names the
+settings that have no control here: Server lists those, with the line that sets each. Sign-in has a page of its own,
 reached from Account.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from .. import config as cfg, logs, rebuild, runs, schedules
+from markupsafe import Markup, escape
+
+from .. import config as cfg, logs, rebuild, runs, schedules, settings_list
 from .. import words as vocab
+from ..metrics import push
 from ..privacy import outbound
 
 
@@ -165,7 +170,7 @@ SECTIONS = [
     ]),
     Section("models", "Models", "Which model does what, where it runs, and the line that changes it. Models are set on "
             "the server, in files or by the tool that deploys it, so nothing changes on this page.", []),
-    Section("server", "Server", "How the server runs. Most of it is set in config.yaml and read at start-up.", [
+    Section("server", "Server", "How the server runs. Most of it is set in files and read at start-up.", [
         Row("timeout", "Model timeout",
             "How long to wait for one answer. A job that runs out of time three times fails, and the others go on. The "
             "model gateway has a limit of its own, and the lower of the two applies.",
@@ -182,6 +187,9 @@ SIGN_IN = Section("signin", "Sign-in", "Who can open tealeaves and how they prov
 # Until 0.12.0 there were seven sections; their addresses lead to where the settings went. Schedules has a new address
 # because browsers keep the redirect of the old one, which led to Importing in 0.12.0.
 MOVED = {"you": "account", "schedule": "schedules", "privacy": "sharing"}
+REBUILDS_FIGURES = {"importing", "analysis", "server"}
+LEAVES_FIGURES = {"import.edit_recheck_days", "import.platforms.telegram.profile_pictures",
+                  "llm.timeout_seconds"}  # of those sections, what no figure reads
 CONFIRM = ("analysis.session_gap_hours", "analysis.own_model_reads")  # changes that rewrite summaries
 FIELDS = {f.key: f for s in SECTIONS for r in s.rows for f in r.fields}
 
@@ -346,54 +354,91 @@ def summary(section: Section, c: cfg.Config, telegram: bool, reader: str = "") -
             return "Outside model off"
         return "Outside model, " + ("for chosen jobs" if any(cfg.route(c, j) == "outside" for j, _ in ROUTE_ROWS)
                                     else "no job chosen")
-    return "Mostly in config.yaml" if section.id == "server" else ""
+    return "Mostly set in .env" if section.id == "server" else ""
 
 
-def _sampling(c: cfg.Config) -> str:
-    from ..llm import _number
-    thinking = str(c.get("llm.thinking") or "").lower() in ("off", "false", "no")
-    return (f"temperature {_number(c.get('llm.temperature'), 0.2):g}, ratings "
-            f"{_number(c.get('llm.rating_temperature'), 0.0):g}; JSON schema "
-            f"{'on' if c.get('llm.json_schema') else 'off'}, prompt cache {'on' if c.get('llm.cache_prompt') else 'off'}"
-            f", thinking {'off' if thinking else 'as the model does'}")
+def rich(text: str) -> Markup:
+    """A sentence of the settings list for the page: `code` as code, and a link's words without the docs' address."""
+    text = str(escape(re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)))
+    return Markup(re.sub(r"`([^`]+)`", r"<code>\1</code>", text))
 
 
-def _regions(c: cfg.Config) -> str:
-    regions = c.get("anonymiser.regions") or []
-    regions = [regions] if isinstance(regions, str) else regions
-    return ", ".join(str(r) for r in regions) if regions else "none, only the general ones"
+SOURCES = {"environment": "the server's environment", "app": "a change here", "config.yaml": "config.yaml",
+           "default": "the default"}
 
 
-def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
-    """Settings the server reads when it starts: (what, now, its config.yaml keys)."""
-    try:
-        kind, url = runs.model_server(c)
-    except ValueError as e:  # a kind it doesn't know: Settings says so instead of failing
-        kind, url = str(e), ""
-    clf = c.get("analysis.classifier") or {}
-    names = ("local", "outside", "embed")
-    return [
-        ("Time zone for every figure", cfg.tz_name(c), ("timezone",)),
-        ("Country patterns the anonymiser runs", _regions(c), ("anonymiser.regions",)),
-        ("Names asked of the model gateway", ", ".join(str(c.get(f"analysis.models.{k}")) for k in names),
-         tuple(f"analysis.models.{k}" for k in names)),
-        ("Mood scoring", f"{clf.get('backend')}, device {clf.get('device')}", ("analysis.classifier",)),
-        ("Model gateway", c.get("llm.base_url") or "", ("llm.base_url",)),
-        ("Model server", kind + (f", {logs.plain_address(url)}" if url else ""), ("llm.model_server",)),
-        ("How the model answers", _sampling(c),
-         ("llm.temperature", "llm.rating_temperature", "llm.json_schema", "llm.cache_prompt", "llm.thinking")),
-        ("Server for connected apps",
-         (f"On, {c.get('mcp.rate_limit_per_minute')} calls a minute for each token" if c.get("mcp.enabled", True)
-          else "Off") + (f", at {c.get('mcp.public_url')}" if c.get("mcp.public_url") else "")
-         + (f"; the Apps page checks it at {c.get('mcp.internal_url')}" if c.get("mcp.internal_url") else ""),
-         ("mcp.enabled", "mcp.rate_limit_per_minute", "mcp.public_url", "mcp.internal_url")),
-    ]
+def works_out_figures(section: str, key: str) -> bool:
+    """Whether saving this key works the figures out again."""
+    return section in REBUILDS_FIGURES and key not in LEAVES_FIGURES
 
 
-def in_env(env: dict[str, str], keys) -> bool:
-    """Whether the server's environment sets any of keys, or a key under one of them (llm.model_server.url under
-    llm.model_server)."""
-    return any(e == k or e.startswith(k + ".") for k in keys for e in env)
+def details(c: cfg.Config, ui: set[str], section: Section) -> dict[str, dict]:
+    """What each row's Details say (#395): {row id: each field's default, where its value comes from and its line for
+    .env, and what follows a change}."""
+    yaml, out = set(cfg.flatten(cfg.own_yaml())), {}
+    for row in section.rows:
+        fields, after, locked = [], [], all(f.key in c.env for f in row.fields)
+        for f in row.fields:
+            unless = settings_list.BY_KEY[f.key].unless
+            fields.append({"label": f.label, "default": words(f, settings_list.default(f.key, here=True)) +
+                           (f", unless {unless}" if unless else ""),
+                           "source": SOURCES[settings_list.source(c, ui, yaml, f.key)],
+                           "line": cfg.env_line(f.key, current(c, f))})
+            after.append(settings_list.after(f.key, works_out_figures(section.id, f.key), in_file=locked))
+        if fields:
+            out[row.id] = {"fields": fields, "locked": locked,
+                           "after": " ".join(dict.fromkeys(a for a in after if a))}
+    return out
+
+
+def _said(value: Any) -> str:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value) or "none"
+    return settings_list.as_written(value)
+
+
+def is_address(key: str) -> bool:
+    return key.endswith(("url", "endpoint"))
+
+
+def _now(c: cfg.Config, key: str, figures_to: str = "") -> str:
+    """A setting's value now, with what the server makes of it where that is more than the value. An address is shown
+    without a name and password in it. figures_to: where the figures go (push.address)."""
+    if key.startswith("llm.model_server.") and key != "llm.model_server.ids":
+        try:
+            kind, url = runs.model_server(c)
+        except ValueError as e:  # a kind it doesn't know: Settings says so instead of failing
+            kind, url = str(e), ""
+        return kind if key.endswith("kind") else logs.plain_address(url) or "not set"
+    value = figures_to or c.get(key) if key == push.ADDRESS else c.get(key)
+    return _said(logs.plain_address(value) if is_address(key) and value else value)
+
+
+def _source(c: cfg.Config, key: str, source: str, now: str) -> str:
+    """Where the value now comes from. An unset model server is the reading model's own (runs.model_server), and figures
+    can go on to the address they had before 0.13.0 (push.settle_address)."""
+    if source == "default" and key in ("llm.model_server.kind", "llm.model_server.url") and now != _said(c.get(key)):
+        return "the reading model's lines in .env" if os.environ.get("READER_API_BASE") else "the bundled Ollama"
+    if source == "default" and key == push.ADDRESS and now != _said(c.get(key)):
+        return "before 0.13.0, when it was the default"
+    return SOURCES[source]
+
+
+def others(c: cfg.Config, ui: set[str], figures_to: str = "") -> list[tuple[str, list[dict]]]:
+    """The settings without a control on this page, by group: what each is, its value now and its default. figures_to:
+    where the figures go (push.address)."""
+    yaml, out = set(cfg.flatten(cfg.own_yaml())), []
+    for group, (title, _about) in settings_list.GROUPS.items():
+        rows = [{"name": s.name, "what": rich(f"{s.what}. {s.again}".strip()), "key": s.key, "now": (now := _now(c, s.key, figures_to)),
+                 "default": _said(settings_list.default(s.key, here=True)),
+                 "source": _source(c, s.key, settings_list.source(c, ui, yaml, s.key), now), "line": cfg.env_name(s.key),
+                 "elsewhere": settings_list.ELSEWHERE.get(s.key)}
+                for s in settings_list.SETTINGS
+                if s.group == group and s.key not in FIELDS and not settings_list.in_env_only(s.key)]
+        out.append((title, rows))
+    return out
 
 
 def changed_here(c: cfg.Config, yaml: dict, sources: dict, section: Section) -> dict[str, Any]:

@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, jobs, model_switch, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
+from ...metrics import push
 from ...privacy import gate, outbound
 from .. import demo_off, guard, settings_page, signin
 from .shared import _go, render
@@ -24,6 +25,7 @@ def _settings(request: Request, section: str, index: bool):
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
         telegram = tg.state(tg.DbStore(conn)) == "logged_in"
         signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
+        figures_to = push.address(conn, c)
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
                "signin_now": signin.summary(conn) if section == "account" else "",
@@ -40,6 +42,7 @@ def _settings(request: Request, section: str, index: bool):
         role.last = _day_and_time(role.last.astimezone(now.tzinfo), now) if role.last else None
         if role.test:
             role.test["when"] = _day_and_time(datetime.fromtimestamp(role.test["at"], now.tzinfo), now)
+    ui = {key for key, source in sources.items() if source == "ui"}
     fields = {f.key: f for r in sec.rows for f in r.fields}
     changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
                      "yaml": settings_page.words(fields[key], theirs)}
@@ -48,8 +51,8 @@ def _settings(request: Request, section: str, index: bool):
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
                summaries={s.id: settings_page.summary(s, c, telegram, reader) for s in settings_page.SECTIONS},
                signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
-               server=settings_page.server_rows(c) if section == "server" else [], tz=cfg.tz_name(c),
-               env=c.env, rewrites=settings_page.CONFIRM, **ctx)
+               details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
+               tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
@@ -85,14 +88,10 @@ def settings_section(request: Request, section: str):
     return _settings(request, section, index=False)
 
 
-REBUILDS_FIGURES = {"importing", "analysis", "server"}
-LEAVES_FIGURES = {photos.SETTING}  # of those sections, what no figure reads
-
-
 def _after_settings(conn, section: str, changed) -> str:
     """Start the work a section's changed settings call for; says what was started."""
     after, notes = cfg.Config.load(conn), ""
-    if section in REBUILDS_FIGURES and set(changed) - LEAVES_FIGURES:
+    if any(settings_page.works_out_figures(section, key) for key in changed):
         jobs.enqueue(conn, "rollups", {}, priority=30)
         notes += " " + readiness.figures("The figures are being rebuilt.")
     if photos.SETTING in changed and not photos.on(after):

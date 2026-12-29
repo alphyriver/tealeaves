@@ -57,7 +57,5 @@ def test_the_time_zone_comes_from_config_or_utc():
 
 
 def test_settings_show_the_country_patterns():
-    rows = {what: now for what, now, _keys in settings_page.server_rows(_c())}
-    assert rows["Country patterns the anonymiser runs"] == "none, only the general ones"
-    rows = {what: now for what, now, _keys in settings_page.server_rows(_c(anonymiser={"regions": ["sg"]}))}
-    assert rows["Country patterns the anonymiser runs"] == "sg"
+    assert settings_page._now(_c(), "anonymiser.regions") == "none"
+    assert settings_page._now(_c(anonymiser={"regions": ["sg"]}), "anonymiser.regions") == "sg"

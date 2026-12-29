@@ -12,6 +12,7 @@ from test_compose_secrets import EXPECTED, NEVER_FOR_MCP
 
 from tealeaves import auth, keys, models
 from tealeaves import config as cfg
+from tealeaves import settings_list
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
@@ -164,7 +165,7 @@ def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
     assert "`GPU=nvidia`" in guide
     # The word list is only chosen by an empty GPU, so the worker alone on the processor needs the line that names it
     line = "TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon"
-    settings = (ROOT / "docs" / "install" / "settings.md").read_text()
+    settings = (ROOT / "docs" / "reference" / "settings.md").read_text()
     assert line in guide and line in ENV.read_text() and line in re.search(r"^\| `WORKER_RUNTIME`.*$", settings, re.M)[0]
 
 
@@ -301,21 +302,26 @@ def test_the_example_env_sets_only_settings_tealeaves_reads():
     assert not env.unknown and not env.problems and not env.retired
 
 
-def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
-    """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
-    example.env."""
+def test_every_setting_of_the_stack_is_in_the_list_and_the_example_env():
+    """#323, #395: each ${NAME:-default} in the compose file is in the list of settings, with that default, and has a line
+    in example.env."""
     knobs = {}
     for name, default in re.findall(r"(?=\$\{([A-Z][A-Z0-9_]*):-((?:\$\{[^}]*\}|[^}$])*)\})", COMPOSE.read_text()):
         knobs[name] = "LLM_API_BASE" if "${LLM_API_BASE" in default else default or knobs.get(name, "")
     knobs = {k: "as GPU" if v == "${GPU-nvidia}" else v for k, v in knobs.items() if k not in KEYS}
     knobs |= {"GPU": "", "COMPOSE_PROFILES": ""}   # in example.env, GPU is empty; the second is Compose's own
-    guide = (ROOT / "docs" / "install" / "settings.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
-    rows = {name: default.strip("`") for name, default in re.findall(r"^\| `([A-Z0-9_]+)` \| ([^|]+) \|", guide, re.M)}
-    assert set(rows) == set(knobs)
+    assert set(settings_list.STACK) == set(knobs)
     for name, default in knobs.items():
         if name != "TEALEAVES_TAG":  # its default is each release's own
-            assert rows[name] == (default or "empty"), name
-    assert not set(knobs) - set(re.findall(r"^(?:# )?([A-Z0-9_]+)=", ENV.read_text(), re.M))
+            assert settings_list.STACK[name] == (default or "empty"), name
+    lines = dict(re.findall(r"^(?:# )?([A-Z0-9_]+)=([^ \n]*)", ENV.read_text(), re.M))
+    assert not set(knobs) - set(lines)
+    # In "The stack", each line shows the default, but for the two that turn the graphics card off and the one that
+    # turns Ollama's cloud models on.
+    stack = re.findall(r"^# ([A-Z0-9_]+)=", ENV.read_text().split("# --- The stack")[1].split("\n# --- ")[0], re.M)
+    for name in [n for n in stack if n in knobs]:   # a note beside one of them can name a setting of the app
+        if knobs[name] not in ("", "as GPU", "localhost:8081,127.0.0.1:8081") and name not in ("TEALEAVES_TAG", "OLLAMA_NO_CLOUD"):
+            assert lines[name] == knobs[name], name
 
 
 def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
