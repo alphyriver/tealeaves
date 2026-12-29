@@ -140,7 +140,8 @@ def test_the_last_test_and_where_the_extra_check_is_on_in_a_line():
                     "answers with figures only.")
     assert _checks_now(on(True, True), st, timezone.utc).endswith("The extra check is on.")
     assert _checks_now(on(False, False), {"checks": []}, timezone.utc) == (
-        "They haven't been tested on your own chats yet. The extra check is off, so no text from your conversations leaves.")
+        "They haven't been tested on your own chats yet. The extra check is off, so no text from your conversations "
+        "goes to an outside model or a connected app.")
 
 
 def test_the_send_log_shows_eight_then_pages(conn, key):

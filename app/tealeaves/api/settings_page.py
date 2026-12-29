@@ -147,8 +147,8 @@ SECTIONS = [
             [Field("analysis.outside.monthly_token_budget", "int", "Monthly budget", "tokens", low=0, high=10 ** 10)],
             outside=True),
         Row("checks", "Privacy checks",
-            "Anything that leaves goes through these, answers to connected apps included. The extra check has your own "
-            "model reread it: slower, catches more. Text from your conversations leaves only while it is on.",
+            "Anything sent to an outside model or a connected app goes through these. The extra check has your own model "
+            "reread it: slower, catches more. Text from your conversations is sent there only while it is on.",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
              Field("anonymiser.llm_sweep", "bool", "Extra check"),
              Field("anonymiser.llm_sweep_mcp", "bool", "Extra check of figures too, for connected apps"),

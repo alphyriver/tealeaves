@@ -147,7 +147,7 @@ def test_the_privacy_checks_show_and_save_while_the_outside_model_is_off(conn):
     assert when_yes.count("</div>") == when_yes.count("<div")  # closed again: its own <div is before this text, the checks' at its end
     hint = page.split('class="until-yes">')[1].split("</p>")[0]  # it names every setting it stands in for
     assert all(title.lower() in hint for title in re.findall("<h3>([^<]+)</h3>", when_yes))
-    assert "anonymiser." not in when_yes and "answers to connected apps included" in rest
+    assert "anonymiser." not in when_yes and "sent to an outside model or a connected app goes through these" in rest
     for name in ("anonymiser.presidio", "anonymiser.llm_sweep", "anonymiser.llm_sweep_mcp", "anonymiser.dates"):
         assert f'name="{name}"' in rest
     client.post("/settings/sharing", data={"analysis.outside.enabled": "False", "anonymiser.presidio": "on",
