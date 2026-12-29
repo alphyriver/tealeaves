@@ -51,8 +51,9 @@ def _lock(conn, name: str, shared: bool = False, wait_s: int | None = None) -> N
 
 def hold_people(conn, alone: bool = False, wait_s: int | None = None) -> None:
     """Keep anyone from being forgotten until the transaction ends. What stores something about people takes this before it
-    reads who is forgotten: an import for each chat, and Telegram's chat list for each row. Forget takes it alone, so it
-    waits for one chat of a running import at most, and what comes after it finds the person forgotten."""
+    reads who is forgotten: an import for each chat and at its end, Telegram's chat list for each row, a merge, and the
+    choices on the Chats page. Forget and a chat's delete take it alone, so they wait for one chat of a running import at
+    most, and what comes after them finds the person or the chat gone."""
     _lock(conn, "tealeaves.people", shared=not alone, wait_s=wait_s)
 
 
@@ -80,6 +81,7 @@ def _requeue(conn, chat_id: int) -> None:
 def keep_out(conn, chat_id: int) -> bool:
     """Leave a stored chat out of analysis and of every later import. False if there is no such chat, or it is
     deleted; keeping out one that is out already changes nothing."""
+    hold_people(conn)
     if conn.execute("""UPDATE chats SET excluded = true, skipped_reason = 'excluded'
                        WHERE id = %s AND deleted_at IS NULL AND NOT excluded RETURNING id""", (chat_id,)).fetchone():
         _requeue(conn, chat_id)
@@ -90,7 +92,13 @@ def keep_out(conn, chat_id: int) -> bool:
 
 def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
     """Keep out a chat Telegram lists that nothing is stored from: it gets a row of its own, so a pull and an upload
-    both skip it. Returns that row's id, or None for a chat Telegram doesn't list."""
+    both skip it. Returns that row's id, or None for a chat Telegram doesn't list, as one with someone you just forgot."""
+    from .privacy import forget
+
+    hold_people(conn)
+    if forget.is_forgotten(conn, "telegram", f"user{platform_chat_id}") and not conn.execute(
+            "SELECT 1 FROM telegram_dialogs WHERE platform_chat_id = %s AND kind NOT IN ('direct', 'bot')", (platform_chat_id,)).fetchone():
+        return None
     row = conn.execute(
         """INSERT INTO chats (platform, platform_chat_id, kind, title, member_count, member_count_source, excluded,
                               skipped_reason)
@@ -103,6 +111,7 @@ def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
 
 def let_in(conn, chat_id: int) -> bool:
     """Undo keep_out: the chat is analysed again and later imports bring it up to date. False if it wasn't kept out."""
+    hold_people(conn)
     if not conn.execute("""UPDATE chats SET excluded = false, skipped_reason = NULL
                            WHERE id = %s AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""",
                         (chat_id,)).fetchone():
@@ -184,6 +193,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     """
     from .privacy import forget
 
+    hold_people(conn, alone=True, wait_s=PAGE_WAITS_S)
     row = conn.execute("SELECT platform, platform_chat_id, kind FROM chats WHERE id = %s", (chat_id,)).fetchone()
     if not row:
         raise LookupError(chat_id)

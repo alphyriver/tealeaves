@@ -64,7 +64,6 @@ $$ SELECT NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = c) AND NOT EXISTS (
 
 DO $$
 DECLARE
-    unspaced constant text := '[\u0e00-\u109f\u1100-\u11ff\u1780-\u17ff\u3005-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff]';
     chat record;
     named record;
     field text;
@@ -79,20 +78,25 @@ BEGIN
        AND (pg_temp.is_empty(ch.id)
             OR ch.deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id));
 
-    -- A file is often called after its chat. A name that someone else has here as well is left.
+    -- A file is often called after its chat. A name that is in anyone else's here is left, and one of a single word goes only
+    -- where it is the file's whole name. Only a title that is still here says what to look for: Forget took the names away.
     FOR named IN
-        SELECT DISTINCT CASE WHEN title ~ ('^' || unspaced) THEN '' ELSE '(?<![[:alnum:]])' END
-               || regexp_replace(regexp_replace(title, '([^[:alnum:][:space:]])', '\\\1', 'g'), '[[:space:]]+', '[[:space:]_.-]+', 'g')
-               || CASE WHEN title ~ (unspaced || '$') THEN '' ELSE '(?![[:alnum:]])' END AS pattern
-          FROM (SELECT btrim(title) AS title FROM forgotten_chats
+        SELECT DISTINCT words AS pattern,
+               CASE WHEN title ~ '^[[:alnum:]]+$' THEN '^' || words || '(?=([[:space:]]*\([0-9]+\))?(\.[[:alnum:]]+)?$)'
+                    ELSE '(?<![[:alnum:]])' || words || '(?![[:alnum:]])' END AS whole
+          FROM (SELECT title, regexp_replace(regexp_replace(title, '([^[:alnum:][:space:]])', '\\\1', 'g'),
+                                             '[[:space:]]+', '[[:space:]_.-]+', 'g') AS words FROM (SELECT btrim(title) AS title FROM forgotten_chats
                 UNION SELECT btrim(title) FROM telegram_dialogs WHERE kind IN ('direct', 'bot') AND pg_temp.theirs(platform_chat_id)) t
-         WHERE length(title) > 2 OR title ~ ('^' || unspaced || '{2}$')
+                 WHERE title ~ '[[:alnum:]].*[[:alnum:]]') w
     LOOP
-        CONTINUE WHEN EXISTS (SELECT 1 FROM persons WHERE forgotten_at IS NULL AND display_name ~* named.pattern)
+        CONTINUE WHEN EXISTS (SELECT 1 FROM persons, unnest(display_name || nicknames) n
+                               WHERE forgotten_at IS NULL AND n ~* named.pattern)
+                   OR EXISTS (SELECT 1 FROM handles WHERE username ~* named.pattern
+                                OR platform_user_id LIKE 'name:%' AND substr(platform_user_id, 6) ~* named.pattern)
                    OR EXISTS (SELECT 1 FROM chats WHERE title ~* named.pattern AND id NOT IN (SELECT id FROM forgotten_chats))
                    OR EXISTS (SELECT 1 FROM telegram_dialogs WHERE title ~* named.pattern
                                 AND NOT (kind IN ('direct', 'bot') AND pg_temp.theirs(platform_chat_id)));
-        UPDATE imports SET file_name = regexp_replace(file_name, named.pattern, '(forgotten)', 'gi') WHERE file_name ~* named.pattern;
+        UPDATE imports SET file_name = regexp_replace(file_name, named.whole, '(forgotten)', 'gi') WHERE file_name ~* named.whole;
     END LOOP;
     UPDATE imports SET file_name = pg_temp.without_ids(file_name)
      WHERE file_name ~ '[0-9]' AND pg_temp.without_ids(file_name) <> file_name;

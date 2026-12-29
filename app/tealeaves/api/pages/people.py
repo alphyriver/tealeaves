@@ -477,10 +477,11 @@ def set_nicknames(pid: int, nicknames: str = Form("")):
 def forget(pid: int, confirm: str = Form("")):
     if confirm.strip().lower() != "forget":
         return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
-    model_errors.clear_stored()
     try:
         with db.tx() as conn:
             c = cfg.Config.load(conn)
+            chat_store.hold_people(conn, alone=True, wait_s=chat_store.PAGE_WAITS_S)  # nothing is changed if this can't be had
+            model_errors.clear_stored()
             left = leftovers.can_stay(conn, c, person=True)
             gate.before_a_delete(conn, c)
             try:

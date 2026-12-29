@@ -62,7 +62,7 @@ def log():
     """What a container's log gets, with the logging every command sets up, from two loggers: httpx's and one whose
     handler is its own, like uvicorn's."""
     from tealeaves import logs
-    before, hooks, out = logging.getLogRecordFactory(), (sys.excepthook, threading.excepthook), io.StringIO()
+    before, hooks, out = logging.getLogRecordFactory(), (sys.excepthook, threading.excepthook, sys.unraisablehook), io.StringIO()
     handler = logging.StreamHandler(out)
     loggers = [logging.getLogger(n) for n in ("httpx", "tealeaves", "uvicorn")]
     levels = [lg.level for lg in loggers]
@@ -72,7 +72,7 @@ def log():
     logs.setup()
     yield out
     logging.setLogRecordFactory(before)
-    sys.excepthook, threading.excepthook = hooks
+    sys.excepthook, threading.excepthook, sys.unraisablehook = hooks
     for lg, level in zip(loggers, levels):
         lg.removeHandler(handler)
         lg.setLevel(level)

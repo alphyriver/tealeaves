@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import socket
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -391,7 +392,9 @@ def test_forget_waits_for_the_chat_that_an_import_is_storing(conn, tmp_path, mon
 def test_a_page_that_waits_too_long_for_an_import_says_so_and_deletes_nothing(conn, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
+    from tealeaves import model_errors
     monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    monkeypatch.setattr(model_errors, "clear_stored", lambda: pytest.fail("the older errors went, though nothing else did"))
     _import(conn, _export(tmp_path, ONE_TO_ONE))
     chat, ana, web = _one(conn, "SELECT id FROM chats"), _ana(conn), TestClient(app)
     chats.hold_people(conn)  # as an import has them, in the middle of a chat
@@ -660,6 +663,137 @@ def test_forget_leaves_a_chat_of_someone_whose_name_differs_only_in_case(conn, t
     assert conn.execute("SELECT to_jsonb(c) FROM chats c").fetchall() == chat and _one(conn, "SELECT count(*) FROM messages") == 2
 
 
+@needs_db
+@pytest.mark.parametrize("name,nicks,other,files,error", [
+    ("Ana", [], "Ana Vell", {"Ana Vell.json": None, "Ana.json": None}, "no row for Ana Vell"),
+    ("Ana", [], "Ben Orlo", {"Ana Vell.json": None, "Ana (2).json": "(forgotten) (2).json"}, "no row for Ana Vell"),
+    ("Ana Vell", [], "Ana Vell", {"Ana Vell.json": None}, "no row for Ana Vell"),
+    ("Chat Wren", ["Chat"], "Ben Orlo", {"ChatExport.json": None, "Telegram_chat_2024.zip": None,
+                                         "to chat-wren.zip": "to (forgotten).zip"}, "chat wrench"),
+    ("明华", [], "陈明华", {"陈明华.json": None, "明华.json": None}, "陈明华"),
+    ("明华", [], "Ben Orlo", {"陈明华.json": None, "明华.json": "(forgotten).json"}, "陈明华"),
+    ("Max", [], "Ben Orlo", {"result max.json": None}, "max_tokens must be under 4096, max"),
+    ("Dan Key", [], "Ben Orlo", {"Dan.json": None}, "Key (platform, id)=(1) already exists")])
+def test_forget_cuts_nobody_elses_name_and_no_word(conn, name, nicks, other, files, error):
+    pid = _one(conn, "INSERT INTO persons (display_name, nicknames) VALUES (%s, %s) RETURNING id", name, nicks)
+    conn.execute("INSERT INTO persons (display_name) VALUES (%s)", (other,))
+    for file in files:
+        conn.execute("INSERT INTO imports (platform, source, file_name) VALUES ('telegram', 'desktop_json', %s)", (file,))
+    conn.execute("INSERT INTO jobs (queue, type, status, dedupe_key, last_error) VALUES ('cpu', 'rollups', 'failed', 'x', %s)", (error,))
+    forget.forget(conn, pid)
+    assert [x[0] for x in conn.execute("SELECT file_name FROM imports ORDER BY id")] == [new or old for old, new in files.items()]
+    assert _one(conn, "SELECT last_error FROM jobs WHERE status = 'failed'") == error
+
+
+# ---------- the order in which the locks are taken ----------
+
+@needs_db
+def test_the_end_of_a_pull_and_a_forget_wait_for_each_other_in_turn(conn, telegram, monkeypatch):  # noqa: F811
+    """Both change the pull's row: whoever comes second waits before touching it."""
+    from tealeaves.privacy import outbound
+    begun, ending, ran = threading.Event(), threading.Event(), []
+    purge, end = outbound.purge_previews, ta._progress_end
+
+    def slow(*a, **k):
+        out = purge(*a, **k)
+        begun.set()
+        ending.wait(5)
+        time.sleep(0.3)
+        return out
+
+    def ends(c, iid, done):
+        if not ran:
+            ran.append(_elsewhere(lambda other: forget.forget(other, _ana(other))))
+            begun.wait(5)
+            threading.Timer(0.2, ending.set).start()
+        end(c, iid, done)
+    monkeypatch.setattr(outbound, "purge_previews", slow)
+    monkeypatch.setattr(ta, "_progress_end", ends)
+    _pull(conn, telegram, _entity(ANA, "Ana Vell"), histories={ANA: [_msg(1, sid=ANA)]})
+    thread, errors = ran[0]
+    thread.join(20)
+    assert not thread.is_alive() and not errors and _one(conn, "SELECT status FROM imports") == "done"
+    assert _tables_with(conn, str(ANA)) == []
+
+
+@needs_db
+def test_an_import_that_finds_out_who_you_are_and_a_delete_dont_block_each_other(conn, tmp_path, monkeypatch):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP, owner=False))
+    other_you = _one(conn, "INSERT INTO persons (display_name) VALUES ('Me too') RETURNING id")  # as if it hadn't been told
+    conn.execute("UPDATE handles SET person_id = %s WHERE platform_user_id = 'user1'", (other_you,))
+    conn.execute("UPDATE messages SET sender_person_id = %s, is_me = false WHERE is_me", (other_you,))
+    chat, inside, claimed = _one(conn, "SELECT id FROM chats WHERE kind = 'direct'"), threading.Event(), threading.Event()
+    conn.commit()
+    here, claim = chats._people_only_here, people_merge.claim_own_handle
+
+    def slow(*a):
+        out = here(*a)
+        inside.set()
+        claimed.wait(1)
+        return out
+
+    def claims(*a):
+        out = claim(*a)
+        claimed.set()
+        return out
+    monkeypatch.setattr(chats, "_people_only_here", slow)
+    monkeypatch.setattr(people_merge, "claim_own_handle", claims)
+    thread, errors = _elsewhere(lambda other: chats.delete(other, chat))
+    inside.wait(5)
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    thread.join(20)
+    assert not thread.is_alive() and not errors
+    assert conn.execute("SELECT DISTINCT kind FROM messages m JOIN chats c ON c.id = m.chat_id").fetchall() == [("group",)]
+
+
+@needs_db
+def test_a_forget_waits_for_a_merge_of_the_same_person(conn, tmp_path):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP, (BEN, "Ben Orlo")))
+    ids = [_ana(conn), _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = %s", f"user{BEN}")]
+    keep = people_merge.keeper(conn, ids)
+    conn.commit()
+    people_merge.merge_all(conn, ids, keep)  # not committed yet
+    thread, errors = _elsewhere(lambda other: forget.forget(other, keep))
+    thread.join(0.7)
+    assert thread.is_alive()
+    conn.commit()
+    thread.join(20)
+    assert not thread.is_alive() and not errors
+    for said in (str(ANA), str(BEN), "Ana Vell", "Ben Orlo"):
+        assert _tables_with(conn, said) == [], said
+
+
+@needs_db
+def test_keeping_a_chat_out_while_its_person_is_forgotten_stores_nothing(conn, tmp_path):
+    _import(conn, _export(tmp_path, GROUP))
+    tg.record_dialog(conn, str(ANA), "direct", "Ana Vell", None, None)
+    conn.commit()
+    forget.forget(conn, _ana(conn))  # not committed yet
+    got = []
+    thread, errors = _elsewhere(lambda other: got.append(chats.keep_out_unstored(other, str(ANA))))
+    thread.join(0.7)
+    assert thread.is_alive()
+    conn.commit()
+    thread.join(20)
+    assert got == [None] and not errors and _tables_with(conn, str(ANA)) == []
+
+
+@needs_db
+def test_an_import_goes_on_when_a_chat_it_stored_is_deleted_with_its_people(conn, tmp_path, monkeypatch):
+    real, done = chats.hold_people, []
+
+    def hold(c, alone=False, **kw):
+        if c is conn and not alone and not done and _one(c, "SELECT count(*) FROM chats"):
+            c.commit()
+            done.append(1)
+            with db.tx() as other:
+                assert len(chats.delete(other, _one(other, "SELECT id FROM chats"))["people"]) == 1
+        return real(c, alone, **kw)
+    monkeypatch.setattr(chats, "hold_people", hold)
+    assert _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))["status"] == "done" and done
+    assert _one(conn, "SELECT count(*) FROM messages") == 3 and _one(conn, "SELECT count(*) FROM persons") == 3
+
+
 # ---------- people forgotten before (061, allowed by the owner) ----------
 
 def _migrate(conn):
@@ -795,6 +929,30 @@ def test_the_upgrade_leaves_a_file_named_after_someone_else_too(conn):
 
 
 @needs_db
+@pytest.mark.parametrize("how", ["nickname", "username", "html", "nobody"])
+def test_the_upgrade_leaves_a_file_named_after_someone_elses_other_name(conn, how):
+    _older(conn, ANA)
+    _chat(conn, ANA, reason="excluded", title="Kit")
+    pid = _one(conn, "INSERT INTO persons (display_name, nicknames) VALUES ('Kate Moss', %s) RETURNING id", ["Kit"] if how == "nickname" else [])
+    if how in ("username", "html"):
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id, username) VALUES (%s, 'telegram', %s, %s)",
+                     (pid, "name:Kit" if how == "html" else "user9", "kit" if how == "username" else None))
+    for name in ("Kit.json", "first kit.zip"):  # one word is no name inside another file's
+        conn.execute("INSERT INTO imports (platform, source, file_name) VALUES ('telegram', 'desktop_json', %s)", (name,))
+    _migrate(conn)
+    assert [x[0] for x in conn.execute("SELECT file_name FROM imports ORDER BY id")] == \
+        ["(forgotten).json" if how == "nobody" else "Kit.json", "first kit.zip"]
+
+
+@needs_db
+def test_the_last_error_of_a_stopped_upgrade_is_its_own(conn, monkeypatch):
+    import psycopg
+    monkeypatch.setattr(cfg, "sync_yaml_to_settings", lambda c: c.execute("SELECT 1 / 0"))
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        db.migrate()
+
+
+@needs_db
 def test_an_error_of_the_upgrade_quotes_no_id(conn):
     import psycopg
     _older(conn, ANA)
@@ -837,6 +995,7 @@ def test_a_pull_that_was_cut_off_no_longer_names_its_chat(conn):
 @pytest.fixture
 def container_log(capsys):
     """What the container's log gets, with the logging that every command sets up. Returns a function that reads it."""
+    hooks = sys.excepthook, threading.excepthook, sys.unraisablehook
     factory, root, out = logging.getLogRecordFactory(), logging.getLogger(), io.StringIO()
     client, uvicorns = logging.getLogger("httpx"), [logging.getLogger(n) for n in ("uvicorn", "uvicorn.error", "uvicorn.access")]
     levels, handler = {lg: lg.level for lg in (root, client, *uvicorns)}, logging.StreamHandler(out)
@@ -852,6 +1011,7 @@ def container_log(capsys):
         return said
     yield read
     logging.setLogRecordFactory(factory)
+    sys.excepthook, threading.excepthook, sys.unraisablehook = hooks
     root.removeHandler(handler)
     for lg, level in levels.items():
         lg.setLevel(level)
@@ -991,11 +1151,17 @@ def test_what_asyncio_a_thread_and_telethon_log_quotes_nothing(container_log):
     thread = threading.Thread(target=lambda: asyncio.run(fails()), name="reader")
     thread.start()
     thread.join()
+
+    class Odd:
+        def __del__(self):
+            raise ValueError("Ana " + "Vell")
+    Odd()
+    gc.collect()
     telethon = logging.getLogger("telethon.client.updates")
     telethon.info("Got difference for channel %d updates", CLUB)
     telethon.warning("No access_hash in cache for channel %s, will not catch up", CLUB)
     said = container_log()
     assert "Task exception was never retrieved" in said and "Exception in callback" in said and "ZeroDivisionError" in said
-    assert "Exception in thread reader:" in said and "\nValueError\n" in said
+    assert "Exception that nothing could catch:" in said and "Exception in thread reader:" in said and "\nValueError\n" in said
     assert "No access_hash in cache for channel %s" in said and "Got difference" not in said
     assert str(CLUB) not in said and "Ana Vell" not in said

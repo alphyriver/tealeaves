@@ -22,7 +22,7 @@ hash needs the original id to match, so the tombstone itself names nobody.
 
 A one-to-one chat's id is the person's own, so the stubs keep only chat_key() of it, Telegram's chat list loses its row,
 and the id is taken out of the settings, imports, runs and jobs that have it, with the name where an error or a file name
-has that (#584). Migration 061 did the same for people forgotten before 0.13.0.
+has it and it can't be anyone else's (#584). Migration 061 did the same for people forgotten before 0.13.0.
 
 Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
 anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
@@ -170,28 +170,40 @@ def _all_names(conn, pid: int, chat_ids: list[int]) -> set[str]:
     return {n for n in names if len(n) > 1 and not n.lower().startswith("unknown ")}
 
 
-def _finder(names, ids) -> re.Pattern | None:
-    """Finds any of these names and numbers as a whole, a name also with other signs between its words ("ana_vell")."""
-    from .anonymiser import UNSPACED
-
-    def edge(ch: str, look: str) -> str:  # no other letter or digit beside it, in a script that has spaces
-        return "" if UNSPACED.match(ch) else look
-    # by length, so that a longer name goes before one inside it
-    forms = [edge(n[0], r"(?<![^\W_])") + r"[\W_]+".join(map(re.escape, re.findall(r"[^\W_]+", n)))
-             + edge(n[-1], r"(?![^\W_])") for n in sorted(names, key=len, reverse=True) if re.search(r"[^\W_]", n)]
-    numbers = [rf"(?P<id>(?<![0-9])(?:{'|'.join(sorted(ids))})(?![0-9]))"] if ids else []
-    return re.compile("|".join(numbers + forms), re.IGNORECASE) if numbers or forms else None
+def _joined(name: str, between: str) -> str:
+    return between.join(map(re.escape, re.findall(r"[^\W_]+", name)))
 
 
-def _clean_texts(conn, names: set[str], ids: set[str]) -> None:
+def _whole(name: str, between: str) -> str:
+    """A pattern for the name with no letter or digit beside it: "Ana" isn't in "Diana", nor 明华 in 陈明华."""
+    return rf"(?<![^\W_]){_joined(name, between)}(?![^\W_])"
+
+
+def _others_names(conn, pid: int) -> list[str]:
+    """Every name that someone or something else has here."""
+    return [n for (n,) in conn.execute(
+        """SELECT unnest(display_name || coalesce(nicknames, '{}')) FROM persons WHERE id <> %(p)s AND forgotten_at IS NULL
+           UNION SELECT username FROM handles WHERE person_id <> %(p)s
+           UNION SELECT substr(platform_user_id, 6) FROM handles WHERE person_id <> %(p)s AND platform_user_id LIKE 'name:%%'
+           UNION SELECT title FROM chats UNION SELECT title FROM telegram_dialogs""", {"p": pid}) if n]
+
+
+def _clean_texts(conn, pid: int, names: set[str], ids: set[str]) -> None:
     """Take the names and the ids out of the error texts and file names that are kept with jobs, runs and imports. An error
-    can quote either, and an export's file is often called after its chat."""
-    from .names_train import person_forms
-
-    # In an error, only what isn't an ordinary word as well: it is there to be read
-    in_error = _finder({n for n in names if person_forms(None, [n], None, forgotten=True)}, ids)
-    in_name = _finder(names, ids)
-    if in_name is None:
+    can quote either, and an export's file is often called after its chat. Only where it can't be anyone or anything else:
+    a name that is in someone else's stays, and so does one of a single word unless it is a file's whole name, as "Max" is
+    also in max_tokens. After the person's own chats are gone."""
+    others = _others_names(conn, pid)
+    names = {n for n in names if (inside := _joined(n, r"[\W_]+")) 
+             and not any(re.search(inside, o, re.IGNORECASE) for o in others)}
+    several = sorted((n for n in names if len(re.findall(r"[^\W_]+", n)) > 1), key=len, reverse=True)
+    one = [_joined(n, "") for n in names if n not in several]
+    number = [rf"(?P<id>(?<![0-9])(?:{'|'.join(sorted(ids))})(?![0-9]))"] if ids else []
+    in_error, in_file = [re.compile("|".join(p), re.IGNORECASE) if p else None for p in (
+        number + [_whole(n, r"[\s_]+") for n in several],
+        number + [_whole(n, r"[\W_]+") for n in several]
+        + ([rf"\A(?:{'|'.join(one)})(?=(?:\s*\(\d+\))?(?:\.\w+)?\Z)"] if one else []))]
+    if in_file is None:
         return
 
     def clean(text, find=in_error):
@@ -202,7 +214,7 @@ def _clean_texts(conn, names: set[str], ids: set[str]) -> None:
 
     for iid, name, error in conn.execute(
             "SELECT id, file_name, error FROM imports WHERE file_name IS NOT NULL OR error IS NOT NULL ORDER BY id").fetchall():
-        if (new := (clean(name, in_name), clean(error))) != (name, error):
+        if (new := (clean(name, in_file), clean(error))) != (name, error):
             conn.execute("UPDATE imports SET file_name = %s, error = %s WHERE id = %s", (*new, iid))
     for rid, result in conn.execute("SELECT id, result FROM analysis_runs WHERE result ?| %s ORDER BY id",
                                     (list(ERRORS),)).fetchall():
@@ -222,8 +234,8 @@ def forgotten_ids(conn) -> set[int]:
 def forget(conn, pid: int) -> dict:
     """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
 
-    Raises chats.Busy when an import holds one chat for longer than a page waits. The caller removes their VictoriaMetrics series after commit (metrics.push.forget_people) and shows what it returns:
-    what is left to do where that failed.
+    Raises chats.Busy when an import stores one chat for longer than a page waits. The caller removes their VictoriaMetrics
+    series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
@@ -312,7 +324,7 @@ def forget(conn, pid: int) -> dict:
 
     hash_chat_ids(conn, own_ids)  # after the handles, by which hide_excluded knows them
     numbers = {cid for platform, cid in own_ids if platform == "telegram" and cid.isdecimal()}
-    _clean_texts(conn, names, numbers - _group_ids(conn, list(numbers)))
+    _clean_texts(conn, pid, names, numbers - _group_ids(conn, list(numbers)))
 
     conn.execute(
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,

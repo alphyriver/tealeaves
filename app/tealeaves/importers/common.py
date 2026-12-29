@@ -292,6 +292,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
     me_pid = db.ensure_me(conn, c)
     resolver = PersonResolver(conn, platform, me_platform_id, me_pid)
+    conn.commit()  # it can change many rows, when you were someone else before: none is held while a chat is waited for
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")
     tz = cfg.tz(c)  # history_from is a day in your timezone, as every other date
@@ -300,6 +301,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         stats = ImportStats()
         chat_store.hold_people(conn)  # each chat is a transaction: someone can be forgotten between two of them
         forgotten = forgotten_ids(conn)
+        resolver.cache.clear()  # or deleted, or merged into someone else
         chat_store.hold(conn, platform, pc.platform_chat_id)
         other = pc.counterpart_platform_id if pc.kind == "direct" else None
         reason = gone(conn, platform, pc)
@@ -426,6 +428,7 @@ def recover_interrupted(conn) -> list[dict]:
     added too, for an import interrupted by a version from before import_chats.
     """
     out = []
+    chat_store.hold_people(conn)  # before the rows of the imports, which a Forget changes too
     for (iid,) in conn.execute("SELECT id FROM imports WHERE status = 'running' ORDER BY id").fetchall():
         chat_ids = sorted(r[0] for r in conn.execute(
             """SELECT chat_id FROM import_chats WHERE import_id = %(i)s
@@ -481,11 +484,12 @@ def keep_guess(conn, import_id: int, guess: dict) -> None:
 
 def finish_import(conn, import_id: int, stats: ImportStats | None, status: str, error: str | None = None) -> None:
     s = stats or ImportStats()
+    chat_store.hold_people(conn)  # before the import's row, which a Forget changes too
     if s.owner_guess:
         s = replace(s, owner_guess=_guess_now(conn, import_id, s.owner_guess))
     conn.execute(
         """UPDATE imports SET finished_at = now(), messages_new = %s, messages_seen = %s, messages_updated = %s,
-                  chats_skipped = %s, status = %s, error = %s, report = %s WHERE id = %s""",
+                  chats_skipped = %s, status = %s, error = %s, report = coalesce(%s, report) WHERE id = %s""",
         (s.messages_new, s.messages_seen, s.messages_updated, s.chats_skipped, status, error,
          Jsonb(s.report(conn)) if stats else None, import_id),
     )

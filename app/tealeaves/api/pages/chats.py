@@ -158,6 +158,7 @@ def chats_pulling(request: Request, pull: str = Form(""), chat: str = Form(""), 
     with db.tx() as conn:
         # One change at a time: switches pressed quickly are saved side by side, and the first can change the mode.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext('tealeaves.pulling'))")
+        chat_store.hold_people(conn)  # before any chat's row
         c = cfg.Config.load(conn)
         if which == "picked":
             res = _choose_picked(conn, c, pull, id)
@@ -264,6 +265,7 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
                 return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
                     "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
             left = leftovers.can_stay(conn, c)
+            chat_store.hold_people(conn, alone=True, wait_s=chat_store.PAGE_WAITS_S)  # nothing is changed if this can't be had
             model_errors.clear_stored()
             gate.before_a_delete(conn, c)
             try:

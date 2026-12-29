@@ -30,7 +30,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from .. import config as cfg
+from .. import chats as chat_store, config as cfg
 from .. import photos
 from .common import (ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
                      write_chats)
@@ -420,7 +420,8 @@ def _never_pulled(kind: str, kept_out: bool, limit: int) -> str:
 
 
 def _progress_end(conn, iid: int, done: int) -> None:
-    """A pull that ended: how many of its chats it finished, and no chat in hand."""
+    """A pull that ended: how many of its chats it finished, and no chat in hand. Always followed by finish_import."""
+    chat_store.hold_people(conn)  # as there, before the import's row
     conn.execute("UPDATE imports SET chats_done = %s, current_chat = NULL WHERE id = %s", (done, iid))
 
 

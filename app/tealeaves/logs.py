@@ -105,6 +105,12 @@ def _uncaught_in_thread(args) -> None:
         sys.stderr.write(f"Exception in thread {args.thread.name if args.thread else '?'}:\n{said}\n")
 
 
+def _unraisable(args) -> None:
+    """An error where nothing can catch it, as when an object is thrown away. The object isn't named, as its repr can quote."""
+    said = args.exc_type.__name__ if args.exc_value is None else clean_addresses(_traceback(args.exc_value))
+    sys.stderr.write(f"Exception that nothing could catch:\n{said}\n")
+
+
 def setup() -> None:
     """Log to stderr, as every command does. The passwords are taken out as each record is made, so this also holds for
     loggers with handlers of their own, such as uvicorn's, and for the error that ends the process or a thread."""
@@ -113,6 +119,7 @@ def setup() -> None:
     logging.getLogger("telethon").setLevel(logging.WARNING)
     sys.excepthook = _uncaught
     threading.excepthook = _uncaught_in_thread
+    sys.unraisablehook = _unraisable
 
 
 def what(e: BaseException) -> str:
