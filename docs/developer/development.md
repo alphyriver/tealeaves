@@ -82,15 +82,18 @@ with `--profile ollama`, or point LiteLLM at the stand-in).
 
 ## Docs
 
-The docs are sorted by who reads them, and [`docs/README.md`](../README.md) lists every page:
+The docs are sorted by who reads them, and `docs/README.md` lists every page, for people reading on GitHub:
 
-- `quick-start.md` and `help.md` are for someone new, and `using/` has a page for each thing the app does.
+- `index.md`, the quick start, and `help.md` are for someone new, and `using/` has a page for each thing the app does.
 - `install/` and `guides/` are for someone running tealeaves. Nobody using or running it needs a page under `developer/`.
 - `reference/` says exactly what the app does and promises. Tests compare parts of it with the code.
 - `developer/` is for changing the code, and `developer/history/` for what is no longer current.
 
 The menu of the website, and the lists in `docs/README.md`, go by what a reader wants to do, not by folder. So a page can change its
 place in the menu without a new address.
+
+The website opens on the quick start, because `index.md` comes before `README.md` there. So `docs/README.md` isn't on it, and a link to
+that page would lead to the quick start: a test looks for them. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
 
 Ten rules for a page:
 

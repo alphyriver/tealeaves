@@ -1,6 +1,11 @@
 # Quick start
 
-One path, from an empty folder to your first imported chat. You need a machine with Docker and Compose, and Telegram Desktop.
+tealeaves is a private journal of your Telegram conversations, on your own server. It shows what is still open, who you talk to
+and how that changes.
+
+**Want to look first?** The [demo](install/demo.md) runs on invented data, with nothing to set up.
+
+These steps go from an empty folder to your first imported chat. You need a machine with Docker and Compose, and Telegram Desktop.
 No graphics card and no language model are needed yet: [requirements](install/requirements.md) has the details.
 
 1. **Make a folder and download two files:**

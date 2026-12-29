@@ -68,6 +68,8 @@ def main(argv=None) -> int:
                     page.screenshot(path=str(out / f"docs-{name}{'-dark' if scheme == 'dark' else ''}-{width_name}.png"))
                 at[0] = "the search"
                 page.goto(home, wait_until="networkidle")
+                if (title := page.locator("article h1").inner_text()) and not title.startswith("Quick start"):
+                    problems.append(f"the front address ({where}) shows {title!r}, not the quick start")
                 page.keyboard.press("/")
                 page.keyboard.type("reverse proxy")
                 try:

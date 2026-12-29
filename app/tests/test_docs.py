@@ -12,7 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 FOLDERS = {"using", "install", "guides", "reference", "developer"}
-START = {"quick-start.md", "help.md"}  # for someone new, beside docs/README.md (#603)
+START = {"index.md", "help.md"}  # for someone new, beside docs/README.md (#603)
 MOVED = DOCS / "postgres.md"  # where the 0.12.0 Postgres image sends its reader: two lines that lead on
 # Written once and never edited, so they keep the paths of their time: the release notes, the migrations already
 # merged, and the first design documents.
@@ -245,10 +245,25 @@ def test_a_list_the_website_would_break_is_found():
 
 def test_the_website_has_every_page_in_a_menu():
     menus = {title: pages for entry in _site()["nav"] for title, pages in entry.items()}
-    assert menus["Start"][0] == {"Home": "README.md"}
     listed = [page for pages in menus.values() for page in pages if isinstance(page, str)]
     here = {p.relative_to(DOCS).as_posix() for folder in FOLDERS for p in (DOCS / folder).glob("*.md")} | START
     assert set(listed) == here and len(listed) == len(here)
+
+
+def test_the_website_opens_on_the_quick_start():
+    """docs/index.md is what the front address shows: without it, Zensical shows docs/README.md there and says nothing."""
+    assert list(_site()["nav"][0].values())[0][0] == "index.md"
+    assert (DOCS / "index.md").read_text(encoding="utf-8").startswith("# Quick start\n")
+    rules = [line.split() for line in (DOCS / "_redirects").read_text().splitlines() if not line.startswith("#")]
+    assert ["/quick-start/", "/", "302"] in rules and ["/quick-start", "/", "302"] in rules
+
+
+@pytest.mark.parametrize("name", [n for n in SITE_PAGES if n != "docs/README.md"])
+def test_no_page_links_to_the_list_that_the_website_leaves_out(name):
+    """The website would send such a link to the quick start, without a warning."""
+    page = ROOT / name
+    assert not [link for link in _links(_prose(page)) if not re.match(r"[a-z][a-z0-9+.-]*:|//|#", link)
+                and (page.parent / unquote(link.partition("#")[0])).resolve() == DOCS / "README.md"]
 
 
 def test_a_picture_has_a_light_and_a_dark_one_that_the_website_and_github_choose_between():
@@ -267,7 +282,10 @@ def test_a_picture_has_a_light_and_a_dark_one_that_the_website_and_github_choose
 
 def test_the_website_asks_no_other_site_for_anything():
     site = _site()
-    assert site["theme"]["font"] is False and "repo_url" not in site and "analytics" not in site["extra"]
+    assert site["theme"]["font"] is False and "analytics" not in site["extra"]
+    # The theme's own link to the repository fetches its stars from GitHub, wherever it finds this attribute.
+    link = (ROOT / "docs-site/partials/source.html").read_text(encoding="utf-8")
+    assert "<a " in link and "data-md-component" not in link
     assert not any(k in site for k in ("extra_javascript", "plugins"))
     css = (DOCS / "assets" / "site.css").read_text()
     assert "//" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S) and "@import" not in css
