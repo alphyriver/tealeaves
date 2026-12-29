@@ -19,6 +19,29 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
     docker compose exec backup tealeaves-backup.sh once
     ```
 
+    The folder on the server belongs to root. To copy a file out of it without `sudo`, see its name and take it through the
+    service, with that name in place of `NAME`:
+
+    ```bash
+    docker compose exec backup ls -t /backups/daily
+    docker compose cp backup:/backups/daily/NAME .
+    ```
+
+    Two faults in 0.8.0 to 0.12.0 can stop this. 0.13.0 fixes both, and neither harms your data:
+
+    - **It says "another backup is running", and none is.** Run `docker compose restart backup`, then the command above again.
+    - **The backup fails because Postgres doesn't start again after a restart.** `docker compose logs postgres` then says
+        `postgres_password: Permission denied`. Do steps 3 and 4 now, and the build in step 5. Then make the backup with the new
+        version, before you start the rest of it:
+
+        ```bash
+        docker compose up -d postgres backup
+        docker compose exec backup tealeaves-backup.sh once
+        ```
+
+        With the released images, first set `TEALEAVES_IMAGE` and `TEALEAVES_TAG` as step 5 says, then run its
+        `docker compose pull` in place of the build, and add `--no-build` to `docker compose up`. Copy the newest file to another place as above, and go on with the rest of step 5.
+
     Versions before 0.8.0 have no `backup` service. With one of those, let Postgres write the copy. It isn't encrypted, so keep it
     somewhere safe:
 
@@ -65,7 +88,29 @@ imported and analysed since is lost.
     `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app`. Then run `docker compose pull` in place of the build, and add
     `--no-build` to every `docker compose up` below.
 
-3. [Restore the backup](../guides/backups.md#restoring) in place of the live database, and go through
+3. Going back to 0.8.0 to 0.12.0, keep the newer Postgres. Their own doesn't start on a database that is there already, so
+    starting the older version after the restore would fail, with `postgres_password: Permission denied` in the log of `postgres`.
+    Save this as `docker-compose.override.yml` in `app`, with the version you are leaving in place of `X.Y.Z`. If you have
+    that file already, add the `postgres` part to it:
+
+    ```yaml
+    services:
+      postgres:
+        image: ghcr.io/kissahq/tealeaves/app-postgres:X.Y.Z
+        build: !reset null
+    ```
+
+    Then start Postgres. The second command should say `healthy`:
+
+    ```bash
+    docker compose up -d --wait postgres
+    docker compose ps postgres
+    ```
+
+    With your next update to 0.13.0 or later, take the `postgres` part out again before you build or pull the new version, or
+    delete the file if nothing else is in it.
+
+4. [Restore the backup](../guides/backups.md#restoring) in place of the live database, and go through
     [after a restore](../guides/backups.md#after-a-restore). Add `--profile ollama` to the last `docker compose up -d` if you use it. A
     `tealeaves.dump` from before 0.8.0 isn't encrypted, so it skips the `age` line.
 
