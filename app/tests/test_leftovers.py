@@ -129,7 +129,7 @@ def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved
     from tealeaves.privacy import gate
     c = cfg.Config.load(conn)
     places = {}
-    monkeypatch.setattr(gate, "gateway_outside", lambda c: False)
+    monkeypatch.setattr(gate, "gateway_place", lambda c: "lan")
     monkeypatch.setattr(gate, "network_place", lambda c, alias, *_a: places["embedding"])
     monkeypatch.setattr(gate, "_place_from_routes", lambda routes, alias: places["reader"])
     monkeypatch.setattr("tealeaves.runs.read_routes", lambda c, **_kw: [{"alias": "local-reader"}])

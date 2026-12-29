@@ -55,11 +55,11 @@ def test_a_send_is_described_in_counts_only():
 def test_every_part_explains_itself_when_empty(conn, key):
     page = _flat(_client().get("/requests").text)
     for part in ("Nothing is waiting for your OK.", "Approved for 30 days None, so every kind of request asks first.",
-                 "Nothing has left this server.", "They haven&#39;t been tested on your own chats yet.",
+                 "Nothing has been sent yet.", "They haven&#39;t been tested on your own chats yet.",
                  "0 names found in your chats are being replaced; 0 are retired."):
         assert part in page, part
     assert "Once you have messages here" in _flat(_client().get("/requests/checks").text)
-    assert "Nothing has left this server yet." in _client().get("/requests/sent").text
+    assert "Nothing has been sent yet." in _client().get("/requests/sent").text
 
 
 def test_a_waiting_request_can_be_approved_for_its_kind(conn, key, gate_open):

@@ -468,6 +468,65 @@ def test_the_delete_pages_say_may_have_only_while_it_isnt_known(conn, monkeypatc
     assert line() == [did]
 
 
+def _wrote(conn, model):
+    conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, payload)
+                    VALUES ('self_profile', 'k', 'local', %s, 'v1', '{}')""", (model,))
+
+
+@needs_db
+@pytest.mark.parametrize("before", [None, "unknown", "lan"])  # what the version before recorded
+@pytest.mark.parametrize("model, been", [("local-reader", "may"), ("local-reader+stand-ins", None), (None, None)])
+def test_a_place_that_isnt_known_counts_once_something_was_written_from_names(conn, monkeypatch, before, model, been):
+    """Until #464 your own model read names then too, so the delete pages say so (#552). It is kept when what was written
+    is gone and nobody can ask any more, until the model is found on your network, or surely outside it."""
+    from tealeaves import leftovers
+    c = _cfg()
+    if before:
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": before, "base_url": c.get("llm.base_url"), "alias": "local-reader",
+                                             "at": time.time()})
+    if model:
+        _wrote(conn, model)
+    says = _gateway(monkeypatch, 403)
+
+    def now(said):
+        says[0] = said
+        gate.record_place(conn, c)
+        conn.commit()
+        gate._forget_place()
+        assert [x.key for x in leftovers.can_stay(conn, c)] == (["own_outside"] if gate.were_outside(conn, c) else [])
+        return gate.were_outside(conn, c)
+    home, away = (_route("local-reader", "openai/x", api_base=at) for at in (HOME, AWAY))
+    assert now(403) == been
+    conn.execute("DELETE FROM findings")
+    assert now(403) == now(None) == been
+    assert now({"data": []}) == "may" and now(403) == "may"  # it stays outside until the gateway says otherwise
+    assert now(home) is None
+    _wrote(conn, "local-reader")  # read at home
+    assert now(403) is None and now(home) is None
+    assert now(away) == "did" and now(home) == "did"
+
+
+@needs_db
+def test_a_place_that_nobody_can_tell_any_more_counts_too(conn, monkeypatch):
+    """The gateway doesn't answer the worker after the update, so there is only the earlier version's record (#552)."""
+    from tealeaves import leftovers
+    c = _cfg()
+    _gateway(monkeypatch, None)
+    _wrote(conn, "local-reader")
+    conn.commit()
+    assert gate.were_outside(conn, c) is None  # nobody has looked yet, as in the demo
+    old = {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader", "at": time.time() - 86400}
+    cfg.set_state(conn, gate.PLACE_KEY, old)
+    conn.commit()
+    gate._forget_place()
+    [line] = [x.text for x in leftovers.can_stay(conn, c) if x.key == "own_outside"]
+    assert "may have read at an outside address" in line and "The app can't tell where that model runs." in line
+    cfg.set_state(conn, gate.PLACE_KEY, {**old, "rules": gate.PLACE_RULES})  # found on your network since the update
+    conn.commit()
+    gate._forget_place()
+    assert gate.reader_place(c) == "unknown" and gate.were_outside(conn, c) is None
+
+
 @needs_db
 @pytest.mark.parametrize("answer", [403, {}, None])
 @pytest.mark.parametrize("age", [0, gate.RECORD_MAX_SECONDS + 60, 30 * 86400])

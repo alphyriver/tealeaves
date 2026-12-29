@@ -66,7 +66,7 @@ def test_six_sections_and_the_first_opens_on_a_computer(conn):
         "qwen2.5:14b writes summaries", "Mostly in config.yaml"]
     assert 'class="settings wide index"' in page and "Your names" in page and "in seven sections" in page
     page = _text(client.get("/settings/sharing").text)
-    for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
+    for words in ["Sending to an outside model", "No, only my own model", "Asking before a send",
                   "Where each job runs", "Privacy checks",
                   "3 more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget."]:
         assert words in page

@@ -286,7 +286,7 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
     return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
                   sample=example, asked=asked, has_messages=has_messages, text=text,
-                  own_reads=c.get("analysis.own_model_reads") or "names")
+                  own_reads=c.get("analysis.own_model_reads") or "names", place=gate.reader_place(c))
 
 
 @router.get("/requests/names", response_class=HTMLResponse)

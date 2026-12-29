@@ -197,7 +197,7 @@ UI_KEYS = {
     "metrics.min_messages_for_series",
 }
 
-# Jobs that only your own model does, whatever their route says (#400): a question you ask never leaves the server.
+# Jobs that only your own model does, whatever their route says (#400): a question you ask never goes to another one.
 # Their keys stay, as config.yaml files hold them, and any other value is read as local (Config.load).
 OWN_MODEL_ONLY = {"analysis.routes.ask": "ask"}
 JOB_TYPES_WITH_ROUTE = tuple(k for k in DEFAULTS["analysis"]["routes"] if k not in OWN_MODEL_ONLY.values())

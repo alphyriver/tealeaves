@@ -77,7 +77,7 @@ Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password `tea
 
 ## Privacy
 
-- **Your messages stay on your server.** Only the code there and the local model you run read them as written, real names included. There is no telemetry.
+- **Your messages are kept on your server.** Only the code there and a model on your own network read them as written, real names included. There is no telemetry.
 - **Outside models only ever see pseudonymised text.** Names, phone and ID numbers, addresses, places and organisations are replaced with tokens before anything leaves. Sending analysis work to an outside model is off for every job until you turn it on; by default the first payload of each kind waits for your approval, and every payload that leaves is listed on the Requests page.
 - **Grafana can't read text from your chats.** Its database role reads only views of numbers, counts, labels and people's names: no messages, summaries, topics, follow-ups or quotes.
 - **You can forget someone completely**, and their messages are kept out of later imports.

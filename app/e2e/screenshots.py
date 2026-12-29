@@ -123,6 +123,17 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
+def _maybe_outside(on: bool) -> None:
+    """Your own model may have read names at an outside address before the update to #464 (#552)."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.MAYBE_OUTSIDE_KEY}",))
+        if on:
+            cfg.set_state(conn, gate.MAYBE_OUTSIDE_KEY, {"at": clock.time()})
+
+
 def _own_reads(what: str | None) -> None:
     """What your own model reads, as saved in Settings; None: as config.yaml has it."""
     from tealeaves import config as cfg
@@ -845,6 +856,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("events-edit-dark", edit_event, {"dark": True}),
         ("ask", "/ask", {}),
         ("ask-dark", "/ask", {"dark": True}),
+        ("ask-outside", "/ask", {"reader": "outside"}),
         ("ask-answered", "/ask/1", {}),
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
@@ -882,6 +894,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
+        ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
         ("person-merged", f"/people/{mei}", {"merged": True, "open": "[data-key=merges] > summary"}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
@@ -921,6 +934,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-sent-dark", "/requests/sent", {"requests": True, "dark": True}),
         ("requests-checks", "/requests/checks", {}),
         ("requests-checks-dark", "/requests/checks", {"dark": True}),
+        ("requests-checks-stand-ins", "/requests/checks", {"own_reads": "stand_ins"}),
         ("requests-checks-outside", "/requests/checks", {"reader": "outside"}),
         ("requests-checks-unknown", "/requests/checks", {"reader": "unknown"}),
         ("requests-checks-text", "/requests/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
@@ -1076,6 +1090,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _failed_jobs(setup.get("failed_jobs", False))
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     _own_reads(setup.get("own_reads"))
+    _maybe_outside(setup.get("maybe_outside", False))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))

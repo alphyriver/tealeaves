@@ -128,10 +128,10 @@ SECTIONS = [
     Section("sharing", "Sharing", "What may leave this server. Anything that leaves uses stand-ins such as Person_001 "
             "in place of names.", [
         Row("outside", "Sending to an outside model",
-            "With No, every job runs on your own model and nothing is sent to an outside one. With Yes, only the jobs you "
-            "choose are sent, and only while every privacy check passes.",
+            "With No, every job runs on your own model. With Yes, only the jobs you choose are sent to an outside "
+            "one, and only while every privacy check passes.",
             [Field("analysis.outside.enabled", "radio", "Sending to an outside model",
-                   choices=((False, "No, everything stays here"), (True, "Yes, for the jobs I choose")))]),
+                   choices=((False, "No, only my own model"), (True, "Yes, for the jobs I choose")))]),
         Row("asking", "Asking before a send", "Approve a kind of request for 30 days, or be asked about each one.",
             [Field("analysis.outside.require_preview", "choice", "Asking before a send",
                    choices=(("per_job_type", "Approve a kind for 30 days"), ("always", "Ask about every request")))],

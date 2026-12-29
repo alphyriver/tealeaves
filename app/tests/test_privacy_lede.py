@@ -31,7 +31,6 @@ def test_with_sending_off_only_the_reviewing_models_checks_can_ask(conn, key):
     cfg.set_ui_setting(conn, "analysis.outside.enabled", False)
     conn.commit()
     assert "Sending to an outside model is off, so only checks by the reviewing model can ask." in _page("/requests")
-    assert "Your own model reads your chats here, with real names." in _page("/requests/checks")
 
 
 @needs_db
@@ -55,7 +54,46 @@ def test_send_without_asking_and_stand_ins_are_said_plainly(conn, key):
     page = _page("/requests")
     assert "config.yaml lets requests go without asking, so nothing waits here." in page
     assert "until you approve it" not in page
-    assert "with stand-ins in place of real names." in _page("/requests/checks")
+
+
+HOME_ASK = "It also answers your questions on Ask, which never go to an outside model."
+AWAY = ("so it reads your chats, and your questions on Ask, with stand-ins in place of real names. These checks don't hold "
+        "that text back, and a name that the app doesn't know can be missed.")
+
+
+@needs_db
+@pytest.mark.parametrize("reads", ["names", "stand_ins"])
+@pytest.mark.parametrize("place", ["lan", "outside", "unknown"])
+def test_the_checks_page_says_what_your_own_model_reads_and_where(conn, key, monkeypatch, place, reads):
+    """Outside, or at a place that isn't known, it reads stand-ins whatever Settings says, and not on your network (#481)."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "reader_place", lambda c: place)
+    cfg.set_ui_setting(conn, "analysis.own_model_reads", reads)
+    conn.commit()
+    says = {"lan": "Your own model reads your chats on your network, with "
+                   + {"names": "real names. ", "stand_ins": "stand-ins in place of real names, as chosen in Settings. "}[reads] + HOME_ASK,
+            "outside": "Your own model counts as outside your network, " + AWAY,
+            "unknown": "The app can't tell where your own model runs, " + AWAY}
+    page = _page("/requests/checks").replace("&#39;", "'")
+    assert [p for p, words in says.items() if words in page] == [place]
+    assert ("on your network, with" in page) == ("never go to an outside model" in page) == (place == "lan")
+    assert "Anything sent to an outside model or a connected app first goes through these checks" in page
+
+
+@needs_db
+@pytest.mark.parametrize("place, says", [
+    ("lan", "Your own model answers on your network from the conversation summaries, and names the conversations it used. "
+            "Nothing is sent to an outside model."),
+    ("outside", "Your own model answers from the conversation summaries, and names the conversations it used. It counts as "
+                "outside your network, so it reads your question and the summaries with stand-ins in place of real names."),
+    ("unknown", "Your own model answers from the conversation summaries, and names the conversations it used. The app can't "
+                "tell where it runs, so it reads your question and the summaries with stand-ins in place of real names.")])
+def test_the_ask_page_says_where_a_question_goes(conn, key, monkeypatch, place, says):
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "reader_place", lambda c: place)
+    page = _page("/ask").replace("&#39;", "'")
+    assert says in page and ("Nothing is sent to an outside model" in page) == (place == "lan")
 
 
 def test_the_mcp_link_says_it_reloads():
