@@ -132,13 +132,13 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         return out
     pattern = names_train.measured_pattern(names)
     rows = names_train.measured_messages(conn, names, n, seed)
-    anon = an.Anonymiser(conn, c, llm=llm, name_detector=None)
+    anon = an.Anonymiser(conn, c, llm=llm, name_detector=None, saves=False)
     # Neither contacts nor saved finds, as if nobody here were known. The sweep resets the cached list after each
     # find it saves, so the method itself is replaced on this instance rather than the cache emptied once.
     anon._known_names = lambda: []
     with_model = None
     if detector is not None:
-        with_model = an.Anonymiser(conn, c, llm=llm, name_detector=detector)
+        with_model = an.Anonymiser(conn, c, llm=llm, name_detector=detector, saves=False)
         with_model._known_names = lambda: []
 
     def held(f: str) -> bool:
@@ -361,7 +361,7 @@ def cmd_anonymiser_eval(a):
             regions = [regions] if isinstance(regions, str) else list(regions)
             c.data.setdefault("anonymiser", {})["regions"] = sorted({*regions, *BUILTIN_SET_REGIONS})
         llm = None if a.no_sweep else LLM(c, conn)
-        anon = Anonymiser(conn, c, llm=llm)
+        anon = Anonymiser(conn, c, llm=llm, saves=False)
         recall, misses = _recall(anon, rows)
         conn.rollback()  # the test set's pseudonyms are not kept
         with db.tx() as c2:

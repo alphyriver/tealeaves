@@ -192,6 +192,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     base: ParsedChat | None = None
     restore = _cancel_on_sigterm()
     try:
+        from ..privacy import own_names
         from ..privacy.forget import suppression_key
         from ..telegram_account import pullable, record_dialog, selection, wanted
 
@@ -211,6 +212,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 raise SignedOut("the stored session is not logged in")
             me = await client.get_me()
             me_id = f"user{me.id}"
+            own_names.keep(conn, me.id, own_names.full_name(getattr(me, "first_name", None), getattr(me, "last_name", None)),
+                           [getattr(me, "username", None), *(getattr(u, "username", None) for u in getattr(me, "usernames", None) or ())])
+            conn.commit()
 
             def _wanted(ent) -> bool:
                 return _left_alone(ent) is None

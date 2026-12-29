@@ -65,6 +65,7 @@ class FakeTelegram:
         self.dialogs, self.histories, self.hang = dialogs, histories, hang
         self.authorised, self.flood_on, self.fail = authorised, flood_on, fail
         self.flooded = False
+        self.me = SimpleNamespace(id=1)
         self.min_ids: list[tuple[int, int]] = []
         self.client_args = None
 
@@ -85,7 +86,7 @@ class FakeTelegram:
                 return t.authorised
 
             async def get_me(self):
-                return SimpleNamespace(id=1)
+                return t.me
 
             async def iter_dialogs(self):
                 if t.fail:
@@ -173,6 +174,17 @@ def test_the_session_file_is_encrypted_and_read_back(secrets):
 
 
 # --- pulls, with a database -------------------------------------------------------------------------
+
+@needs_db
+def test_a_pull_keeps_what_your_account_is_called(conn, telegram):
+    """#548, also a name it had before."""
+    from tealeaves.privacy import own_names
+    fake = telegram(FakeTelegram([], {}))
+    for last, names in (("Quillfeather", None), ("Marl", [SimpleNamespace(username="zmarl")])):
+        fake.me = SimpleNamespace(id=1, first_name="Zephyrine", last_name=last, username="zquill", usernames=names)
+        assert _run(conn)["status"] == "done"
+    assert own_names.known(conn) == (["Zephyrine Quillfeather", "Zephyrine Marl"], ["zquill", "zmarl"])
+
 
 @needs_db
 def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):

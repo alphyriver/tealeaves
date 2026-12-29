@@ -53,7 +53,7 @@ import psycopg
 from .. import config as cfg
 from .. import db, jobs
 from . import anonymiser as an
-from . import gate, names
+from . import gate, names, own_names
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +151,10 @@ def name_forms(conn) -> dict[str, set[int]]:
     for pid, (display, nicks, usernames) in people.items():
         for f in person_forms(display, nicks, usernames):
             forms[f].add(pid)
+    if (me := db.me_person_id(conn)) is not None:  # your own (#548): unmarked, they would be taught as ordinary words
+        names, usernames = own_names.known(conn)
+        for f in set().union(person_forms(None, None, usernames), *(person_forms(n, None, None) for n in names)):
+            forms[f].add(me)
     return dict(forms)
 
 
@@ -802,7 +806,7 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
     pattern = measured_pattern(set().union(*(g.names for g in groups)))
     read = 0
     for g in groups:
-        anon = an.Anonymiser(conn, c, keyring=keys, llm=llm, name_detector=g)
+        anon = an.Anonymiser(conn, c, keyring=keys, llm=llm, name_detector=g, saves=False)
         anon._known_names = lambda: []  # the method, as a sweep find resets the cached list
         for body in g.messages:
             if keep and read % 50 == 0:

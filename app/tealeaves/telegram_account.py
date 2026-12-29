@@ -113,6 +113,9 @@ class DbStore:
         return dict(zip(self.COLUMNS, row)) if row else {c: None for c in self.COLUMNS}
 
     def save(self, **fields: Any) -> None:
+        if "display_name" in fields:  # a login, or the end of one: your messages still have the name it had (#548)
+            from .privacy import own_names
+            own_names.keep_connected(self.conn)
         cols = list(fields)
         self.conn.execute(
             f"INSERT INTO telegram_account (id, {', '.join(cols)}) VALUES (1, {', '.join(['%s'] * len(cols))}) "
