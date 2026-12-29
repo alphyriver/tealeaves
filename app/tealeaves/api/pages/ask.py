@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, schedules
+from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, models, schedules
 from ...privacy import gate
 from .shared import _int_or_none, render, _tz_name
 from .status import _gpu_paused
@@ -43,12 +43,12 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
         unchecked = gate.unchecked(conn) and gate.why_stand_ins(c)
         refused = gate.embedding_refused(conn, c)  # nothing is sent to the embedding model (#408)
-        place = gate.reader_place(c)
+        place, model = gate.reader_place(c), models.set_up(conn, c)
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
                   summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, refused=refused, error=error,
-                  deleted=deleted, hold=hold, unchecked=unchecked, place=place,
+                  deleted=deleted, hold=hold, unchecked=unchecked, place=place, model=model,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page

@@ -28,6 +28,7 @@ MODEL_KEYS = {"llm_reader_api_key", "llm_reader_alt_api_key", "llm_embed_api_key
 SECRETS = {name: secrets | ({"llm_reader_api_key"} if "model_server_api_key" in secrets else set())
            for name, secrets in EXPECTED.items()} | {"litellm": EXPECTED["litellm"] | MODEL_KEYS}
 PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES",
+             "MCP_PUBLISH_PORT", "COMPOSE_PROFILES",   # the address on the Apps page, and whether the bundled Ollama runs (#586)
              "LLM_READER"}  # the Models page shows the gateway's own lines, with the same meaning (#391)
 
 
@@ -307,6 +308,7 @@ def test_every_setting_of_the_stack_is_in_the_list_and_the_example_env():
     in example.env."""
     knobs = {}
     for name, default in re.findall(r"(?=\$\{([A-Z][A-Z0-9_]*):-((?:\$\{[^}]*\}|[^}$])*)\})", COMPOSE.read_text()):
+        default = default.replace("${MCP_PUBLISH_PORT:-8081}", "8081")   # the hosts have that port in them (#586)
         knobs[name] = "LLM_API_BASE" if "${LLM_API_BASE" in default else default or knobs.get(name, "")
     knobs = {k: "as GPU" if v == "${GPU-nvidia}" else v for k, v in knobs.items() if k not in KEYS}
     knobs |= {"GPU": "", "COMPOSE_PROFILES": ""}   # in example.env, GPU is empty; the second is Compose's own
@@ -322,6 +324,24 @@ def test_every_setting_of_the_stack_is_in_the_list_and_the_example_env():
     for name in [n for n in stack if n in knobs]:   # a note beside one of them can name a setting of the app
         if knobs[name] not in ("", "as GPU", "localhost:8081,127.0.0.1:8081") and name not in ("TEALEAVES_TAG", "OLLAMA_NO_CLOUD"):
             assert lines[name] == knobs[name], name
+
+
+def test_another_port_for_the_mcp_server_is_all_it_takes():
+    """#586: with only MCP_PUBLISH_PORT set, the Apps page showed 8081 and the MCP server refused the new address."""
+    def filled(value: str, env: dict) -> str:   # as Compose does it, the inner ones first
+        while (new := re.sub(r"\$\{([A-Z_]+):-([^${}]*)\}", lambda m: env.get(m[1]) or m[2], value)) != value:
+            value = new
+        return value
+
+    services = _services()
+    hosts, port = services["mcp"]["environment"]["MCP_ALLOWED_HOSTS"], services["mcp"]["ports"][0]
+    shown = services["api"]["environment"]["MCP_PUBLISH_PORT"]
+    for env, number in (({}, "8081"), ({"MCP_PUBLISH_PORT": ""}, "8081"), ({"MCP_PUBLISH_PORT": "18082"}, "18082")):
+        assert filled(hosts, env) == f"localhost:{number},127.0.0.1:{number}"   # this machine, and nothing else
+        assert filled(port, env) == f"127.0.0.1:{number}:8081" and filled(shown, env) == number
+    assert filled(hosts, {"MCP_PUBLISH_PORT": "18082", "MCP_ALLOWED_HOSTS": "mcp.example.com"}) == "mcp.example.com"
+    own = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]["mcp"]   # it has no such line to change
+    assert own["ports"] == ["${MCP_BIND:-127.0.0.1}:8081:8081"] and "localhost:8081," in own["environment"]["MCP_ALLOWED_HOSTS"]
 
 
 def test_the_gateway_config_offers_the_aliases_the_app_asks_for():

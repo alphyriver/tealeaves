@@ -33,7 +33,7 @@ age-keygen -pq=false -o tealeaves-backup-key.txt   # the private key: keep it sa
 age-keygen -y tealeaves-backup-key.txt             # prints the public key, age1...
 ```
 
-The backup service encrypts with the age that Debian 12 packages (1.1.1), which can't use the post-quantum keys that age 1.4 and later make by default (their public keys start `age1pq1`). `-pq=false` makes the kind it can use. age 1.3 also takes the flag; age 1.2 and older don't know it and make only that kind, so leave it out there. With a post-quantum key every backup fails, and the Status page and the service's log say why.
+The backup service encrypts with the age that comes with its Debian image, which can't use the post-quantum keys that age 1.4 and later make by default (their public keys start `age1pq1`). `-pq=false` makes the kind it can use. age 1.3 also takes the flag; age 1.2 and older don't know it and make only that kind, so leave it out there. With a post-quantum key every backup fails, and the Status page and the service's log say why.
 
 On the server, set the public key as `BACKUP_AGE_RECIPIENT` in `.env`. Then take a first backup now rather than tonight:
 
@@ -59,7 +59,16 @@ Three keys are kept apart from the backups, each in its own place: see [Keeping 
 
 ## Restoring
 
-First decrypt the backup on the computer that has the private key. Then copy `tealeaves.dump` to the server's install folder.
+The backups on the server aren't your own account's: the folder belongs to root and the files to the service's user. So opening the folder, or copying a file out of it, says "Permission denied". Let the `backup` container do it, from the folder with your compose file:
+
+```bash
+docker compose exec backup ls -l /backups/daily /backups/weekly
+docker compose exec -T backup cat /backups/daily/tealeaves-2026-12-22-023000.dump.age > tealeaves-2026-12-22-023000.dump.age
+```
+
+The copy is yours, so you can take it to another computer. If the container doesn't run, use `sudo`, such as `sudo cp backups/daily/tealeaves-2026-12-22-023000.dump.age . && sudo chown "$USER" tealeaves-2026-12-22-023000.dump.age`.
+
+Then decrypt the backup on the computer that has the private key. Copy `tealeaves.dump` to the server's install folder.
 
 To restore into a new database next to the live one, for a drill or to look something up:
 

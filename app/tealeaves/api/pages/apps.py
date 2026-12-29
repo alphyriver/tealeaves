@@ -1,6 +1,7 @@
 """Apps: the MCP server's tokens and calls."""
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
@@ -14,7 +15,7 @@ from .shared import render
 router = APIRouter()
 
 CALLS_PAGE = 50
-MCP_PORT = 8081
+MCP_PORT = 8081   # as docker-compose.yml publishes it, unless MCP_PUBLISH_PORT says another
 MCP_SILENT = timedelta(minutes=11)  # two missed beats (one every 5 minutes, #104) and a minute to spare
 MCP_CHECK_SECONDS = 2.0  # the live check (#17) waits this long for the MCP server's /healthz
 
@@ -68,11 +69,13 @@ def _since_words(then: datetime | None, now: datetime) -> str:
 
 
 def _mcp_address(request: Request, c: cfg.Config) -> tuple[str, bool]:
-    """(address, guessed): mcp.public_url from config.yaml, else this page's host on the MCP port."""
+    """(address, guessed): mcp.public_url from config.yaml, else this page's host on the port that the MCP server is
+    published on. app/docker-compose.yml always publishes the same one."""
     url = (c.get("mcp.public_url") or "").strip()
     if url:
         return url, False
-    return f"http://{request.url.hostname or 'localhost'}:{MCP_PORT}/mcp", True
+    port = "" if cfg.older_install() else os.environ.get("MCP_PUBLISH_PORT", "").strip()
+    return f"http://{request.url.hostname or 'localhost'}:{port if port.isdecimal() else MCP_PORT}/mcp", True
 
 
 def _call_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:

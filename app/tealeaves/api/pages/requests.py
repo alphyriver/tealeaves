@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs
+from ... import config as cfg, db, jobs, models
 from ...privacy import gate, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
@@ -114,7 +114,7 @@ def _budget_wait(conn, c, tz) -> dict | None:
             "left": max(budget - outbound.month_tokens(conn), 0)}
 
 
-def _gate_rows(st: dict, tz) -> list[dict]:
+def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
     """The privacy gate's checks (#3) in words: {"ok", "what", "detail"} each, with no names from the chats."""
     rows = []
     for ch in st["checks"]:
@@ -208,12 +208,14 @@ def _gate_rows(st: dict, tz) -> list[dict]:
             what = "Extra check"
             detail = {"off": "Off in Settings, under Privacy checks.",
                       "outside": "Off: your own model is at an outside address, or its address isn't known, so it "
-                                 "never reads what the other passes missed.",
+                                 "never reads what the other passes missed." if model else
+                                 "Off: it needs a language model, and none is set up.",
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
         else:
             what = "Your own model"
-            detail = {"lan": "On this network.",
+            detail = "None is set up." if not model and state != "lan" else {
+                      "lan": "On this network.",
                       "outside": "At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is "
                                  "treated as outside: it reads stand-ins only and the extra check doesn't run.",
                       "unknown": "The app can't tell where it runs: the model gateway didn't answer, refused to say or "
@@ -283,11 +285,11 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         gate_st = gate.status(conn, c)
-        example = _sample(conn, c, text) if asked else None
+        example, model = _sample(conn, c, text) if asked else None, models.set_up(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-    return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
+    return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   sample=example, asked=asked, has_messages=has_messages, text=text,
-                  own_reads=c.get("analysis.own_model_reads") or "names", place=gate.reader_place(c))
+                  own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c))
 
 
 @router.get("/requests/names", response_class=HTMLResponse)

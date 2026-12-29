@@ -86,6 +86,13 @@ def state(conn, alias: str | None = None) -> dict:
     return own if own["down_since"] or own["last_ok"] else every
 
 
+def ever_answered(conn) -> bool:
+    """Whether a model ever answered, or its server ever said that it doesn't have it."""
+    return conn.execute("""SELECT EXISTS (SELECT 1 FROM settings WHERE starts_with(key, %s)
+                             OR (key = %s OR starts_with(key, %s)) AND value->>'last_ok' IS NOT NULL)""",
+                        (f"state.{MISSING}:", f"state.{KEY}", f"state.{KEY}:")).fetchone()[0]
+
+
 def server_down_for_all(conn) -> bool:
     """Whether the gateway, or a server that can't be told from the others, is down: then every model is."""
     return _read(conn, KEY)["down_since"] is not None

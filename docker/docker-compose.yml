@@ -205,6 +205,7 @@ x-app: &app
     API_PORT: "8080"
     MCP_PORT: "8081"
     NAMES_PORT: "8082"
+    COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}   # whether the bundled Ollama is one of them: then a model is set up
     TEALEAVES_GPU: ${GPU-nvidia}   # empty: mood comes from a word list, not a model
     READER_API_BASE: ${LLM_READER_API_BASE:-${LLM_API_BASE:-}}   # the server the app asks about the reader model
     READER_MODEL: ${LLM_READER:-}
@@ -375,6 +376,7 @@ services:
       <<: *appenv
       API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
       API_AUTH_HEADER: ${API_AUTH_HEADER:-}
+      MCP_PUBLISH_PORT: ${MCP_PUBLISH_PORT:-8081}   # for the address on the Apps page
     ports: ["${API_BIND:-127.0.0.1}:${API_PUBLISH_PORT:-8080}:8080"]   # the web app: put it behind your HTTPS proxy
     volumes:
       - data:/data
@@ -395,7 +397,7 @@ services:
     command: ["python", "-m", "tealeaves", "mcp"]
     environment:
       <<: *appenv
-      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:8081,127.0.0.1:8081}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:${MCP_PUBLISH_PORT:-8081},127.0.0.1:${MCP_PUBLISH_PORT:-8081}}
       MCP_TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-}
     ports: ["${MCP_BIND:-127.0.0.1}:${MCP_PUBLISH_PORT:-8081}:8081"]
     volumes:   # the service outside apps reach: no session key, Telegram, sign-in or outside model keys

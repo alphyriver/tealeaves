@@ -80,6 +80,12 @@ name in `LLM_READER` or `LLM_EMBED` with what it lists at `/v1/models`. Only the
 tries every minute, and they carry on by themselves once it is there. A server that refuses a request in words the app
 can't be sure about makes the job fail after three tries instead, and Status shows its answer.
 
+**"No language model is set up."** That is right for an install with [counts only](../install/setups.md#counts-only). If you did
+set one up, its lines don't reach the app: they go in the `.env` next to your compose file, without a `#` in front, and take
+effect with `docker compose up -d`. If you started the bundled Ollama with `--profile ollama`, it hasn't answered yet, and the
+app can't see that flag. Put `COMPOSE_PROFILES=ollama` in `.env` and run `docker compose up -d`: Status then says what it
+waits for.
+
 **"Summaries are paused: the model server isn't answering."** Nothing is lost, and they carry on by themselves once it
 answers. Check that Ollama runs (it starts only with `ollama` in `COMPOSE_PROFILES`), or that the server in `LLM_API_BASE`, or in the model's
 own address line such as `LLM_READER_API_BASE`, can be reached from a container. `127.0.0.1` there means the container itself: use the machine's own address. When the

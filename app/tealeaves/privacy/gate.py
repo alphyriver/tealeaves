@@ -277,6 +277,14 @@ def _was_lan(record: dict) -> bool:
     return record.get("rules") == PLACE_RULES and bool(record.get("was_lan") or record.get("place") == "lan")
 
 
+def ever_at_home(conn) -> bool:
+    """Whether your own model or the embedding model was ever seen on your network, by the worker's records. For what the
+    pages say, and never for what is sent."""
+    from .. import config as cfg
+
+    return bool(_homes(cfg.get_state(conn, PLACE_KEY) or {})) or _was_lan(cfg.get_state(conn, EMBED_KEY) or {})
+
+
 def _kept(conn, key: str, base: str, alias: str) -> str | None:
     """The place in a record about this gateway and model, when it is current. For your own model, outside
     holds however old it is, since it says what that model may not read."""

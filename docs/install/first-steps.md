@@ -3,8 +3,9 @@
 You have signed in after [installing](install.md). These steps get your chats in and read, and each says what you
 should see.
 
-The Overview of a new install has a list of the same steps, which ticks each one once it has happened. Status says at any
-time which parts are ready, and what the others wait for.
+The Overview of a new install has a list of its own, "Setting up", which ticks each step once it has happened. It has most of
+the steps below, and also asks who you are and whether the models answer. It can't see whether you have copied the key, so that
+step is only here. Status says at any time which parts are ready, and what the others wait for.
 
 1. **Copy the key that can't be made again.** `pseudonym.key` is made on the first start. Without it, the stand-ins
     saved in the database can't be turned back into names. This prints it:
@@ -25,7 +26,7 @@ time which parts are ready, and what the others wait for.
 4. **Choose who to track.** On the People page, select 10 to 20 people and press Track. Everyone is counted, but only the
     people you track, and you, get summaries and a profile. The menu then shows how many you track beside People.
 5. **Wait for the readings.** Counts and activity show within minutes of the import. Summaries, topics and follow-ups need a
-    [language model](local-models.md). They follow one conversation at a time as it reads them, which can take hours on a
+    [language model](local-models.md). Without one, the pages say that none is set up. They follow one conversation at a time as it reads them, which can take hours on a
     long history. Under Reading through your chats, Status shows how many are done. Ratings of a person need about 2,000
     words from them.
 6. **Turn on backups.** Each night's backup is recorded as failed until it has a public key to encrypt to:

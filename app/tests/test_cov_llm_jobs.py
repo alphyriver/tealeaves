@@ -40,13 +40,18 @@ class FakeLLM:
     """Answers each job type with valid JSON that cites the S-refs it was given; records every call."""
 
     local_alias, outside_alias, embed_alias = "local-reader", "outside-reader", "local-embed"
-    answered = frozenset()
+    answered = frozenset()   # as LLM keeps it: the names of the models that gave an answer
 
     def __init__(self, answers=None, dims=1024):
         self.calls, self.answers, self.dims = [], answers or {}, dims
 
     def complete_json(self, job_type, messages, schema, route="local", gate=None, with_names=True):
         self.calls.append({"job_type": job_type, "route": route, "messages": messages})
+        out = self._answer(job_type, messages)
+        self.answered |= {self.outside_alias if route == "outside" else self.local_alias}
+        return out
+
+    def _answer(self, job_type, messages):
         user = "\n".join(m["content"] for m in messages if m["role"] == "user")
         if job_type == "anonymiser_sweep":
             return {"items": []}
@@ -82,6 +87,7 @@ class FakeLLM:
         pass
 
     def embed(self, texts):
+        self.answered |= {self.embed_alias}
         return [[0.01] * self.dims for _ in texts]
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups, readiness, words as vocab
+from .. import check_status, db, eligible, follow_ups, models, readiness, words as vocab
 from .. import telegram_account as tg
 from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
@@ -80,7 +80,7 @@ def to_follow_up(conn, today: date) -> dict:
 def recent(conn, c, tz) -> list[dict]:
     """The newest one-to-one conversation with each person you talked to last, summarised or not: "coming" when it is
     still to be, and "left_out" when it won't be because you don't track that person."""
-    only_tracked = bool(c.get("analysis.tracked_only_llm", True))
+    only_tracked, model = bool(c.get("analysis.tracked_only_llm", True)), models.set_up(conn, c)
     rows = conn.execute(
         f"""SELECT * FROM (
                 SELECT DISTINCT ON (p.id) p.id, p.display_name, s.id AS sid, s.started_at, s.message_count,
@@ -91,7 +91,7 @@ def recent(conn, c, tz) -> list[dict]:
                 ORDER BY p.id, s.started_at DESC, s.id DESC) newest
             ORDER BY started_at DESC, sid DESC LIMIT %s""", (only_tracked, RECENT_ROWS)).fetchall()
     return [{"pid": pid, "name": name, "sid": sid, "at": at.astimezone(tz), "messages": n, "summary": summary, "read": read,
-             "coming": theirs and to_read, "left_out": not theirs}
+             "coming": theirs and to_read and model, "left_out": not theirs}
             for pid, name, sid, at, n, summary, read, theirs, to_read in rows]
 
 

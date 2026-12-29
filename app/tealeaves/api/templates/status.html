@@ -21,7 +21,7 @@ Telegram, or by uploading an export of one chat.</p>
 {%- elif st.steps[0].busy %}The worker is splitting new messages into conversations.
 {%- elif st.steps[4].busy %}The worker is updating profiles.
 {%- elif st.running %}The worker is busy with background work.
-{%- else %}Everything imported so far has been read.{% endif %}
+{%- else %}Everything imported so far has been {{ 'read' if model else 'counted' }}.{% endif %}
 {%- endif -%}
 {%- else -%}
 Nothing has been read yet. The first import is listed below as it runs.
@@ -90,7 +90,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% if cover.rows %}
 <section class="wide" data-key="coverage">
 <h2>What has been read{{ example() }}</h2>
-<p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: {{ 'not summarised' if is_demo() else 'waiting for the worker' }}. Outlined: no messages that month.</p>
+<p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: {{ 'not summarised' if is_demo() else 'waiting for the worker' if model else 'not summarised, as no model is set up' }}. Outlined: no messages that month.</p>
 <div class="coverage" tabindex="0" role="region" aria-label="What has been read, month by month">
 {% for r in cover.rows %}<div class="row"><span>{{ r.name }}</span>
 <div class="squares" role="img" aria-label="{{ r.name }}: {{ r.squares|selectattr('state', 'equalto', 'done')|list|length }} of the last 48 months fully summarised">{% for q in r.squares %}<i class="{{ q.state }}" title="{{ q.title }}"></i>{% endfor %}</div></div>
