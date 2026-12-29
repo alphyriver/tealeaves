@@ -12,8 +12,11 @@ filter and sort. Names on other pages lead to the same place.
 
 ## Choose who to track
 
-Press **Track** on the person's page, or select several people on People. You and the people you track get readings by a model.
-Everyone else is only counted. 10 to 20 people is a good start.
+Press **Track** on the person's page, or select several people on People. 10 to 20 people is a good start.
+
+By default, a language model writes summaries, follow-ups and ratings only for the people you track. **Who gets summaries**, under
+Settings, Analysis, can include everyone, which takes much longer. The mood of messages is scored for everyone, tracked or not, and
+so are emotions if you turned them on.
 
 ## What the page shows
 
@@ -40,16 +43,18 @@ At the end of the page you can:
 
 - **Save nicknames** that you use for them. They are replaced too when text leaves your server.
 - **Merge** two copies of the same person.
-- **Forget** them, which deletes your chats with them and what was made from those. It can't be undone.
+- **Forget** them. This deletes your chats with them, their messages in group chats, your questions about them, and what was
+    made from all of those. It can't be undone.
     [Forgetting someone](../reference/privacy.md#forgetting-someone) says what goes and what stays.
 
-**Keep out**, at the top, leaves someone out of the analysis and deletes nothing.
+**Keep out**, at the top, leaves someone out of the analysis. It deletes no messages, but it deletes their profile picture at
+once. **Undo** doesn't bring the picture back; a later Telegram pull can.
 
 ## What it needs
 
-Counts and charts need only an [import](../guides/importing.md). Summaries, topics, follow-ups and most of How the models read them
-need a [language model](../install/setups.md), and that you track the person. Ratings also need about 2,000 words from them in your
-one-to-one chat in the last 180 days. Both numbers are under Settings, Analysis.
+Counts and charts need only an [import](../guides/importing.md). Summaries, topics, follow-ups and most of How the models read
+them need a [language model](../install/setups.md), and that you track the person or have everyone summarised. Ratings also need
+about 2,000 words from them in your one-to-one chat in the last 180 days. Both numbers are under Settings, Analysis.
 
 ## How far to trust it
 

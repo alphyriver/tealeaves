@@ -115,7 +115,8 @@ python -m venv .venv-docs && .venv-docs/bin/pip install --require-hashes -r app/
 ```
 
 A picture is written twice, one line under the other: the light one with `#gh-light-mode-only` at the end of its address, the dark one with
-`#gh-dark-mode-only`. GitHub and the website then show the one that fits. A `<picture>` is hidden on the website.
+`#gh-dark-mode-only`. GitHub and the website then show the one that fits. A `<picture>` can't follow the website's own
+light and dark switch, so use it only for the logo, which the website hides.
 
 Two things look right on GitHub and wrong on the website, so a test looks for them. What belongs to a list item is indented by
 four spaces a level, and a blank line comes before a list. A link out of `docs/` has the file's address on GitHub. A new page goes

@@ -19,15 +19,16 @@ See [importing your chats](guides/importing.md).
 
 ## Your chats and privacy
 
-**Does anything leave my server?** Nothing from your chats, until you connect an outside model or an AI client, or use a model of
-your own at an address outside your network. They get stand-ins in place of names, but a detailed story can still point to a person.
-[Privacy](reference/privacy.md#in-short) has the summary.
+**Does anything leave my server?** Nothing from your chats, until you connect something. Inside your network, a model server on
+another machine gets the real names. Outside it, a model of your own, an outside model or an AI client gets stand-ins in place of
+names, but a detailed story can still point to a person. Wherever they run, a VictoriaMetrics that you connect gets figures, and
+an S3 server gets encrypted profile pictures: see [every outside connection](reference/privacy.md#every-outside-connection).
 
 **Will others see that I use it?** A Telegram pull only reads. It never sends a message or marks one as read, and it shows up only in
 your own list of devices. See [pulling from Telegram](guides/importing.md#pull-straight-from-telegram).
 
-**Can I leave a chat or a person out?** Yes. **Keep out** leaves them out of the analysis and deletes nothing, so you can include them
-again. The button is on the chat's page and on the person's page.
+**Can I leave a chat or a person out?** Yes. **Keep out**, on the chat's page or the person's page, leaves them out of the
+analysis. It deletes no messages, so you can include them again. For a person, it deletes their profile picture at once.
 
 **How do I remove someone for good?** Use **Forget**, at the end of [their page](using/person.md#names-merging-and-forgetting). It
 can't be undone, and [some things stay](reference/privacy.md#forgetting-someone), such as earlier backups.
@@ -37,8 +38,8 @@ only on the machine it runs on.
 
 ## What the pages show
 
-**Why does someone have no summaries?** Only people you track get them, and only for one-to-one chats. They also need a language
-model, and a long history can take hours. **Status** shows how far it is.
+**Why does someone have no summaries?** By default, only people you track get them, and only for one-to-one chats. They also need a
+language model, and a long history can take hours. **Status** shows how far it is.
 
 **Why does someone have no ratings?** They need about 2,000 words from that person in your one-to-one chat in the last 180 days.
 See [what the page needs](using/person.md#what-it-needs).

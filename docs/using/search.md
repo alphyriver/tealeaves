@@ -38,8 +38,9 @@ leaves your server when you do.
 ## What it needs
 
 Finding people and chats needs only an [import](../guides/importing.md). Search by meaning needs a language model, a search model
-and summaries, so it finds only one-to-one conversations with people you track, unless you have everyone summarised.
-[Three ways to set up](../install/setups.md) has both models. The Ask page says how many conversations can be searched so far.
+on your own network, and summaries. It finds only one-to-one conversations with people you track, unless you have everyone
+summarised. It is off while the search model is outside your network, or tealeaves can't tell where it runs. [Three ways to set
+up](../install/setups.md) has both models. The Ask page says how many conversations can be searched so far.
 
 ## How far to trust it
 

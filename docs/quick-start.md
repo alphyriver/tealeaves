@@ -28,18 +28,20 @@ No graphics card and no language model are needed yet: [requirements](install/re
 4. **Sign in.** Open <http://127.0.0.1:8080> on the same machine. The user name is `admin`, with your password. You should see
     the Overview, with "Nothing has been read yet."
 
-5. **Export one chat.** In Telegram Desktop, open a chat with one other person, then its three-dot menu, then **Export chat
-    history**. Leave photos and files out, and choose JSON as the format. You should get a folder with a `result.json` in it.
+5. **Export one chat.** In Telegram Desktop, signed in to your own account, open a one-to-one chat in which you have both written.
+    Open its three-dot menu, then **Export chat history**. Leave photos and files out, and choose **Machine-readable JSON**. You
+    should get a folder with a `result.json` in it.
 
 6. **Upload it.** In tealeaves, open **Import** and go to **Upload an export**. Choose the `result.json` and press **Upload**.
     You should see "Export saved." The importer picks the file up within a minute.
 
 7. **Check that it knows who you are.** Open **Chats** and select the import under **Recent imports**. When it is done, the page
     should show how many messages were added and, under **Who you are**, your own name.
+    If that part is missing, nobody was recognised as you yet: upload a chat in which you wrote too.
     [Someone else was taken as you](guides/importing.md#if-someone-else-was-taken-as-you) says what to do if it is another name.
 
 8. **Open the person.** Go to **People** and select their name. You should see how many messages you have exchanged and since
-    when. Charts of when you talk, and who writes more, follow within minutes.
+    when. Charts follow within minutes. The one of who writes more covers the last 12 months, so it is missing for an older chat.
 
 That is a working install. It counts your messages, and nothing from your chats has left your server.
 
