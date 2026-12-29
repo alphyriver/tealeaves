@@ -27,6 +27,7 @@ def _settings(request: Request, section: str, index: bool):
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
                "signin_now": signin.summary(conn) if section == "account" else "",
+               "place": gate.reader_place(c) if section == "sharing" else "",
                "at": _times(conn, c) if section == "schedules" else {},
                "roles": models.roles(conn, c) if section == "models" else [],
                "timeouts": models.timeouts(c) if section == "models" else None,

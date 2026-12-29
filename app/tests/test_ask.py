@@ -545,7 +545,7 @@ def test_the_menu_and_the_privacy_checks_name_the_ask_page(conn):
     from pathlib import Path
     tpl = Path(__file__).resolve().parents[1] / "tealeaves" / "api" / "templates"
     assert "{{ entry('/ask', 'Ask') }}" in (tpl / "base.html").read_text()
-    assert "answered here by your own model and never sent out" in (tpl / "requests_checks.html").read_text()
+    assert "your questions on Ask" in (tpl / "requests_checks.html").read_text()
     assert 'data-live-every="off"' in (tpl / "ask_question.html").read_text()
     js = (tpl.parent / "static" / "live.js").read_text()
     assert 'liveEvery === "off"' in js
@@ -656,7 +656,7 @@ def test_another_model_for_questions_is_read_as_your_own_and_said(conn, chat, no
 
     assert says() == ""
     no_yaml.write_text("analysis: {routes: {ask: outside}}")
-    assert "in config.yaml, but questions never leave this server" in says()
+    assert "in config.yaml, but only your own model answers questions" in says()
     conn.execute("INSERT INTO settings (key, value, source) VALUES ('analysis.routes.ask', '\"outside\"', 'ui')")
     conn.commit()
     assert "Clear the old choice" in says()

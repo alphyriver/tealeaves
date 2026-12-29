@@ -71,6 +71,7 @@
 {%- elif r.id == 'length' and short_effect %} {{ short_effect }}
 {%- elif r.id == 'timeout' %} <a href="/settings/models#timeout">How the two limits work</a>{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
+{% if r.id == 'outside' and place != 'lan' and not is_demo() %}<p>No doesn't keep text on your network now: {{ 'your own model counts as outside it' if place == 'outside' else "the app can't tell where your own model runs" }}. It still reads your chats, with stand-ins in place of real names.</p>{% endif %}
 {% for f in r.fields if f.key in env %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
 {% for f in r.fields if f.key in rewrites and demo_off('rewrite') %}<p id="demo-{{ fid(f) }}">{{ demo_off('rewrite') }}</p>{% endfor %}
 </div>
