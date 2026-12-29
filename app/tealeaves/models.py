@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import config as cfg, health, model_download, model_errors, runs
+from . import config as cfg, health, jobs, model_download, model_errors, rebuild, runs
 from .analysis import retrieval
 from .privacy import gate
 
@@ -406,15 +406,32 @@ def _needed(c) -> list[tuple[str, str]]:
     return list(zip(_local(c), ("reading", "search")))
 
 
+def _uses(c, job_type: str) -> set[str]:
+    """Which of your own models a type of job can't do without, as in _needed(). A job for the outside model needs the
+    reading model too: that makes the extra check of what it sends."""
+    also = {"search"} if _also_search(c) and job_type in retrieval.QUERIES else set()
+    return {use for use, types in model_download.NEEDED_BY.items() if job_type in types} | also
+
+
 def held(conn, c) -> set[str]:
     """The types of job that wait now, because a model they need isn't there or its server isn't answering."""
-    out = model_download.held(conn)
-    for alias, use in _needed(c):
-        if health.waiting(conn, alias):
-            out |= model_download.NEEDED_BY[use]
-    if _also_search(c) and "embed_sessions" in out:
-        out |= retrieval.QUERIES.keys()
-    return out
+    away = {use for uses in (model_download.state(conn) or {"for": {}})["for"].values() for use in uses}
+    away |= {use for alias, use in _needed(c) if health.waiting(conn, alias)}
+    return {t for t in jobs.CHAT_TYPES | model_download.NEEDED_BY["search"] if _uses(c, t) & away}
+
+
+def left(conn, c) -> dict[str, set[str]]:
+    """The types of job that the worker leaves alone now, by what they wait for. Status goes by the same (readiness)."""
+    return {"model": held(conn, c),
+            # They would only be refused, one after another (#467)
+            "names": {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"} if gate.unchecked(conn) else set(),
+            "hours": set() if rebuild.in_llm_hours(c) else set(jobs.MODEL_TYPES)}
+
+
+def downloading(conn, c, job_type: str) -> dict[str, str | None]:
+    """The missing models that a type of job waits for, each with why its download failed, or None."""
+    now = model_download.state(conn) or {"for": {}, "failed": {}}
+    return {name: now["failed"].get(name) for name, uses in now["for"].items() if _uses(c, job_type) & set(uses)}
 
 
 def _also_search(c) -> bool:
@@ -480,8 +497,9 @@ def stops(conn, c) -> list[dict]:
 
 def stopped(conn, c, job_type: str) -> str:
     """What this type of job waits for while a model it needs isn't there, in words for the parts list, or ""."""
+    uses = _uses(c, job_type)
     for alias, use in _needed(c):
-        if job_type not in model_download.NEEDED_BY[use]:
+        if use not in uses:
             continue
         if gone := lacking(conn, c, alias):
             return f"For the {'language' if use == 'reading' else 'search'} model {gone['model']}, which the model server " \

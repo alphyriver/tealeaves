@@ -1159,7 +1159,7 @@ def test_jobs_wait_for_the_name_check_while_the_place_isnt_known(conn, wire, mon
     assert "The app can&#39;t tell where your own model runs, so each text is read for names" in client.get("/status").text
     assert "Waiting for the name check: the app can&#39;t tell where your own model runs" in client.get(f"/ask/{qid}").text
     monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)
-    assert readiness._held_up(conn, c, True).endswith("as the app can't tell where your own model runs.")
+    assert readiness._whys(conn, c, ("session_summary",))["session_summary"].endswith("as the app can't tell where your own model runs.")
     _now(conn, wire)
     gate.clear_unchecked(conn, c)
     assert not gate.unchecked(conn)

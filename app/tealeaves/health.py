@@ -135,6 +135,12 @@ def gateway_answered(conn) -> None:
         _up(conn, KEY)
 
 
+def gateway_down(conn) -> bool:
+    """Whether the model gateway itself isn't answering, as far as is known: then no model does, an outside one neither."""
+    s = _read(conn, KEY)
+    return s["down_since"] is not None and s["gateway"]
+
+
 def mark_missing(conn, alias: str, model: str, answered: Iterable[str] = ()) -> None:
     """The server of this model said that it doesn't have it, so it is up. answered: the models that did answer in the
     same job."""

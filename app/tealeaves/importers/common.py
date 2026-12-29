@@ -385,11 +385,14 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
 
 
 def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:
-    """An edited message loses its scores. The session it sits in gets a new content hash when sessions are
-    rebuilt, which makes its summary rerun and the older finding superseded."""
+    """A message whose text was edited loses its scores until it is scored again, for which the database queued it. An edit
+    that left the text as it was, such as one of a link's preview, keeps them: nothing would score it again (#599). The
+    session it sits in gets a new content hash when sessions are rebuilt, which makes its summary rerun and the older
+    finding superseded."""
     conn.execute(
-        """DELETE FROM message_scores WHERE message_id =
-             (SELECT id FROM messages WHERE chat_id = %s AND platform_message_id = %s)""",
+        """DELETE FROM message_scores WHERE message_id = (
+             SELECT id FROM messages m WHERE chat_id = %s AND platform_message_id = %s
+               AND (body IS NULL OR EXISTS (SELECT 1 FROM message_rescore q WHERE q.message_id = m.id)))""",
         (chat_id, platform_message_id),
     )
 

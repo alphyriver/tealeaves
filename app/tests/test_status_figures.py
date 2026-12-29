@@ -197,7 +197,9 @@ def test_status_counts_both_kinds_while_the_place_isnt_known(conn, monkeypatch, 
     assert note.startswith(f"{done} of 4") and (f"{4 - done} by an earlier model" in note) == (done < 4)
 
 
-def test_the_lede_says_the_time_left(conn):
+def test_the_lede_says_the_time_left(conn, monkeypatch):
+    from tealeaves import jobs
+    monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)
     chat_id, _pid = _seed(conn, sessions=4)
     conn.execute("INSERT INTO jobs (queue, type, scope, dedupe_key) VALUES ('gpu', 'session_summary', '{}', 'k')")
     _summaries(conn, 30, 60, took=30, model="local-reader")

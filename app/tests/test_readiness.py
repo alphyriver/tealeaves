@@ -103,7 +103,9 @@ def test_each_state_says_what_it_waits_for_or_what_to_do(conn):
     assert _parts(conn)["readings"][0] == "Waiting"
     health.mark_down(conn, "refused")
     assert _parts(conn)["readings"] == ("Waiting", "For the model server, which isn't answering. The worker tries it again every minute.")
-    _job(conn, "session_summary", "running", "r")
+    _job(conn, "session_summary", "running", "r")  # the one that tries whether it is back
+    assert _parts(conn)["readings"][1].startswith("For the model server, which isn't answering.")
+    health.mark_ok(conn, "local-reader")
     assert _parts(conn)["readings"] == ("Working", "Running now, with 1 more to go.")
     lock.execute("SELECT pg_advisory_unlock_all()")  # closing alone lets go of it a moment later, which can be too late here
     lock.close()
