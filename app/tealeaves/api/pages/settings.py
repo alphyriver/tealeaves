@@ -51,7 +51,7 @@ def _settings(request: Request, section: str, index: bool):
     r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page,
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
                summaries={s.id: settings_page.summary(s, c, telegram, reader, known) for s in settings_page.SECTIONS},
-               known_names=known, signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
+               known_names=settings_page.not_set(c, known), signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
                details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
                tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):

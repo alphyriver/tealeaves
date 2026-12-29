@@ -465,4 +465,5 @@ def test_settings_say_the_names_that_no_setting_gave(conn):
     assert "1 name, Telegram not connected" in page
     assert "Used too, from your Telegram account or an export: Zephyrine Quillfeather." in page
     _client().post("/settings/account", data={"me.names": "zephyrine quillfeather, Zeph", "me.telegram_user_id": ""})
-    assert "2 names, Telegram not connected" in _client().get("/settings").text
+    page = _flat(_client().get("/settings/account").text)
+    assert "2 names, Telegram not connected" in page and "Used too" not in page   # the one that is set isn't said twice
