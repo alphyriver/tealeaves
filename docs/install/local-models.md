@@ -34,6 +34,10 @@ again every minute and carries on from where it was.
 To use another model from Ollama's library, set `LLM_READER`, for example `LLM_READER=ollama_chat/qwen3:14b`, and run
 `docker compose up -d`. It is downloaded the same way.
 
+Ollama's cloud models, which run on its own servers, are off in the bundled one. To use one, set `OLLAMA_NO_CLOUD=0` in
+`.env`, run `docker compose up -d`, and sign in with `docker compose exec ollama ollama signin`. The app counts a cloud
+model as [outside your network](../reference/privacy.md#how-pseudonymising-works).
+
 ## The graphics card
 
 `GPU=nvidia` in `.env` lets the bundled Ollama and the worker use an NVIDIA graphics card. They reach it through Docker's

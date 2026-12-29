@@ -237,6 +237,7 @@ services:
       OLLAMA_KEEP_ALIVE: 10m
       OLLAMA_NUM_PARALLEL: "${OLLAMA_NUM_PARALLEL:-1}"  # with analysis.model_slots (#90)
       OLLAMA_CONTEXT_LENGTH: "16384"
+      OLLAMA_NO_CLOUD: "${OLLAMA_NO_CLOUD:-1}"   # no list of suggested models from ollama.com, and no cloud models; 0: both
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     # The GPU comes through the NVIDIA runtime, not deploy.resources.reservations.devices. With the
@@ -251,6 +252,8 @@ services:
   litellm:
     image: ghcr.io/berriai/litellm:1.115.1
     <<: *hardened
+    environment:
+      LITELLM_OFFLINE_MODE: "true"   # its built-in model prices and other lists, not fresh ones from the internet
     restart: unless-stopped
     group_add: ["10001"]
     volumes:
@@ -286,6 +289,14 @@ services:
     group_add: ["10001"]
     environment:
       GF_INSTALL_PLUGINS: volkovlabs-echarts-panel
+      GF_ANALYTICS_REPORTING_ENABLED: "false"   # no usage statistics to Grafana Labs
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"   # no check for a newer Grafana
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"   # no check for newer plugins
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"   # no plugin updates at each start
+      # not downloaded at the first start: apps of Grafana's own that the dashboards don't use
+      GF_PLUGINS_DISABLE_PLUGINS: grafana-advisor-app,grafana-assistantonboarding-app,grafana-exploretraces-app,grafana-lokiexplore-app,grafana-metricsdrilldown-app,grafana-pyroscope-app
+      GF_SECURITY_DISABLE_GRAVATAR: "true"   # no avatar from gravatar.com for a hash of a user's email address
+      GF_NEWS_NEWS_FEED_ENABLED: "false"   # no news from grafana.com on the home page
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/tealeaves/grafana_admin_password
       TEALEAVES_PG_HOST: postgres:5432
       TEALEAVES_VM_URL: http://victoriametrics:8428

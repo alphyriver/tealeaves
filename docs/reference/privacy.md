@@ -20,9 +20,8 @@ What tealeaves connects to outside your server, and what goes there. The web pag
 |---|---|---|
 | `ghcr.io` and Docker Hub | You install or update | Nothing of yours: Docker downloads the images |
 | PyPI, `download.pytorch.org`, GitHub, and the package servers of Debian and Postgres | You [build from source](../developer/build-from-source.md) | Nothing of yours: the build downloads what goes into the images |
-| GitHub (`raw.githubusercontent.com`) | The model gateway, LiteLLM, starts | Nothing of yours: it fetches a public list of models and their prices, and with some outside models one of request headers. It uses the copies it comes with when it can't |
 | Hugging Face (`huggingface.co`) | The worker starts to score moods with the mood model: with `GPU=nvidia`, with an `.env` from before 0.13.0 that has no `GPU` line, or with `app/docker-compose.yml`. Also when you train a name model or use GLiNER | The name of the model it downloads. The mood model is about 2 GB, once, as its library fetches it in two formats; after that it only asks whether there is a newer one |
-| Ollama (`registry.ollama.ai`, `ollama.com`) | With the bundled Ollama: a model is missing. Every few hours it also fetches a public list of suggested models | The name of the model it downloads |
+| Ollama (`registry.ollama.ai`, `ollama.com`) | With the bundled Ollama: a model is missing. With `OLLAMA_NO_CLOUD=0`, it also fetches a public list of suggested models every few hours, and runs the cloud models you choose | The name of the model it downloads. A cloud model also gets what it is asked to read |
 | Telegram | You connect your account to pull chats | Your login, and which chats to fetch. Nothing that tealeaves made |
 | Your model server | You set `LLM_API_BASE` | What your own model reads: real names at an address known to be on your network, stand-ins at any other |
 | The outside model's provider | You switch it on for a job | Requests with stand-ins |
@@ -30,7 +29,9 @@ What tealeaves connects to outside your server, and what goes there. The web pag
 | Your S3 server | You keep profile pictures there | The pictures, encrypted |
 | Your VictoriaMetrics | You set its address for the dashboards | Figures, with a number in place of each name |
 
-An AI client isn't in the list because it connects to tealeaves, and not the other way round. The Grafana that comes with an install [built from source](../developer/build-from-source.md) or with `app/docker-compose.yml` is a program of its own that also downloads a plugin, checks for updates, and sends its maker anonymous usage statistics. `GF_ANALYTICS_REPORTING_ENABLED=false` in its environment stops the statistics.
+An AI client isn't in the list because it connects to tealeaves, and not the other way round. The Grafana that comes with an install [built from source](../developer/build-from-source.md) or with `app/docker-compose.yml` downloads the plugin that draws some of the dashboards' panels from `grafana.com` and its storage, the first time it starts.
+
+The compose files switch off what else the model gateway (LiteLLM), the bundled Ollama and that Grafana would fetch or send by themselves: lists of models and prices, suggested models, usage statistics, update checks, other plugins, profile pictures and news. If you run one of these programs from your own files, it does as you set it up.
 
 ## What can leave the server
 
