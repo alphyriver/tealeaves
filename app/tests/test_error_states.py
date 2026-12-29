@@ -65,7 +65,7 @@ def test_a_new_install_says_how_to_start(conn, secrets):
     assert "No chats yet. Every chat you pull from Telegram or upload as an export is listed here" in chats
     assert "0 chats" not in chats
     assert "No life events yet." in _flat(c.get("/events").text)
-    assert "Nothing has left this server. When something is sent" in _flat(c.get("/requests").text)
+    assert "Nothing has been sent yet. When something is sent" in _flat(c.get("/requests").text)
 
 
 # ---------------------------------------------------------------- the model server

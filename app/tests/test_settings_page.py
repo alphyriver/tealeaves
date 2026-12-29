@@ -66,7 +66,7 @@ def test_six_sections_and_the_first_opens_on_a_computer(conn):
         "qwen2.5:14b writes summaries", "Mostly in config.yaml"]
     assert 'class="settings wide index"' in page and "Your names" in page and "in seven sections" in page
     page = _text(client.get("/settings/sharing").text)
-    for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
+    for words in ["Sending to an outside model", "No, only my own model", "Asking before a send",
                   "Where each job runs", "Privacy checks",
                   "3 more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget."]:
         assert words in page
@@ -147,7 +147,7 @@ def test_the_privacy_checks_show_and_save_while_the_outside_model_is_off(conn):
     assert when_yes.count("</div>") == when_yes.count("<div")  # closed again: its own <div is before this text, the checks' at its end
     hint = page.split('class="until-yes">')[1].split("</p>")[0]  # it names every setting it stands in for
     assert all(title.lower() in hint for title in re.findall("<h3>([^<]+)</h3>", when_yes))
-    assert "anonymiser." not in when_yes and "answers to connected apps included" in rest
+    assert "anonymiser." not in when_yes and "sent to an outside model or a connected app goes through these" in rest
     for name in ("anonymiser.presidio", "anonymiser.llm_sweep", "anonymiser.llm_sweep_mcp", "anonymiser.dates"):
         assert f'name="{name}"' in rest
     client.post("/settings/sharing", data={"analysis.outside.enabled": "False", "anonymiser.presidio": "on",

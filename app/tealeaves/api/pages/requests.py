@@ -233,7 +233,8 @@ def _checks_now(c, st: dict, tz) -> str:
         test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
     else:
         test = "They haven't been tested on your own chats yet."
-    where = ("off, so no text from your conversations leaves" if not c.get("anonymiser.llm_sweep") else "on"
+    where = ("off, so no text from your conversations goes to an outside model or a connected app"
+             if not c.get("anonymiser.llm_sweep") else "on"
              if c.get("anonymiser.llm_sweep_mcp") else "on for text, and off for answers with figures only")
     return f"{test} The extra check is {where}."
 
@@ -286,7 +287,7 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
     return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
                   sample=example, asked=asked, has_messages=has_messages, text=text,
-                  own_reads=c.get("analysis.own_model_reads") or "names")
+                  own_reads=c.get("analysis.own_model_reads") or "names", place=gate.reader_place(c))
 
 
 @router.get("/requests/names", response_class=HTMLResponse)

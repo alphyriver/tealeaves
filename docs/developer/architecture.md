@@ -42,7 +42,7 @@ Ports bind to `127.0.0.1` by default. In `docker/docker-compose.yml`, a one-off 
 
 - One importer, one store. Every source writes through the importer; every output reads from Postgres.
 - Analysis never edits messages. Every finding records its model and prompt version.
-- Nothing leaves the server without passing the anonymising layer.
+- Nothing leaves your network without passing the anonymising layer.
 - People are compared with their own past, never ranked against each other, and every label shows its evidence and confidence.
 
 ## Code layout (`app/tealeaves/`)

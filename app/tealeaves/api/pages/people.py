@@ -14,7 +14,7 @@ from ... import check_status, config as cfg, db, eligible, leftovers, model_erro
 from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
-from ...privacy import forget as forget_store
+from ...privacy import forget as forget_store, gate
 from .. import figures, overview
 from .follow_ups import local_days, note as decision_note
 from .shared import _go, _int_or_none, _page_of, _today, render, TRACKED_PEOPLE
@@ -481,6 +481,7 @@ def forget(pid: int, confirm: str = Form("")):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         left = leftovers.can_stay(conn, c, person=True)
+        gate.before_a_delete(conn, c)
         try:
             res = forget_store.forget(conn, pid)
         except ValueError:
