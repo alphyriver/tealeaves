@@ -1187,7 +1187,9 @@ class Anonymiser:
     def _known_matches(self, text: str, accents_apart: bool = False):
         """(match, stand-in, source, kind) wherever a name that the app knows is in text, which is composed or, with
         accents_apart, an ApartView's."""
-        names, read = self._known_names_apart() if accents_apart else self._known_names(), readings(text)
+        # A stand-in is no part of the word beside it, also not one that ends with a letter: "Self@zorb"
+        read = readings(TOKEN_RE.sub(lambda m: "\0" * len(m.group(0)), text))
+        names = self._known_names_apart() if accents_apart else self._known_names()
         for finder, tok, src, kind in names:
             for m in finder.find(read):
                 yield m, tok, src, kind

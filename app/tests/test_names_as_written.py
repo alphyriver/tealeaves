@@ -264,7 +264,7 @@ def test_a_loose_accent_still_ends_a_word(conn, text, out):
 @pytest.mark.parametrize("text,out", [
     ("éQuorlen went", "é[NAME] went"), ("Vexlié. ok vexliéx, vexlié", "[NAME]. ok [NAME]x, [NAME]"),
     ("José came, joséx", "Person_001 came, [NAME]x"), ("ZorbinéQuorlen", "[NAME]"),
-    ("éQuorlen和grace去", "é[NAME]和[NAME]去"), ("-JoséPerson_007", "-[NAME] Person_007"),
+    ("éQuorlen和grace去", "é[NAME]和[NAME]去"), ("-JoséPerson_007", "-Person_001 Person_007"),
 ])
 def test_capitalised_words_beside_a_loose_accent(conn, text, out):
     _person(conn, "José Quellmark")

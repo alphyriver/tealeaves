@@ -96,6 +96,14 @@ def test_a_name_you_share_with_a_contact_stays_theirs(conn):
     assert a.clean_text("zephyrine, Zephyrine Quillfeather", False)[0] == f"{a.person_token(pid)}, Self"
 
 
+def test_a_username_right_beside_your_stand_in(conn):
+    _me(conn)
+    own_names.keep(conn, 11, "Zephyrine", ["zquill"])
+    a = _anon(conn)
+    assert a.clean_text("Self@zquill, ok", False)[0] == "Self Self, ok"
+    assert a.known_left("Self@zquill")
+
+
 def test_what_is_no_name_isnt_kept(conn):
     own_names.keep(conn, 11, " . ", [None, "", "@"])
     for name in ("Me", "Z", "Unknown 12", "🌸", None):
