@@ -126,9 +126,9 @@ Readings of a person come from a model and can be wrong. Each one shows its evid
 ## Privacy
 
 - **Your messages are kept on your server.** Only the code there and a model on your own network read them as written, real names included. There is no telemetry.
-- **If you connect an outside model or an AI client, text can leave.** What it gets is conversation text or summaries with names, numbers and places replaced by stand-ins. That can miss one, so look at what each connection may receive before you switch it on. An outside model's first request of each kind waits for your approval, and everything that leaves is listed. If you point your own model at an address outside your network, it gets such text too, [without that switch, approval or list](docs/reference/privacy.md#how-pseudonymising-works).
-- **You can make tealeaves forget someone.** Their messages and everything made from them are deleted, and only hashes of their ids and names stay, so that a later import skips them. A backup made before still has them, and restoring it brings them back.
-- **Ratings never cover** anyone's health, sexuality, religion or politics.
+- **If you connect an outside model or an AI client, text can leave.** What it gets is conversation text or summaries with names, numbers and places replaced by stand-ins. That can miss one, so look at what each connection may receive before you switch it on. By default, an outside model's first request of each kind waits for your approval, and everything that leaves is listed. If you point your own model at an address outside your network, it gets such text too, [without that switch, approval or list](docs/reference/privacy.md#how-pseudonymising-works).
+- **You can make tealeaves forget someone.** Their messages and what was made from them are deleted from the database, and hashes stay so that later imports can recognise them. It doesn't reach earlier backups, export files you uploaded, other people's messages that mention them, or what was already sent. [What stays](docs/reference/privacy.md#forgetting-someone).
+- **No guesses about sensitive matters.** For summaries and ratings, the model is told never to guess at anyone's health, sexuality, religion or politics. Word counts do include words about health and religion.
 
 [Privacy](docs/reference/privacy.md) has the details, and the [threat model](docs/reference/threat-model.md) says what is left to you.
 
@@ -136,4 +136,4 @@ Readings of a person come from a model and can be wrong. Each one shows its evid
 
 Bug reports, ideas and pull requests are welcome: [contributing](CONTRIBUTING.md) says how, and everyone follows the [code of conduct](CODE_OF_CONDUCT.md). Report a security problem [privately](SECURITY.md).
 
-tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or later. The word lists, font and models it uses keep [their own licences](THIRD_PARTY.md). If you run a changed version for others, [link its source](docs/developer/build-from-source.md#running-a-changed-version-for-others).
+Copyright 2026 the tealeaves authors. tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or later. The word lists, font and models it uses keep [their own licences](THIRD_PARTY.md). If you run a changed version for others, [link its source](docs/developer/build-from-source.md#running-a-changed-version-for-others).
