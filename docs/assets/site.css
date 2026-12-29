@@ -73,7 +73,7 @@ body, button, input {
   .md-typeset h1 { font-size: 2.1em; } .md-typeset h2 { font-size: 1.6em; }
 }
 
-/* A quote is a warning here, written "> **Careful.** ..." so that it reads well on GitHub too. */
+/* A quote is a box here, written "> **Careful.** ..." so that it reads well on GitHub too. */
 [dir] .md-typeset blockquote {
   margin: 1.4em 0; padding: 0.8em 1.1em; color: var(--ink);
   border: 1px solid var(--vein); border-left: 4px solid var(--hojicha); border-radius: 6px;
@@ -85,9 +85,11 @@ body, button, input {
 /* ---- The menu: every section in one list, the page you are on in a rounded field ---- */
 .md-nav { font-size: 0.78rem; line-height: 1.4; }
 .md-nav__link { color: var(--ink-soft); font-weight: 500; }
-.md-nav__link--active, .md-nav__item .md-nav__link--active { color: var(--sencha); font-weight: 600; }
-.md-nav--primary > .md-nav__list > .md-nav__item > .md-nav__link { color: var(--ink); font-weight: 600; }
-.md-nav--primary .md-nav__link--active { border-radius: 1rem; }
+.md-nav__item .md-nav__link--active { font-weight: 600; }
+.md-nav--primary > .md-nav__list > .md-nav__item > .md-nav__link:not(.md-nav__link--active) { color: var(--ink); font-weight: 600; }
+.md-nav--primary .md-nav__item .md-nav__link--active { color: var(--sencha); border-radius: 1rem; }
+/* The theme keeps room for a repository link that this site has in its footer: without it the search ends where the header does. */
+.md-header__source { display: none; }
 @media screen and (min-width: 76.25em) {
   .md-grid { max-width: 70rem; }
   .md-sidebar--primary { width: 13.5rem; }
