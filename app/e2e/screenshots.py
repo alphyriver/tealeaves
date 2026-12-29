@@ -1002,7 +1002,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server-files", "/settings/server", {"open": ".server-yaml:last-of-type > summary"}),
         ("settings-server-files-dark", "/settings/server", {"open": ".server-yaml:last-of-type > summary", "dark": True}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
-        ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": "#config-yaml > summary"}),
+        ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": ".server-yaml > summary:has-text('Models:')"}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
