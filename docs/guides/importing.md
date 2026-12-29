@@ -15,6 +15,9 @@ If an upload breaks off, upload the export again. The half that was saved is del
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 
+By default, channels, bots and groups of more than 50 members are skipped. To change that, use "Also import" and "Largest group
+to analyse" under Settings, Importing (`filters.include_channels`, `filters.include_bots` and `filters.group_size_limit`).
+
 **An export of one chat** (the chat's menu, Export chat history) doesn't say who you are. **Upload only exports you made
 yourself.** While tealeaves doesn't know you yet, it takes the sender of a one-to-one chat who isn't the chat as you, and
 the import's page names them. Once it knows you, it takes nobody else: an export from an account you no longer use needs

@@ -175,7 +175,8 @@ def main(argv=None) -> int:
         c.axe = Path(a.axe).read_text()
         c.past_the_menu()
         for name, path, setup in pages(seeded):
-            if setup.get("dark") or a.only and name not in a.only:  # every page is checked in both schemes
+            # every page is checked in both schemes, and whole
+            if setup.get("dark") or setup.get("part") or a.only and name not in a.only:
                 continue
             who = setup.get("session", "admin")
             c.one_page(name, prepare(seeded, port, path, setup), setup, sessions[who] if who else None)
