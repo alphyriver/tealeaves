@@ -275,6 +275,51 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+_UNREAD: list[int] = []  # the summaries that _summaries_queued put aside
+
+
+def _summaries_queued(on: bool) -> None:
+    """The newest 60 summaries still to be written, with their jobs in the queue (#602), or all of them there."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'screenshots-queued-%'")
+        conn.execute("UPDATE findings SET superseded_by = NULL WHERE id = ANY(%s)", (_UNREAD,))
+        _UNREAD.clear()
+        if on:
+            _UNREAD.extend(i for (i,) in conn.execute("""UPDATE findings SET superseded_by = id WHERE id IN (
+                SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id WHERE f.kind = 'summary' AND f.superseded_by IS NULL
+                ORDER BY s.started_at DESC, f.id LIMIT 60) RETURNING id""").fetchall())
+            for n in range(3):
+                conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', %s)", (f"screenshots-queued-{n}",))
+
+
+def _photos_only(seeded: dict, on: bool) -> None:
+    """Everything read that can be (#599): a summary of each conversation with text, others of photos alone, one every 25 days
+    in the tracked people's chats, and someone tracked who wrote little. Or none of these."""
+    from tealeaves import db
+    people = list(seeded["people"].values())
+    with db.tx() as conn:
+        conn.execute("DELETE FROM findings WHERE prompt_version = 'photos-only'")
+        conn.execute("DELETE FROM sessions WHERE content_hash = 'photos-only'")
+        conn.execute("DELETE FROM messages WHERE platform_message_id LIKE 'photos-only-%'")
+        conn.execute("UPDATE persons SET tracked = %s WHERE display_name = 'Hannah Lee'", (on,))
+        if on:
+            conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
+                SELECT 'summary', 'photos-only|' || s.id, p.id, s.chat_id, s.id, 'local', 'local-reader', 'photos-only', '{}'
+                FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct'
+                JOIN persons p ON p.id = ch.counterpart_person_id AND p.tracked
+                WHERE NOT EXISTS (SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL)""")
+            conn.execute("""WITH photo AS (
+                    INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, media_type)
+                    SELECT ch.id, 'photos-only-' || n, ch.counterpart_person_id, false,
+                           date_trunc('day', now()) - make_interval(days => 25 * n) + interval '4 hours', 'photo'
+                    FROM chats ch, generate_series(1, 40) n WHERE ch.kind = 'direct' AND ch.counterpart_person_id = ANY(%s)
+                    RETURNING id, chat_id, sent_at, sender_person_id)
+                INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
+                                      initiator_person_id, initiator_is_me, gap_hours, content_hash)
+                SELECT chat_id, sent_at, sent_at, id, id, 1, sender_person_id, false, 3, 'photos-only' FROM photo""", (people,))
+
+
 def _failed_jobs(on: bool) -> None:
     """Two jobs that failed for good, as Overview says at the top (#428) and Status with the reason, or none of these."""
     from tealeaves import db, model_errors
@@ -833,6 +878,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("overview-model-missing", "/", {"models": "missing", "failed_jobs": True}),
         ("overview-model-missing-dark", "/", {"models": "missing", "failed_jobs": True, "dark": True}),
         ("status-model-server-down", "/status", {"models": "one-down"}),
+        ("status-summaries-waiting", "/status", {"models": "missing", "summaries_queued": True}),
+        ("status-photos-only", "/status", {"photos_only": True}),
         ("status-jobs-failed", "/status", {"failed_jobs": True}),
         ("settings-models-missing", "/settings/models", {"models": "missing"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
@@ -1139,6 +1186,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
     _failed_jobs(setup.get("failed_jobs", False))
+    _summaries_queued(setup.get("summaries_queued", False))
+    _photos_only(seeded, setup.get("photos_only", False))
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     _own_reads(setup.get("own_reads"))
     _maybe_outside(setup.get("maybe_outside", False))
