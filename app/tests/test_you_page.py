@@ -4,6 +4,7 @@ page. Synthetic data only. Needs DATABASE_URL (see conftest.py) and skips withou
 """
 import json
 import os
+from datetime import datetime, timezone
 
 import pytest
 
@@ -80,7 +81,7 @@ def test_long_lists_link_to_their_full_tables(conn):
                             '{"text": "Their promise", "owner": "them"}'::jsonb)""", (ids["Person 0"],))
     rows, total = figures.self_style(conn)
     assert total == 10 and len(rows) == figures.YOU_ROWS and rows[0]["name"] == "Person 0"
-    assert figures.follow_up_counts(conn) == {"offered": 10, "waiting": 1, "plans": 0}
+    assert figures.follow_up_counts(conn) == {"": 11, "offered": 10, "waiting": 1, "plans": 0}
     conn.commit()
     c = _client()
     html = c.get("/you").text
@@ -94,7 +95,10 @@ def test_long_lists_link_to_their_full_tables(conn):
 
 
 @needs_db
-def test_follow_ups_come_first_in_three_kinds_and_a_plan_isnt_an_obligation(conn):
+def test_follow_ups_come_first_and_a_plan_counts_under_who_would_act_as_on_the_other_pages(conn):
+    """#559: a plan was in a group of its own here, so "Your next step" had fewer than on Overview and the person's page.
+    Its row still says that it is only a possible plan (#288)."""
+    from tealeaves.api import figures
     me, ids = _people(conn, 1)
     _profile(conn, me)
     pid = ids["Person 0"]
@@ -111,16 +115,29 @@ def test_follow_ups_come_first_in_three_kinds_and_a_plan_isnt_an_obligation(conn
     assert html.index("Your follow-ups</h2>") < html.index("Your style</h2>") < html.index("How you come across</h2>")
     part = html.split('id="follow-ups"')[1].split("</section>")[0]
     groups = {g.split("</h3>")[0]: g for g in part.split("<h3>")[1:]}
-    assert list(groups) == ["Your next step", "What you&#39;re waiting on", "Possible plans"]
-    assert all(t in groups["Your next step"] for t in ("Send the photos", "Say which day", "From before kinds"))
+    assert list(groups) == ["Your next step", "What you&#39;re waiting on"]
+    assert all(t in groups["Your next step"] for t in ("Send the photos", "Say which day", "From before kinds", "Get coffee"))
+    assert "A possible plan. Next step: you." in _row(groups["Your next step"], "Get coffee")
+    assert "Possible follow-up for you." in _row(groups["Your next step"], "Send the photos")
     assert "Share the address" in groups["What you&#39;re waiting on"] and "Possible follow-up for Person 0." in groups["What you&#39;re waiting on"]
-    assert "Get coffee" in groups["Possible plans"] and "Possible follow-up for you." in groups["Possible plans"]
-    assert "Get coffee" not in groups["Your next step"] and "owe" not in part
+    assert "A possible plan. Next step: Person 0." in _row(groups["What you&#39;re waiting on"], "See the exhibition")
+    assert "owe" not in part
+    today = datetime.now(timezone.utc).date()
+    assert figures.open_totals(conn, today, [pid])[pid] == (4, 2)  # what Overview says about them
+    assert [g["total"] for g in figures.open_with(conn, pid, "Person 0", today)] == [4, 2]  # and their own page
     assert "Suggestions" in part and "excerpts of your conversations" in part and "conversation summaries" not in part
     plans = c.get("/you/follow-ups?show=plans").text
     assert "See the exhibition" in plans and "Send the photos" not in plans and "1–2 of 2" in plans
     assert '<option value="plans" selected>Possible plans (2)</option>' in plans and "All suggestions (6)</option>" in plans
+    assert "Your next step (4)</option>" in plans and "What you&#39;re waiting on (2)</option>" in plans  # as on /you
+    assert all(t in c.get("/you/follow-ups?show=offered").text for t in ("Get coffee", "Send the photos"))
     assert "All suggestions (6)</option>" in c.get("/you/follow-ups?show=nonsense").text
+
+
+def _row(html, text):
+    """The list item with this follow-up in it."""
+    [row] = [li for li in html.split("<li")[1:] if li.split("</span>")[0].split(">", 1)[1].startswith(text)]
+    return row
 
 
 @needs_db
