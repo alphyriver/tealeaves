@@ -140,9 +140,17 @@ def me_person_id(conn) -> int | None:
     return int(v) if v is not None else None
 
 
+NO_NAME = "Me"  # what the owner is called while me.display_name isn't set
+
+
+def unnamed(name: str | None) -> bool:
+    """Whether the owner's display name is only the placeholder: the ordinary word "me", and nobody's name (#548)."""
+    return (name or "").strip().casefold() == NO_NAME.casefold()
+
+
 def ensure_me(conn, c: cfg.Config) -> int:
     pid = me_person_id(conn)
-    name = c.get("me.display_name") or "Me"
+    name = c.get("me.display_name") or NO_NAME
     if pid is None:
         pid = conn.execute(
             "INSERT INTO persons (display_name, tracked) VALUES (%s, true) RETURNING id", (name,)
