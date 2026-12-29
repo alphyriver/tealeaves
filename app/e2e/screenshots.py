@@ -693,6 +693,31 @@ def _env(values: dict | None) -> None:
     os.environ.update(values or {})
 
 
+def _mcp_port(port: str | None) -> None:
+    """MCP_PUBLISH_PORT, as docker-compose.yml passes it on (#586), or the port as shipped."""
+    os.environ.pop("MCP_PUBLISH_PORT", None)
+    if port:
+        os.environ["MCP_PUBLISH_PORT"] = port
+
+
+def _no_model(on: bool) -> None:
+    """An install that never had a language model (#586), with an export that said who you are: everything a model made is
+    deleted, and the worker's records are those of one that finds no model server. Nothing brings that back, so the pages
+    with it come last."""
+    if not on:
+        return
+    from tealeaves import config as cfg, db, health
+    from tealeaves.privacy import own_names
+    with db.tx() as conn:
+        conn.execute("DELETE FROM questions")
+        conn.execute("DELETE FROM findings")
+        conn.execute("DELETE FROM embeddings")
+        conn.execute("DELETE FROM llm_usage")
+        cfg.set_ui_setting(conn, "me.names", [])
+        own_names.keep(conn, 900001, "Test Owner")
+        health.mark_down(conn, "refused")
+
+
 def _models(state: str | None) -> None:
     """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
@@ -1065,6 +1090,18 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("run", f"/runs/{seeded['pinned_run']}", {}),
             ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
             ("sign-in", "/sign-in", {"session": None}))],
+        ("apps-another-port", "/apps", {"mcp_port": "18082"}),
+        # an install without a language model (#586): last, as what a model made is deleted for them
+        *[(f"no-model-{name}", path, {**setup, "no_model": True, "reader": "unknown", "embedding": "unknown"})
+          for name, path, setup in (
+            ("overview", "/", {}),
+            ("overview-setting-up", "/", {"setup_list": True, "backup": "none", "telegram": "none"}),
+            ("status", "/status", {}),
+            ("status-dark", "/status", {"dark": True}),
+            ("ask", "/ask", {}),
+            ("settings-models", "/settings/models", {}),
+            ("settings-sharing", "/settings/sharing", {}),
+            ("checks", "/requests/checks", {}))],
     ]
 
 
@@ -1124,6 +1161,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _env(setup.get("env"))
     _s3_keys(setup.get("s3_keys", False))
     _models(setup.get("models"))
+    _mcp_port(setup.get("mcp_port"))
+    _no_model(setup.get("no_model", False))
     _reader_switched(setup.get("reader_switched"))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
