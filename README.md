@@ -33,10 +33,10 @@ A private journal for your Telegram conversations. Remember what you promised, r
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/person-dark.png">
-  <img src="docs/assets/person-light.png" alt="A person's page: a timeline with a column for each week and marks for life events, then the topics" width="270">
+  <img src="docs/assets/person-light.png" alt="A person's page: a dot for each message by date and time of day, then bars that compare the two of you" width="270">
 </picture>
 
-**A person's page.** Your years together week by week, and what you talk about.
+**A person's page.** When you talk, and who writes, asks and starts more.
 
 </td>
 <td width="33%">

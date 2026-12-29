@@ -878,9 +878,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         # the parts of pages in the README: docs/assets/<name>-light.png and <name>-dark.png (#291)
         *((f"readme-{name}{'-dark' if dark else ''}", path, {"part": part, "dark": dark})
           for name, path, part in (("overview", "/", ("body", 860)),
-                                   ("conversation", f"/conversations/{seeded['conversation']}", ("main", 900)),
-                                   ("person", f"/people/{mei}", ("#together", 900)),
-                                   ("status", "/status", ("h2:has-text('What is ready')", 900))) for dark in (False, True)),
+                                   ("conversation", f"/conversations/{seeded['conversation']}", ("main", 990)),
+                                   ("person", f"/people/{mei}", ("#patterns", 990)),
+                                   ("status", "/status", ("h2:has-text('What is ready')", 990))) for dark in (False, True)),
         ("conversation-outside-summary", f"/conversations/{seeded['conversation']}", {"outside_summary": True}),
         ("chats", "/chats", {}),
         ("chats-dark", "/chats", {"dark": True}),

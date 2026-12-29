@@ -161,7 +161,7 @@ def test_the_readme_is_short_and_shows_the_app():
     assert order == sorted(order)
     pictures = set(re.findall(r"docs/assets/([\w-]+\.png)", readme))
     assert pictures == {f"{name}-{mode}.png" for name in ("overview", "conversation", "person", "status") for mode in ("light", "dark")}
-    assert sum((DOCS / "assets" / name).stat().st_size for name in pictures) < 1_000_000   # a phone loads half of them
+    assert sum((DOCS / "assets" / name).stat().st_size for name in pictures) < 1_200_000   # a phone loads half of them
 
 
 # ------------------------------------------------------------------------------------- the docs website (#380)
