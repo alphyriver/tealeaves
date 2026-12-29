@@ -139,6 +139,52 @@ def test_the_words_are_counted_as_the_profile_job_counts_them(conn):
         conn.execute("DELETE FROM findings WHERE kind = 'label'")
 
 
+@pytest.mark.parametrize("job", ["session_summary", None])
+def test_the_profiles_step_isnt_done_while_it_waits_for_summaries(conn, monkeypatch, job):
+    monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
+    _person(conn, "Ana", 3)
+    if job:
+        conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', %s, 'a')", (job,))
+    step = _step(conn, "Profiles")
+    assert (step["pct"], step["note"]) == ((0, "Waits for summaries") if job else (100, "0 of 1 people; 1 has too few words so far"))
+
+
+@pytest.mark.parametrize("key, value", [("LABEL_MIN_WORDS", '"2,000"'), ("LABEL_WINDOW_DAYS", "half a year"), ("MAX_SESSION_MESSAGES", "many")])
+def test_a_setting_that_isnt_a_number_doesnt_break_the_page(conn, monkeypatch, tmp_path, key, value):
+    """The job that reads it fails and says so; the page counts with the default."""
+    monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
+    (tmp_path / "config.yaml").write_text(f"analysis:\n  {key.lower()}: {value}\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    _seed(conn, sessions=1)
+    _person(conn, "Ben", 1999)
+    conn.commit()
+    res = _client().get("/status")
+    assert res.status_code == 200 and "0 of 2 people; 2 have too few words so far" in _flat(res.text)
+
+
+def test_a_long_conversation_is_wanted_only_for_text_that_is_read(conn):
+    """Of a very long one a summary reads the start and the end, so text in the middle alone gives it nothing."""
+    from tealeaves import config as cfg
+    from tealeaves.analysis import tiny
+    start = datetime(2026, 9, 7, 10, tzinfo=timezone.utc)
+    chat_id, pid = _seed(conn, sessions=1, start=start)
+    for day, texts in ((10, (5,)), (20, (3,)), (30, (8,))):  # which of twelve photos have a caption
+        _without_text(conn, chat_id, pid, start + timedelta(days=day), n=12)
+        conn.execute("UPDATE messages SET body = 'look at this' WHERE platform_message_id = ANY(%s)",
+                     ([f"photo-{(start + timedelta(days=day)).timestamp()}-{k}" for k in texts],))
+    conn.commit()
+    assert _step(conn, "Summarised")["note"] == "0 of 4"
+    for limit, said in ((12, "0 of 4"), (9, "0 of 3; 1 without text needs none"), (6, "0 of 1; 3 without text need none"), (1, "0 of 4")):
+        monkey = _cfg(analysis__max_session_messages=limit)
+        wanted = conn.execute(f"SELECT count(*) FROM sessions s WHERE {tiny.to_read_sql(monkey)}").fetchone()[0]
+        cfg.set_ui_setting(conn, "analysis.max_session_messages", limit)
+        assert _step(conn, "Summarised")["note"] == said and wanted == int(said.split()[2].strip(";")), limit
+    cfg.set_ui_setting(conn, "analysis.max_session_messages", 9)
+    conn.commit()
+    _ctx, out = _summarise(conn, chat_id, c=_cfg(analysis__embeddings=False, analysis__max_session_messages=9))
+    assert out["summarised"] == 3 and _step(conn, "Summarised")["pct"] == 100  # as the job itself does
+
+
 def _export(conn, *messages):
     from tealeaves.importers.common import ParsedChat
     from test_chat_delete import _import
@@ -196,6 +242,19 @@ def test_a_chat_let_back_in_before_its_moods_were_scored_gets_them(conn):
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'classify'").fetchone()[0] == 1
     worker.h_classify(conn, c, None, {})
     conn.execute("DELETE FROM jobs")
+    chats.keep_out(conn, chat_id)
+    chats.let_in(conn, chat_id)
+    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'classify'").fetchone()[0] == 0
+
+
+def test_a_message_whose_text_went_before_it_was_scored_queues_nothing(conn):
+    from tealeaves import chats, worker
+    _export(conn, _message(1, "good morning"))
+    _export(conn, _message(1, None, 2))
+    assert conn.execute("SELECT count(*) FROM message_rescore").fetchone()[0] == 1  # still there, and never scored
+    conn.execute("DELETE FROM jobs")
+    worker._queue_scoring(conn)
+    chat_id = conn.execute("SELECT id FROM chats").fetchone()[0]
     chats.keep_out(conn, chat_id)
     chats.let_in(conn, chat_id)
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'classify'").fetchone()[0] == 0
@@ -294,6 +353,56 @@ def test_status_says_so_while_summaries_are_written(conn, monkeypatch, status, w
     lede, ready, page = _status(conn)
     assert "The worker is writing conversation summaries: 0 of 4 done." in lede and " wait" not in lede
     assert word in ready and 'class="busy" data-step="Summarised"' in page
+
+
+def _unchecked(conn):
+    from tealeaves.privacy import gate
+    gate.note_unchecked(conn)
+
+
+@pytest.mark.parametrize("status", ["pending", "running"])
+@pytest.mark.parametrize("hold", [_down, _missing, _unchecked])
+def test_summaries_for_the_outside_model_dont_wait_for_your_own(conn, monkeypatch, hold, status):
+    """The worker takes them meanwhile, and only its own model's jobs wait."""
+    monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY", "outside")
+    _seed(conn)
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', 'session_summary', 'a', %s)", (status,))
+    hold(conn)
+    lede, ready, page = _status(conn)
+    assert "The worker is writing conversation summaries: 0 of 4 done." in lede and " wait" not in lede
+    assert ("Working Running now." if status == "running" else "one job at a time") in ready
+    conn.execute("DELETE FROM jobs")
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'topics', 'b')")  # these are your own model's
+    lede, ready, _page = _status(conn)
+    assert "Profiles wait for " in lede and "Waiting For the " in ready and "one job at a time" not in ready
+
+
+def test_summaries_for_the_outside_model_wait_while_the_worker_holds_them(conn, monkeypatch):
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY", "outside")
+    _seed(conn)
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 'a')")
+    _downloading(conn)
+    assert "Summaries wait for a model that is being downloaded: 0 of 4 done." in _status(conn)[0]
+
+
+def test_search_is_working_once_the_indexing_has_stored_something(conn):
+    """The search model is marked up only once the job ends, which can take long after an outage."""
+    from tealeaves import health
+    _seed(conn)
+
+    def search():
+        conn.commit()
+        return _flat(_client().get("/status").text.split('data-part="search"')[1].split("</tr>")[0])
+    conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, created_at) VALUES
+                    ('session', 1, 'local-embed', array_fill(0.1, ARRAY[1024])::vector, now() - interval '1 day')""")
+    conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, started_at) VALUES ('gpu', 'embed_sessions', 'a', 'running',
+                    now() - interval '1 minute')""")
+    health.mark_down(conn, "refused", alias="local-embed")
+    assert "Waiting For the model server, which isn't answering." in search()  # it only tries so far
+    conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector) VALUES
+                    ('session', 2, 'local-embed', array_fill(0.1, ARRAY[1024])::vector)""")
+    assert "Working Running now." in search()
 
 
 def test_a_model_that_is_back_is_up_from_its_first_answer(conn, model):  # noqa: F811

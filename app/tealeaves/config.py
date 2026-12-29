@@ -226,6 +226,16 @@ def check_route(c: "Config", job_type: str) -> str:
     return "mcp" if c.get("mcp.enabled", True) else "none"
 
 
+def whole(c: "Config", key: str) -> int:
+    """A setting that is a whole number, as the jobs read it, and its default when it isn't one: a page says what it can
+    where a job stops and names the setting."""
+    default = get_path(DEFAULTS, key)
+    try:
+        return int(c.get(key) or default)
+    except (TypeError, ValueError):
+        return default
+
+
 def route(c: "Config", job_type: str) -> str:
     """Where a job runs: outside only when its route says so and sending to an outside model is on."""
     wanted = c.get(f"analysis.routes.{job_type}") if job_type in JOB_TYPES_WITH_ROUTE else "local"

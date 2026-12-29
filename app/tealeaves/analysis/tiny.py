@@ -6,6 +6,8 @@ the model call is saved. Pages count such sessions as skipped, not as waiting.
 """
 from __future__ import annotations
 
+from .. import config as cfg
+
 # A question mark, a day, or a time: "?", "tmr", "sat", "3pm", "7:30", "明天", "星期六" and the like. No quotes, so it can
 # sit inside the SQL below.
 KEEP_RE = (r"[?？]|\m(today|tonight|tmr|tmrw|tomorrow|mon|tues?|wed|thur?s?|fri|sat|sun|monday|tuesday|wednesday|"
@@ -31,17 +33,24 @@ def skipped_sql(c, alias: str = "s") -> str:
             f" AND km.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at AND km.body ~* '{KEEP_RE}'))")
 
 
-def has_text_sql(alias: str = "s") -> str:
-    """A SQL condition, true for a session with text in it. One of photos or voice messages alone gives a model nothing to
-    read, so it gets no summary (#599)."""
-    return (f"EXISTS (SELECT 1 FROM messages tm WHERE tm.chat_id = {alias}.chat_id AND tm.body <> ''"
-            f" AND coalesce(tm.media_type, '') <> 'service' AND tm.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at)")
+def has_text_sql(c, alias: str = "s") -> str:
+    """A SQL condition, true for a session with text in what a summary reads of it: all of it, or the start and the end of
+    a very long one (sessions.ends). One of photos or voice messages alone gives a model nothing to read, so it gets no
+    summary (#599)."""
+    messages = (f"FROM messages tm WHERE tm.chat_id = {alias}.chat_id AND coalesce(tm.media_type, '') <> 'service'"
+                f" AND tm.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at")
+    anywhere, limit = f"EXISTS (SELECT 1 {messages} AND tm.body <> '')", cfg.whole(c, "analysis.max_session_messages")
+    if limit < 2:
+        return anywhere
+    start, end = (f"(SELECT tm.body {messages} ORDER BY tm.sent_at {way}, tm.id {way} LIMIT {limit // 2})" for way in ("ASC", "DESC"))
+    return (f"({anywhere} AND ({alias}.message_count <= {limit}"
+            f" OR EXISTS (SELECT 1 FROM ({start} UNION ALL {end}) read WHERE read.body <> '')))")
 
 
 def to_read_sql(c, alias: str = "s") -> str:
     """A SQL condition, true for a session that gets a summary once its turn comes, when its person's are made at all:
     it isn't skipped and has text in it."""
-    return f"(NOT {skipped_sql(c, alias)} AND {has_text_sql(alias)})"
+    return f"(NOT {skipped_sql(c, alias)} AND {has_text_sql(c, alias)})"
 
 
 def need_none(short: int, no_text: int) -> str:

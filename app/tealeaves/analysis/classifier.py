@@ -200,9 +200,17 @@ def queue_unscored(conn) -> bool:
            WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
              AND NOT EXISTS (SELECT 1 FROM message_scores s WHERE s.message_id = m.id)
            ON CONFLICT DO NOTHING""")
+    return waiting(conn)
+
+
+def waiting(conn, chat_id: int | None = None) -> bool:
+    """Whether a message, of this chat or of any, waits for a score that classify_pending would give it. One whose text was
+    taken out before it was scored stays queued, and gets none."""
     return conn.execute(
         """SELECT EXISTS (SELECT 1 FROM message_rescore q JOIN messages m ON m.id = q.message_id
-                          JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded)""").fetchone()[0]
+                          JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+                          WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
+                            AND (%(chat)s::bigint IS NULL OR m.chat_id = %(chat)s))""", {"chat": chat_id}).fetchone()[0]
 
 
 def active_model(conn) -> tuple[str, str] | None:
