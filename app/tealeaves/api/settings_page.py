@@ -125,13 +125,13 @@ SECTIONS = [
             [Field("analysis.rollup_history_runs", "int", "Runs kept", "runs", low=0, high=1000)],
             less=True),
     ]),
-    Section("sharing", "Sharing", "What may leave this server. Anything that leaves uses stand-ins such as Person_001 "
-            "in place of names.", [
+    Section("sharing", "Sharing", "What may be sent to an outside model or a connected app. Anything sent there uses "
+            "stand-ins such as Person_001 in place of names.", [
         Row("outside", "Sending to an outside model",
-            "With No, every job runs on your own model and nothing is sent to an outside one. With Yes, only the jobs you "
-            "choose are sent, and only while every privacy check passes.",
+            "With No, every job runs on your own model. With Yes, only the jobs you choose are sent to an outside "
+            "one, and only while every privacy check passes.",
             [Field("analysis.outside.enabled", "radio", "Sending to an outside model",
-                   choices=((False, "No, everything stays here"), (True, "Yes, for the jobs I choose")))]),
+                   choices=((False, "No, only my own model"), (True, "Yes, for the jobs I choose")))]),
         Row("asking", "Asking before a send", "Approve a kind of request for 30 days, or be asked about each one.",
             [Field("analysis.outside.require_preview", "choice", "Asking before a send",
                    choices=(("per_job_type", "Approve a kind for 30 days"), ("always", "Ask about every request")))],
@@ -147,8 +147,8 @@ SECTIONS = [
             [Field("analysis.outside.monthly_token_budget", "int", "Monthly budget", "tokens", low=0, high=10 ** 10)],
             outside=True),
         Row("checks", "Privacy checks",
-            "Anything that leaves goes through these, answers to connected apps included. The extra check has your own "
-            "model reread it: slower, catches more. Text from your conversations leaves only while it is on.",
+            "Anything sent to an outside model or a connected app goes through these. The extra check has your own model "
+            "reread it: slower, catches more. Text from your conversations is sent there only while it is on.",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
              Field("anonymiser.llm_sweep", "bool", "Extra check"),
              Field("anonymiser.llm_sweep_mcp", "bool", "Extra check of figures too, for connected apps"),

@@ -129,7 +129,7 @@ def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved
     from tealeaves.privacy import gate
     c = cfg.Config.load(conn)
     places = {}
-    monkeypatch.setattr(gate, "gateway_outside", lambda c: False)
+    monkeypatch.setattr(gate, "gateway_place", lambda c: "lan")
     monkeypatch.setattr(gate, "network_place", lambda c, alias, *_a: places["embedding"])
     monkeypatch.setattr(gate, "_place_from_routes", lambda routes, alias: places["reader"])
     monkeypatch.setattr("tealeaves.runs.read_routes", lambda c, **_kw: [{"alias": "local-reader"}])
@@ -161,6 +161,28 @@ def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved
     assert listed("lan", "lan") == ["own_outside"]
     [line] = leftovers.can_stay(conn, c)
     assert "which can include names" in line.text and "stand-ins" not in line.text and not line.todo
+
+
+@pytest.mark.parametrize("what", ["chat", "person"])
+@pytest.mark.parametrize("place, record, kept", [("unknown", True, True), ("lan", True, False), ("unknown", False, False)])
+def test_a_delete_before_the_worker_looked_keeps_that_names_may_have_been_read(conn, ana, monkeypatch, what, place, record, kept):
+    """The delete takes the only sign of it, what your own model wrote (#552). Without a record, as in the demo, nothing is."""
+    from tealeaves import config as cfg, leftovers
+    from tealeaves.privacy import gate
+    pid, chat = ana
+    c = cfg.Config.load(conn)
+    monkeypatch.setattr(gate, "reader_place", lambda c: place)
+    conn.execute("DELETE FROM findings")
+    conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, route, model, prompt_version, payload)
+                    VALUES ('label', 'k', %s, %s, 'local', 'local-reader', 'v1', '{}')""", (pid, chat))
+    if record:
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader", "at": 0})
+    title = conn.execute("SELECT title FROM chats WHERE id = %s", (chat,)).fetchone()[0]
+    conn.commit()
+    path, confirm = (f"/chats/{chat}/delete", title or "delete") if what == "chat" else (f"/people/{pid}/forget", "forget")
+    assert "error" not in _client().post(path, data={"confirm": confirm, "keep_out": "1"}, follow_redirects=False).headers["location"]
+    assert not conn.execute("SELECT EXISTS (SELECT 1 FROM findings)").fetchone()[0]
+    assert ("own_outside" in [x.key for x in leftovers.can_stay(conn, c)]) == kept
 
 
 def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana, monkeypatch):

@@ -52,6 +52,7 @@ gateway's, and the app only shows them, under **Settings > Models**.
 | `WORKER_RUNTIME` | as GPU | `runc` runs the worker alone on the processor. Set `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon` with it, or the mood model runs there too, which takes days for a long history |
 | `OLLAMA_RUNTIME` | as GPU | `runc` runs the bundled Ollama alone on the processor, slowly |
 | `OLLAMA_NUM_PARALLEL` | `1` | Requests the bundled Ollama answers at once, to match `analysis.model_slots` |
+| `OLLAMA_NO_CLOUD` | `1` | The bundled Ollama's cloud models are off, and it fetches no list of suggested models from `ollama.com`. `0` allows both |
 | `NAMES_JOB_MEMORY` | `10g` | The memory limit of the job that trains the [name-detection model](../guides/name-model.md) |
 | `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1` |
 | `LLM_READER_API_BASE` | `LLM_API_BASE` | The first model's own address, when it runs on [another server](local-models.md#each-model-on-its-own-server) |
