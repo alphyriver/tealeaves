@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import words as vocab
+from ..llm import LLMError
 from . import gate
 from .anonymiser import Anonymiser, CleanPayload
 
@@ -44,6 +45,10 @@ class HeldForApproval(Exception):
 
 class GateShut(Exception):
     """The privacy checks before free text leaves don't all pass, so the job waits until they do (#235)."""
+
+
+class NotAllowed(PermissionError):
+    """This may not leave. The message is one of the app's own fixed sentences, so it may be kept and shown."""
 
 
 class OverBudget(Exception):
@@ -241,12 +246,12 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     is held or sent (SourceGone). One you declined raises Declined; optional says on the held row that its job goes on
     without it, so that declining it doesn't end the job. holds says how much it holds, as counts alone: {"messages": 42}."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
-        raise PermissionError("only a pseudonymised payload can be sent to the outside model")
+        raise NotAllowed("only a pseudonymised payload can be sent to the outside model")
     if not clean.every_check:
-        raise PermissionError("this payload didn't get every check that the measurement counts")
+        raise NotAllowed("this payload didn't get every check that the measurement counts")
     check_gate(conn, c)  # before any lock: it asks the names service
     if _kept_out(conn, person_ids):
-        raise PermissionError("job involves an excluded person; it never goes to the outside model")
+        raise NotAllowed("job involves an excluded person; it never goes to the outside model")
     if not lock_sources(conn, session_ids):
         raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
 
@@ -306,7 +311,11 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
 
     _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens, holds=holds)
     conn.commit()
-    answer = llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
+    try:
+        answer = llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
+    except LLMError:
+        conn.commit()  # what the answers cost counts towards the month's budget, also when the job fails on them
+        raise
     if key:
         _keep_answer(conn, job_id, key, answer, person_ids, session_ids)
     return answer
@@ -346,7 +355,7 @@ def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schem
     the privacy gate and the preview have nothing to check. It goes only while sending is allowed, counts towards the
     month's budget and is in the log like every request."""
     if not cfg.outside_enabled(c):
-        raise PermissionError("nothing is sent to an outside model while that is off")
+        raise NotAllowed("nothing is sent to an outside model while that is off")
     # keep: the app's own fixed text, which has no names in it
     clean = Anonymiser(conn, c, name_detector=None).pseudonymise(
         {"messages": messages}, purpose="outside:model_test", sweep=False, keep=frozenset({"messages"}))
@@ -375,9 +384,9 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     APPROVAL_DAYS; with "Ask about every request", every item waits. The held row names what it was made from (the
     check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
-        raise PermissionError("only a pseudonymised payload can be served over MCP")
+        raise NotAllowed("only a pseudonymised payload can be served over MCP")
     if not clean.every_check:
-        raise PermissionError("this item didn't get every check that the measurement counts")
+        raise NotAllowed("this item didn't get every check that the measurement counts")
     row = conn.execute(
         """SELECT status FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND payload->>'hash' = %s
            ORDER BY id DESC LIMIT 1""", (job_type, clean.hash())).fetchone()
@@ -455,7 +464,7 @@ def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None, t
     """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id. text:
     whether it has words from your conversations in it, or written from them: False only for figures and dates."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
-        raise PermissionError("MCP results must be pseudonymised")
+        raise NotAllowed("MCP results must be pseudonymised")
     if text and not clean.every_check:
-        raise PermissionError("this answer didn't get every check that the measurement counts")
+        raise NotAllowed("this answer didn't get every check that the measurement counts")
     return _log(conn, "mcp", clean, None, "mcp_token", False, len(clean.json()) // 4, token_id)
