@@ -86,23 +86,3 @@ to and how that changes, and lets you read the conversation behind it.
 | [Releasing](developer/releasing.md) | How versions, images and releases are made |
 | [Logo](logo/README.md) | The logo files and their colours |
 | [History](developer/history/README.md) | The first plans and design documents, no longer current |
-
-## Where a page moved
-
-The pages were sorted into folders in 0.13.0. Older versions still name the old paths on their pages and in their logs.
-
-| Old path | Now |
-|---|---|
-| `docs/install.md` | [install/install.md](install/install.md), and the other pages in [install](#install) |
-| `docs/postgres.md`, `docs/upgrading-postgres.md` | [install/postgres.md](install/postgres.md) |
-| `docs/backups.md` | [guides/backups.md](guides/backups.md) |
-| `docs/metrics-reference.md` | [reference/metrics-reference.md](reference/metrics-reference.md) |
-| `docs/privacy.md` | [reference/privacy.md](reference/privacy.md) |
-| `docs/stability.md` | [reference/stability.md](reference/stability.md) |
-| `docs/threat-model.md` | [reference/threat-model.md](reference/threat-model.md) |
-| `docs/architecture.md` | [developer/architecture.md](developer/architecture.md) |
-| `docs/releasing.md` | [developer/releasing.md](developer/releasing.md). Running a release is in [installing](install/install.md), or in [an older install](install/older-installs.md) |
-| `docs/stock-take.md`, `docs/CHANGELOG.md`, `docs/2026-12-18_*.md` | [developer/history](developer/history/README.md) |
-| `app/README.md`: setup, your own model server | [developer/build-from-source.md](developer/build-from-source.md), [install/local-models.md](install/local-models.md) |
-| `app/README.md`: signing in, importing, the name model, MCP, exports | [running it](#running-it) and [using tealeaves](#using-tealeaves) |
-| `app/README.md`: development | [developer/development.md](developer/development.md) |

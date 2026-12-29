@@ -75,8 +75,8 @@ def test_every_relative_link_in_a_page_leads_somewhere(name):
 def test_every_docs_path_the_code_names_is_a_page():
     bad = []
     for name in _tracked():
-        if HISTORY.search(name) or name in ("docs/README.md", "app/tests/test_docs.py"):
-            continue  # docs/README.md also lists the old paths, for whoever finds one in an older version
+        if HISTORY.search(name) or name in ("docs/developer/history/README.md", "app/tests/test_docs.py"):
+            continue  # that page also lists the old paths, for whoever finds one in an older version
         try:
             text = (ROOT / name).read_text(encoding="utf-8")
         except UnicodeDecodeError:
