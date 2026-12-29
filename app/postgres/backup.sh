@@ -92,8 +92,9 @@ once() (
   fi
   bytes=$(stat -c %s "$part") && mv -- "$part" "$BACKUP_DIR/daily/$name" \
     || { discard "$part"; gave_up "the finished backup couldn't be put in $BACKUP_DIR/daily"; }
-  # A weekly copy when the newest one is six days old or more: one every seven days, counted from the first.
-  if [ "$KEEP_WEEKLY" != 0 ] && [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mtime -6 -print -quit)" ]; then
+  # A weekly copy when the newest one is six and a half days old or more: one every seven days, counted from the first.
+  # The limit lies between two nights, since a backup's age also depends on how long the dumps took.
+  if [ "$KEEP_WEEKLY" != 0 ] && [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mmin -9360 -print -quit)" ]; then
     keep_weekly "$name" || weekly=lost
   fi
   prune "$BACKUP_DIR/daily" "$KEEP_DAILY" "$name"
@@ -141,13 +142,14 @@ run() {
   [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || refuse "BACKUP_AT must be HH:MM, not $AT"
   say "backing up every night at $AT ($(date +%Z))"
   local now next recorder=
+  trap 'exit 0' TERM INT   # as a container's first process, bash would ignore being asked to stop
   while true; do
     now=$(date +%s)
     next=$(moment today)
     [ "$next" -gt "$now" ] || next=$(moment tomorrow)
     [ -z "$recorder" ] || kill "$recorder" 2>/dev/null || true   # last night's, if it never got through
     record_schedule "$next" 9>&- & recorder=$!   # without the lock that once took, which it would keep
-    sleep $((next - now))
+    sleep $((next - now)) & wait $!   # a trap has to wait for a plain sleep to end
     once || true   # a failed night is recorded; the next night tries again
   done
 }

@@ -7,9 +7,9 @@
 <p class="lede">This can't be undone. Profiles and figures are rebuilt without this chat.</p>
 <h2>This removes</h2>
 <ul data-key="removes">
-<li>Its {{ "{:,}".format(chat.messages) }} messages{% if chat.sources %}, from {{ chat.sources }}{% endif %}</li>
-{% if chat.sessions %}<li>The {{ "{:,}".format(chat.sessions) }} conversations they form</li>{% endif %}
-{% if chat.findings %}<li>The {{ "{:,}".format(chat.findings) }} summaries and results made from them, and answers to your questions that read them</li>{% endif %}
+<li>Its {{ "{:,}".format(chat.messages) }} message{{ 's' if chat.messages != 1 }}{% if chat.sources %}, from {{ chat.sources }}{% endif %}</li>
+{% if chat.sessions %}<li>The {{ "{:,}".format(chat.sessions) }} conversation{{ 's' if chat.sessions != 1 }} {{ 'they form' if chat.messages != 1 else 'it forms' }}</li>{% endif %}
+{% if chat.findings %}<li>The {{ "{:,}".format(chat.findings) }} {{ 'summaries and results' if chat.findings != 1 else 'summary or result' }} made from them, and answers to your questions that read them</li>{% endif %}
 {% if chat.follow_ups %}<li>{{ "{:,}".format(chat.follow_ups) }} follow-up{{ 's' if chat.follow_ups != 1 }} saved from the chat</li>{% endif %}
 {% if chat.people %}<li>{{ chat.people|length }} {{ 'person who appears' if chat.people|length == 1 else 'people who appear' }} in no other chat, with notes and nicknames: {{ chat.people|join(', ') }}</li>{% endif %}
 </ul>

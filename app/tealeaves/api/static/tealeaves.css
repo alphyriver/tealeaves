@@ -508,6 +508,7 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .sent .narrow { display: none; }
 main > section.wide > .pg { max-width: 60rem; }
 .privacy-table .size { text-align: right; white-space: nowrap; }
+.privacy-table td.name + td { overflow-wrap: anywhere; }  /* the name of a setting has no space to break at */
 .sample { display: grid; grid-template-columns: max-content 1fr; gap: 0.6rem 1.25rem; margin: 0 0 0.75rem; max-width: var(--measure); }
 .sample dt { font-size: 0.85rem; color: var(--ink-soft); padding-top: 0.2rem; }
 .sample dd { margin: 0; font: 1.1rem/1.55 var(--serif); }

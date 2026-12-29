@@ -227,7 +227,8 @@ def names_in_read_exports(conn, inbox: Path) -> None:
     try:
         paths = sorted((inbox / "done").iterdir())
     except OSError as e:
-        log.warning("the exports in done/ can't be looked at for your name: %s", logs.what(e))
+        if not (isinstance(e, FileNotFoundError) and inbox.is_dir()):   # a new inbox has no done/ yet, and nothing in it
+            log.warning("the exports in done/ can't be looked at for your name: %s", logs.what(e))
         return
     all_opened = True
     for path in paths:

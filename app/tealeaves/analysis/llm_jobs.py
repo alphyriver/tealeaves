@@ -1687,7 +1687,10 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         res, _route, model = ctx.run("ask", system, head + _ask_lines(ctx, kept), [pid] if pid else [])
         ref_map = {f"S{i}": r[0] for i, r in enumerate(kept, 1)}
         cited = list(dict.fromkeys(ref_map[r] for r in res.get("refs", []) if r in ref_map))
-        payload = {"answer": str(res.get("answer", "")).strip(), "cited": cited,
+        said = "\n".join([question, *(f"{who} {p.get('summary', '')} {p.get('topics', '')}" for _s, _at, who, p, *_ in kept)])
+        answer = ask_store.without_references(
+            str(res.get("answer", "")).strip(), {f"S{i}": r[1].astimezone(ctx.tz) for i, r in enumerate(kept, 1)}, said)
+        payload = {"answer": answer, "cited": cited,
                    "made_up_refs": sum(1 for r in res.get("refs", []) if r not in ref_map)}
     read = [r[0] for r in kept]
     summary_ids = [r[4] for r in kept]

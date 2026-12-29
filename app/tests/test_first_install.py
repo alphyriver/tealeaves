@@ -103,6 +103,53 @@ def test_only_the_words_change_and_never_what_may_be_sent(conn):
 
 @pytest.mark.no_model
 @pytest.mark.real_reader_place
+def test_a_connected_app_reads_that_there_is_no_model(conn):
+    """#587: it read that your own model is at an outside address. Only the words differ: the gate is as shut as before."""
+    from types import SimpleNamespace
+
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    c = cfg.Config.load(conn)
+    for place, says in (("unknown", "where your own model runs couldn't be checked"), ("outside", "the model gateway doesn't list it")):
+        _as_the_worker_finds_it(conn, place)
+        gate._forget_place()
+        before = gate.status(conn, c)
+        told, by_default = gate.reasons(before, models.set_up(conn, c)), gate.reasons(before)
+        assert told.count(gate.NO_MODEL) == 1 and not any("own model" in why for why in told)
+        assert gate.NO_MODEL not in by_default and any(says in why for why in by_default)
+        assert set(told) - {gate.NO_MODEL} == {why for why in by_default if "own model" not in why}
+        assert gate.status(conn, c) == before and not before["open"]   # shut, with no model and with either words
+        assert {ch["key"] for ch in before["checks"] if not ch["ok"]} >= {"extra_check", "reader"}
+    with pytest.raises(server.Refused, match=gate.NO_MODEL):
+        server._gate(conn, c)
+    assert gate.NO_MODEL in server._withheld(conn, c)
+    assert gate.NO_MODEL in check_jobs.next_tasks(SimpleNamespace(conn=conn, c=c))["notes"][0]
+
+
+def test_an_extra_check_that_is_off_still_says_so():
+    st = {"checks": [{"key": "extra_check", "ok": False, "state": "off"}, {"key": "reader", "ok": True, "state": "lan"}]}
+    assert gate.reasons(st) == gate.reasons(st, model=False) == ["the extra check is off"]
+
+
+@pytest.mark.no_model
+def test_the_worker_asks_no_model_until_there_is_one(conn, fake_llm):  # noqa: F811
+    """#587: each minute it tried a job again, and the gateway's log filled with what that raised there."""
+    kinds = ("session_summary", "topics", "embed_sessions")
+    for kind in kinds:
+        jobs.enqueue(conn, kind, {"chat_id": 0, "session_id": 0, "person_id": 0})
+    conn.commit()
+    assert set(worker._leave(conn, cfg.Config.load(conn), False)) >= jobs.MODEL_TYPES
+    assert worker.loop("gpu", threading.Event(), once=True) == 0 and fake_llm == []
+    assert conn.execute("SELECT count(*) FROM jobs WHERE status = 'pending' AND attempts = 0").fetchone()[0] == len(kinds)
+    conn.commit()
+    _as_the_worker_finds_it(conn, "lan")   # one is there now, seen on the network
+    health.mark_ok(conn, "local-reader")
+    conn.commit()
+    assert "embed_sessions" not in worker._leave(conn, cfg.Config.load(conn), False)
+
+
+@pytest.mark.no_model
+@pytest.mark.real_reader_place
 @pytest.mark.parametrize("line, value", [
     ("COMPOSE_PROFILES", "obs, ollama"), ("COMPOSE_PROFILES", "*"), ("LLM_API_BASE", "http://192.168.1.20:8080/v1"),
     ("LLM_READER_API_BASE", "http://192.168.1.20:8080/v1"), ("LLM_READER", "openai/reader"), ("LLM_EMBED", "openai/embedder"),
@@ -167,6 +214,7 @@ def _a_tracked_chat(conn, body):
 def test_a_job_that_asked_no_model_doesnt_say_that_one_answered(conn, fake_llm, monkeypatch, body, asked):  # noqa: F811
     monkeypatch.setenv("TEALEAVES__ANALYSIS__SUMMARY_MIN_MESSAGES", "1")
     _a_tracked_chat(conn, body)
+    monkeypatch.setattr(worker, "_leave", lambda *_a: ())   # or the job waits until there is a model (#587)
     worker.loop("gpu", threading.Event(), once=True)
     assert conn.execute("SELECT status FROM jobs WHERE type = 'session_summary'").fetchone()[0] == "done"
     assert any(llm.calls for llm in fake_llm) is asked
