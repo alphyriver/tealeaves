@@ -49,6 +49,9 @@ def _result(conn) -> dict:
     (500, "Context size has been exceeded", "the model ran out of room for the request and its answer"),
     (401, "", "the model's server refused the key"),
     (403, "", "the model's server refused the key"),
+    (400, "maximum context length", "the model's window is too small for the request"),
+    (413, "prompt is too long", "the model's window is too small for the request"),
+    (400, "Invalid model name passed in model=local-reader", "the model's server doesn't have it"),
     (429, "a chat that says out of memory", "the model's server refused the request because of a limit"),
     (400, "a chat that says out of memory", "the model's server refused the request, and its own log says why"),
     (500, "KeyError", "the model's server had an error, and its own log says why"),
@@ -189,14 +192,19 @@ def _older_run(conn, status, result, ago) -> None:
                  (status, None if result is None else json.dumps(result), ago))
 
 
-def _forget(conn, chat_id, pid) -> None:
-    from tealeaves.privacy import forget
-    forget.forget(conn, pid)
+def _click(path, confirm) -> None:
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    got = TestClient(app).post(path, data={"confirm": confirm, "keep_out": "1"}, follow_redirects=False)
+    assert got.status_code == 303 and "error" not in got.headers["location"]
 
 
-def _delete(conn, chat_id, pid) -> None:
-    from tealeaves import chats
-    chats.delete(conn, chat_id)
+def _forget(chat_id, pid) -> None:
+    _click(f"/people/{pid}/forget", "forget")
+
+
+def _delete(chat_id, pid) -> None:
+    _click(f"/chats/{chat_id}/delete", "Ana")
 
 
 @needs_db
@@ -205,17 +213,12 @@ def test_forget_and_deleting_a_chat_clear_what_was_stored_before(conn, how, monk
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     chat_id, pid = _seed(conn, sessions=1)
     _older(conn)
-    model_errors.note_start(conn)
-    since = conn.execute("SELECT value FROM settings WHERE key = 'state.own_error_words_since'").fetchone()
-    model_errors.note_start(conn)   # a later start changes nothing
-    assert conn.execute("SELECT value FROM settings WHERE key = 'state.own_error_words_since'").fetchone() == since
     ours = f"the job stopped on an error in the app: KeyError\n{model_errors.TRACE}\n  File x\nKeyError"
     conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status, last_error) VALUES ('gpu', 'person_labels', 'new', 'failed', %s)", (ours,))
-    _older_run(conn, "failed", {"error": "the model took longer than 600 seconds to answer"}, "-1 minute")
+    _older_run(conn, "failed", model_errors.marked({"error": "the model took longer than 600 seconds to answer"}), "1 day")
     conn.commit()
     assert NAME in _everything(conn)
-    how(conn, chat_id, pid)
-    conn.commit()
+    how(chat_id, pid)
     assert NAME not in _everything(conn)
     cleared = model_errors.CLEARED
     assert dict(conn.execute("SELECT type, last_error FROM jobs WHERE dedupe_key LIKE 'old %' OR dedupe_key = 'new'").fetchall()) == {
@@ -225,19 +228,153 @@ def test_forget_and_deleting_a_chat_clear_what_was_stored_before(conn, how, monk
         "rollups": "the model's server refused the request because of a limit (gateway said 429); a newer copy is queued",
         "topics": "The embedding model x gives 768 numbers for each text",
         "classify": cleared, "open_loops": "payload rejected by you", "person_labels": ours}
+    mark = {model_errors.OWN_WORDS: True}
     results = [r[0] for r in conn.execute("SELECT result FROM analysis_runs ORDER BY id")]
     assert results == [
-        {"error": "the model's server had an error, and its own log says why (gateway said 500)"}, {"error": cleared},
-        {"topics": 2, "errors": ["the model's server refused the request, and its own log says why (gateway said 400)", cleared]},
-        {"loops": 1, "check_error": "the model's server isn't answering (gateway said 503)"},
+        {"error": "the model's server had an error, and its own log says why (gateway said 500)", **mark}, {"error": cleared, **mark},
+        {"topics": 2, "errors": ["the model's server refused the request, and its own log says why (gateway said 400)", cleared], **mark},
+        {"loops": 1, "check_error": "the model's server isn't answering (gateway said 503)", **mark},
         {"reason": "the model gateway isn't answering: ConnectError"}, None,
-        {"error": "the model took longer than 600 seconds to answer"}]
-    model_errors.clear_stored(conn)   # again, as for the next person
+        {"error": "the model took longer than 600 seconds to answer", **mark}]
+    model_errors.clear_stored()   # again, as for the next person
     assert results == [r[0] for r in conn.execute("SELECT result FROM analysis_runs ORDER BY id")]
 
 
 @needs_db
-def test_before_the_worker_ran_once_every_run_counts_as_older(conn):
-    _older_run(conn, "failed", {"error": NAME}, "-1 minute")
-    model_errors.clear_stored(conn)
-    assert _result(conn) == {"error": model_errors.CLEARED}
+def test_a_run_of_an_older_version_after_this_one_is_cleared_too(conn, server):  # noqa: F811
+    """As when the app was rolled back for a while (#568)."""
+    chat_id, _pid = _seed(conn, sessions=1)
+    server.answer = lambda r: QUOTES
+    _run(conn, jobs.enqueue(conn, "session_summary", {"chat_id": chat_id}))
+    ours = _result(conn)
+    assert ours[model_errors.OWN_WORDS] is True
+    _older_run(conn, "failed", {"error": f"LiteLLM 400: {NAME}"}, "-1 minute")
+    conn.commit()
+    model_errors.clear_stored()
+    assert NAME not in _everything(conn)
+    assert conn.execute("SELECT result FROM analysis_runs ORDER BY id LIMIT 1").fetchone()[0] == ours
+    from tealeaves import runs
+    row = conn.execute(f"SELECT {runs.RUN_COLUMNS} FROM analysis_runs r LEFT JOIN jobs j ON j.id = r.job_id LIMIT 1").fetchone()
+    assert model_errors.OWN_WORDS not in runs.describe(conn, row, None if row[5] is None else row[5].tzinfo)["result"]
+
+
+@needs_db
+@pytest.mark.parametrize("how", [_forget, _delete])
+def test_a_delete_and_an_import_that_queue_the_same_jobs_dont_stop_each_other(conn, how, monkeypatch, tmp_path):
+    """The import's last step holds rollups and wants embed_sessions, whose job has older text to clear."""
+    from concurrent.futures import ThreadPoolExecutor
+    from tealeaves import db
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    chat_id, pid = _seed(conn, sessions=1)
+    embed = jobs.enqueue(conn, "embed_sessions", {})
+    jobs.enqueue(conn, "rollups", {})
+    conn.execute("UPDATE jobs SET last_error = %s WHERE id = %s", (f"LiteLLM 400: {NAME}\n{TRACEBACK}", embed))
+    conn.commit()
+    with ThreadPoolExecutor(1) as pool, db.connect() as other:
+        jobs.enqueue(other, "rollups", {})
+        going = pool.submit(how, chat_id, pid)
+        with pytest.raises(TimeoutError):
+            going.result(timeout=2)   # it waits for rollups, with nothing else that this one wants
+        other.execute("SET lock_timeout = '3s'")
+        jobs.enqueue(other, "embed_sessions", {})
+        other.commit()
+        going.result(timeout=20)
+    assert NAME not in _everything(conn)
+
+
+# ---------------------------------------------------------------- answers of another shape
+
+ODD = httpx.Response(200, json={"error": NAME, "usage": {"prompt_tokens": 40, "completion_tokens": "2"}})
+
+
+@needs_db
+def test_a_summary_job_stops_after_two_answers_of_another_shape(conn, server):  # noqa: F811
+    chat_id, _pid = _seed(conn, sessions=6)
+    server.answer = lambda r: ODD
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    for calls in (2, 4, 6):
+        got = _run(conn, job)
+        assert len(server.asked) == calls
+        assert got[2].endswith("; 4 conversations not read after 2 answers that weren't a model's")
+    assert got[0] == "failed"
+
+
+@needs_db
+def test_one_answer_of_another_shape_now_and_then_stops_nothing(conn, server):  # noqa: F811
+    from tealeaves.analysis import llm_jobs
+    chat_id, _pid = _seed(conn, sessions=5)
+    answers = iter([ODD, _says(json.dumps(GOOD)), ODD, QUOTES, ODD])
+    server.answer = lambda r: next(answers)
+    out = llm_jobs.job_session_summary(_ctx(conn, llm=llm_mod.LLM(_cfg(), conn)), {"chat_id": chat_id})
+    assert len(server.asked) == 5 and out["summarised"] == 1
+
+
+@needs_db
+@pytest.mark.parametrize("answer, used", [(ODD, 42), (_says("no JSON").json() | {"usage": {"prompt_tokens": 40, "completion_tokens": 2}}, 84)],
+                         ids=["another shape", "another form"])
+def test_what_a_failed_outside_call_cost_counts_towards_the_budget(conn, server, gate_open, answer, used):  # noqa: F811
+    from test_outside_answers import _running, _send
+    from tealeaves.privacy import outbound
+    server.answer = lambda r: answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
+    with pytest.raises(llm_mod.LLMError):
+        _send(conn, llm_mod.LLM(_cfg(), conn), _running(conn))
+    conn.rollback()   # as the worker does with a job that failed
+    assert outbound.month_tokens(conn) == used
+
+
+@needs_db
+def test_topics_are_grouped_later_when_the_search_model_answers_in_another_shape(conn, server):  # noqa: F811
+    from tealeaves.analysis import llm_jobs
+    _seed(conn, sessions=1)
+    ctx = _ctx(conn, llm=llm_mod.LLM(_cfg(), conn), c=_cfg(analysis__topics_max=1))
+    server.answer = lambda r: ODD
+    _merged, grouped, _why = llm_jobs._group_topics(ctx, {"a": {1}, "b": {2}}, 1)
+    assert grouped == {"grouping_failed": 2} and ctx.group_later
+    assert conn.execute("SELECT prompt_tokens, completion_tokens, valid FROM llm_usage").fetchall() == [(40, 2, False)]
+
+
+def test_only_counts_are_read_from_an_answers_usage():
+    assert llm_mod._tokens({"usage": {"prompt_tokens": "12", "completion_tokens": 3.0, "total_tokens": 15}}) == {
+        "prompt_tokens": 12, "completion_tokens": 3}
+    for odd in (None, [], {"usage": NAME}, {"usage": {"prompt_tokens": NAME, "completion_tokens": True}},
+                {"usage": {"prompt_tokens": -1, "completion_tokens": 10 ** 12}}):
+        assert llm_mod._tokens(odd) == {}
+
+
+# ---------------------------------------------------------------- the app's own errors
+
+def _own_errors():
+    from tealeaves import config as cfg, runs
+    from tealeaves.privacy import anonymiser, outbound
+    yield ValueError, lambda: runs.model_server(_cfg(llm__model_server__kind="typo")), "must be one of ollama, openai, none, not 'typo'"
+    yield RuntimeError, lambda: cfg.read_secret("no_such_secret"), "secret file missing or empty"
+    yield ValueError, lambda: anonymiser.locale(("atlantis",)), "no patterns for atlantis"
+    yield PermissionError, lambda: outbound.send_to_outside(None, None, None, 1, "topics", None, [], {}, []), "only a pseudonymised payload"
+
+
+@pytest.mark.parametrize("n", range(4))
+def test_a_wrong_setting_keeps_its_reason_in_a_job_that_asks_a_model(n, monkeypatch):
+    monkeypatch.delenv("READER_API_BASE", raising=False)
+    builtin, fails, why = list(_own_errors())[n]
+    with pytest.raises(builtin) as e:
+        fails()
+    assert why in model_errors.told(e.value, True)
+
+
+@needs_db
+def test_a_long_message_of_an_app_error_leaves_room_for_where_it_was_raised(conn, monkeypatch):
+    from tealeaves import worker
+
+    def boom(conn, c, job_id, scope):
+        raise ValueError("the figures don't add up " + "x" * 5000)
+    monkeypatch.setitem(worker.CPU_HANDLERS, "metrics_push", boom)
+    job = jobs.enqueue(conn, "metrics_push", {})
+    conn.commit()
+    import threading
+    worker.loop("cpu", threading.Event(), once=True)
+    read = "SELECT last_error FROM jobs WHERE id = %s"
+    conn.commit()
+    kept = conn.execute(read, (job,)).fetchone()[0]
+    conn.commit()
+    model_errors.clear_stored()
+    assert conn.execute(read, (job,)).fetchone()[0] == kept and kept.startswith("the figures") and kept.endswith("ValueError")

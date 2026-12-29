@@ -9,11 +9,10 @@ Text that was stored before 0.13.0 goes when a person is forgotten or a chat is 
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
 
 from psycopg.types.json import Jsonb
 
-from . import config as cfg, logs
+from . import db, logs
 
 MODEL, SEARCH_MODEL = "the model", "the search model"
 
@@ -22,6 +21,7 @@ WORDS = {
     "down": "'s server isn't answering",
     "slow": " didn't answer in time",
     "memory": "'s server ran out of memory",
+    "long": "'s window is too small for the request",
     "room": " ran out of room for the request and its answer",
     "key": "'s server refused the key",
     "limit": "'s server refused the request because of a limit",
@@ -43,6 +43,7 @@ _UNREACHABLE = ("apiconnectionerror", "connection refused", "connecterror", "con
 # How model servers and the gateway word a prompt that is longer than the window, in the body of a 400, 413 or 500.
 TOO_LONG = ("context size", "context_size", "context length", "context_length", "context window", "contextwindow",
             "prompt is too long")
+_NO_NAME = re.compile(r"invalid model name", re.I)  # LiteLLM, for a name it has no route for: no server was asked
 _NO_MEMORY = re.compile(r"out of memory|outofmemory|more system memory|insufficient memory|(failed|unable) to allocate", re.I)
 
 
@@ -61,7 +62,9 @@ def kind(status: int, text: str = "") -> str:
         return "key"
     if status == 429:
         return "limit"
-    if status == 404 or (status in (400, 500) and NO_MODEL.search(text)):
+    if status in (400, 413) and any(w in text.lower() for w in TOO_LONG):
+        return "long"
+    if status == 404 or (status in (400, 500) and (NO_MODEL.search(text) or _NO_NAME.search(text))):
         return "missing"
     if status == 500 and _NO_MEMORY.search(text):  # before the rest: LiteLLM can word it as a lost connection
         return "memory"
@@ -77,6 +80,12 @@ def kind(status: int, text: str = "") -> str:
 def words(status: int, text: str = "", model: str = MODEL) -> str:
     """What to keep of an answer that is an error. text is only read for its kind."""
     return f"{model}{WORDS[kind(status, text)]} (gateway said {status})"
+
+
+def whole(e: BaseException, asks_model: bool) -> str:
+    """A job's error: its message and where it was raised. A long message is cut here, so that TRACE is always in what
+    jobs.py keeps of it (3,900 characters at least)."""
+    return f"{told(e, asks_model)[:2300]}\n{trace(e)}"
 
 
 def told(e: BaseException, asks_model: bool) -> str:
@@ -104,43 +113,43 @@ def trace(e: BaseException) -> str:
 
 # ---------------------------------------------------------------- what was stored before
 
-SINCE = "own_error_words_since"  # in app state: when a worker first ran that keeps no text but the app's own
+OWN_WORDS = "errors_in_own_words"  # in the result of a run with an error: its errors are the app's own words
+ERRORS = ("error", "errors", "check_error")  # where a run's result has them
 CLEARED = "an error whose text was deleted, as it could quote a chat"
 COPY = "; a newer copy is queued"  # what jobs.py adds, and models.py looks for
 _BEFORE = re.compile(r"\b(LiteLLM|embeddings) (\d{3}): ")
-_OWN = re.compile(rf"({MODEL}|{SEARCH_MODEL})({'|'.join(map(re.escape, WORDS.values()))}) \(gateway said \d{{3}}\)")
 
 
-def note_start(conn) -> None:
-    """The worker writes every run and job error, so what it stores from its first start on is in the app's own words."""
-    if cfg.get_state(conn, SINCE) is None:
-        cfg.set_state(conn, SINCE, datetime.now(timezone.utc).isoformat())
+def marked(result: dict | None) -> dict | None:
+    """The result of a run as it is stored: one with an error says that it is in the app's own words. A run without the
+    mark is from an older version, also when that ran again after this one."""
+    return {**result, OWN_WORDS: True} if result and any(k in result for k in ERRORS) else result
 
 
 def _cleared(text: str) -> str:
-    """A stored error in the app's own words, by its status where it has one."""
-    if _OWN.fullmatch(text) or text == CLEARED:
-        return text
+    """An older error in the app's own words, by its status where it has one."""
     if text.startswith("The embedding model "):  # embedding.vectors, whose first line is the app's own
         return text.splitlines()[0]
     m = _BEFORE.search(text)
     return words(int(m[2]), model=SEARCH_MODEL if m[1] == "embeddings" else MODEL) if m else CLEARED
 
 
-def clear_stored(conn) -> None:
+def clear_stored() -> None:
     """Replace the error text stored before #568, for a Forget or a chat's delete: of every run and job, as one that names
-    nobody can quote anyone. One that is running is left alone: its end writes its error anew."""
-    for job_id, old in conn.execute(
-            """SELECT id, last_error FROM jobs WHERE status <> 'running' AND strpos(last_error, %s) = 0
-                 AND (strpos(last_error, E'\\n') > 0 OR length(last_error) >= 3900) ORDER BY id FOR UPDATE""",
-            (f"\n{TRACE}\n",)).fetchall():
-        new = _cleared(old) + (COPY if old.endswith(COPY) else "")
-        conn.execute("UPDATE jobs SET last_error = %s WHERE id = %s", (new, job_id))
-    for run_id, result in conn.execute(
-            """SELECT id, result FROM analysis_runs WHERE status <> 'running' AND result ?| ARRAY['error', 'errors', 'check_error']
-                 AND started_at < coalesce(%s::timestamptz, 'infinity') ORDER BY id FOR UPDATE""",
-            (cfg.get_state(conn, SINCE),)).fetchall():
-        new = {k: [_cleared(str(x)) for x in v] if k == "errors" and isinstance(v, list)
-               else _cleared(str(v)) if k in ("error", "errors", "check_error") else v for k, v in result.items()}
-        if new != result:
-            conn.execute("UPDATE analysis_runs SET result = %s WHERE id = %s", (Jsonb(new), run_id))
+    nobody can quote anyone. One that is running is left alone: its end writes its error anew.
+
+    Called before the delete and not in it. Each row is a transaction of its own here, so none is held while another is
+    waited for: the jobs queue others in many orders, and a delete that held them all could stop one of them for good. A
+    crash after this has deleted some old text too many, and never leaves any behind a finished delete."""
+    with db.connect(autocommit=True) as conn:
+        for job_id, old in conn.execute(
+                """SELECT id, last_error FROM jobs WHERE status <> 'running' AND strpos(last_error, %s) = 0
+                     AND (strpos(last_error, E'\\n') > 0 OR length(last_error) >= 3900)""", (f"\n{TRACE}\n",)).fetchall():
+            new = _cleared(old) + (COPY if old.endswith(COPY) else "")
+            conn.execute("UPDATE jobs SET last_error = %s WHERE id = %s AND last_error = %s", (new, job_id, old))
+        for run_id, result in conn.execute(
+                "SELECT id, result FROM analysis_runs WHERE status <> 'running' AND result ?| %s AND NOT result ? %s",
+                (list(ERRORS), OWN_WORDS)).fetchall():
+            new = {k: [_cleared(str(x)) for x in v] if k == "errors" and isinstance(v, list)
+                   else _cleared(str(v)) if k in ERRORS else v for k, v in result.items()}
+            conn.execute("UPDATE analysis_runs SET result = %s WHERE id = %s", (Jsonb(marked(new)), run_id))

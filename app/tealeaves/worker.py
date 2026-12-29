@@ -154,7 +154,7 @@ def finish_run(conn, run_id, status, result=None) -> None:
     try:
         kind = conn.execute("SELECT kind FROM analysis_runs WHERE id = %s", (run_id,)).fetchone()[0]
         models, versions = runs.finding_provenance(conn, run_id) if kind != "rollups" else ({}, {})
-        runs.finish(conn, run_id, status, result=result, models=models, versions=versions)
+        runs.finish(conn, run_id, status, result=model_errors.marked(result), models=models, versions=versions)
         if status == "done" and kind in check_status.REFRESH_KINDS:  # how far each metric is checked (#36)
             check_status.refresh_quietly(conn, run_id)
     except Exception as e:
@@ -431,8 +431,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise
         conn.rollback()
-        finish_run(conn, run_id, "failed", {"error": (said := model_errors.told(e, job_type in ASKS_MODEL))[:500]})
-        jobs.fail(conn, job_id, attempts, f"{said}\n{model_errors.trace(e)}")
+        finish_run(conn, run_id, "failed", {"error": model_errors.told(e, job_type in ASKS_MODEL)[:500]})
+        jobs.fail(conn, job_id, attempts, model_errors.whole(e, job_type in ASKS_MODEL))
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
             health.mark_ok(conn, *llm.answered)
         conn.commit()
@@ -451,7 +451,6 @@ def main(once: bool = False) -> None:
     lock = jobs.take_worker_lock()
     with db.tx() as conn:
         n = jobs.recover_stale(conn, None if lock else 120)
-        model_errors.note_start(conn)
     if n:
         log.info("took back %s job(s) left running when the worker last stopped", n)
     stop = threading.Event()

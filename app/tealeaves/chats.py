@@ -13,7 +13,7 @@ later pull or upload brings the chat back.
 """
 from __future__ import annotations
 
-from . import ask, db, eligible, jobs, model_errors
+from . import ask, db, eligible, jobs
 from .privacy import outbound
 
 # Jobs that are not running yet; a job that is already running finishes or fails on its own.
@@ -166,7 +166,6 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     # Waiting jobs for this chat (summaries and the like); outbound_pending rows go with them.
     conn.execute("DELETE FROM jobs WHERE scope->>'chat_id' = %s AND status = ANY(%s)",
                  (str(chat_id), list(_WAITING)))
-    model_errors.clear_stored(conn)
 
     # Its conversations are locked by now (purge_previews): a job storing a reading of them is waited for and found.
     readers = _forget_readings(conn, chat_id, sessions)

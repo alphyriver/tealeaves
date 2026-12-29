@@ -555,14 +555,15 @@ class LLM:
                 raise LLMError(model_errors.words(r.status_code, r.text), status=r.status_code)
             try:
                 data = r.json()
-                choice, usage = data["choices"][0], data.get("usage") or {}
+                usage = self.last_usage = _tokens(data)  # an answer of another shape can have cost some too
+                choice = data["choices"][0]
                 text, finish = choice["message"]["content"] or "", choice.get("finish_reason")
-                if not isinstance(text, str) or not isinstance(usage, dict):
+                if not isinstance(text, str):
                     raise TypeError
             except ODD:
                 raise OddAnswer(model_errors.MODEL + model_errors.ODD_ANSWER) from None
             self.answered.add(alias)
-            self.last_finish_reason, self.last_text, self.last_usage = finish, text, usage
+            self.last_finish_reason, self.last_text = finish, text
             return text, usage
         raise LLMError("LiteLLM failed after retries")
 
@@ -578,7 +579,7 @@ class LLM:
 
         if route == "outside":
             if gate is not outbound.GATE:
-                raise PermissionError("the outside model route can only be called from the anonymising module")
+                raise outbound.NotAllowed("the outside model route can only be called from the anonymising module")
             alias, with_names = self.outside_alias, False
             cap = max_tokens
         else:
@@ -594,6 +595,9 @@ class LLM:
             except PromptTooLong:
                 if attempt:  # the prompt fitted: only with the wrong answer added is it too long
                     break
+                raise
+            except OddAnswer:
+                self._usage(route, alias, job_type, self.last_usage, False, busy(self.requests[before:]))
                 raise
             seconds = busy(self.requests[before:])
             cut_off = getattr(self, "last_finish_reason", None) == "length"
@@ -662,13 +666,13 @@ class LLM:
             raise ModelServerDown(model_errors.words(r.status_code, r.text, model_errors.SEARCH_MODEL), alias=self.embed_alias)
         if r.status_code != 200:
             raise LLMError(model_errors.words(r.status_code, r.text, model_errors.SEARCH_MODEL), status=r.status_code)
+        usage: dict = {}
         try:
             data = r.json()
-            usage = data.get("usage") or {}
+            usage = _tokens(data)
             made = [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
-            if not isinstance(usage, dict):
-                raise TypeError
         except ODD:
+            self._usage("local", self.embed_alias, "embed", usage, False, time.monotonic() - t0)
             raise OddAnswer(model_errors.SEARCH_MODEL + model_errors.ODD_ANSWER) from None
         self.answered.add(self.embed_alias)
         self._usage("local", self.embed_alias, "embed", usage, None, time.monotonic() - t0)
@@ -684,6 +688,17 @@ def _failure(e: Exception) -> str:
     if isinstance(e, json.JSONDecodeError):
         return f"not valid JSON ({e.msg} at character {e.pos:,})"
     return type(e).__name__
+
+
+def _tokens(data) -> dict[str, int]:
+    """The counts in an answer's usage that are counts, as some servers write them as text."""
+    usage = data.get("usage") if isinstance(data, dict) else None
+    out = {}
+    for k in ("prompt_tokens", "completion_tokens") if isinstance(usage, dict) else ():
+        n = usage.get(k)
+        if isinstance(n, (int, float, str)) and not isinstance(n, bool) and re.fullmatch(r"\d{1,9}(\.0)?", str(n), re.A):
+            out[k] = int(float(n))
+    return out
 
 
 FINISHES = ("stop", "length", "content_filter", "tool_calls", "function_call")  # the others are the server's own words

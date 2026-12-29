@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, rebuild
-from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown, PlaceUnsaid
+from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import (Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable,
                                   composed)
@@ -120,6 +120,7 @@ def _number(value, default: float) -> float | None:
         return None
 
 
+ODD_ANSWERS = 2   # and how many in a row that aren't in a model's shape: whatever answers isn't one (#568)
 SLOW_ANSWERS = 2  # how many slow answers one try of a job of many calls waits for (#334)
 
 
@@ -135,6 +136,7 @@ class Ctx:
         self.me_name = row[0]
         self._anon = None
         self.slow: list[ModelTooSlow] = []  # the slow answers of this try, for a job that carries on after one
+        self.odd = 0  # the last calls in a row whose answer had another shape than a model's
         self.slow_before = 0  # and those from before the job gave way to another
         self._counts: dict[str, dict[str, int]] = {}  # by route: the tokens of each text this job has counted
         self.moved: str | None = None  # where your own model is, once it refused a prompt of this job (#480)
@@ -178,17 +180,23 @@ class Ctx:
 
     def carry_on(self, e: LLMError) -> None:
         """For a job that keeps what its other calls gave when one fails: raises when the model server is down, which
-        holds the job, and notes a slow answer."""
+        holds the job, and notes a slow answer and one of another shape."""
         if isinstance(e, ModelServerDown):
             raise e
         if isinstance(e, ModelTooSlow):
             self.slow.append(e)
+        self.odd = self.odd + 1 if isinstance(e, OddAnswer) else 0
 
     @property
     def stop_asking(self) -> bool:
         """Whether this try has had its share of slow answers (#334): each waits the whole Model timeout, and the jobs
-        behind this one wait with it."""
-        return self.slow_answers >= SLOW_ANSWERS
+        behind this one wait with it. Or two answers in a row weren't a model's, so the next ones won't be."""
+        return self.slow_answers >= SLOW_ANSWERS or self.odd >= ODD_ANSWERS
+
+    @property
+    def stopped_after(self) -> str:
+        """What made it stop asking, for a job's result."""
+        return f"{self.odd} answers that weren't a model's" if self.odd >= ODD_ANSWERS else f"{self.slow_answers} slow answers"
 
     @property
     def slow_answers(self) -> int:
@@ -219,6 +227,7 @@ class Ctx:
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
                                           person_ids, session_ids, optional=optional, holds=holds)
+            self.odd = 0
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
@@ -236,6 +245,7 @@ class Ctx:
             place = self.moved = "unknown" if isinstance(e, PlaceUnknown) else "outside"
             clean = self._cleaned(job_type, system, user, place)
             res = self._ask_your_own(job_type, clean, system, user, schema, place)
+        self.odd = 0
         if clean:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
         return res, route, _marked(self.llm.local_alias, clean is not None)
@@ -541,7 +551,7 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
     failed = Counter(why.values())  # in counts only
     errors = [f"{n} conversation{'s' if n != 1 else ''}: {why}" for why, n in failed.items()]
     if not_asked:
-        errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {ctx.slow_answers} slow answers")
+        errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {ctx.stopped_after}")
     if failed and not done:
         # Nothing new. With summaries from before, another try is only worth it for conversations not read yet, and
         # the last one goes on to the reduce steps, which those summaries still wait for.
@@ -804,7 +814,7 @@ def _check_saved(ctx: Ctx, pid: int, alone: bool = False) -> dict:
     checked, settled, stopped, behind, error, left = 0, set(), 0, 0, None, CHECK_MESSAGES
     for saved in _in_groups(ctx, pid):
         if ctx.stop_asking:
-            stopped, error = stopped + len(saved), error or f"not asked after {len(ctx.slow)} slow answers"
+            stopped, error = stopped + len(saved), error or f"not asked after {ctx.stopped_after}"
             continue
         if left <= 0:
             behind += len(saved)
@@ -970,7 +980,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                     merged.setdefault(names[i], set()).add(sid)
     failed_calls = len(failed) + not_made
     if not_made:
-        failed.append(f"{not_made} call{'s' if not_made != 1 else ''} not made after {len(ctx.slow)} slow answers")
+        failed.append(f"{not_made} call{'s' if not_made != 1 else ''} not made after {ctx.stopped_after}")
     if failed and not merged:
         raise ctx.none_worked("topics: no call gave topics; " + "; ".join(failed))
     fit: dict = {"batches": len(batches), **({"failed": failed_calls} if failed else {})}
@@ -1103,7 +1113,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
-        may_pass = isinstance(e, (ModelTooSlow, ModelChanged)) or e.status and (e.status in (408, 429) or e.status >= 500)
+        may_pass = isinstance(e, (ModelTooSlow, ModelChanged, OddAnswer)) or e.status and (e.status in (408, 429) or e.status >= 500)
         if wait:  # tried again like any job, and shown as failed after the last try
             raise
         ctx.group_later = bool(may_pass)
