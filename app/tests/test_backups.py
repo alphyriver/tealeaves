@@ -5,6 +5,7 @@ Status page says about the newest backup. The backup and restore themselves run 
 import os
 import re
 import subprocess
+import time
 from datetime import datetime, timedelta, timezone
 from html import unescape
 from pathlib import Path
@@ -253,6 +254,41 @@ def test_no_weekly_copy_is_tried_when_none_is_asked_for(tmp_path):
         (tmp_path / "bin" / tool).chmod(0o755)
     r = subprocess.run(**start, capture_output=True)
     assert r.returncode == 0 and _kept(tmp_path) == (1, 0), r.stderr
+
+
+def _weekly_after(tmp_path, nights: range, took) -> list[int]:
+    """Back up once a night, as if the dump of night n had taken took(n) minutes, and say which nights' copies are in weekly."""
+    start = _script(tmp_path)
+    for night in nights:
+        (tmp_path / "bin" / "date").write_text(f"#!/bin/sh\necho night-{night:02}\n")
+        (tmp_path / "bin" / "date").chmod(0o755)
+        for f in (tmp_path / "backups").glob("*/tealeaves-*"):   # as old as each is when tonight's dump is done
+            before = int(f.name[16:18])
+            then = time.time() - 60 * ((night - before) * 1440 + took(night) - took(before))
+            os.utime(f, (then, then))
+        r = subprocess.run(**start, capture_output=True)
+        assert r.returncode == 0, r.stderr
+    return sorted(int(f.name[16:18]) for f in (tmp_path / "backups" / "weekly").iterdir())
+
+
+TOOK = {"as long every night": lambda n: 20, "longer every night": lambda n: 20 + n, "shorter every night": lambda n: 60 - n,
+        "now longer, now shorter": lambda n: 20 + 180 * (n % 4 < 2)}
+
+
+@pytest.mark.parametrize("took", TOOK.values(), ids=TOOK)
+def test_weekly_copies_are_seven_nights_apart_however_long_a_dump_takes(tmp_path, took):
+    """#578: a copy was due after six days to the minute, so a dump that took longer than the last one made it a night early."""
+    assert _weekly_after(tmp_path, range(1, 8), took) == [1]   # six nights later there is none yet
+    assert _weekly_after(tmp_path, range(8, 9), took) == [1, 8]
+    assert _weekly_after(tmp_path, range(9, 30), took) == [8, 15, 22, 29]
+
+
+def test_weekly_copies_from_before_that_are_six_nights_apart_go_one_by_one(tmp_path):
+    (tmp_path / "backups" / "weekly").mkdir(parents=True)
+    for night in (1, 7, 13, 19):
+        (tmp_path / "backups" / "weekly" / f"tealeaves-night-{night:02}.dump.age").touch()
+    assert _weekly_after(tmp_path, range(20, 26), lambda n: 20 + n) == [1, 7, 13, 19]
+    assert _weekly_after(tmp_path, range(26, 34), lambda n: 20 + n) == [13, 19, 26, 33]
 
 
 def test_the_new_copy_stays_when_an_older_one_has_a_later_name(tmp_path):
