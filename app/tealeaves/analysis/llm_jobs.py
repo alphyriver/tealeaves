@@ -172,7 +172,7 @@ class Ctx:
     def by_a_model(self, route: str, text: str) -> str:
         """A summary, note or follow-up as a prompt on this route has it: one with stand-ins says Self for you there too, as
         its instructions do, also where it was written while you were called Me (#548)."""
-        return self.anon.owner_as_self(text) if self._with_stand_ins(route) else text
+        return self.anon.owner_as_self(text) if db.NO_NAME in text and self._with_stand_ins(route) else text
 
     def model_for(self, route: str) -> str:
         """The model a finding would record now, for a job's key and for what is still to do; a finding records the one

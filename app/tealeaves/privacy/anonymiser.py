@@ -1479,10 +1479,11 @@ class Anonymiser:
             redone = []
             for text, (read, seen_apart, before) in originals.items():
                 # Where one reaches over something that was replaced already, it is matched in the text as it was written,
-                # longest first: a shorter name in it, your own or a contact's, would leave the rest of it as it is
+                # longest first: a shorter name in it, your own or a contact's, would leave the rest of it as it is. Where a
+                # check found it there itself, the rest went already and the known person keeps their stand-in (#455)
                 now = self._known_spans(read, seen_apart)
-                known = {x[:2] for x in before if x[4] in ("known", "saved")}
-                if any(x[:2] not in known and over_another(x, before) for x in now):
+                had = {x[:2] for x in before}
+                if any(x[:2] not in had and over_another(x, before) for x in now):
                     out[text] = replaced(text, read, seen_apart, now + [x for x in before if x[4] not in ("known", "saved")])
                     redone.append(text)
             for text in redone if finds else ():

@@ -258,12 +258,12 @@ class _Reads(_Finds):
 
 
 @pytest.mark.parametrize("yours,theirs,texts,clean", [
-    ("Zorbina Quellmark", "Zorbina Vexley", ["Met Zorbina Vexley today", "zorbina vexley is late"], ["Met {0} today", "{0} is late"]),
-    ("Zorbina Quellmark", "Zorbina Hope", ["Met Zorbina Hope today", "zorbina hope is late"], ["Met {0} today", "{0} is late"]),
+    ("Zorbina Quellmark", "Zorbina Vexley", ["Met Zorbina Vexley today", "zorbina vexley is late"], ["Met Self [NAME] today", "{0} is late"]),
+    ("Zorbina Quellmark", "Zorbina Hope", ["Met Zorbina Hope today", "zorbina hope is late"], ["Met Self [NAME] today", "{0} is late"]),
     ("Orlan Ng", "Ng Ho", ["Saw Ng Ho", "Ng Ho and ng ho"], ["Saw {0}", "{0} and {0}"]),
-    ("Quellmark Zorbina", "Vexley Zorbina", ["Met Vexley Zorbina", "hi vexley zorbina, zorbina"], ["Met {0}", "hi {0}, Self"]),
+    ("Quellmark Zorbina", "Vexley Zorbina", ["Met Vexley Zorbina", "hi vexley zorbina, zorbina"], ["Met [NAME] Self", "hi {0}, Self"]),
     ("Zorbina Quellmark", "Zorbina Vexley", ["Met Zorbina Vexley. zorbina vexley is late"], ["Met {0}. {0} is late"]),
-    ("Zorbina Quellmark", "Zorbina Vexley", ["Zorbina Vexley", "zorbina vexley e\u0301t"], ["{0}", "{0} \u00e9t"]),
+    ("Zorbina Quellmark", "Zorbina Vexley", ["Zorbina Vexley", "zorbina vexley e\u0301t"], ["Self [NAME]", "{0} \u00e9t"]),
 ])
 @pytest.mark.parametrize("caps", [False, True])
 @pytest.mark.parametrize("contact", [False, True])
