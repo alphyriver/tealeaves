@@ -77,21 +77,27 @@ def spark_points(values: list[float | None], width: int = 64, height: int = 16) 
     return {"points": " ".join(f"{x},{y}" for x, y in pts), "end": pts[-1], "width": width, "height": height}
 
 
+REPLY_MONTHS_APART = 3  # two months closer than this aren't compared: from one month to the next, reply times vary anyway
+
+
 def person_monthly(conn, pid: int, today: date) -> dict:
-    """The last 12 months: messages both ways, their typical reply time, and the sparklines for both."""
+    """The last 12 months: messages both ways, their typical reply time, and the sparklines for both. The latest reply
+    time is compared with the earliest of these months that has one (reply_since), which the page names, as their
+    messages may begin later than a year ago (#601)."""
     months = months_back(today)
     data = _rollups(conn, pid, "month",
                     ["messages.sent", "messages.received", "reply_latency_median.received"], months[0])
     msgs = [(data.get(m, {}).get("messages.sent", 0) + data.get(m, {}).get("messages.received", 0)) for m in months]
     reply = [data.get(m, {}).get("reply_latency_median.received") for m in months]
-    recent_reply = next((r for r in reversed(reply) if r is not None), None)
-    year_ago = next((r for r in reply if r is not None), None)
+    known = [i for i, r in enumerate(reply) if r is not None]
+    recent_reply = reply[known[-1]] if known else None
     trend = None
-    if recent_reply is not None and year_ago is not None and year_ago > 0:
-        ratio = recent_reply / year_ago
+    if known and known[-1] - known[0] >= REPLY_MONTHS_APART and reply[known[0]] > 0:
+        ratio = recent_reply / reply[known[0]]
         trend = "quicker" if ratio < 0.8 else "slower" if ratio > 1.25 else "about the same"
     return {"msgs_spark": spark_points(msgs) if any(msgs) else None,
-            "reply_spark": spark_points(reply), "reply_now": duration(recent_reply), "reply_trend": trend}
+            "reply_spark": spark_points(reply), "reply_now": duration(recent_reply), "reply_trend": trend,
+            "reply_since": months[known[0]] if trend else None}
 
 
 def bar_height(value: float, peak: float) -> float:
@@ -628,23 +634,23 @@ def tie_shown(feature: str, v: float | None) -> str:
     return f"{round(100 * v)}%"
 
 
-def last_talked(conn) -> dict[int, datetime]:
-    """{person: when the newest message of your one-to-one chats with them was sent}, of the messages tie strength
-    reads. The one answer for every line of the person page that says how long ago that was (#433)."""
-    return dict(conn.execute(
-        f"""SELECT ch.counterpart_person_id, max(m.sent_at)
+def talked(conn) -> dict[int, tuple[datetime, datetime]]:
+    """{person: when the first and the newest message of your one-to-one chats with them were sent}, of the messages tie
+    strength reads. The one answer for every line of the person page that says how long ago those were (#433, #555)."""
+    return {pid: (first, last) for pid, first, last in conn.execute(
+        f"""SELECT ch.counterpart_person_id, min(m.sent_at), max(m.sent_at)
            FROM chats ch JOIN messages m ON m.chat_id = ch.id JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND coalesce(m.media_type, '') <> 'service'
-           GROUP BY ch.counterpart_person_id""").fetchall())
+           GROUP BY ch.counterpart_person_id""").fetchall()}
 
 
-def tie_strength(conn, pid: int, last: dict[int, datetime], now: datetime) -> dict | None:
+def tie_strength(conn, pid: int, spans: dict[int, tuple[datetime, datetime]], now: datetime) -> dict | None:
     """The tie strength the person page shows beside the models' closeness (#92, #39): where pid ranks among
     everyone you talk to one to one, their cues against the middle of everyone's, the run that wrote it, and, once
     TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and the local model's
     closeness reading of each. None before the score has been computed for pid. The score counts days to the newest
-    message in the archive (analysis.stats.tie_features); "Since you last talked" is shown as counted to now, from
-    last (last_talked), as the top of the page counts it."""
+    message in the archive (analysis.stats.tie_features); "Since you last talked" and "Since your first message" are
+    shown as counted to now, from spans (talked), as the top of the page counts them."""
     from ..analysis.stats import TIE_FEATURES
     from ..traits import rank as _rank
     rows = conn.execute(
@@ -662,8 +668,8 @@ def tie_strength(conn, pid: int, last: dict[int, datetime], now: datetime) -> di
     if pid not in scores:
         return None
     for person in scores:
-        if person in last:
-            cues[person]["days_since_last"] = max((now - last[person]).days, 0)
+        for feat, at in zip(("days_known", "days_since_last"), spans.get(person, ())):
+            cues[person][feat] = max((now - at).days, 0)
     features = []
     for feat in TIE_FEATURES:
         everyone = [c[feat] for p, c in cues.items() if feat in c and p in scores]
@@ -889,30 +895,35 @@ def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[d
     return out if any(g["rows"] for g in out) else []
 
 
-# Suggested follow-ups, by what the model says each one is (#288): something you said you would do or were asked,
-# something you wait for, or a plan neither of you has settled. An older one without a kind counts as a promise.
-FOLLOW_UPS = {"offered": vocab.NEXT_STEP, "waiting": vocab.WAITING_ON, "plans": "Possible plans"}
-FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
-                          ELSE 'waiting' END"""
-FOLLOW_UP_ROWS = 4  # of each kind on the You page
+# Suggested follow-ups, by who would act next, as Overview and a person's page group them (#559). A plan neither of you has
+# settled is in one of the two like any other, and its row says that it is only a possible plan (#288).
+FOLLOW_UPS = {"offered": vocab.NEXT_STEP, "waiting": vocab.WAITING_ON}
+# The lists of Your follow-ups: the two groups, and the plans in both on their own.
+FOLLOW_UP_LISTS = {**FOLLOW_UPS, "plans": "Possible plans"}
+_IN_LIST = {"offered": "coalesce(f.payload->>'owner' = 'me', false)", "waiting": "NOT coalesce(f.payload->>'owner' = 'me', false)",
+            "plans": "coalesce(f.payload->>'kind' = 'plan', false)"}
+FOLLOW_UP_ROWS = 4  # of each group on the You page
 
 
 def follow_up_counts(conn) -> dict[str, int]:
-    """{kind: how many are open}, every kind of FOLLOW_UPS in its order."""
-    found = dict(conn.execute(f"SELECT {FOLLOW_UP_GROUP}, count(*) {OPEN_LOOPS} GROUP BY 1").fetchall())
-    return {key: found.get(key, 0) for key in FOLLOW_UPS}
+    """{list: how many are open}, every list of FOLLOW_UP_LISTS in its order, and all of them under "". A plan counts in its
+    group and among the plans."""
+    row = conn.execute("SELECT count(*), " + ", ".join(f"count(*) FILTER (WHERE {_IN_LIST[k]})" for k in FOLLOW_UP_LISTS)
+                       + f" {OPEN_LOOPS}").fetchone()
+    return dict(zip(("", *FOLLOW_UP_LISTS), row))
 
 
 def follow_ups(conn, show: str = "", limit: int = YOU_PAGE, offset: int = 0) -> list[dict]:
-    """What is open between you and others, newest conversation first: the text, the person, whose step is next, and the
-    conversation it is from (sid, None when it is gone). show narrows it to one kind of FOLLOW_UPS. What is kept out or
-    forgotten is left out."""
+    """What is open between you and others, newest conversation first: the text, the person, whose step is next, whether
+    it is a plan, and the conversation it is from (sid, None when it is gone). show narrows it to one of FOLLOW_UP_LISTS.
+    What is kept out or forgotten is left out."""
     rows = conn.execute(
         f"""SELECT f.payload->>'text', p.id, p.display_name, f.payload->>'owner' = 'me', s.started_at,
-                   f.input_ref->'read', s.id, f.id, (f.payload->'messages'->>0)::bigint {OPEN_LOOPS} AND (%s = '' OR {FOLLOW_UP_GROUP} = %s)
-            ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (show, show, limit, offset)).fetchall()
+                   f.input_ref->'read', s.id, f.id, (f.payload->'messages'->>0)::bigint, {_IN_LIST["plans"]}
+            {OPEN_LOOPS} AND {_IN_LIST.get(show, "true")}
+            ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
     return [{"finding": fid, "text": t, "pid": pid, "name": name, "mine": bool(mine), "at": at, "read": read, "sid": sid,
-             "mid": mid} for t, pid, name, mine, at, read, sid, fid, mid in rows]
+             "mid": mid, "plan": plan} for t, pid, name, mine, at, read, sid, fid, mid, plan in rows]
 
 
 def loops_read(conn, pid: int) -> dict | None:

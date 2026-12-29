@@ -74,7 +74,7 @@ def to_follow_up(conn, today: date) -> dict:
     return {"kept": {"rows": follow_ups.listed(conn, "kept", today, limit=FOLLOW_UP_ROWS),
                      "total": follow_ups.counts(conn, today)["kept"]},
             "suggested": {"rows": figures.follow_ups(conn, limit=FOLLOW_UP_ROWS),
-                          "total": sum(figures.follow_up_counts(conn).values())}}
+                          "total": figures.follow_up_counts(conn)[""]}}
 
 
 def recent(conn, c, tz) -> list[dict]:

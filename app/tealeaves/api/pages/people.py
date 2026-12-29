@@ -402,7 +402,7 @@ def person(request: Request, pid: int):
         made = runs.person_provenance(conn, pid, shown, tz)
         finding = label[4] if label else None  # the reading shown: only a rating of it is set beside it (#431)
         readings = figures.model_readings(conn, label[0] if label else None, finding)
-        talked = figures.last_talked(conn)
+        talked = figures.talked(conn)
         now = datetime.now(tz)
         tie = figures.tie_strength(conn, pid, talked, now)
         words = figures.wording(conn, pid)
@@ -430,7 +430,7 @@ def person(request: Request, pid: int):
     total, theirs, first, last = stats
     profile = {
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
-        "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(talked.get(pid, last), now),
+        "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(talked[pid][1] if pid in talked else last, now),
         "sessions": sess[0], "i_started": sess[1],
         "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
         "left_off": left_off, "recent": recent, "lists": lists,
