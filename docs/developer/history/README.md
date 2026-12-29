@@ -1,7 +1,7 @@
 # History
 
 How tealeaves was planned and first built, in December 2026. Nothing here is kept up to date: page names, commands and paths
-are those of the time. For today's app, start at the [docs](../../README.md).
+are those of the time. For today's app, start at the [quick start](../../index.md).
 
 | Page | What it is |
 |---|---|
@@ -19,7 +19,7 @@ folders in 0.13.0.
 
 | Old path | Now |
 |---|---|
-| `docs/install.md` | [install/install.md](../../install/install.md), and the other pages in [install](../../README.md#install) |
+| `docs/install.md` | [install/install.md](../../install/install.md), and the other pages under Install |
 | `docs/postgres.md`, `docs/upgrading-postgres.md` | [install/postgres.md](../../install/postgres.md) |
 | `docs/backups.md` | [guides/backups.md](../../guides/backups.md) |
 | `docs/metrics-reference.md` | [reference/metrics-reference.md](../../reference/metrics-reference.md) |
@@ -30,5 +30,5 @@ folders in 0.13.0.
 | `docs/releasing.md` | [developer/releasing.md](../releasing.md). Running a release is in [installing](../../install/install.md), or in [an older install](../../install/older-installs.md) |
 | `docs/stock-take.md`, `docs/CHANGELOG.md`, `docs/2026-12-18_*.md` | This folder |
 | `app/README.md`: setup, your own model server | [developer/build-from-source.md](../build-from-source.md), [install/local-models.md](../../install/local-models.md) |
-| `app/README.md`: signing in, importing, the name model, MCP, exports | [running it](../../README.md#running-it) and [using tealeaves](../../README.md#using-tealeaves) |
+| `app/README.md`: signing in, importing, the name model, MCP, exports | the pages under Running it and Using tealeaves |
 | `app/README.md`: development | [developer/development.md](../development.md) |

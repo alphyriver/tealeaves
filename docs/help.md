@@ -71,4 +71,4 @@ See [signing in](guides/troubleshooting.md#signing-in).
 Look through the [open issues on GitHub](https://github.com/kissahq/tealeaves/issues), or open a new one. Never put real chats, names
 or keys in it. A security problem goes [to the maintainers in private, on GitHub](https://github.com/kissahq/tealeaves/blob/main/SECURITY.md).
 
-**Next:** the [quick start](quick-start.md), or [all pages](README.md).
+**Next:** the [quick start](index.md), or the [first steps](install/first-steps.md) after it.

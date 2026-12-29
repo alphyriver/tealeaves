@@ -6,14 +6,14 @@ to and how that changes, and lets you read the conversation behind it.
 **Three ways in:**
 
 - **Look around first:** the [demo](install/demo.md) runs on invented data, with nothing to set up.
-- **Set it up now:** the [quick start](quick-start.md) goes from an empty folder to your first imported chat.
+- **Set it up now:** the [quick start](index.md) goes from an empty folder to your first imported chat.
 - **Find a page:** the lists below have all of them, and [questions and help](help.md) has short answers.
 
 ## Start
 
 | Page | What it covers |
 |---|---|
-| [Quick start](quick-start.md) | One path from an empty folder to your first imported chat |
+| [Quick start](index.md) | One path from an empty folder to your first imported chat |
 | [Try the demo](install/demo.md) | The web app on invented data: start it, sign in, stop it, remove it |
 | [First steps](install/first-steps.md) | Importing your first chats, who to track, turning on backups |
 | [Questions and help](help.md) | Short answers to common questions, and where to go when something doesn't work |

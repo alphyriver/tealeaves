@@ -5,6 +5,14 @@
   <a href="https://github.com/kissahq/tealeaves/releases/tag/v{{ config.extra.release }}">What changed in it, on GitHub</a>
 {% endblock %}
 
+{# The link to GitHub goes before the light and dark switch, in the page and not only to the eye, so that Tab follows what is
+   seen. The theme has a place for it after the search, which docs/assets/site.css hides. #}
+{% block header %}
+  {% set link %}<div class="to-github-first">{% include "partials/source.html" %}</div>{% endset %}
+  {% set switch = '<form class="md-header__option"' %}
+  {{ super() | replace(switch, link ~ switch) | safe }}
+{% endblock %}
+
 {# The open search is in a shadow root, where docs/assets/site.css can't reach: Zensical sets its letters small and tight.
    By element, not by class, because the class names there change with each Zensical release. #}
 {% block scripts %}
