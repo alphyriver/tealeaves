@@ -107,8 +107,12 @@ def test_a_name_you_share_with_a_contact_stays_theirs(conn):
     assert a.clean_text("zephyrine, Zephyrine Quillfeather", False)[0] == f"{a.person_token(pid)}, Self"
 
 
-def test_done_is_looked_at_again_when_it_or_a_file_couldnt_be_opened(conn, tmp_path, monkeypatch):
-    importer_service.names_in_read_exports(conn, tmp_path)  # no folder: a disk that isn't there yet
+def test_done_is_looked_at_again_when_it_or_a_file_couldnt_be_opened(conn, tmp_path, monkeypatch, caplog):
+    importer_service.names_in_read_exports(conn, tmp_path / "gone")  # a disk that isn't there yet
+    assert "can't be looked at" in caplog.text
+    caplog.clear()
+    importer_service.names_in_read_exports(conn, tmp_path)  # the first start: the inbox has no done/ yet (#587)
+    assert not caplog.records and not cfg.get_state(conn, importer_service.OWN_NAMES_READ)
     (tmp_path / "done").mkdir()
     _export(tmp_path / "done")
     opened = telegram_desktop.account_information
@@ -450,3 +454,16 @@ def test_a_prompt_with_stand_ins_says_self(conn, name, route, stand_ins, called)
     assert ctx.owner(route) == called
     row = (1, datetime.now(timezone.utc), 1, True, "tell me", name, None)
     assert llm_jobs.transcript(ctx, [row], None, owner=ctx.owner(route)).endswith(f"] {called}: tell me")
+
+
+def test_settings_say_the_names_that_no_setting_gave(conn):
+    """#587: Account said "No names", though the name from an export is known and used."""
+    assert "No names, Telegram" in _client().get("/settings").text
+    own_names.keep(conn, 11, "Zephyrine Quillfeather", ["zquill"])
+    conn.commit()
+    page = _flat(_client().get("/settings/account").text)
+    assert "1 name, Telegram not connected" in page
+    assert "Used too, from your Telegram account or an export: Zephyrine Quillfeather." in page
+    _client().post("/settings/account", data={"me.names": "zephyrine quillfeather, Zeph", "me.telegram_user_id": ""})
+    page = _flat(_client().get("/settings/account").text)
+    assert "2 names, Telegram not connected" in page and "Used too" not in page   # the one that is set isn't said twice

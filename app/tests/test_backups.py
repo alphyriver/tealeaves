@@ -112,7 +112,7 @@ def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn)
     tell("04:00", "Europe/Berlin")
     assert conn.execute("SELECT updated_at = now() FROM settings WHERE key = 'state.backup_schedule'").fetchone()[0]
     # and it doesn't hold up the nights: the first try can come before the app has made the tables
-    assert re.search(r'while true; do\n.*record_schedule "\$next" 9>&- & recorder=\$!.*\n    sleep \$\(\(next - now\)\)\n    once', script, re.S)
+    assert re.search(r'while true; do\n.*record_schedule "\$next" 9>&- & recorder=\$!.*\n    sleep \$\(\(next - now\)\) & wait \$![^\n]*\n    once', script, re.S)
 
 
 @pytest.mark.parametrize("tz, known", [("JST-9", True), ("<+09>-9", True), ("Nowhere/Town", False), ("Nowhere/Town3", False), ("A1", False)])
@@ -158,6 +158,25 @@ def test_a_number_of_copies_that_makes_no_sense_stops_before_anything_is_deleted
     assert _kept(tmp_path) == (9, 9)
 
 
+WAITS = "command -p sleep 20"   # what the service's stand-in sleep does from the night that a test doesn't wait for
+
+
+def test_the_service_stops_as_soon_as_it_is_asked_to(tmp_path):
+    """#587: bash runs a trap only after the command it waits for, and in a container it ignores TERM without one, so
+    `docker compose stop` took ten seconds and ended it by force."""
+    start = _script(tmp_path, "run")
+    (tmp_path / "bin" / "sleep").write_text(f"#!/bin/sh\necho waiting\n{WAITS}\n")
+    (tmp_path / "bin" / "sleep").chmod(0o755)
+    with subprocess.Popen(**start, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as service:
+        try:
+            assert service.stdout.readline() == "waiting\n"
+            service.terminate()
+            assert service.wait(timeout=5) == 0
+        finally:
+            service.kill()
+    assert not (tmp_path / "backups").exists()   # it doesn't make tonight's on its way out
+
+
 @pytest.mark.parametrize("key", ["age1synthetic\n", ""], ids=["a backup", "a failed one"])
 def test_a_backup_by_hand_works_after_the_nightly_one(tmp_path, key):
     """#468: the service that runs every night kept its lock, so `once` beside it was refused until a restart."""
@@ -165,7 +184,7 @@ def test_a_backup_by_hand_works_after_the_nightly_one(tmp_path, key):
     (tmp_path / "key").write_text(key)
     # it waits for its first night no time at all, and then says that it waits for the next
     (tmp_path / "bin" / "sleep").write_text(
-        f'#!/bin/sh\nif [ -e "{tmp_path}/slept" ]; then echo waiting; read -r _; else : > "{tmp_path}/slept"; fi\n')
+        f'#!/bin/sh\nif [ -e "{tmp_path}/slept" ]; then echo waiting; {WAITS}; else : > "{tmp_path}/slept"; fi\n')
     (tmp_path / "bin" / "sleep").chmod(0o755)
     with subprocess.Popen(**start, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as service:
         try:
@@ -223,7 +242,7 @@ def test_a_backup_that_goes_wrong_is_recorded_as_failed_with_its_reason(tmp_path
     else:   # two nights come at once: the second is tried although the first went wrong
         nights = 2
         (tmp_path / "bin" / "sleep").write_text(
-            f'#!/bin/sh\necho >> "{tmp_path}/slept"\n[ $(wc -l < "{tmp_path}/slept") -lt 3 ] || {{ echo waiting; read -r _; }}\n')
+            f'#!/bin/sh\necho >> "{tmp_path}/slept"\n[ $(wc -l < "{tmp_path}/slept") -lt 3 ] || {{ echo waiting; {WAITS}; }}\n')
         (tmp_path / "bin" / "sleep").chmod(0o755)
         with subprocess.Popen(**start, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as service:
             assert service.stdout.readline() == "waiting\n"
@@ -478,6 +497,51 @@ def test_the_first_backup_running_and_an_old_one_that_is_stale(conn):
     _row(conn, "running", timedelta(minutes=1), finished=False)   # tonight's, still going: the old one still counts
     page = _status(conn)
     assert "The newest backup is 3 days old." in page and "2 KB" in page
+
+
+@needs_db
+@pytest.mark.parametrize("earlier", [True, False], ids=["one before it", "the first"])
+def test_a_restored_database_says_nothing_of_the_backup_it_was_copied_in(conn, earlier):
+    """#587: a backup holds its own row as still running, so a restored database said that its first backup runs now, and
+    six hours later that it failed. A copy made by hand after a backup that was cut off holds the same, so it can't count
+    as a good one either."""
+    from tealeaves import config as cfg, db
+    db.migrate()
+    here = cfg.get_state(conn, db.DATABASE)
+    assert here and not db.note_restore(conn)
+    if earlier:
+        _row(conn, "done", timedelta(days=1), 5 * 1024 ** 2)
+    _row(conn, "running", timedelta(hours=7), finished=False)
+    conn.commit()
+    db.migrate()   # a start on the same database: the backup did stop halfway
+    assert "it stopped before it finished" in _status(conn)
+    cfg.set_state(conn, db.DATABASE, "1/2")   # as in a copy, which is another database
+    conn.commit()
+    db.migrate()
+    conn.commit()
+    page = _status(conn)
+    assert "backup is running now" not in page and "it stopped before it finished" not in page
+    assert (re.search(r"Last database backup: (yesterday|\d+ \w+) at \d\d:\d\d, 5\.0 MB, encrypted\.", page) if earlier else "No backup has run yet." in page)
+    assert conn.execute("SELECT status FROM backups").fetchall() == [("done",)] * earlier
+    assert cfg.get_state(conn, db.DATABASE) == here
+
+
+@needs_db
+def test_a_restore_leaves_what_ended_before_it(conn):
+    from tealeaves import config as cfg, db
+    _row(conn, "running", timedelta(days=9), finished=False)   # cut off, long before
+    _row(conn, "failed", timedelta(days=1), error="no key")
+    cfg.set_state(conn, db.DATABASE, "1/2")
+    assert db.note_restore(conn)
+    assert conn.execute("SELECT status FROM backups ORDER BY id").fetchall() == [("running",), ("failed",)]
+
+
+@needs_db
+def test_a_database_from_before_it_was_noted_is_only_noted(conn):
+    from tealeaves import config as cfg, db
+    _row(conn, "running", timedelta(minutes=2), finished=False)
+    assert not db.note_restore(conn) and cfg.get_state(conn, db.DATABASE)
+    assert conn.execute("SELECT status FROM backups").fetchone() == ("running",)
 
 
 def test_day_and_time():

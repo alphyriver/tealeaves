@@ -869,6 +869,12 @@ REASONS = {
 }
 
 
-def reasons(st: dict) -> list[str]:
-    """Why the gate is shut, in words with no names or numbers from the chats."""
-    return [REASONS[(ch["key"], ch["state"])] for ch in st["checks"] if not ch["ok"]]
+NO_MODEL = "no language model is set up, so the extra check can't run"
+
+
+def reasons(st: dict, model: bool = True) -> list[str]:
+    """Why the gate is shut, in words with no names or numbers from the chats. model: False on an install that has none
+    (models.set_up), where it isn't at an outside address either (#587). It changes these words only, and never st."""
+    return list(dict.fromkeys(
+        NO_MODEL if not model and ch["key"] in ("extra_check", "reader") and ch["state"] != "off" else REASONS[(ch["key"], ch["state"])]
+        for ch in st["checks"] if not ch["ok"]))

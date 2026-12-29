@@ -36,6 +36,24 @@ def test_deleting_one_message_says_message(conn):
 
 
 @needs_db
+@pytest.mark.parametrize("n, says", [(1, "Its 1 message, from 1 conversation it forms"), (4, "Its 4 messages, from 1 conversation they form")])
+def test_the_delete_page_counts_one_conversation(conn, n, says):
+    """#587: it said "The 1 conversations they form"."""
+    _import(conn, "api", [_chat("555", "Ben", "user555", "user555", n=n)])
+    chat_id = conn.execute("SELECT id FROM chats WHERE title = 'Ben'").fetchone()[0]
+    sid = conn.execute("""INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count, gap_hours, content_hash)
+                          SELECT chat_id, min(sent_at), max(sent_at), min(id), max(id), count(*), 3, 'x' FROM messages
+                          WHERE chat_id = %s GROUP BY 1 RETURNING id""", (chat_id,)).fetchone()[0]
+    conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, chat_id, session_id, payload)
+                    VALUES ('summary', 'k', 'local', 'reader', '1', %s, %s, '{}')""", (chat_id, sid))
+    conn.commit()
+    page = _client().get(f"/chats/{chat_id}/delete").text
+    messages, conversations = says.split(", from ")
+    assert f"<li>{messages}" in page and f"<li>The {conversations}</li>" in page
+    assert "The 1 summary or result made from them" in page
+
+
+@needs_db
 def test_refreshing_the_chat_list_counts_one_chat(conn, monkeypatch):
     from tealeaves import telegram_account as tg
 

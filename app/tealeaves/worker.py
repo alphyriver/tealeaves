@@ -256,8 +256,8 @@ def _queue_ungrouped(conn, c) -> None:
 
 
 def _leave(conn, c, models_only: bool) -> tuple[str, ...]:
-    """The types of job that this thread doesn't take now. Model jobs wait outside analysis.llm_hours, and for a minute at
-    a time while the model they need isn't there."""
+    """The types of job that this thread doesn't take now. Model jobs wait outside analysis.llm_hours, for a minute at
+    a time while the model they need isn't there, and until there is one on an install without a model (#587)."""
     leave = set().union(*models.left(conn, c).values())
     if models_only:
         leave = leave | (jobs.GPU_TYPES - jobs.CHAT_TYPES)

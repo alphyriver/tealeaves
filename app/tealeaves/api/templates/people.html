@@ -80,6 +80,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 {% set held = {'q': q, 'who': who if who != 'all' else '', 'sort': sort if sort != 'messages' else ''} %}
 {{ finder('/people', held, 'person', whos, who, 'who', counts, sorts, sort, '#everyone', 'people') }}
 {{ said(note, back, can_edit) }}
+{% if found_tracked %}<p>You track {% for p in found_tracked %}<a href="/people/{{ p.id }}">{{ p.name }}</a>{% if not loop.last %}{{ ' and ' if loop.revindex == 2 and not found_more else ', ' }}{% endif %}{% endfor %}{% if found_more %} and <a href="/people?tracked=all#tracked">{{ found_more }} more</a>{% endif %}.</p>{% endif %}
 {% if people %}
 <div class="picking wide">
 {% if can_edit %}{{ bar(view, back) }}{% endif %}
@@ -97,7 +98,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 </table>
 </div>
 {{ pager('/people', page, pages, first, last, total, held) }}
-{% elif q %}<p class="muted">Nobody matches "{{ q }}". <a href="/people#everyone">Show everyone</a></p>
+{% elif q %}<p class="muted">Nobody {{ 'else ' if found_tracked }}matches "{{ q }}". <a href="/people#everyone">Show everyone</a></p>
 {% else %}<p class="muted">Nobody in this list.</p>{% endif %}
 {% endif %}
 {% if can_edit %}<script src="{{ asset('selection.js') }}" data-kind="people"></script>{% endif %}

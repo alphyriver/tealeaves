@@ -113,8 +113,12 @@ NEW=$(docker exec "$RUN-new" psql -U tealeaves -d tealeaves -XAtc "SELECT (SELEC
 [ "$BEFORE" = "$NEW" ] || { echo "the data restored on a new server differs"; exit 1; }
 NEW_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT2/tealeaves"
 # The app's start: nothing to migrate, and it sets the dashboards' password and their search_path in this database.
+[ "$(psql_new tealeaves "SELECT status FROM backups ORDER BY id DESC LIMIT 1")" = running ] \
+  || { echo "the copy doesn't hold its own backup as still running, which the app's start is to correct"; exit 1; }
 APPLIED=$(DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -c 'from tealeaves import db; print(*db.migrate())')
 [ -z "$APPLIED" ] || { echo "the restored database still had migrations to apply: $APPLIED"; exit 1; }
+[ "$(psql_new tealeaves "SELECT count(*) FROM backups WHERE status = 'running'")" = 0 ] \
+  || { echo "the restored database still says that the backup it came from is running"; exit 1; }
 as_grafana() {  # through the published port, where Postgres asks for the password (inside the container it doesn't)
   PORT2=$PORT2 PWFILE=$WORK/secrets/grafana_db_password python3 - "$1" <<'PY'
 import os
@@ -205,6 +209,8 @@ nightly_done() { [[ "$(docker logs "$RUN-nightly" 2>&1)" == *"backed up to"* ]];
 for _ in $(seq 1 60); do nightly_done && break; sleep 1; done
 nightly_done || { docker logs "$RUN-nightly"; echo "the service made no nightly backup"; exit 1; }
 docker exec "$RUN-nightly" tealeaves-backup.sh once || { echo "a backup by hand was refused after the nightly one"; exit 1; }
+docker stop -t 30 "$RUN-nightly" >/dev/null   # it stops by itself, not by force (137)
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$RUN-nightly")" = 0 ] || { echo "the service didn't stop when asked to"; exit 1; }
 docker rm -fv "$RUN-nightly" >/dev/null
 
 echo "== Nights whose file can't be put in place, and whose folder can't be written"

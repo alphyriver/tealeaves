@@ -24,6 +24,7 @@ router = APIRouter()
 
 PEOPLE_PAGE = 50
 TRACKED_FIRST_ROWS = 4
+TRACKED_FOUND_ROWS = 8   # people you track that a search names, above the list of everyone else
 RECENT_ROWS = 8          # conversations on a person's page, after the one where you left off
 PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Kept out"}
 PEOPLE_SORTS = {"messages": "Most messages", "circle": "Closest circle first", "recent": "Talked most recently",
@@ -148,9 +149,15 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
               "excluded": sum(1 for r in rows if r["excluded"])}
     pool = [r for r in rows if r["excluded"]] if who == "excluded" else [
         r for r in others if who == "all" or (who == "direct") == r["direct"]]
+    found_tracked = []   # those you track aren't in this list, so a search says where they are (#587)
     if q:
         ql = q.casefold()
-        pool = [r for r in pool if ql in r["name"].casefold() or any(ql in n.casefold() for n in r["nicknames"])]
+        def found(among):
+            return [r for r in among if ql in r["name"].casefold() or any(ql in n.casefold() for n in r["nicknames"])]
+        pool = found(pool)
+        if who != "excluded":
+            found_tracked = sorted(found(r for r in followed if who == "all" or (who == "direct") == r["direct"]),
+                                   key=lambda r: r["name"].casefold())
     if sort == "recent":
         pool.sort(key=lambda r: (r["last"] is None, -(r["last"].timestamp() if r["last"] else 0), r["name"].casefold()))
     elif sort == "circle":
@@ -177,6 +184,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
                   since=since and since.astimezone(tz), can_edit=not (account and account.get("access") == "user"),
                   tracked_rows=tracked_paged["rows"] if tracked_paged else most,
                   tracked_total=len(followed), all_tracked=tracked == "all", tracked_paged=tracked_paged, everyone=everyone, spread=spread,
+                  found_tracked=found_tracked[:TRACKED_FOUND_ROWS], found_more=len(found_tracked[TRACKED_FOUND_ROWS:]),
                   with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
                   pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
                   pictures=pictures, q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)

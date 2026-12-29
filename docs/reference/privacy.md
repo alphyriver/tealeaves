@@ -96,8 +96,8 @@ The figure counts only for the weights made in the same run, on the same archive
 
 **After a wiped database.** Which names a trained model never saw is recorded in the database it was trained on. A wiped database no longer knows, so a model trained before the wipe can't be measured on the new one. Each database therefore has a random id of its own, made once and never changed, and training writes it next to the weights. While the names service runs weights trained on another archive, the gate stays shut however many names were read, the privacy checks say so instead of showing a figure, and `anonymiser-eval --archive` keeps no held-out figure. Weights trained before the id was recorded are treated the same way, as it isn't known which archive they were trained on. The model goes on replacing the names it finds meanwhile. To measure it again:
 
-1. Train the model again on the new archive with `names-train --replace`, or switch to GLiNER, which wasn't trained on any archive, with `anonymiser.name_model.kind: gliner` in `config.yaml`.
-2. Restart the names service, so it loads the new model.
+1. Train the model again on the new archive with `names-train --replace`, or switch to GLiNER, which wasn't trained on any archive, with `TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner` in `.env`.
+2. After training, restart the names service, so it loads the new model: `docker compose restart names`. After a change in `.env`, run `docker compose --profile names up -d` instead, as a restart keeps the old settings.
 3. Run `anonymiser-eval --archive` with the extra check and the names service on.
 
 The gate then opens only if that measurement passes. On a small archive it can stay shut, as too few names may belong to held-out people, or GLiNER may catch too few. In that case train with `names-train --replace --groups` (above), which makes step 3 unnecessary.
