@@ -31,7 +31,7 @@ def you(request: Request):
                WHERE kind = 'self_profile' AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1""").fetchone()
         made = runs._made(conn, """WHERE f.id = (SELECT id FROM findings WHERE kind = 'self_profile'
                                     AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1)""", (), tz)
-        summary = figures.self_summary(conn, me, today) if me else None
+        summary = figures.self_summary(conn, me, today, tz) if me else None
         style, style_total = figures.self_style(conn)
         counts = figures.follow_up_counts(conn)
         groups = [{"key": key, "name": name, "total": counts[key],

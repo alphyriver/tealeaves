@@ -368,8 +368,9 @@ def settings_context(request: Request, conn, tz) -> dict:
         at = datetime.fromisoformat(test["at"]).astimezone(tz)
         test = {**test, "when": f"{at:%H:%M}" if at.date() == datetime.now(tz).date() else f"{at:%-d %b %H:%M}",
                 "words": TEST_WORDS.get(test.get("reason") or "", "")}
-    sessions = auth.sessions_of(conn, me["id"])
-    return {"oidc": c, "test": test, "accounts": auth.accounts(conn), "me": me, "sessions": sessions,
+    sessions = [{**s, "last_seen_at": s["last_seen_at"].astimezone(tz)} for s in auth.sessions_of(conn, me["id"])]
+    accounts = [{**a, "created_at": a["created_at"].astimezone(tz)} for a in auth.accounts(conn)]
+    return {"oidc": c, "test": test, "accounts": accounts, "me": me, "sessions": sessions,
             "redirect_uri": redirect_uri(request), "oidc_admins": auth.oidc_admins(conn),
             "builtin_ready": auth.builtin_password() is not None,
             "days": auth.session_days(cfg.Config.load(conn)),

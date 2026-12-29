@@ -387,13 +387,15 @@ def person(request: Request, pid: int):
         left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
         recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
         lists = [(cid, title, at.astimezone(tz)) for cid, title, at in lists]
+        total, theirs, first, last = stats
+        first = first and first.astimezone(tz)
         for g in follow_ups:
             local_days(g["rows"], tz)
         picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)
         together = figures.years_together(conn, pid)
-        events = figures.life_events(conn, pid, together["first"], together["span"]) if together else []
+        events = figures.life_events(conn, pid, together["first"], together["span"], tz) if together else []
         when = figures.clock(conn, pid, tz)
         give = figures.give_and_take(conn, pid, today)
         topics = figures.topic_months(conn, topics, today)
@@ -427,7 +429,6 @@ def person(request: Request, pid: int):
         checked = check_status.person_lines(conn, scores, read_by)
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
-    total, theirs, first, last = stats
     profile = {
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(talked[pid][1] if pid in talked else last, now),

@@ -20,10 +20,13 @@ from __future__ import annotations
 
 import math
 import random
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
+from . import config as cfg
 
 SESSION_FIELDS = [  # what a labelled conversation records, as the session summary counts it
     ("follow_up_questions_me", "Follow-up questions you asked"),
@@ -106,6 +109,11 @@ def _analysed_direct_chats() -> str:
               AND p.forgotten_at IS NULL AND NOT p.excluded"""
 
 
+def conversation_subject(name: str, started: datetime, tz: ZoneInfo) -> str:
+    """The line that names a conversation in a check, with the day it began in your time zone."""
+    return f"a conversation with {name}, {started.astimezone(tz):%-d %b %Y}"
+
+
 def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None) -> int:
     """Conversations to label for follow-up questions, self-disclosure and disagreement: at least six messages,
     from one-to-one chats with people you analyse, tracked people first. The subject line names the person for the
@@ -122,10 +130,11 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None) 
     bid = conn.execute(
         """INSERT INTO check_batches (kind, purpose, title) VALUES ('session_labels', 'labels', %s)
            RETURNING id""", (_labels_title(f"{len(rows)} conversations"),)).fetchone()[0]
+    tz = cfg.tz(cfg.Config.load(conn))
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
-                     (bid, pos, [pid], sid, f"a conversation with {name}, {started:%-d %b %Y}"))
+                     (bid, pos, [pid], sid, conversation_subject(name, started, tz)))
     return bid
 
 
@@ -148,10 +157,11 @@ def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, belo
         """INSERT INTO check_batches (kind, purpose, title, rule)
            VALUES ('short_sessions', 'labels', %s, %s) RETURNING id""",
         (title, Jsonb({"below": below}))).fetchone()[0]
+    tz = cfg.tz(cfg.Config.load(conn))
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
-                     (bid, pos, [pid], sid, f"a conversation with {name}, {started:%-d %b %Y}"))
+                     (bid, pos, [pid], sid, conversation_subject(name, started, tz)))
     return bid
 
 
@@ -265,10 +275,11 @@ def create_politeness_batch(conn, n: int = POLITENESS_COUNT, seed: int | None = 
     bid = conn.execute(
         """INSERT INTO check_batches (kind, purpose, title) VALUES ('politeness', 'labels', %s)
            RETURNING id""", (_labels_title(f"politeness in {len(rows)} conversations"),)).fetchone()[0]
+    tz = cfg.tz(cfg.Config.load(conn))
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
-                     (bid, pos, [pid], sid, f"a conversation with {name}, {started:%-d %b %Y}"))
+                     (bid, pos, [pid], sid, conversation_subject(name, started, tz)))
     return bid
 
 
