@@ -131,7 +131,7 @@ def _maybe_outside(on: bool) -> None:
     with db.tx() as conn:
         conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.MAYBE_OUTSIDE_KEY}",))
         if on:
-            cfg.set_state(conn, gate.MAYBE_OUTSIDE_KEY, {"at": clock.time()})
+            cfg.set_state(conn, gate.MAYBE_OUTSIDE_KEY, {"local-reader": clock.time()})
 
 
 def _own_reads(what: str | None) -> None:
@@ -956,6 +956,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
         ("settings-sharing", "/settings/sharing", {}),
+        ("settings-sharing-outside", "/settings/sharing", {"reader": "outside"}),
         ("settings-sharing-dark", "/settings/sharing", {"dark": True}),
         ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-sharing-yes-dark", "/settings/sharing",
@@ -1044,6 +1045,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("ask-dark", "/ask", {"dark": True}),
             ("ask-waiting", "/ask/2", {}),
             ("chats", "/chats", {}),
+            ("requests-checks", "/requests/checks", {}),
             ("apps", "/apps", {}),
             ("settings-models", "/settings/models", {}),
             ("settings-analysis", "/settings/analysis", {}),

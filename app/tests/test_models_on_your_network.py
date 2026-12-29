@@ -507,6 +507,58 @@ def test_a_place_that_isnt_known_counts_once_something_was_written_from_names(co
 
 
 @needs_db
+def test_another_model_at_home_doesnt_clear_the_line_of_the_first(conn, monkeypatch):
+    """It is kept for each name the app asks the gateway for, and so is that a model was seen on your network (#552)."""
+    one, two = _cfg(), _cfg(analysis__models__local="another")
+    _wrote(conn, "local-reader")
+    home = _route("another", "openai/y", api_base=HOME)
+    says = _gateway(monkeypatch, 403)
+
+    def now(c, said):
+        says[0] = said
+        gate.record_place(conn, c)
+        conn.commit()
+        gate._forget_place()
+        return gate.were_outside(conn, c)
+    assert now(one, 403) == "may"
+    assert now(two, home) == "may" and now(one, 403) == "may"  # and not known to be at home either
+    conn.execute("DELETE FROM findings")
+    _wrote(conn, "another")  # read at home
+    assert now(two, 403) == "may"
+    assert list(cfg.get_state(conn, gate.MAYBE_OUTSIDE_KEY)) == ["local-reader"]
+    elsewhere = _cfg(llm__base_url="http://192.168.1.9:4000")  # the same model, once the gateway's address was corrected
+    assert now(elsewhere, _route("local-reader", "openai/x", api_base=HOME)) is None
+    _wrote(conn, "local-reader")
+    assert now(two, home) is None and now(one, 403) is None  # both were seen at home
+
+
+@needs_db
+@pytest.mark.parametrize("wrote, been", [("local-reader", "may"), ("local-reader+stand-ins", None)])
+@pytest.mark.parametrize("record", ["none", "old"])
+def test_the_line_is_kept_also_while_the_gateway_never_answers(conn, monkeypatch, record, wrote, been):
+    c = _cfg()
+    if record == "old":
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader", "at": time.time()})
+    _wrote(conn, wrote)
+    _gateway(monkeypatch, None)
+    assert gate.record_place(conn, c) is None
+    conn.execute("DELETE FROM findings")
+    conn.commit()
+    gate._forget_place()
+    assert gate.were_outside(conn, c) == been
+
+
+@needs_db
+def test_a_current_record_still_counts_when_the_gateway_doesnt_answer(conn, monkeypatch):
+    c = _cfg()
+    says = _gateway(monkeypatch, _route("local-reader", "openai/x", api_base=HOME))
+    _wrote(conn, "local-reader")
+    assert gate.record_place(conn, c) == "lan"
+    says[0] = None
+    assert gate.record_place(conn, c) is None and cfg.get_state(conn, gate.MAYBE_OUTSIDE_KEY) is None
+
+
+@needs_db
 def test_a_place_that_nobody_can_tell_any_more_counts_too(conn, monkeypatch):
     """The gateway doesn't answer the worker after the update, so there is only the earlier version's record (#552)."""
     from tealeaves import leftovers

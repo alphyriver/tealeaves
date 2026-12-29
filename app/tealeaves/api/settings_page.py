@@ -125,8 +125,8 @@ SECTIONS = [
             [Field("analysis.rollup_history_runs", "int", "Runs kept", "runs", low=0, high=1000)],
             less=True),
     ]),
-    Section("sharing", "Sharing", "What may leave this server. Anything that leaves uses stand-ins such as Person_001 "
-            "in place of names.", [
+    Section("sharing", "Sharing", "What may be sent to an outside model or a connected app. Anything sent there uses "
+            "stand-ins such as Person_001 in place of names.", [
         Row("outside", "Sending to an outside model",
             "With No, every job runs on your own model. With Yes, only the jobs you choose are sent to an outside "
             "one, and only while every privacy check passes.",

@@ -56,8 +56,8 @@ READER_KEY = "reader_model"  # and which model the gateway sends that name to (#
 EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
 PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses than a home network's counted as one
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
-# Set while your own model may have read names at an outside address: it wrote something from them, and then its place
-# wasn't known. Until #464 it read names all the same (#552).
+# {model alias: since when} of each that may have read names at an outside address: it wrote something from them, and then
+# its place wasn't known. Until #464 it read names all the same (#552).
 MAYBE_OUTSIDE_KEY = "own_model_maybe_outside"
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
@@ -220,13 +220,14 @@ def _keep(conn, key: str, place: str, base: str, alias: str, sure: bool = True) 
             and (key != EMBED_KEY or _embedded_before(conn, old)):
         cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
     new = {"place": place, "base_url": base, "alias": alias, "sure": sure, "rules": PLACE_RULES}
-    if key == PLACE_KEY and place == "lan" and cfg.get_state(conn, MAYBE_OUTSIDE_KEY):
-        conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{MAYBE_OUTSIDE_KEY}",))
+    if key == PLACE_KEY and place == "lan" and alias in (maybe := cfg.get_state(conn, MAYBE_OUTSIDE_KEY) or {}):
+        cfg.set_state(conn, MAYBE_OUTSIDE_KEY, {k: v for k, v in maybe.items() if k != alias})
     if any(old.get(k) != v for k, v in new.items()) or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
-        if key == PLACE_KEY and place == "unknown" and not cfg.get_state(conn, MAYBE_OUTSIDE_KEY) \
-                and _may_have_read_names(conn, old):
-            cfg.set_state(conn, MAYBE_OUTSIDE_KEY, {"at": time.time()})  # kept when what it wrote is deleted or made again
-        cfg.set_state(conn, key, {**new, "at": time.time(), "was_lan": place == "lan" or _was_lan(old)})
+        if key == PLACE_KEY and place == "unknown":
+            _note_maybe_outside(conn, old, alias)
+        seen = {"homes": sorted({*_homes(old), *([alias] if place == "lan" else [])})} if key == PLACE_KEY else \
+            {"was_lan": place == "lan" or _was_lan(old)}
+        cfg.set_state(conn, key, {**new, "at": time.time(), **seen})
 
 
 def _surely_outside(record: dict) -> bool:
@@ -239,13 +240,37 @@ def _embedded_before(conn, old: dict) -> bool:
     return not _was_lan(old) and conn.execute("SELECT EXISTS (SELECT 1 FROM embeddings)").fetchone()[0]
 
 
-def _may_have_read_names(conn, record: dict) -> bool:
-    """Whether your own model wrote something from real names and has never been seen on your network (#552). Since #464
-    it reads names only there, so once it was seen there, a place that isn't known adds nothing."""
-    from ..analysis.llm_jobs import STAND_INS_MARK
+def _homes(record: dict) -> list[str]:
+    """The names of your own model, by the record of its place, that were seen on your network by these rules."""
+    if record.get("rules") != PLACE_RULES:
+        return []
+    return record.get("homes") or ([record["alias"]] if record.get("place") == "lan" else [])
 
-    return not _was_lan(record) and conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM findings WHERE route = 'local' AND model NOT LIKE %s)", (f"%{STAND_INS_MARK}",)).fetchone()[0]
+
+def _may_have_read_names(conn, record: dict, alias: str) -> bool:
+    """Whether this model wrote something from real names and has never been seen on your network (#552). Since #464 it
+    reads names only there, so once it was seen there, a place that isn't known adds nothing. What it writes from
+    stand-ins has another model name (llm_jobs.STAND_INS_MARK)."""
+    return alias not in _homes(record) and conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM findings WHERE route = 'local' AND model = %s)", (alias,)).fetchone()[0]
+
+
+def _note_maybe_outside(conn, record: dict, alias: str) -> None:
+    """Keep that a model whose place isn't known may have read names, for when what it wrote is deleted or made again."""
+    from .. import config as cfg
+
+    maybe = cfg.get_state(conn, MAYBE_OUTSIDE_KEY) or {}
+    if alias not in maybe and _may_have_read_names(conn, record, alias):
+        cfg.set_state(conn, MAYBE_OUTSIDE_KEY, {**maybe, alias: time.time()})
+
+
+def before_a_delete(conn, c) -> None:
+    """Keep it before a chat's or a person's findings go, in the same transaction: the worker may not have looked since the
+    update (#552). Without any record nobody has looked yet, as in the demo."""
+    from .. import config as cfg
+
+    if (rec := cfg.get_state(conn, PLACE_KEY)) and reader_place(c) == "unknown":
+        _note_maybe_outside(conn, rec, _whose(c)[1])
 
 
 def _was_lan(record: dict) -> bool:
@@ -270,12 +295,16 @@ def _kept(conn, key: str, base: str, alias: str) -> str | None:
 
 def record_place(conn, c) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app,
-    which holds no key for the gateway, and for anyone it doesn't answer. None, and nothing written, when the gateway doesn't answer here
+    which holds no key for the gateway, and for anyone it doesn't answer. None, and no record written, when the gateway doesn't answer here
     either: the last record then ages out to unknown, unless it says outside."""
+    from .. import config as cfg
+
     base, alias = _whose(c)
     if gateway_outside(c):
         place = "outside"
     elif (place := _reader_by_gateway(c, alias)) is None:
+        if _kept(conn, PLACE_KEY, base, alias) is None:  # so its place isn't known now (#552)
+            _note_maybe_outside(conn, cfg.get_state(conn, PLACE_KEY) or {}, alias)
         return None
     elif place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
         place = "unknown"
@@ -432,8 +461,8 @@ def why_stand_ins(c) -> str:
 def were_outside(conn, c) -> str | None:
     """did when your own model runs at an outside address or did once, or the embedding model read text at one (#403).
     may while your own model is only treated as outside, because the gateway doesn't say where it runs. And when its place
-    isn't known, or once wasn't (MAYBE_OUTSIDE_KEY), and it wrote something from real names: until it is found on your
-    network. Without any record nobody has looked yet, as in the demo. Or None."""
+    isn't known, or once wasn't (MAYBE_OUTSIDE_KEY), and it wrote something from real names: until that model is found on
+    your network. Without any record nobody has looked yet, as in the demo. Or None."""
     from .. import config as cfg
 
     rec = cfg.get_state(conn, PLACE_KEY) or {}
@@ -442,7 +471,7 @@ def were_outside(conn, c) -> str | None:
     if rec.get("place") in OUTSIDE or cfg.get_state(conn, MAYBE_OUTSIDE_KEY):
         return "may"
     place = reader_place(c)
-    return "may" if place == "outside" or (place == "unknown" and rec and _may_have_read_names(conn, rec)) else None
+    return "may" if place == "outside" or (place == "unknown" and rec and _may_have_read_names(conn, rec, _whose(c)[1])) else None
 
 
 def names_ready(conn, c) -> bool:
