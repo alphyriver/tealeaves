@@ -35,20 +35,29 @@ def full_name(first, last) -> str:
     return " ".join(str(x).strip() for x in (first, last) if x and str(x).strip())
 
 
-def keep(conn, user_id, name: str | None, usernames=()) -> None:
-    """Keep what the Telegram account user_id, which is yours, is called."""
+def keep(conn, user_id, name: str | None, usernames=()) -> bool:
+    """Keep what the Telegram account user_id, which is yours, is called. Whether any of it wasn't kept before."""
     if not str(user_id or "").isdecimal() or _forgotten(conn, user_id):
-        return
+        return False
     found = {("name", (name or "").strip())} | {("username", str(u or "").strip().lstrip("@")) for u in usernames}
+    rows = [(int(user_id), kind, value) for kind, value in sorted(found) if _is_name(value)]
     with conn.cursor() as cur:
-        cur.executemany("INSERT INTO own_names (user_id, kind, value) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                        [(int(user_id), kind, value) for kind, value in sorted(found) if _is_name(value)])
+        cur.executemany("INSERT INTO own_names (user_id, kind, value) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", rows)
+        return bool(rows) and cur.rowcount > 0
 
 
-def keep_from_export(conn, info) -> None:
+def keep_from_export(conn, info) -> bool:
     """keep, for the account information (personal_information) of a Telegram Desktop export."""
-    if isinstance(info, dict):
-        keep(conn, info.get("user_id"), full_name(info.get("first_name"), info.get("last_name")), [info.get("username")])
+    return isinstance(info, dict) and keep(
+        conn, info.get("user_id"), full_name(info.get("first_name"), info.get("last_name")), [info.get("username")])
+
+
+def keep_from_known_export(conn, info) -> bool:
+    """keep_from_export, for an export that was imported before (#588): only when its account is stored as yours, so that
+    nobody becomes you by it."""
+    return isinstance(info, dict) and conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s AND person_id = %s)",
+        (f"user{info.get('user_id')}", db.me_person_id(conn))).fetchone()[0] and keep_from_export(conn, info)
 
 
 def _connected(conn) -> tuple | None:

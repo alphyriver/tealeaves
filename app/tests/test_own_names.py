@@ -1,6 +1,7 @@
 """Your own names, from an export's account information and the connected Telegram account, become Self without a setting,
 and the placeholder "Me" is no name (#548). Made-up names and numbers only. The tests with conn need DATABASE_URL."""
 import asyncio
+import io
 import json
 import re
 import zipfile
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
 
-from tealeaves import chats, check_jobs, importer_service, people_merge, telegram_account as tg
+from tealeaves import chats, check_jobs, db, importer_service, people_merge, telegram_account as tg
 from tealeaves import config as cfg
 from tealeaves.analysis import llm_jobs
 from tealeaves.importers import telegram_desktop, telegram_html
@@ -18,6 +19,7 @@ from tealeaves.privacy import forget, gate, names_train, own_names
 from tealeaves.privacy.anonymiser import Anonymiser, Keyring
 from test_beside_other_scripts import _anon, _person, needs_db
 from test_cov_html_import import _msg as _html, _page, _write
+from test_error_states import _client, _flat
 
 pytestmark = needs_db
 ACCOUNT = {"user_id": 11, "first_name": "Zephyrine", "last_name": "Quillfeather", "username": "@zquill", "phone_number": "+65 0000 0000"}
@@ -316,7 +318,104 @@ def test_a_check_task_says_self_in_the_texts_to_compare(conn, monkeypatch):
     assert (task["summary_1"], task["summary_2"]) == ("Self asked", "Orlan told Self")
 
 
+# ---------- a known export uploaded again on the Import page (#588) ----------
+
+@pytest.fixture
+def upload(conn, tmp_path, monkeypatch):
+    """upload(path, zipped) as the Import page does it: where it leads, and what that page says."""
+    inbox = tmp_path / "inbox"
+    (tmp_path / "config.yaml").write_text(f"import:\n  inbox_dir: {inbox}\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+
+    def post(path, zipped=False):
+        name, body = "result.json", path.read_bytes()
+        if zipped:
+            name, buf = "export.zip", io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("ChatExport/result.json", body)
+            body = buf.getvalue()
+        c = _client()
+        conn.commit()
+        to = c.post("/import", files={"file": (name, body)}, follow_redirects=False).headers["location"]
+        assert "duplicate=" not in to or not [p for p in inbox.iterdir() if not p.name.startswith(".")]
+        return to, _flat(c.get(to).text)
+
+    return post
+
+
+@pytest.mark.parametrize("zipped", [False, True])
+def test_a_known_export_uploaded_on_the_page_gives_your_name(conn, tmp_path, upload, zipped):
+    path = _export(tmp_path)
+    _import(conn, path)
+    _before(conn)
+    assert _clean(conn) == TEXT
+    to, page = upload(path, zipped)
+    assert _clean(conn) == CLEAN and own_names.known(conn) == (["Zephyrine Quillfeather"], ["zquill"])
+    assert to.endswith("&own_name=1#upload") and "quill" not in to.lower() and "your name was learned from it" in page
+    to, page = upload(path, zipped)  # nothing new this time
+    assert "own_name" not in to and "Nothing new was found in it." in page and "was learned" not in page
+
+
+@pytest.mark.parametrize("zipped", [False, True])
+def test_a_known_export_of_one_chat_gives_no_name(conn, tmp_path, upload, zipped):
+    path = _export(tmp_path, None)
+    _import(conn, path)
+    to, _page = upload(path, zipped)
+    assert "duplicate=" in to and "own_name" not in to and not conn.execute("SELECT 1 FROM own_names").fetchone()
+
+
+def test_an_export_that_waits_in_the_inbox_gives_the_name_when_it_is_read(conn, tmp_path, upload):
+    path = _export(tmp_path)
+    assert upload(path)[0] == upload(path)[0] == "/import?uploaded=1#upload"
+    assert own_names.known(conn) == ([], [])
+    for waiting in importer_service._candidates(tmp_path / "inbox"):
+        _import(conn, waiting)
+    assert _clean(conn) == CLEAN
+
+
+def test_a_known_export_of_an_account_that_isnt_yours_gives_no_name(conn, tmp_path, upload):
+    path = _export(tmp_path)
+    _import(conn, path)
+    _before(conn)
+    conn.execute("UPDATE handles SET person_id = %s WHERE platform_user_id = 'user11'", (_person(conn, "Marlo"),))
+    to, _page = upload(path)
+    assert "duplicate=" in to and "own_name" not in to and own_names.known(conn) == ([], [])
+
+
+def test_a_known_export_of_an_account_you_forgot_gives_no_name(conn, tmp_path, upload):
+    path = _export(tmp_path)
+    _import(conn, path)
+    pid = _person(conn, "Zephyrine Quillfeather")  # the account, stored as someone else
+    conn.execute("UPDATE handles SET person_id = %s WHERE platform_user_id = 'user11'", (pid,))
+    forget.forget(conn, pid)
+    to, _page = upload(path)
+    assert "duplicate=" in to and "own_name" not in to and own_names.known(conn) == ([], [])
+
+
 # ---------- Forget and training ----------
+
+def test_what_forget_leaves_in_place_of_a_name_is_no_name(conn):
+    me = _me(conn)
+    pid = _person(conn, "Orlan Vask", ["Vasko"], "ovask")
+    old = _person(conn, "Forgotten person", ["Marlo"], "kelvane")  # forgotten by an earlier version, with names left
+    conn.execute("UPDATE persons SET forgotten_at = '2026-01-01' WHERE id = %s", (old,))
+    forget.forget(conn, pid)
+    assert conn.execute("SELECT display_name FROM persons WHERE id = %s", (pid,)).fetchone()[0] == db.FORGOTTEN
+    text = "I met this person, a forgotten person. The Forgotten person had forgotten the Person"
+    a = _anon(conn)
+    assert a.clean_text(text, False)[0] == text and not a.known_left(text)
+    assert a.clean_text(text.lower(), False, caps=True)[0] == text.lower()
+    assert a.clean_text("marlo and @kelvane", False)[0] == "{0} and {0}".format(a.person_token(old))
+    assert check_jobs._names(conn, [pid, old], me) == []
+    assert not {"person", "forgotten", "forgotten person"} & names_train.name_forms(conn).keys()
+
+
+def test_a_contact_called_like_the_placeholder_is_still_replaced(conn):
+    a = _anon(conn)
+    pid = _person(conn, "Forgotten person")
+    assert a.clean_text("Forgotten person", False)[0] == a.person_token(pid)
+    assert check_jobs._names(conn, [pid], 0) == ["Forgotten person"]
+
 
 def test_forgetting_someone_leaves_yours_and_an_account_you_forgot_doesnt_come_back(conn, tmp_path):
     _import(conn, _export(tmp_path))

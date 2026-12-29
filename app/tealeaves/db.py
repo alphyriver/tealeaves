@@ -141,11 +141,17 @@ def me_person_id(conn) -> int | None:
 
 
 NO_NAME = "Me"  # what the owner is called while me.display_name isn't set
+FORGOTTEN = "Forgotten person"  # what forget.forget writes over a forgotten person's display name
 
 
 def unnamed(name: str | None) -> bool:
     """Whether the owner's display name is only the placeholder: the ordinary word "me", and nobody's name (#548)."""
     return (name or "").strip().casefold() == NO_NAME.casefold()
+
+
+def name_gone(name: str | None, forgotten_at) -> bool:
+    """Whether a person's display name is only what Forget left in its place: two ordinary words, and nobody's name (#589)."""
+    return forgotten_at is not None and name == FORGOTTEN
 
 
 def ensure_me(conn, c: cfg.Config) -> int:
