@@ -106,7 +106,7 @@ def _token_rows(conn, tz) -> list[dict]:
     now = datetime.now(tz)
     out = []
     for tid, name, last4, scope, created, used, expires, grace in rows:
-        out.append({"id": tid, "name": name, "last4": last4, "scope": list(scope),
+        out.append({"id": tid, "name": name, "last4": last4, "scope": tokens.current_names(scope),
                     "can": tokens.scope_label(scope), "created": created.astimezone(tz),
                     "used": _since_words(used.astimezone(tz) if used else None, now),
                     "expired": bool(expires and expires.astimezone(tz) <= now),

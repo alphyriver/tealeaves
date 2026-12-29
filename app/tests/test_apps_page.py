@@ -153,9 +153,8 @@ def test_scope_change_on_the_page(conn, secrets):
 
 def test_tool_list_matches_the_server():
     from tealeaves.mcp_server import server, tokens
-    # every tool a token can be given, and the retired names that answer as them until they go
-    # (docs/reference/stability.md)
-    assert sorted([*tokens.TOOLS, *tokens.RETIRED_TOOLS]) == sorted(t.name for t in server.server._tool_manager.list_tools())
+    # every tool a token can be given, and no other
+    assert sorted(tokens.TOOLS) == sorted(t.name for t in server.server._tool_manager.list_tools())
 
 
 def _rpc(client, value, method, params=None):
@@ -230,6 +229,37 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
     every = _flat(c.get("/apps/calls").text)
     assert "open_loops, person all" in every and "Refused: this token may not use that tool" in every
     assert "the server token" in every
+
+
+def test_a_token_given_the_old_work_names_keeps_its_access_and_a_call_to_one_says_the_new_name(conn, secrets):
+    """#579: work_list, work_next and work_submit are gone since 0.13.0."""
+    from starlette.testclient import TestClient
+    from tealeaves.mcp_server import server, tokens
+    old, old_value = tokens.create(conn, "old reviewer", [])
+    conn.execute("UPDATE mcp_tokens SET scope = %s WHERE id = %s", (list(tokens.REMOVED_TOOLS), old))
+    _reader, reader_value = tokens.create(conn, "reader", ["list_people"])
+    conn.commit()
+    with TestClient(server.build_app()) as mcp:
+        listed = _rpc(mcp, old_value, "tools/list").json()["result"]["tools"]
+        assert [t["name"] for t in listed] == list(tokens.CHECK_TOOLS)
+        for name, new in tokens.REMOVED_TOOLS.items():
+            r = _rpc(mcp, old_value, "tools/call", {"name": name, "arguments": {}}).json()["result"]
+            assert r["isError"] and r["content"][0]["text"] == f"{name} was removed in 0.13.0. Use {new} instead."
+        ok = _rpc(mcp, old_value, "tools/call", {"name": "check_list", "arguments": {}}).json()["result"]
+        assert not ok["isError"]
+        # a token without the check tools isn't told to use one
+        r = _rpc(mcp, reader_value, "tools/call", {"name": "work_list", "arguments": {}}).json()["result"]
+        assert r["isError"] and "may not use work_list" in r["content"][0]["text"]
+    calls = conn.execute("SELECT tool, status, detail FROM mcp_calls ORDER BY id").fetchall()
+    assert calls == [*((name, "refused", f"{name} was removed in 0.13.0. Use {new} instead.")
+                       for name, new in tokens.REMOVED_TOOLS.items()),
+                     ("check_list", "ok", None), ("work_list", "refused", tokens.NOT_IN_SCOPE)]
+    client = _client()
+    assert "Refused: work_next was removed in 0.13.0. Use check_next instead." in client.get("/apps/calls").text
+    # the form to change what the token can use has the check tools ticked, so saving it takes nothing away
+    page = client.get("/apps").text
+    for tool in tokens.CHECK_TOOLS:
+        assert re.search(rf'value="{tool}"[^>]* checked', page), tool
 
 
 def test_page_says_when_the_mcp_server_is_not_answering(conn, secrets):
