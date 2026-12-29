@@ -1036,14 +1036,14 @@ class Anonymiser:
         """(what finds it, stand-in, source, kind) for every name the app knows, longest first."""
         if self._names is not None:
             return self._names
-        from ..db import me_person_id, unnamed
+        from ..db import me_person_id, name_gone, unnamed
 
         me = me_person_id(self.conn)
         entries: list[tuple[str, ...]] = []  # (surface form, token), then with its source and kind
         given: list[tuple[str, str]] = []  # the same, for given_names
         in_apart: list[tuple[str, str]] = []  # the same, only for a text with its accents apart
         exact: set[str] = set()  # surnames that are also everyday words: matched only when capitalised
-        rows = self.conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall()
+        rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
         handles = self.conn.execute(
             "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall()
         tokens = self._person_tokens([pid for pid, *_ in rows])
@@ -1071,9 +1071,10 @@ class Anonymiser:
             username = composed(username.lstrip("@"))
             entries.extend([("@" + username, tok), (username, tok)])
 
-        for pid, name, nicks in rows:
+        for pid, name, nicks, forgotten_at in rows:
             tok = tokens[pid]
-            if not (pid == me and unnamed(name)):  # "me" is an ordinary word (#548)
+            # "me" is an ordinary word (#548), and so are those of the placeholder that Forget leaves (#589)
+            if not (pid == me and unnamed(name)) and not name_gone(name, forgotten_at):
                 add(name or "", tok)
             entries += [(composed(n), tok) for n in {*(nicks or [])} if n and not n.lower().startswith("unknown ")]
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
