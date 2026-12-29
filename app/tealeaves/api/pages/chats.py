@@ -7,7 +7,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, photos, readiness, telegram_account as tg
+from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import chats_page, demo_off
@@ -263,6 +263,7 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
             return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
                 "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
         left = leftovers.can_stay(conn, c)
+        model_errors.clear_stored()
         gate.before_a_delete(conn, c)
         try:
             res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))

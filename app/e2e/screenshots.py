@@ -276,13 +276,13 @@ def _gpu_hold(on: bool) -> None:
 
 
 def _failed_jobs(on: bool) -> None:
-    """Two jobs that failed for good, as Overview says at the top (#428), or none of these."""
-    from tealeaves import db
+    """Two jobs that failed for good, as Overview says at the top (#428) and Status with the reason, or none of these."""
+    from tealeaves import db, model_errors
     with db.tx() as conn:
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'screenshots-failed-%'")
         for n in range(2 if on else 0):
             conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, attempts, last_error, finished_at)
-                            VALUES ('gpu', 'open_loops', %s, 'failed', 3, 'the answer did not match', now())""", (f"screenshots-failed-{n}",))
+                            VALUES ('gpu', 'open_loops', %s, 'failed', 3, %s, now())""", (f"screenshots-failed-{n}", model_errors.words(*((500, "out of memory"), (429,))[n])))
 
 
 def _skip_group(title: str | None) -> None:
@@ -808,6 +808,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("overview-model-missing", "/", {"models": "missing", "failed_jobs": True}),
         ("overview-model-missing-dark", "/", {"models": "missing", "failed_jobs": True, "dark": True}),
         ("status-model-server-down", "/status", {"models": "one-down"}),
+        ("status-jobs-failed", "/status", {"failed_jobs": True}),
         ("settings-models-missing", "/settings/models", {"models": "missing"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),

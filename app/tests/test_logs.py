@@ -236,16 +236,13 @@ def test_the_error_that_ends_a_thread_has_no_password(log, capsys):
     assert "ValueError: http://host/x" in err and "hunter2" not in err
 
 
-def test_an_embedding_error_is_cleaned_before_it_is_cut(monkeypatch):
-    import httpx
-    from tealeaves import config as cfg, llm
-    said = "x" * 270 + " http://ada:hunter2hunter2hunter2@host/v1"   # cut at 300, it would have no @
-    client = llm.LLM(cfg.Config({"llm": {"base_url": "http://gateway/v1"}}))
-    client.http = httpx.Client(base_url="http://gateway/v1", transport=httpx.MockTransport(lambda r: httpx.Response(400, text=said)))
-    monkeypatch.setattr(client, "embed_on_your_network", lambda: None)
-    with pytest.raises(llm.LLMError) as e:
-        client.embed(["x"])
-    assert "http://host/v1" in str(e.value) and "hunter" not in str(e.value)
+def test_httpxs_line_of_a_request_has_the_status_in_our_words(log):
+    """A server can put any text after its status, and httpx logs it (#568)."""
+    line = 'HTTP Request: %s %s "%s %d %s"'
+    logging.getLogger("httpx").info(line, "POST", "http://host/v1", "HTTP/1.1", 400, MARKER)
+    logging.getLogger("httpx").info(line, "POST", "http://host/v1", "HTTP/1.1", 599, MARKER)
+    assert log.getvalue() == ('HTTP Request: POST http://host/v1 "HTTP/1.1 400 Bad Request"\n'
+                              'HTTP Request: POST http://host/v1 "HTTP/1.1 599 "\n')
 
 
 def test_the_names_service_is_named_without_a_password_with_a_space():
