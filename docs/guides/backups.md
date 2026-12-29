@@ -141,7 +141,9 @@ Try a restore once, into a new database as [above](#restoring), before you need 
 
 Three keys are kept away from the backups. Each one is kept on its own and recovered on its own. Someone who has a backup and the backup key can read the names and messages in it, so guard the backup key most.
 
-**The backup key** is the age private key from [Setting it up](#setting-it-up). It is never on the server, and nothing on the server can make it again. Without it, no backup can be opened. Keep two copies, for example in your password manager and on paper or a USB stick in a drawer. If you lose it, the backups made so far can't be read. Make a new key pair, set the new public key as above, and take a backup now. If someone else may have a copy of it, do the same and delete the old backup files.
+**The backup key** is the age private key from [Setting it up](#setting-it-up). It is never on the server. Keep two copies, for example in your password manager and on paper or a USB stick in a drawer. If you lose it, the backups made so far can't be read. Make a new key pair, set the new public key as above, and take a backup now. If someone else may have a copy of it, do the same and delete the old backup files.
+
+> **Without the backup key, no backup can be opened,** and nobody can make it again for you.
 
 **`pseudonym.key`** encrypts the table that links each pseudonym to the name it stands for. People's names and messages in a restored database read as before without it, but the stand-ins made so far can't be turned back into names, and nothing goes to the reviewing model or a connected app while saved name finds can't be read. tealeaves makes it on the first start and never changes it, so one copy is enough. To make that copy:
 

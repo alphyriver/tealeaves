@@ -267,6 +267,16 @@ def test_the_website_has_the_apps_font_and_logo():
     assert drawn[0] == drawn[1] and len(drawn[0]) == 3
 
 
+def test_the_website_brings_its_text_font_with_its_licence():
+    assets = DOCS / "assets"
+    css = (assets / "site.css").read_text()
+    files = re.findall(r'url\("([^"]+)"\)', css)
+    assert "fonts/figtree-latin-normal.woff2" in files and all((assets / f).is_file() for f in files)
+    assert (assets / "fonts/figtree-latin-normal.woff2").stat().st_size < 60_000  # each reader downloads it
+    assert "SIL Open Font License" in (assets / "fonts/OFL-figtree.txt").read_text()
+    assert "Figtree" in (ROOT / "THIRD_PARTY.md").read_text()
+
+
 def test_only_a_release_publishes_the_website_and_only_one_job_gets_the_token():
     text = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
     assert [name for name in text if "CLOUDFLARE" in text[name]] == ["release.yml"]
