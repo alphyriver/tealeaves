@@ -19,7 +19,7 @@ import json
 import logging
 import re
 
-from . import config as cfg, db, follow_ups, jobs, photos
+from . import chats, config as cfg, db, follow_ups, jobs, photos
 from .privacy import own_names
 
 log = logging.getLogger(__name__)
@@ -105,6 +105,7 @@ def merge_all(conn, pids, keep: int, name: str | None = None) -> dict:
     Raises LookupError when someone is missing or forgotten, or when keep is no longer the one who stays (an import
     since the confirmation page); ValueError as merge() does."""
     ids = sorted(set(pids))
+    chats.hold_people(conn)  # a Forget of one of them would miss what is moved meanwhile
     # Locked in one order, so a second press waits here and then finds them gone, instead of merging twice.
     found = conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL ORDER BY id FOR UPDATE",
                          (ids,)).fetchall()

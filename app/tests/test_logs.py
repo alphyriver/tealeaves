@@ -62,7 +62,7 @@ def log():
     """What a container's log gets, with the logging every command sets up, from two loggers: httpx's and one whose
     handler is its own, like uvicorn's."""
     from tealeaves import logs
-    before, hooks, out = logging.getLogRecordFactory(), (sys.excepthook, threading.excepthook), io.StringIO()
+    before, hooks, out = logging.getLogRecordFactory(), (sys.excepthook, threading.excepthook, sys.unraisablehook), io.StringIO()
     handler = logging.StreamHandler(out)
     loggers = [logging.getLogger(n) for n in ("httpx", "tealeaves", "uvicorn")]
     levels = [lg.level for lg in loggers]
@@ -72,7 +72,7 @@ def log():
     logs.setup()
     yield out
     logging.setLogRecordFactory(before)
-    sys.excepthook, threading.excepthook = hooks
+    sys.excepthook, threading.excepthook, sys.unraisablehook = hooks
     for lg, level in zip(loggers, levels):
         lg.removeHandler(handler)
         lg.setLevel(level)
@@ -167,14 +167,18 @@ def test_a_traceback_in_the_log_has_no_password(log, capsys):
         logging.getLogger("uvicorn").exception("Exception in ASGI application")
         sys.excepthook(type(e), e, e.__traceback__)   # the error that ends a command
     ended = capsys.readouterr().err
+    assert "ValueError: http://host/x" in ended
     for text in (log.getvalue(), ended):
-        assert "ValueError: http://host/x" in text and "Traceback" in text and "hunter2" not in text
+        assert "ValueError" in text and "Traceback" in text and "hunter2" not in text
 
 
 def test_lines_with_other_arguments_are_left_to_logging(log):
     from tealeaves import logs
-    args = ("1.2.3.4:5", "GET", "/x?next=http://a:b@host", "1.1", 200)
-    assert logs._record("uvicorn.access", logging.INFO, "f", 1, '%s "%s %s %s" %s', args, None).args == args
+    args = ("1.2.3.4:5", "GET", "/x", "1.1", 200)
+    for path in ("/x", "/x?next=http://a:b@host", "/x?q=a?b"):  # the formatter of uvicorn needs all five
+        said = logs._record("uvicorn.access", logging.INFO, "f", 1, '%s "%s %s %s" %s', (*args[:2], path, *args[3:]), None)
+        assert said.args == args
+    assert logs._record("uvicorn.access", logging.INFO, "f", 1, "%s", ("x?y",), None).args == ("x?y",)
     assert logs._record("tealeaves", logging.INFO, "f", 1, "%d", ("x",), None).args == ("x",)
 
 
@@ -233,7 +237,7 @@ def test_the_error_that_ends_a_thread_has_no_password(log, capsys):
         t.join()
     err = capsys.readouterr().err
     assert err.count("Exception in thread") == 1 and "Exception in thread worker-cpu:" in err
-    assert "ValueError: http://host/x" in err and "hunter2" not in err
+    assert "\nValueError\n" in err and "host" not in err.splitlines()[-1] and "hunter2" not in err
 
 
 def test_httpxs_line_of_a_request_has_the_status_in_our_words(log):

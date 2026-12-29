@@ -894,6 +894,15 @@ def _name_parts(name: str) -> tuple[set[str], set[str]]:
     return forms, exact
 
 
+CHAT_TITLE = "chat-title:"  # with the chat's id, what the stand-in of someone known only by it is saved for: never the name
+
+
+def unlinked_titles(conn) -> list[tuple[int, str]]:
+    """(chat, title) of each one-to-one chat whose person nobody added, as nothing of it is stored: the title is their name."""
+    return conn.execute("""SELECT id, title FROM chats WHERE kind = 'direct' AND counterpart_person_id IS NULL
+                             AND deleted_at IS NULL AND title IS NOT NULL ORDER BY id""").fetchall()
+
+
 class Anonymiser:
     def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None, name_detector=_FROM_CONFIG,
                  saves: bool = True):
@@ -1070,6 +1079,9 @@ class Anonymiser:
             entries += [(composed(n), tok) for n in {*(nicks or [])} if n and not n.lower().startswith("unknown ")]
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         entries += [(composed(n.strip()), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
+        # A contact whose chat you keep out has no person, and other people's messages can name them all the same (#583)
+        for chat_id, title in unlinked_titles(self.conn):
+            add(title, self.token_for("person", f"{CHAT_TITLE}{chat_id}", "known"))
         for pid, username in handles:
             if username.strip("@ "):
                 add_username(username, tokens[pid])
@@ -1731,9 +1743,13 @@ class Anonymiser:
             if row[2]:
                 return row[2]
             try:
-                return self.keys.dec(row[0])
+                real = self.keys.dec(row[0])
             except Exception:
                 return tok
+            if not real.startswith(CHAT_TITLE):
+                return real
+            title = self.conn.execute("SELECT title FROM chats WHERE id = %s", (int(real.removeprefix(CHAT_TITLE)),)).fetchone()
+            return title[0] if title and title[0] else tok
 
         return TOKEN_RE.sub(sub, text)
 

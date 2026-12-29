@@ -81,6 +81,8 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 - **Errors.** A failed job, import or request logs the exception's class and where it was raised, not its message, which can quote data (#212).
 - **Addresses.** The name and password in an address, such as `http://user:password@host`, are taken out of every line the app's containers log and of a job's error (#479).
+- **Names and searches.** No line has a person's name, a chat's title, an export's file name or what was searched for. A chat is named by its kind, an export by when it arrived, and the access log has each page's address without the part after the question mark (#585). A reverse proxy's own log can have [the whole address](../guides/reverse-proxy.md#what-the-proxys-log-can-hold).
+- **Errors outside a request.** One that ends a task or a thread has its class and place, and Telegram's client logs warnings only, without the ids and data that would fill them (#585).
 - **Model output.** A model's answer that fails its schema is logged by rule and place, not content (#63).
 - **Model errors.** The gateway's and the model server's own error text can quote a prompt, so it is neither logged nor stored: only the kind of error, in the app's words, and the HTTP status (#568).
 - **Where the full text goes.** Any other full error stays in the database, for signed-in users.

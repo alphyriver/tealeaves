@@ -138,8 +138,8 @@ def person_forms(display: str | None, nicknames, usernames, forgotten: bool = Fa
 
 def name_forms(conn) -> dict[str, set[int]]:
     """Each name the archive knows, lower-cased, with the people it belongs to (person_forms). Forgotten people are
-    left out: their names are gone."""
-    people: dict[int, list] = {}
+    left out: their names are gone. Someone known only by the title of a chat you keep out is there by the chat's id, below 0."""
+    people: dict[int, list] = {-chat_id: [title, None, []] for chat_id, title in an.unlinked_titles(conn)}
     for pid, display, nicks in conn.execute(
             "SELECT id, display_name, nicknames FROM persons WHERE forgotten_at IS NULL"):
         people[pid] = [display, nicks, []]
@@ -621,7 +621,8 @@ def measured_names(conn) -> dict[str, set[int]]:
     me = db.me_person_id(conn)
     owners: dict[str, set[int]] = {}
     for pid, display, nicks in conn.execute(
-            "SELECT id, display_name, nicknames FROM persons WHERE forgotten_at IS NULL").fetchall():
+            "SELECT id, display_name, nicknames FROM persons WHERE forgotten_at IS NULL").fetchall() + [
+            (-chat_id, title, None) for chat_id, title in an.unlinked_titles(conn)]:
         if pid == me or _PLACEHOLDER.fullmatch((display or "").strip()):
             continue
         for w in (display or "").split()[:1] + list(nicks or []):

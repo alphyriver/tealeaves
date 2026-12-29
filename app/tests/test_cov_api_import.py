@@ -209,7 +209,7 @@ def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     fake = telegram(FakeTelegram(list(e.values()), histories))
     res = _run(conn, started_by="pull_now")
     assert res["status"] == "done" and res["messages_new"] == 120 + 3 + 1 + 1
-    assert fake.client_args == (12345, "abcdef", {"flood_sleep_threshold": 0})
+    assert fake.client_args == (12345, "abcdef", {"flood_sleep_threshold": 0, "receive_updates": False})
 
     iid = res["import_id"]
     row = conn.execute("SELECT status, source, started_by, chats_total, chats_done, current_chat, chats_skipped "
@@ -218,9 +218,9 @@ def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     assert row == ("done", "api", "pull_now", 8, 8, None, 4)
     fetched = {cid for cid, _ in fake.min_ids}
     assert fetched == {42, 100, 200, 201}  # saved, bot, channel and the 80-person group are never fetched
-    # every chat seen is listed on the Chats page; a deleted chat without its title
+    # every chat seen is listed on the Chats page, a deleted chat without its title, but not a forgotten person's (#584)
     dialogs = dict(conn.execute("SELECT platform_chat_id, title FROM telegram_dialogs").fetchall())
-    assert set(dialogs) == {"42", "1", "7", "100", "200", "201", "300", "400", "43", "44", "45"}
+    assert set(dialogs) == {"42", "1", "7", "100", "200", "201", "300", "400", "43", "44"}
     assert dialogs["42"] == "Ana Lee" and dialogs["44"] is None
     counts = dict(conn.execute("SELECT platform_chat_id, member_count FROM telegram_dialogs").fetchall())
     assert counts["200"] == 3 and counts["201"] is None and counts["400"] == 80

@@ -91,6 +91,9 @@ def migrate() -> list[str]:
                 log.warning("database %s records collation version %s, but the server's system library has %s: "
                             "rebuild its indexes once (docs/install/postgres.md, Collation versions)",
                             name, recorded, actual)
+        except Exception:  # or the unlock fails too, and its error is the one the log ends with
+            conn.rollback()
+            raise
         finally:
             conn.execute("SELECT pg_advisory_unlock(424242)")
     return applied
