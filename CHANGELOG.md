@@ -4,6 +4,121 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.13.0](https://github.com/kissahq/tealeaves/compare/v0.12.0...v0.13.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* the old MCP tool names work_list, work_next and work_submit are gone ([#581](https://github.com/kissahq/tealeaves/issues/581))
+
+### New features
+
+* a list of the parts of a person's page, beside the text or folded above it ([#554](https://github.com/kissahq/tealeaves/issues/554)) ([cf8cbbc](https://github.com/kissahq/tealeaves/commit/cf8cbbc62ade273cdd2d01e37ff6d8965c89be5a))
+* a merge keeps what you decided about follow-ups, and is recorded ([#452](https://github.com/kissahq/tealeaves/issues/452)) ([5f24e5e](https://github.com/kissahq/tealeaves/commit/5f24e5e8b792ad005401d2a24be378e1d1b0dd95))
+* a person's page starts with where you left off and what is left to do ([#388](https://github.com/kissahq/tealeaves/issues/388)) ([5b56990](https://github.com/kissahq/tealeaves/commit/5b56990ff3d4854c886f7f61a9d4dcd8f9145fa6))
+* a recovery checklist says what a backup doesn't hold ([#437](https://github.com/kissahq/tealeaves/issues/437)) ([80d9f3e](https://github.com/kissahq/tealeaves/commit/80d9f3ee7178b905e71dca18bc16bb10d080d173))
+* a setup list for a new install, and one set of words for what is ready ([#415](https://github.com/kissahq/tealeaves/issues/415)) ([d4ceea7](https://github.com/kissahq/tealeaves/commit/d4ceea7a1defc152e5651486049a1f6c2156a1a9))
+* a start without a graphics card, models that download by themselves, and a one-file demo ([#515](https://github.com/kissahq/tealeaves/issues/515)) ([4f5987b](https://github.com/kissahq/tealeaves/commit/4f5987bdd730d0c4a4cf18f4d8cf51b53a5061c5))
+* an address and a key of its own for each model ([#522](https://github.com/kissahq/tealeaves/issues/522)) ([89ac685](https://github.com/kissahq/tealeaves/commit/89ac6855432af2a091a129aa9a9d37723085e897))
+* deleting a chat or forgetting someone says what can stay ([#424](https://github.com/kissahq/tealeaves/issues/424)) ([090d3e6](https://github.com/kissahq/tealeaves/commit/090d3e6d4f48a8e4d13aa18e50035cefa9449651))
+* each import has a page that says what it read, added and skipped, and why ([#482](https://github.com/kissahq/tealeaves/issues/482)) ([174b23f](https://github.com/kissahq/tealeaves/commit/174b23f95726ec378bdccd6ab2c6c046e764d3e2))
+* each setting's default, source and effect, on the page and in the docs ([#576](https://github.com/kissahq/tealeaves/issues/576)) ([5449813](https://github.com/kissahq/tealeaves/commit/5449813a4be4649ba0259b8b37e05d43901eac82))
+* every conversation can be reached from its chat and its person ([#494](https://github.com/kissahq/tealeaves/issues/494)) ([09f90d0](https://github.com/kissahq/tealeaves/commit/09f90d0b8a91254701ba2c5543e23606a2fec12d))
+* every key and the admin password can be set in .env ([#423](https://github.com/kissahq/tealeaves/issues/423)) ([58d6caa](https://github.com/kissahq/tealeaves/commit/58d6caa106a59276235fe3da835f39fb26951f46))
+* follow-ups and recent conversations lead to the conversation they are from ([#385](https://github.com/kissahq/tealeaves/issues/385)) ([7ec4f32](https://github.com/kissahq/tealeaves/commit/7ec4f32218634dd353563e47098734bb8edb1d26))
+* keep, close, snooze or add a follow-up, and a later run respects it ([#410](https://github.com/kissahq/tealeaves/issues/410)) ([9c1f2a4](https://github.com/kissahq/tealeaves/commit/9c1f2a4d944fee86d63f5ac85d6750dc471238fb))
+* one docker folder, and an install that fits on one screen ([#381](https://github.com/kissahq/tealeaves/issues/381)) ([c7b4ec4](https://github.com/kissahq/tealeaves/commit/c7b4ec4c14f95f1071650478a8f152c2c0d78ff4))
+* one way to search and filter every long list ([#421](https://github.com/kissahq/tealeaves/issues/421)) ([c37d8b7](https://github.com/kissahq/tealeaves/commit/c37d8b75741aa88441fa843ad9398c7144d525b4))
+* pull a chat with one press of a switch on Chats ([#382](https://github.com/kissahq/tealeaves/issues/382)) ([2106977](https://github.com/kissahq/tealeaves/commit/21069778c9e49ffd293aa526ea25a9887455eba7))
+* say a model's confidence is its own number, not a chance of being right ([#413](https://github.com/kissahq/tealeaves/issues/413)) ([a2d7a67](https://github.com/kissahq/tealeaves/commit/a2d7a6755f9fc7cfbd5a8b0aa6d8cb2e3f47b0a3))
+* say models agreed on sampled examples, with how many and when ([#386](https://github.com/kissahq/tealeaves/issues/386)) ([8e7e95a](https://github.com/kissahq/tealeaves/commit/8e7e95a6b786d4a4157af668a7478f0cc8e4fc00))
+* Settings shows which model does what, and the line that changes it ([#416](https://github.com/kissahq/tealeaves/issues/416)) ([615dadf](https://github.com/kissahq/tealeaves/commit/615dadfd4e9e8f9347f4d4b9bef4774f886e46f8))
+* test a model before relying on it ([#516](https://github.com/kissahq/tealeaves/issues/516)) ([c596de4](https://github.com/kissahq/tealeaves/commit/c596de453b68c9f8d3ea71a9c6612357e538ad22))
+* the demo has ten conversations that differ from each other ([#460](https://github.com/kissahq/tealeaves/issues/460)) ([1388bf4](https://github.com/kissahq/tealeaves/commit/1388bf42cd5334c408aa855e991b17d8ab90e5e0))
+* the demo says what doesn't run, and where to start ([#531](https://github.com/kissahq/tealeaves/issues/531)) ([3066b46](https://github.com/kissahq/tealeaves/commit/3066b46a499ce23bfc507ed051e6aee4773e30d2))
+* the images carry the licence text, and Status links the source ([#500](https://github.com/kissahq/tealeaves/issues/500)) ([b55a868](https://github.com/kissahq/tealeaves/commit/b55a868b12b3c48a5fa58040e16cd05f870e89ed))
+* the old MCP tool names work_list, work_next and work_submit are gone ([#581](https://github.com/kissahq/tealeaves/issues/581)) ([b9bf383](https://github.com/kissahq/tealeaves/commit/b9bf383276179460fe94ebb41682d5296edf5bc9))
+* the Overview starts with follow-ups and recent conversations ([#414](https://github.com/kissahq/tealeaves/issues/414)) ([79207ef](https://github.com/kissahq/tealeaves/commit/79207ef29d62f7524603918a473a785f44f35a88))
+* the pages say what another model changes, and offer to make the summaries again ([#546](https://github.com/kissahq/tealeaves/issues/546)) ([e0e4f8b](https://github.com/kissahq/tealeaves/commit/e0e4f8be593b68c913d484a5307468206f8ee0c9))
+* Your follow-ups come first on You, in three kinds ([#387](https://github.com/kissahq/tealeaves/issues/387)) ([e3e9e9c](https://github.com/kissahq/tealeaves/commit/e3e9e9c4bc9ff83d5c1dfb31e902a49628a12474))
+* your own hours for analysis, and every schedule with its time zone and next run ([#432](https://github.com/kissahq/tealeaves/issues/432)) ([5826d6d](https://github.com/kissahq/tealeaves/commit/5826d6dfe6b25802530a1d25ee9d32385a2faef3))
+
+
+### Fixes
+
+* a backup made by hand works after the nightly one ([#473](https://github.com/kissahq/tealeaves/issues/473)) ([52af13a](https://github.com/kissahq/tealeaves/commit/52af13aeb1135af7f5b43b38bbc15418fb994563))
+* a failed model call keeps the kind of error, not the model server's text ([#569](https://github.com/kissahq/tealeaves/issues/569)) ([94ef383](https://github.com/kissahq/tealeaves/commit/94ef38339f841f6598e11ad2a5514627a372e9f0))
+* a first install with another MCP port, without a model, or that knows who you are says the right thing ([#590](https://github.com/kissahq/tealeaves/issues/590)) ([89a3496](https://github.com/kissahq/tealeaves/commit/89a34969c2e3457b24c054120ac1d8287ce3e1c6))
+* a JSON export of one chat no longer stores your messages under a second person ([#543](https://github.com/kissahq/tealeaves/issues/543)) ([7fda697](https://github.com/kissahq/tealeaves/commit/7fda69797bab8097a7c523e52267014aebff5d6c))
+* a known export uploaded again gives your name, and Forget's placeholder is no name ([#591](https://github.com/kissahq/tealeaves/issues/591)) ([f41e5d3](https://github.com/kissahq/tealeaves/commit/f41e5d339172932576eeb8d3f49766c8fe4dba6c))
+* a long prompt is no longer sent when it doesn't fit the model's window ([#508](https://github.com/kissahq/tealeaves/issues/508)) ([f189204](https://github.com/kissahq/tealeaves/commit/f189204818c48d398256a6d38fb12e9cb1c4ec56))
+* a message that comes in late is still checked against saved follow-ups ([#530](https://github.com/kissahq/tealeaves/issues/530)) ([8cdf25f](https://github.com/kissahq/tealeaves/commit/8cdf25fe5cb10775e2adf99420581ec9843db184))
+* a missing model, or one model server that is down, holds only the jobs that need it ([#557](https://github.com/kissahq/tealeaves/issues/557)) ([1a6845e](https://github.com/kissahq/tealeaves/commit/1a6845e683b41f454081d28a04256732b910c07e))
+* a name model run that is cut off keeps the model and the figure from before ([#377](https://github.com/kissahq/tealeaves/issues/377)) ([8411aa3](https://github.com/kissahq/tealeaves/commit/8411aa37331f7f80e9ad3b511cbd3ead3fec504c))
+* a name right beside Chinese characters is replaced ([#527](https://github.com/kissahq/tealeaves/issues/527)) ([c14a2e7](https://github.com/kissahq/tealeaves/commit/c14a2e72939393c66aecaf552cfeafc6d0e1a0af))
+* a new embedding model never searches the old model's index ([#412](https://github.com/kissahq/tealeaves/issues/412)) ([1016d29](https://github.com/kissahq/tealeaves/commit/1016d29b43dcf86263fc599eacbb769f74ea9f43))
+* a night whose backup goes wrong is recorded as failed, with its reason ([#475](https://github.com/kissahq/tealeaves/issues/475)) ([8529700](https://github.com/kissahq/tealeaves/commit/8529700a3843a0a27a63daf5d927897969db739c))
+* a prompt with names isn't sent once your own model is outside ([#566](https://github.com/kissahq/tealeaves/issues/566)) ([8ef1ced](https://github.com/kissahq/tealeaves/commit/8ef1cedf054db82e98b3143646fb8150698a5b6a))
+* a request to the outside model says how much it holds, and its preview reads line by line ([#493](https://github.com/kissahq/tealeaves/issues/493)) ([685a7fb](https://github.com/kissahq/tealeaves/commit/685a7fbc02f9446d9d21b7f19debb99c587d7fce))
+* a summary never keeps stand-ins when your own model moves while it reads ([#544](https://github.com/kissahq/tealeaves/issues/544)) ([8c61598](https://github.com/kissahq/tealeaves/commit/8c615980a49e36b6ff36b388fb4dfcfff29032e1))
+* an app whose token stopped working no longer locks out the others at its address ([#498](https://github.com/kissahq/tealeaves/issues/498)) ([ba8bd68](https://github.com/kissahq/tealeaves/commit/ba8bd68800931b3f515067a49761af5f205c7ca3))
+* an HTML export of a group says when it can't tell which messages are yours ([#551](https://github.com/kissahq/tealeaves/issues/551)) ([9d9e1fa](https://github.com/kissahq/tealeaves/commit/9d9e1fa65e5ff69120405f21fab5c75dcdad3dba))
+* an odd number in a form no longer shows an error page ([#366](https://github.com/kissahq/tealeaves/issues/366)) ([b1bbb92](https://github.com/kissahq/tealeaves/commit/b1bbb925b1c547ccf0bbbd892d04f5890a8ef749))
+* an upload that breaks off leaves no hidden copy in the inbox ([#492](https://github.com/kissahq/tealeaves/issues/492)) ([61911d7](https://github.com/kissahq/tealeaves/commit/61911d76ab5317d814ca7f9e66ee9915992dd194))
+* analyse the chats an upload stored before it failed ([#518](https://github.com/kissahq/tealeaves/issues/518)) ([da8e8ad](https://github.com/kissahq/tealeaves/commit/da8e8adc5e0d51b0c629d6bdfda6b72462921f39))
+* compare both models on this person, not the test over everyone ([#549](https://github.com/kissahq/tealeaves/issues/549)) ([c9e53c3](https://github.com/kissahq/tealeaves/commit/c9e53c33f49a708ee8aa65f6c67217f992c952a9))
+* every word of finds that overlap is replaced ([#514](https://github.com/kissahq/tealeaves/issues/514)) ([5c89536](https://github.com/kissahq/tealeaves/commit/5c8953647ceede666b28ae7ff665a17ddcbcc5ac))
+* images come from ghcr.io/kissahq/tealeaves, the repository's new home ([#440](https://github.com/kissahq/tealeaves/issues/440)) ([7eaffce](https://github.com/kissahq/tealeaves/commit/7eaffce237bbd318d958627a9a76951ecd6db71d))
+* keep both uploads that have one name in the same second ([#520](https://github.com/kissahq/tealeaves/issues/520)) ([893ce12](https://github.com/kissahq/tealeaves/commit/893ce1267418e879e5969c5c707fb27f9311ed18))
+* LiteLLM, Ollama and Grafana no longer contact the internet for things the app doesn't use ([#571](https://github.com/kissahq/tealeaves/issues/571)) ([decbb04](https://github.com/kissahq/tealeaves/commit/decbb04fd2208f72d8852d0d0d5a0ad048ecb770))
+* long file names no longer stop the import inbox's scan ([#532](https://github.com/kissahq/tealeaves/issues/532)) ([006dd0d](https://github.com/kissahq/tealeaves/commit/006dd0d8de9279f0e14d80c9e90978d335b639dd))
+* names and numbers are found the way people write them ([#563](https://github.com/kissahq/tealeaves/issues/563)) ([2b0d0b6](https://github.com/kissahq/tealeaves/commit/2b0d0b642175db706667ebe3424eac76417ab9c6))
+* nothing leaves while Presidio is switched on and doesn't work ([#510](https://github.com/kissahq/tealeaves/issues/510)) ([1abad29](https://github.com/kissahq/tealeaves/commit/1abad29c6ab5aa148b231e7dfd0a1f2bcc3b19ae))
+* one set of words for follow-ups and for traits, on every page and in the docs ([#556](https://github.com/kissahq/tealeaves/issues/556)) ([c5796b6](https://github.com/kissahq/tealeaves/commit/c5796b636b9a6127bf6ba047e13cb62da6c23cd4))
+* only a model that surely runs on your network counts as on it ([#474](https://github.com/kissahq/tealeaves/issues/474)) ([5278c85](https://github.com/kissahq/tealeaves/commit/5278c85e2402f6fce7e4f7cd6c1642abecd4375f))
+* pages name the model that wrote a summary, and a picture no longer depends on the scroll ([#561](https://github.com/kissahq/tealeaves/issues/561)) ([e276b19](https://github.com/kissahq/tealeaves/commit/e276b19535b8976547f9b84bdb04fed43db454c7))
+* Postgres can read its password on every start ([#505](https://github.com/kissahq/tealeaves/issues/505)) ([a6f216a](https://github.com/kissahq/tealeaves/commit/a6f216ac0674365156c4eb186a62804aaea78a26))
+* questions are always answered by your own model ([#409](https://github.com/kissahq/tealeaves/issues/409)) ([3eac5ee](https://github.com/kissahq/tealeaves/commit/3eac5ee5473884565430b635d3cc60d71b5587df))
+* questions are answered while summaries are written, and no outside call is paid for twice ([#564](https://github.com/kissahq/tealeaves/issues/564)) ([2b5fe2f](https://github.com/kissahq/tealeaves/commit/2b5fe2fe8e9e5b13d824297c4264b046326ef4b6))
+* Requests names what went to the outside model as the rest of the page does ([#445](https://github.com/kissahq/tealeaves/issues/445)) ([3a3da85](https://github.com/kissahq/tealeaves/commit/3a3da85d6a60b1fa2fdce817bdc64b4ecfc388b4))
+* signing in with the password works in a browser again ([#427](https://github.com/kissahq/tealeaves/issues/427)) ([c50b026](https://github.com/kissahq/tealeaves/commit/c50b026e718b82d16dc5e597bfea400e18a7a62a))
+* Status figures that never finished or misled on a new install ([#446](https://github.com/kissahq/tealeaves/issues/446)) ([5bf09b3](https://github.com/kissahq/tealeaves/commit/5bf09b3a2f252ecfddcc7aa0c72de76551e5f773))
+* text that the privacy gate lets out gets every check that was measured ([#486](https://github.com/kissahq/tealeaves/issues/486)) ([d8f66cc](https://github.com/kissahq/tealeaves/commit/d8f66cce79614e94ac85c29f9ec575a734bddf69))
+* text with names goes only to models on your network ([#444](https://github.com/kissahq/tealeaves/issues/444)) ([589bcd0](https://github.com/kissahq/tealeaves/commit/589bcd0f61dc09ab17032605e858a10718fd1499))
+* the event form stays inside the page with a wider font ([#420](https://github.com/kissahq/tealeaves/issues/420)) ([78749ce](https://github.com/kissahq/tealeaves/commit/78749ce065740a625fdcf4a75656e887ed0980b3))
+* the log and a job's error leave out the password of an address ([#497](https://github.com/kissahq/tealeaves/issues/497)) ([583c044](https://github.com/kissahq/tealeaves/commit/583c0449fbc30d01231e8d01dc0023c68cf2e89e))
+* the note beside a failed export says what went wrong without quoting a message ([#491](https://github.com/kissahq/tealeaves/issues/491)) ([195533e](https://github.com/kissahq/tealeaves/commit/195533ea52720d6d600e915ed00513c0f6c16160))
+* the pages say what your own model reads and where, also when that isn't known ([#570](https://github.com/kissahq/tealeaves/issues/570)) ([9282bf6](https://github.com/kissahq/tealeaves/commit/9282bf6aca097f0d3d3f8e3ea9211baf49325db3))
+* the pieces of a long text overlap with or without spaces ([#513](https://github.com/kissahq/tealeaves/issues/513)) ([247538c](https://github.com/kissahq/tealeaves/commit/247538c2de38339a0cf3e994360a7453da34519c))
+* the privacy checks notice another model behind the same name ([#509](https://github.com/kissahq/tealeaves/issues/509)) ([168c37e](https://github.com/kissahq/tealeaves/commit/168c37efe5c45a0669b57513c01d7ed35c27c175))
+* topics from the outside model are kept when the gateway is slow at the last step ([#512](https://github.com/kissahq/tealeaves/issues/512)) ([ae19fe5](https://github.com/kissahq/tealeaves/commit/ae19fe5b6337033fe1364cd64d60bd0beca7f72e))
+* what is deleted or forgotten stays gone, and the logs have no names ([#592](https://github.com/kissahq/tealeaves/issues/592)) ([229cb82](https://github.com/kissahq/tealeaves/commit/229cb82743ea1afc70bdcda28bee0e1a4c232acc))
+* your own model reads stand-ins while the app can't tell where it runs ([#553](https://github.com/kissahq/tealeaves/issues/553)) ([ec672b5](https://github.com/kissahq/tealeaves/commit/ec672b536ec4ec4a383ea47d72ff1fc192ffb279))
+* your own name is replaced without a setting, and two new names at once get two stand-ins ([#573](https://github.com/kissahq/tealeaves/issues/573)) ([230f781](https://github.com/kissahq/tealeaves/commit/230f781b03a19a58d996122295c63e1c672f5873))
+
+
+### Docs
+
+* 0.14.0 comes between 0.13.0 and 1.0.0 ([#507](https://github.com/kissahq/tealeaves/issues/507)) ([d1ac940](https://github.com/kissahq/tealeaves/commit/d1ac94082285b22b73b76afb4152c32b338aef95))
+* a shorter README, with pictures of the app and plain words on privacy ([#577](https://github.com/kissahq/tealeaves/issues/577)) ([78bd5cd](https://github.com/kissahq/tealeaves/commit/78bd5cddff166805f1113fb05193e9fde6010d6d))
+* a website for the docs, at tealeaves.pages.dev ([#383](https://github.com/kissahq/tealeaves/issues/383)) ([e114f34](https://github.com/kissahq/tealeaves/commit/e114f34d487932420e83412558c60488bd7bd41c))
+* sort the docs by who reads them, and bring the old ones up to date ([#376](https://github.com/kissahq/tealeaves/issues/376)) ([e1416f4](https://github.com/kissahq/tealeaves/commit/e1416f4ac5b698a05bdd3483faf45d50dcd01638))
+* tealeaves is under the AGPL, with a security policy and a contributing guide ([#441](https://github.com/kissahq/tealeaves/issues/441)) ([55033f6](https://github.com/kissahq/tealeaves/commit/55033f6504b8a6ded7dc703145da4bc75c307c6c))
+* the demo has a page on the website ([#499](https://github.com/kissahq/tealeaves/issues/499)) ([51c9358](https://github.com/kissahq/tealeaves/commit/51c93588cda4341b665c51ba3c14bc8953ef9e33))
+* the install's download command works with the newest release ([#398](https://github.com/kissahq/tealeaves/issues/398)) ([ebb0403](https://github.com/kissahq/tealeaves/commit/ebb04035a8fcb783cb4541ba3259700d8b1b1a91))
+* the shared rules are in AGENTS.md, for every coding agent ([#495](https://github.com/kissahq/tealeaves/issues/495)) ([40cf7af](https://github.com/kissahq/tealeaves/commit/40cf7af0c8ea0cce0e1f2549c8e621f49ca1e96a))
+* the table of models says what each does and whether you need it ([#496](https://github.com/kissahq/tealeaves/issues/496)) ([68a98df](https://github.com/kissahq/tealeaves/commit/68a98df24deb6f4c63f1d868e2d7693511822245))
+* the updating pages say how to get past two faults that stop a backup ([#582](https://github.com/kissahq/tealeaves/issues/582)) ([c1f433c](https://github.com/kissahq/tealeaves/commit/c1f433c0479e7c8711e358971241ddc089271d04))
+* updating from any older version, going back, and what to do after a restore ([#540](https://github.com/kissahq/tealeaves/issues/540)) ([2211bc3](https://github.com/kissahq/tealeaves/commit/2211bc31ea9b8d30e2ffd5f7d090e9c20de1508f))
+* what a first install didn't say, from download sizes to outside connections ([#523](https://github.com/kissahq/tealeaves/issues/523)) ([6162f62](https://github.com/kissahq/tealeaves/commit/6162f62a3424b3aac0882d1470983d848feddeba))
+* what a major, minor and patch release may change, and clearer issue and PR forms ([#539](https://github.com/kissahq/tealeaves/issues/539)) ([fda0abb](https://github.com/kissahq/tealeaves/commit/fda0abbffe3b63b1bc9290f046a0fc1dd3ad1650))
+
+
+### Dependencies
+
+* Bump the images group across 2 directories with 1 update ([#517](https://github.com/kissahq/tealeaves/issues/517)) ([47599fd](https://github.com/kissahq/tealeaves/commit/47599fd6bbc488ba6d7331d556450b8e1168b6f7))
+* move the GPU image to PyTorch 2.14.1 for CUDA 13.2 ([#379](https://github.com/kissahq/tealeaves/issues/379)) ([9ada964](https://github.com/kissahq/tealeaves/commit/9ada964d5067724c387052be010de7eee884a26a))
+
 ## [0.12.0](https://github.com/alphyriver/tealeaves/compare/v0.11.0...v0.12.0) (2026-12-26)
 
 

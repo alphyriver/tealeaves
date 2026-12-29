@@ -58,7 +58,7 @@ nav = [
 ]
 
 [project.extra]
-release = "0.12.0"   # x-release-please-version
+release = "0.13.0"   # x-release-please-version
 
 [[project.extra.social]]
 icon = "simple/github"
