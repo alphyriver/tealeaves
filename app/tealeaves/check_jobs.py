@@ -218,11 +218,12 @@ def still_open(conn, tasks: list[dict]) -> bool:
 
 
 def _names(conn, person_ids: list[int], me: int) -> list[str]:
-    """Display names that must not be in a task: the people in it and you. The importer's "Unknown 123" and your own "Me"
-    are placeholders and no names."""
-    rows = conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s)", (list(person_ids) + [me],)).fetchall()
-    return [n.strip() for pid, n in rows
-            if n and n.strip() and not (pid == me and db.unnamed(n)) and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.IGNORECASE)]
+    """Display names that must not be in a task: the people in it and you. The importer's "Unknown 123", your own "Me" and
+    what Forget leaves are placeholders and no names."""
+    rows = conn.execute("SELECT id, display_name, forgotten_at FROM persons WHERE id = ANY(%s)", (list(person_ids) + [me],)).fetchall()
+    return [n.strip() for pid, n, forgotten_at in rows
+            if n and n.strip() and not (pid == me and db.unnamed(n)) and not db.name_gone(n, forgotten_at)
+            and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.IGNORECASE)]
 
 
 def _strings(v) -> list[str]:

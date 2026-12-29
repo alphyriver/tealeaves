@@ -218,7 +218,7 @@ Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md
 The names and usernames of your own accounts are kept as they are written, in a table of their own (`own_names`) that the dashboards' role can't read, so that they can be replaced with Self (#548). They come from the account information in a full JSON export and from the Telegram account you connect. Nothing new is asked of Telegram for it.
 
 - An earlier name stays when you change it or disconnect the account, as your older messages still have it. Deleting a chat doesn't remove it either. No page removes one.
-- An export that was imported before 0.13.0 counts too, as long as it is still in the inbox's `done` folder. Otherwise upload the same export again: nothing is imported twice.
+- An export that was imported before 0.13.0 counts too, as long as it is still in the inbox's `done` folder. Otherwise upload the same export again: nothing is imported twice, and the Import page says when it learned your name from it.
 - An HTML export and an export of one chat have no account information. There the sender who was taken to be you counts. From an export of one chat, that name goes when you delete the chat.
 - An account of yours that you forgot as a person isn't kept.
 - Parts of these names count too, as for a contact. A nickname of yours is matched whole only.

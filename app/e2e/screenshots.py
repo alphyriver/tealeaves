@@ -948,6 +948,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-one-key", "/import", {"telegram": "logged_out", "telegram_keys": {
             "TELEGRAM_API_ID": "found", "TELEGRAM_API_HASH": "missing"}}),
         ("import-wrong-file", "/import?upload_error=not_export", {"telegram": "logged_in"}),
+        ("import-known-file", "/import?duplicate=17+Dec+2026&own_name=1", {"telegram": "logged_in"}),
         ("requests", "/requests", {}),
         ("requests-dark", "/requests", {"dark": True}),
         ("requests-waiting", "/requests", {"requests": True}),
