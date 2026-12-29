@@ -114,7 +114,8 @@ def _budget_wait(conn, c, tz) -> dict | None:
             "left": max(budget - outbound.month_tokens(conn), 0)}
 
 
-NAME_MODEL_KIND = f"{cfg.env_name('anonymiser.name_model.kind')}=gliner in .env"
+NAMES_UP = "run docker compose --profile names up -d"   # which reads .env again: a restart keeps the settings it had
+USE_GLINER = f"set {cfg.env_name('anonymiser.name_model.kind')}=gliner in .env and {NAMES_UP}"
 
 
 def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
@@ -134,8 +135,8 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                 why = ("The name model was trained on another archive, or on this one before its database was wiped"
                        if state == "other_archive" else "It isn't known which archive the name model was trained on")
                 detail = (f"{why}, so how many names it catches on your own chats can't be measured. On the server, "
-                          f"train it again with names-train --replace, or set {NAME_MODEL_KIND}. Then restart the names "
-                          "service and run anonymiser-eval --archive.")
+                          f"train it again with names-train --replace and restart the names service, or {USE_GLINER}. Then "
+                          "run anonymiser-eval --archive.")
             elif state == "unknown_names":
                 detail = ("It isn't known which names the name model never saw, so how many it catches on your own chats "
                           "can't be measured. If you have just trained it again, restart the names service; if not, "
@@ -170,8 +171,8 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                                "other_settings": " The Presidio or regions setting, or the model that makes the "
                                                  "extra check, has changed since." + again,
                                "too_few": f" The measurement needs at least {ch.get('least', 0):,} names, and your "
-                                          "chats mention fewer. Train it again once there are more, or set "
-                                          f"{NAME_MODEL_KIND}.",
+                                          "chats mention fewer. Train it again once there are more, or "
+                                          f"{USE_GLINER}.",
                                "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
                 elif state == "other_model":
                     detail += (" The names service runs another model, version, threshold or training now; run "
@@ -196,11 +197,11 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                       "ok": "On: Presidio looks for names, places and organisations."}[state]
         elif key == "name_model":
             what = "Name model"
-            detail = {"off": "Off. Train it, start the names service and set "
-                             f"{cfg.env_name('anonymiser.name_model.enabled')}=true in .env.",
+            detail = {"off": f"Off. Train it, set {cfg.env_name('anonymiser.name_model.enabled')}=true in .env and {NAMES_UP}.",
                       "down": "On, but the names service isn't answering.",
                       "outside": "On, but the names service is at an address outside your network, so it is sent "
-                                 f"nothing. Set {models.setting_place('anonymiser.name_model.url')} to one on your network.",
+                                 f"nothing. Set {models.setting_place('anonymiser.name_model.url')} to one on your network and "
+                                 f"run {models.COMMAND}.",
                       "ok": f"On and answering ({ch.get('model')})."}[state]
             if ch.get("forgotten_since"):
                 n = ch["forgotten_since"]

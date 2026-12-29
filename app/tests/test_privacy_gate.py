@@ -589,7 +589,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     page = _flat(_client().get("/requests/checks").text)
     assert "Before free text goes out" in page and "they wait and nothing of them is sent" in page
     assert "Names caught on your own chats Not yet. Not measured yet" in page
-    assert "Name model Not yet. Off. Train it, start the names service and set TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true in .env." in page
+    assert "Name model Not yet. Off. Train it, set TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true in .env and run docker compose --profile names up -d." in page
     assert "Your own model Not yet. The app can't tell where it runs" in page
     assert "Until it can, your own model reads stand-ins only and the extra check doesn't run. List it in the model gateway" in page
     _all_good(monkeypatch)
@@ -641,9 +641,10 @@ def test_gate_rows_say_each_state():
     assert details[6] == "Off: your model isn't answering."
     assert details[7].startswith("At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is treated")
     # what is to be set is a line in .env: a new install has no config.yaml (#587)
-    assert details[8].endswith("Set TEALEAVES__ANONYMISER__NAME_MODEL__URL in .env to one on your network.")
+    assert details[8].endswith("Set TEALEAVES__ANONYMISER__NAME_MODEL__URL in .env to one on your network and run docker compose up -d.")
     for detail in details[9:]:
-        assert "or set TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner in .env." in detail and "config.yaml" not in detail
+        assert "or set TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner in .env and run docker compose --profile names up -d." in detail
+        assert "config.yaml" not in detail   # nor a restart alone, which keeps the settings the service had
 
 
 @pytest.mark.parametrize("groups", [False, True])

@@ -117,7 +117,7 @@ NEW_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT2/tealeaves"
   || { echo "the copy doesn't hold its own backup as still running, which the app's start is to correct"; exit 1; }
 APPLIED=$(DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -c 'from tealeaves import db; print(*db.migrate())')
 [ -z "$APPLIED" ] || { echo "the restored database still had migrations to apply: $APPLIED"; exit 1; }
-[ "$(psql_new tealeaves "SELECT status FROM backups ORDER BY id DESC LIMIT 1")" = done ] \
+[ "$(psql_new tealeaves "SELECT count(*) FROM backups WHERE status = 'running'")" = 0 ] \
   || { echo "the restored database still says that the backup it came from is running"; exit 1; }
 as_grafana() {  # through the published port, where Postgres asks for the password (inside the container it doesn't)
   PORT2=$PORT2 PWFILE=$WORK/secrets/grafana_db_password python3 - "$1" <<'PY'

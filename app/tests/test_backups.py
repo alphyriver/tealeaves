@@ -464,16 +464,17 @@ def test_the_first_backup_running_and_an_old_one_that_is_stale(conn):
 
 
 @needs_db
-def test_a_restored_database_counts_the_backup_it_came_from(conn):
+@pytest.mark.parametrize("earlier", [True, False], ids=["one before it", "the first"])
+def test_a_restored_database_says_nothing_of_the_backup_it_was_copied_in(conn, earlier):
     """#587: a backup holds its own row as still running, so a restored database said that its first backup runs now, and
-    six hours later that it failed."""
-    from fastapi.testclient import TestClient
+    six hours later that it failed. A copy made by hand after a backup that was cut off holds the same, so it can't count
+    as a good one either."""
     from tealeaves import config as cfg, db
-    from tealeaves.api.app import app
     db.migrate()
     here = cfg.get_state(conn, db.DATABASE)
     assert here and not db.note_restore(conn)
-    _row(conn, "running", timedelta(days=9), finished=False)   # one that was stopped, long before
+    if earlier:
+        _row(conn, "done", timedelta(days=1), 5 * 1024 ** 2)
     _row(conn, "running", timedelta(hours=7), finished=False)
     conn.commit()
     db.migrate()   # a start on the same database: the backup did stop halfway
@@ -483,10 +484,20 @@ def test_a_restored_database_counts_the_backup_it_came_from(conn):
     db.migrate()
     conn.commit()
     page = _status(conn)
-    assert re.search(r"Last database backup: (today|yesterday) at \d\d:\d\d, encrypted\.", page), page
-    assert re.search(r"newest good backup is from (today|yesterday) at \d\d:\d\d\. ", TestClient(app).get("/status/recovery").text)
-    assert conn.execute("SELECT status FROM backups ORDER BY id").fetchall() == [("running",), ("done",)]
+    assert "backup is running now" not in page and "it stopped before it finished" not in page
+    assert (re.search(r"Last database backup: (yesterday|\d+ \w+) at \d\d:\d\d, 5\.0 MB, encrypted\.", page) if earlier else "No backup has run yet." in page)
+    assert conn.execute("SELECT status FROM backups").fetchall() == [("done",)] * earlier
     assert cfg.get_state(conn, db.DATABASE) == here
+
+
+@needs_db
+def test_a_restore_leaves_what_ended_before_it(conn):
+    from tealeaves import config as cfg, db
+    _row(conn, "running", timedelta(days=9), finished=False)   # cut off, long before
+    _row(conn, "failed", timedelta(days=1), error="no key")
+    cfg.set_state(conn, db.DATABASE, "1/2")
+    assert db.note_restore(conn)
+    assert conn.execute("SELECT status FROM backups ORDER BY id").fetchall() == [("running",), ("failed",)]
 
 
 @needs_db
