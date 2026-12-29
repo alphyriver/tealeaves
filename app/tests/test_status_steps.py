@@ -11,6 +11,7 @@ import pytest
 from test_cov_llm_jobs import _cfg, _seed, _summarise
 from test_cov_worker import _run_once
 from test_giving_way import _elsewhere, _summary_job, model  # noqa: F401  (a fixture)
+from test_outside_answers import _go_on, topics  # noqa: F401  (a fixture)
 from test_overview import _client, _flat
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -360,32 +361,6 @@ def _unchecked(conn):
     gate.note_unchecked(conn)
 
 
-@pytest.mark.parametrize("status", ["pending", "running"])
-@pytest.mark.parametrize("hold", [_down, _missing, _unchecked])
-def test_summaries_for_the_outside_model_dont_wait_for_your_own(conn, monkeypatch, hold, status):
-    """The worker takes them meanwhile, and only its own model's jobs wait."""
-    monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
-    monkeypatch.setenv("TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY", "outside")
-    _seed(conn)
-    conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', 'session_summary', 'a', %s)", (status,))
-    hold(conn)
-    lede, ready, page = _status(conn)
-    assert "The worker is writing conversation summaries: 0 of 4 done." in lede and " wait" not in lede
-    assert ("Working Running now." if status == "running" else "one job at a time") in ready
-    conn.execute("DELETE FROM jobs")
-    conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'topics', 'b')")  # these are your own model's
-    lede, ready, _page = _status(conn)
-    assert "Profiles wait for " in lede and "Waiting For the " in ready and "one job at a time" not in ready
-
-
-def test_summaries_for_the_outside_model_wait_while_the_worker_holds_them(conn, monkeypatch):
-    monkeypatch.setenv("TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY", "outside")
-    _seed(conn)
-    conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 'a')")
-    _downloading(conn)
-    assert "Summaries wait for a model that is being downloaded: 0 of 4 done." in _status(conn)[0]
-
-
 def test_search_is_working_once_the_indexing_has_stored_something(conn):
     """The search model is marked up only once the job ends, which can take long after an outage."""
     from tealeaves import health
@@ -416,3 +391,110 @@ def test_a_model_that_is_back_is_up_from_its_first_answer(conn, model):  # noqa:
     model.during = staticmethod(lambda n: down.append(_elsewhere(lambda c: health.state(c, "local-reader")["down_since"] is not None)))
     _run_once(conn, "gpu")
     assert down == [True, False, False, False]
+
+
+# ---- the worker, the first line, the shaded steps and What is ready say the same (#602)
+
+def _own_down(conn):
+    """The gateway says where each of your own models runs, so their server has a state of its own."""
+    from tealeaves import config as cfg, health, models
+    cfg.set_state(conn, models.KEY, {"at": time.time(), "server": "ollama", "routes": [
+        {"alias": a, "model": f"ollama/{a}", "place": "lan", "server": "s", "at": "own", "bundled": False} for a in ("local-reader", "local-embed")]})
+    health.mark_down(conn, "refused", alias="local-reader")
+    assert health.server_of(conn, "local-reader") != health.KEY
+
+
+def _gateway_down(conn):
+    from tealeaves import health
+    health.mark_down(conn, "refused", gateway=True)
+
+
+def _both_down(conn):
+    _own_down(conn)
+    _gateway_down(conn)
+
+
+# What is wrong, and what holds a job for your own model and one for the outside model. That one waits for your own model
+# too, which makes the extra check of what it sends.
+WRONG = {"nothing": (lambda conn: None, "", ""), "own server down": (_own_down, "own server", "own server"), "own server down, no address": (_down, "own server", "own server"),
+         "gateway down": (_gateway_down, "gateway", "gateway"), "gateway down as well": (_both_down, "gateway", "gateway"),
+         "model missing": (_missing, "missing", "missing"), "model downloading": (_downloading, "download", "download"), "name check": (_unchecked, "names", ""),
+         "outside the hours": (lambda conn: None, "hours", "hours")}
+SAID = {"own server": "for the model server, which isn't answering", "gateway": "for the model server, which isn't answering",
+        "missing": "for the language model reader:14b, which the model server doesn't have", "download": "for a model that is being downloaded",
+        "names": "for the name check, which reads every text before it goes to your own model",
+        "hours": "for the hours set for analysis, 01:00-02:00"}
+JOBS = [(s, t) for s in (None, "pending", "running") for t in (None, "pending", "running") if s or t]
+
+
+@pytest.mark.parametrize("wrong", WRONG)
+@pytest.mark.parametrize("topics", ["local", "outside"])
+@pytest.mark.parametrize("summaries", ["local", "outside"])
+def test_the_worker_and_every_part_of_status_agree(conn, monkeypatch, summaries, topics, wrong):
+    from tealeaves import config as cfg, rebuild, worker
+    monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
+    if wrong == "outside the hours":
+        monkeypatch.setenv("TEALEAVES__ANALYSIS__LLM_HOURS", "01:00-02:00")
+        monkeypatch.setattr(rebuild, "in_llm_hours", lambda c: False)
+    for key, route in (("SESSION_SUMMARY", summaries), ("TOPICS", topics)):
+        monkeypatch.setenv(f"TEALEAVES__ANALYSIS__ROUTES__{key}", route)
+    _seed(conn)
+    hold, own, outside = WRONG[wrong]
+    hold(conn)
+    conn.commit()
+    c = cfg.Config.load(conn)
+    left, route = worker._leave(conn, c, False), {"session_summary": summaries, "topics": topics}
+    for job, to in route.items():  # what the worker does
+        assert cfg.route(c, job) == to and (job in left) is bool(outside if to == "outside" else own), job
+    for jobs_ in JOBS:
+        conn.execute("DELETE FROM jobs")
+        at_hand = {job: status for job, status in zip(route, jobs_) if status}
+        for job, status in at_hand.items():
+            conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', %s, %s, %s)", (job, job, status))
+        # One that runs goes on, except where it is the one that tries whether its model is back
+        waits = {job: SAID[why] for job, status in at_hand.items() if (why := outside if route[job] == "outside" else own) and (
+            status == "pending" or why == "gateway" or route[job] == "local" and why not in ("names", "hours"))}
+        goes_on = [job for job in at_hand if job not in waits]
+        lede, ready, page = _status(conn)
+        case = (jobs_, lede, ready)
+        s, t = "session_summary", "topics"
+        assert ("The worker is writing conversation summaries" in lede) is (s in goes_on), case
+        assert (f"Summaries wait {waits.get(s)}" in lede) is (s in waits) and ("Summaries wait" in lede) is (s in waits), case
+        assert ("The worker is updating profiles." in lede) is (t in goes_on and s not in goes_on), case
+        assert ("Profiles wait" in lede) is (t in waits and s not in waits), case
+        assert "Profiles wait" not in lede or f"Profiles wait {waits[t]}" in lede, case
+        assert ('class="busy" data-step="Summarised"' in page) is (s in goes_on), case
+        assert ('class="busy" data-step="Profiles"' in page) is (t in goes_on), case
+        said = "Working Running now" if any(at_hand[job] == "running" for job in goes_on) else \
+            "Waiting For the worker, which takes one job at a time." if goes_on else "Waiting F" + next(iter(waits.values()))[1:]
+        assert said in ready, case
+
+
+def _extra_check_only(monkeypatch):
+    """The privacy checks pass whenever your own model can make the extra check."""
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": (e := gate._extra_check(conn, c, "lan"))["ok"], "checks": [e]})
+
+
+@pytest.mark.parametrize("hold, then", [(_own_down, "waiting_gate"), (_missing, "waiting_gate"), (_downloading, "pending")])
+def test_an_outside_job_waits_for_your_own_model_and_isnt_a_failed_try(conn, topics, monkeypatch, hold, then):  # noqa: F811
+    """Nothing is sent without the extra check, so taking the job earlier would only use up its tries (#602)."""
+    _extra_check_only(monkeypatch)
+    hold(conn)
+    conn.commit()
+    _run_once(conn, "gpu")
+    assert conn.execute("SELECT status, attempts FROM jobs WHERE id = %s", (topics.job,)).fetchone() == ("pending", 0)
+    for _ in range(4):  # a minute later each time, and more often than a job that fails is tried
+        assert _go_on(conn, topics) == (then, 0) and topics.sent == []
+
+
+@pytest.mark.parametrize("status, words", [("awaiting_approval", "for your OK"), ("waiting_budget", "for the outside model budget"),
+                                           ("waiting_gate", "for every privacy check to pass")])
+def test_the_first_line_says_what_a_job_set_aside_waits_for(conn, monkeypatch, status, words):
+    monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
+    _seed(conn)
+    for job, said in (("session_summary", f"Summaries wait {words}: 0 of 4 done."), ("topics", f"Profiles wait {words}.")):
+        conn.execute("DELETE FROM jobs")
+        conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', %s, 'a', %s)", (job, status))
+        lede, ready, page = _status(conn)
+        assert lede.endswith(said) and "Waiting F" + words[1:] in ready and 'class="busy"' not in page

@@ -407,6 +407,9 @@ def _pace(conn, models: list[str]) -> float:
     return n * 3600 / max(seconds, 0.001)
 
 
+PROFILES = ("open_loops", "topics", "person_labels")  # the jobs of the last step
+
+
 def pipeline(conn) -> dict:
     """The steps every import goes through, with how far each has got."""
     msgs, sess = conn.execute("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM sessions)").fetchone()
@@ -457,10 +460,17 @@ def pipeline(conn) -> dict:
     per_hour = _pace(conn, models)
     left = want - done
     summaries = bool(pending.get("session_summary"))
-    profiles = tuple(t for t in ("open_loops", "topics", "person_labels") if pending.get(t))
+    profiles = tuple(t for t in PROFILES if pending.get(t))
     # What holds the jobs of a step up, while they are (#602): then the step isn't running.
     summaries_held = readiness.readings_wait(conn, c, ("session_summary",)) if model and summaries else ""
     profiles_held = readiness.readings_wait(conn, c, profiles) if model and profiles else ""
+    # Those for the outside model can be set aside meanwhile, for your OK, the budget or the privacy checks.
+    aside = {t: status for t, status in conn.execute("SELECT type, status FROM jobs WHERE status = ANY(%s) ORDER BY id DESC",
+                                                     (list(readiness.HELD),))}
+    if model and not summaries and (why := aside.get("session_summary")):
+        summaries_held = f"for {readiness.HELD[why]}"
+    if model and not profiles and (why := next((aside[t] for t in PROFILES if t in aside), None)):
+        profiles_held = f"for {readiness.HELD[why]}"
     waits = ""
     if summaries_held and left > 0:
         waits = f"Summaries wait {summaries_held}: {done:,} of {want:,} done."
@@ -502,7 +512,8 @@ def pipeline(conn) -> dict:
         eta = "under an hour" if hours < 1 else f"about {round(hours)} hour{'s' if round(hours) != 1 else ''}" \
             if hours < 48 else f"about {round(hours / 24)} days"
     return {"steps": steps, "running": running, "importing": importing, "summaries_left": left, "summaries_done": done,
-            "summaries_older": older, "summaries_want": want, "eta": eta, "per_hour": per_hour, "waits": waits}
+            "summaries_older": older, "summaries_want": want, "eta": eta, "per_hour": per_hour, "waits": waits,
+            "profiles_wait": f"Profiles wait {profiles_held}." if profiles_held else ""}
 
 
 def _profiles(conn, c) -> tuple[int, int, int]:

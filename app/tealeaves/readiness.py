@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from . import config as cfg, db, health, jobs, model_download, models, rebuild
+from . import config as cfg, db, health, jobs, models
 from . import telegram_account as tg
 from .privacy import gate
 
@@ -52,38 +52,12 @@ NO_WORKER = "For the worker, which doesn't seem to run. Check the worker service
 NEW_CHATS = ("post_import", "track_changed")  # what queues the first jobs of a chat, or of someone just tracked
 
 
-def _downloading(conn, job_type: str) -> str:
-    """What a type of job waits for while the bundled Ollama doesn't have its model yet (#369), or ""."""
-    waits = model_download.held_by(conn, job_type)
-    if not waits:
-        return ""
-    return ("For a model that couldn't be downloaded. The notice on Status says why, and the worker tries again every minute."
-            if any(waits.values()) else "For a model that is being downloaded. The notice on Status says how far it is.")
-
-
-def _held_up(conn, c, asks: tuple[str, ...]) -> str:
-    """What holds the next job up now, or "" when it only waits for its turn. asks: the types of job it can be that ask a
-    model, or none."""
-    if not jobs.worker_runs(conn):
-        return NO_WORKER
-    if jobs.gpu_hold(conn):
-        return "For another job that has the GPU to itself. Then it goes on by itself."
-    if asks and gate.unchecked(conn) and all(t in jobs.CHAT_TYPES and cfg.route(c, t) == "local" for t in asks):
-        return f"For the name check, which reads every text before it goes to your own model, as {gate.why_stand_ins(c)}."
-    if asks and not rebuild.in_llm_hours(c):
-        return f"For the hours set for analysis, {c.get('analysis.llm_hours')}."
-    return ""
-
-
-def _no_model_for(conn, c, asks: tuple[str, ...]) -> str:
-    """Why no model answers these types of job now, or "" while one answers any of them."""
-    whys = []
-    for t in asks:
-        why = _downloading(conn, t)  # the worker leaves those jobs alone, wherever they go
-        if not why and cfg.route(c, t) == "local":  # one for the outside model doesn't wait for your own
-            why = models.stopped(conn, c, t)
-        whys.append("" if why and t == "embed_sessions" and _indexing(conn) else why)
-    return whys[0] if whys and all(whys) else ""
+def _no_model(conn, c, job_type: str) -> str:
+    """Why the model that a type of job needs doesn't answer now, or ""."""
+    if waits := models.downloading(conn, c, job_type):  # while the bundled Ollama doesn't have its model yet (#369)
+        return ("For a model that couldn't be downloaded. The notice on Status says why, and the worker tries again every minute."
+                if any(waits.values()) else "For a model that is being downloaded. The notice on Status says how far it is.")
+    return "" if job_type == "embed_sessions" and _indexing(conn) else models.stopped(conn, c, job_type)
 
 
 def _indexing(conn) -> bool:
@@ -93,21 +67,47 @@ def _indexing(conn) -> bool:
                                           WHERE j.type = 'embed_sessions' AND j.status = 'running')""").fetchone()[0]
 
 
+def _running(conn) -> set[str]:
+    return {t for (t,) in conn.execute("SELECT DISTINCT type FROM jobs WHERE status = 'running'")}
+
+
+def _whys(conn, c, asks: tuple[str, ...]) -> dict[str, str]:
+    """What holds each of these types of job up now, or "" for one that runs or only waits for its turn. It goes by what the
+    worker leaves alone (models.left). A model that doesn't answer counts also while a job of its own runs: that is the one
+    which tries every minute whether it is back (#602). One for the outside model isn't, unless the gateway is down: it goes
+    on, and waits for the privacy checks once it needs the extra check of your own model."""
+    running, left = _running(conn), models.left(conn, c)
+    held = NO_WORKER if not jobs.worker_runs(conn) else \
+        "For another job that has the GPU to itself. Then it goes on by itself." if jobs.gpu_hold(conn) else ""
+
+    def why(t: str) -> str:
+        goes_on = t in running and cfg.route(c, t) == "outside" and not health.gateway_down(conn)
+        if not goes_on and (gone := _no_model(conn, c, t)):
+            return gone
+        if t in running and held != NO_WORKER:
+            return ""
+        return held or (
+            f"For the name check, which reads every text before it goes to your own model, as {gate.why_stand_ins(c)}." if t in left["names"]
+            else f"For the hours set for analysis, {c.get('analysis.llm_hours')}." if t in left["hours"] else "")
+    return {t: why(t) for t in asks}
+
+
+def _all_held(whys: dict[str, str]) -> str:
+    """What holds all of them up, by the first, or "" while one goes on."""
+    return next(iter(whys.values())) if whys and all(whys.values()) else ""
+
+
 def _at_hand(conn) -> tuple[str, ...]:
     """The readings that a job makes or waits to make now, or the summaries, which come first, when there is none."""
-    found = conn.execute("SELECT DISTINCT type FROM jobs WHERE type = ANY(%s) AND status IN ('pending', 'running') ORDER BY type",
-                         (list(READINGS),)).fetchall()
-    return tuple(t for (t,) in found) or ("session_summary",)
+    found = {t for (t,) in conn.execute("SELECT DISTINCT type FROM jobs WHERE type = ANY(%s) AND status IN ('pending', 'running')",
+                                        (list(READINGS),))}
+    return tuple(t for t in READINGS if t in found) or ("session_summary",)
 
 
 def readings_wait(conn, c, asks: tuple[str, ...]) -> str:
     """What holds these types of reading up (#602), to go after "wait": "for the model server, which isn't answering". ""
-    while the worker makes them, or takes other jobs before them."""
-    why = _no_model_for(conn, c, asks)
-    if not why:
-        busy = conn.execute("SELECT EXISTS (SELECT 1 FROM jobs WHERE type = ANY(%s) AND status = 'running')", (list(READINGS),)).fetchone()[0]
-        why = _held_up(conn, c, asks) if not busy else "" if jobs.worker_runs(conn) else NO_WORKER
-    first = why.split(". ")[0].removesuffix(".")  # what follows says what to do, or where
+    while the worker makes one of them, or takes other jobs before them."""
+    first = _all_held(_whys(conn, c, asks)).split(". ")[0].removesuffix(".")  # what follows says what to do, or where
     return first[:1].lower() + first[1:]
 
 
@@ -121,16 +121,17 @@ def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, asks: 
              AND NOT (status = 'failed' AND EXISTS (SELECT 1 FROM jobs d WHERE d.id > f.id AND d.status = 'done'
                                                       AND (d.dedupe_key = f.dedupe_key OR %s AND d.type = f.type)))
            GROUP BY 1""", (list(types), newest)).fetchall())
-    if stopped := _no_model_for(conn, c, asks):  # also while a job runs: it is the one that tries every minute whether the model is back (#602)
+    whys = _whys(conn, c, asks)
+    if (stopped := _all_held(whys)) and all(_no_model(conn, c, t) for t in asks):  # said also before there is any job
         return "waiting", stopped
-    if n.get("running"):
-        if not jobs.worker_runs(conn):  # it stopped in the middle, and the next one takes the job up again
-            return "waiting", NO_WORKER
+    if n.get("running") and not jobs.worker_runs(conn):  # it stopped in the middle, and the next one takes the job up again
+        return "waiting", NO_WORKER
+    if any(not whys.get(t) for t in _running(conn) & {*types}):
         return "working", f"Running now{', with ' + format(n['pending'], ',') + ' more to go' if n.get('pending') else ''}."
     if n.get("failed"):
         return "failed", f"{_count(n['failed'], 'job')} failed. Status says why, and lets you try again."
-    if n.get("pending"):
-        return "waiting", _held_up(conn, c, asks) or "For the worker, which takes one job at a time."
+    if n.get("pending") or n.get("running"):
+        return "waiting", (_all_held(whys) if asks else _whys(conn, c, types)[types[0]]) or "For the worker, which takes one job at a time."
     held = next((HELD[s] for s in HELD if n.get(s)), None)
     if held:
         return "waiting", f"For {held}."
@@ -271,7 +272,7 @@ def setup(conn, c, found) -> dict | None:
         if not model else
         step("models", "See that the models answer", answered, readings["state"] if readings["state"] in ("failed", "working") else "waiting",
              "The local model has answered." if answered else readings["text"] if readings["state"] == "failed" else
-             _downloading(conn, "session_summary") or models.stopped(conn, c, "session_summary") or
+             _no_model(conn, c, "session_summary") or
              "For the first job. The worker calls the model once there is someone to describe.", "/status", "See Status"),
         step("summary", "Read a first summary", first is not None, readings["state"] if readings["state"] != "ready" else "waiting",
              "Conversations are summarised as they come in." if first is not None else NEEDS_MODEL if not model else readings["text"],
