@@ -86,6 +86,8 @@ def migrate() -> list[str]:
             cfg.sync_yaml_to_settings(conn)
             cfg.archive_id(conn)  # made at the first start, so every backup from then on carries it (#231)
             note_first_start(conn)
+            if note_restore(conn):
+                log.info("this database was restored from a backup")
             conn.commit()
             for name, recorded, actual in collation_mismatches(conn):
                 log.warning("database %s records collation version %s, but the server's system library has %s: "
@@ -107,6 +109,26 @@ def note_first_start(conn) -> None:
     if cfg.get_state(conn, SETUP_LIST) is None:
         started = conn.execute("SELECT EXISTS (SELECT 1 FROM messages) OR EXISTS (SELECT 1 FROM imports)").fetchone()[0]
         cfg.set_state(conn, SETUP_LIST, "closed" if started else "open")
+
+
+DATABASE = "database"  # in app state: which database this is, by its server's identifier and its own number there
+
+
+def note_restore(conn) -> bool:
+    """Whether this database was restored from a backup since the last start, as it then says that it is another one. A
+    backup holds its own row in backups as it was while it was made, so as still running. One that could be restored was
+    finished (#587), but when it was, and its size, aren't in it. Backups from before 0.14.0 don't say which database they
+    are of."""
+    here = conn.execute("""SELECT system_identifier || '/' || (SELECT oid FROM pg_database WHERE datname = current_database())
+                           FROM pg_control_system()""").fetchone()[0]
+    if (before := cfg.get_state(conn, DATABASE)) == here:
+        return False
+    cfg.set_state(conn, DATABASE, here)
+    if before is None:
+        return False
+    conn.execute("""UPDATE backups SET status = 'done', finished_at = started_at
+                    WHERE status = 'running' AND id = (SELECT id FROM backups ORDER BY started_at DESC, id DESC LIMIT 1)""")
+    return True
 
 
 def grafana_search_path(conn) -> bool:

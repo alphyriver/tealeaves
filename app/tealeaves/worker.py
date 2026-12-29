@@ -250,9 +250,9 @@ def _queue_ungrouped(conn, c) -> None:
 
 
 def _leave(conn, c, models_only: bool) -> tuple[str, ...]:
-    """The types of job that this thread doesn't take now. Model jobs wait outside analysis.llm_hours, and for a minute at
-    a time while the model they need isn't there."""
-    leave = (set() if rebuild.in_llm_hours(c) else jobs.MODEL_TYPES) | models.held(conn, c)
+    """The types of job that this thread doesn't take now. Model jobs wait outside analysis.llm_hours, for a minute at
+    a time while the model they need isn't there, and until there is one on an install without a model (#587)."""
+    leave = (set() if rebuild.in_llm_hours(c) and models.set_up(conn, c) else jobs.MODEL_TYPES) | models.held(conn, c)
     if gate.unchecked(conn):  # they would only be refused, one after another (#467)
         leave = leave | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"}
     if models_only:

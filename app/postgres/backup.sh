@@ -141,13 +141,14 @@ run() {
   [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || refuse "BACKUP_AT must be HH:MM, not $AT"
   say "backing up every night at $AT ($(date +%Z))"
   local now next recorder=
+  trap 'exit 0' TERM INT   # as a container's first process, bash would ignore being asked to stop
   while true; do
     now=$(date +%s)
     next=$(moment today)
     [ "$next" -gt "$now" ] || next=$(moment tomorrow)
     [ -z "$recorder" ] || kill "$recorder" 2>/dev/null || true   # last night's, if it never got through
     record_schedule "$next" 9>&- & recorder=$!   # without the lock that once took, which it would keep
-    sleep $((next - now))
+    sleep $((next - now)) & wait $!   # a trap has to wait for a plain sleep to end
     once || true   # a failed night is recorded; the next night tries again
   done
 }

@@ -252,7 +252,8 @@ SERVER_LINES = ("LLM_API_BASE", "LLM_BASE_URL", *(f"{line}_API_BASE" for line, _
 def set_up(conn, c) -> bool:
     """Whether this install has, or ever had, a language model. Without one, only what is counted works, which is a normal
     way to run it (docs/install/setups.md), so the pages say that instead of what is wrong. Anything that was set for a
-    model or seen of one counts: one that is down has to say so. Only for what the pages say, and never for what is sent."""
+    model or seen of one counts: one that is down has to say so. For what the pages say, and so that the worker doesn't ask a
+    model that isn't there. What may be sent never goes by it."""
     if os.environ.get("TEALEAVES_DEMO") == "1" or cfg.older_install():  # the second starts its Ollama by a flag, unseen here
         return True
     if any((os.environ.get(name) or "").strip() for name in (*SERVER_LINES, *(line for line, _model in LINES.values()))):

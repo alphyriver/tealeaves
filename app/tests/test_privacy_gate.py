@@ -319,7 +319,7 @@ def test_weights_of_another_archive_keep_the_gate_shut(conn, monkeypatch, traine
     assert [r.split(",")[0] for r in gate.reasons(st)] == [reason]
     assert _by_key(st)["name_model"]["ok"]  # it still answers, and still replaces the names it finds
     detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
-    assert "%" not in detail and "names-train --replace" in detail and "anonymiser.name_model.kind: gliner" in detail
+    assert "%" not in detail and "names-train --replace" in detail and "NAME_MODEL__KIND=gliner in .env" in detail
     assert "restart the names service" in detail and "anonymiser-eval --archive" in detail
     # the same before anything is measured, and from the last measurement while the service doesn't answer
     cfg.clear_state(conn, "anonymiser_archive_recall")
@@ -589,7 +589,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     page = _flat(_client().get("/requests/checks").text)
     assert "Before free text goes out" in page and "they wait and nothing of them is sent" in page
     assert "Names caught on your own chats Not yet. Not measured yet" in page
-    assert "Name model Not yet. Off. Train it" in page
+    assert "Name model Not yet. Off. Train it, start the names service and set TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true in .env." in page
     assert "Your own model Not yet. The app can't tell where it runs" in page
     assert "Until it can, your own model reads stand-ins only and the extra check doesn't run. List it in the model gateway" in page
     _all_good(monkeypatch)
@@ -625,7 +625,10 @@ def test_gate_rows_say_each_state():
         {"key": "extra_check", "ok": False, "state": "off"},
         {"key": "extra_check", "ok": False, "state": "outside"},
         {"key": "extra_check", "ok": False, "state": "down"},
-        {"key": "reader", "ok": False, "state": "outside"}]}, ZoneInfo("Asia/Singapore"))
+        {"key": "reader", "ok": False, "state": "outside"},
+        {"key": "name_model", "ok": False, "state": "outside"},
+        {"key": "recall", "ok": False, "state": "other_archive"},
+        {"key": "recall", "ok": False, "state": "too_few", "least": 100, "groups": 3, **base}]}, ZoneInfo("Asia/Singapore"))
     details = [r["detail"] for r in rows]
     assert details.pop(0).endswith("The names service runs another model, version, threshold or training now; run "
                                    "anonymiser-eval --archive again.")
@@ -637,6 +640,10 @@ def test_gate_rows_say_each_state():
     assert details[5].startswith("Off: your own model is at an outside address")
     assert details[6] == "Off: your model isn't answering."
     assert details[7].startswith("At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is treated")
+    # what is to be set is a line in .env: a new install has no config.yaml (#587)
+    assert details[8].endswith("Set TEALEAVES__ANONYMISER__NAME_MODEL__URL in .env to one on your network.")
+    for detail in details[9:]:
+        assert "or set TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner in .env." in detail and "config.yaml" not in detail
 
 
 @pytest.mark.parametrize("groups", [False, True])

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -325,13 +326,13 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
     return raw
 
 
-def summary(section: Section, c: cfg.Config, telegram: bool, reader: str = "") -> str:
+def summary(section: Section, c: cfg.Config, telegram: bool, reader: str = "", known: Iterable[str] = ()) -> str:
     """What a section is set to now, in a few words, for the list of sections. telegram: whether it is connected.
-    reader: which model writes the summaries (models.reader_words)."""
+    reader: which model writes the summaries (models.reader_words). known: your names that no setting gave (own_names)."""
     if section.id == "models":
         return reader
     if section.id == "account":
-        n = len(c.get("me.names") or [])
+        n = len({str(name).casefold() for name in (*(c.get("me.names") or []), *known)})
         return f"{n or 'No'} name{'s' if n != 1 else ''}, Telegram {'' if telegram else 'not '}connected"
     if section.id == "importing":
         if not c.get("import.platforms.telegram.api_pull"):

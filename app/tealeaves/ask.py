@@ -7,6 +7,7 @@ while the embedding model, which reads it, isn't on your network (#408).
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 
 from . import config as cfg
@@ -205,6 +206,25 @@ def _delete(conn, where: str, params: tuple) -> int:
 
 
 # ---------------------------------------------------------------- the conversations an answer cites
+
+def without_references(answer: str, days: dict[str, date], said: str) -> str:
+    """The answer without the references that only the model was given (#587): days has each one, such as S3, with the day
+    of its conversation. One in brackets goes, and another becomes that conversation in words. One that is also in said, the
+    question and what the model read, stays: there it is something else, such as a phone."""
+    def alone(ref: str) -> str:
+        return rf"(?<![A-Za-z0-9]){ref}(?![A-Za-z0-9])"
+
+    days = {ref: day for ref, day in days.items() if not re.search(alone(ref), said)}
+    if not days:
+        return answer
+    one = alone(f"(?:{'|'.join(days)})")
+    answer = re.sub(rf"\s*[(\[]\s*(?:see\s+)?{one}(?:[\s,;&\u2013-]+(?:(?:and|to)\s+)?{one})*\s*[)\]]", "", answer)
+
+    def in_words(m: re.Match) -> str:
+        start = not answer[:m.start()].strip() or re.search(r"[.!?]\s+$", answer[:m.start()])
+        return f"{'The' if start else 'the'} conversation on {days[m['ref']]:%-d %B %Y}"
+    return re.sub(rf"(?:\b(?:[Tt]he\s+)?(?:[Ss]ummary|[Cc]onversation|[Rr]eference)\s+)?(?P<ref>{one})", in_words, answer)
+
 
 def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
     """What a page shows of each conversation: when it started, who it was with, its message count and current

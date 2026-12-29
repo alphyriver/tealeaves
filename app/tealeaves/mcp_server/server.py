@@ -717,7 +717,7 @@ def import_status() -> dict:
         "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
                  "error isn't given: it can hold text from the chats.",
     }
-    return _respond("import_status", payload, keep=frozenset({"notes"}), text=False)
+    return _respond("import_status", payload, keep=frozenset({"notes", "how"}), text=False)
 
 
 # ---- free text with stand-ins (#1): summaries, topics, life events, search ----

@@ -148,6 +148,37 @@ def test_the_answer_reads_the_closest_summaries_and_keeps_only_real_citations(co
     assert body.count("\nS") == 2 and "[topics: lunch]" in body
 
 
+def test_an_answer_says_the_day_and_not_the_reference_the_model_was_given(conn, chat):
+    """#587: a small model wrote "asked for a tent in S1" into its answer."""
+    from tealeaves import ask
+    from tealeaves.analysis import llm_jobs
+    qid = ask.ask(conn, "what was the plan about 2?")
+    llm_jobs.job_ask(_ctx(conn, llm=AskLLM(lambda user: {"answer": "Ana asked for a tent in S1 (S1, S2).", "refs": ["S1"]})),
+                     {"question_id": qid})
+    q = ask.get(conn, qid)
+    day = conn.execute("SELECT started_at FROM sessions WHERE id = %s", (q["cited"][0],)).fetchone()[0]
+    assert q["answer"] == f"Ana asked for a tent in the conversation on {day.astimezone(_ctx(conn).tz):%-d %B %Y}."
+
+
+@pytest.mark.parametrize("answer, reads", [
+    ("Ana asked for a tent in S3.", "Ana asked for a tent in the conversation on 3 May 2026."),
+    ("S1 says yes. S12 says no.", "The conversation on 1 May 2026 says yes. The conversation on 12 May 2026 says no."),
+    ("Yes [S1][S3], twice (S1, S3 and S12) or (see S1-S3).", "Yes, twice or."),
+    ("The summary S3 has it, and reference S1.", "The conversation on 3 May 2026 has it, and the conversation on 1 May 2026."),
+    ("In S3 and S1.", "In the conversation on 3 May 2026 and the conversation on 1 May 2026."),
+    ("The S30, an S4 and MS3 stay.", "The S30, an S4 and MS3 stay."), ("", "")])
+def test_references_in_an_answer_become_words(answer, reads):
+    from tealeaves import ask
+    days = {f"S{n}": date(2026, 5, n) for n in (1, 3, 12)}
+    assert ask.without_references(answer, days, "What did Ana ask for?") == reads
+
+
+def test_a_name_that_only_looks_like_a_reference_stays():
+    from tealeaves import ask
+    days = {"S3": date(2026, 5, 3)}
+    assert ask.without_references("She sold the S3 in May.", days, "Did she sell the S3?") == "She sold the S3 in May."
+
+
 def test_person_and_date_filters_narrow_what_is_read(conn, chat):
     from tealeaves import ask
     from tealeaves.analysis import llm_jobs

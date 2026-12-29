@@ -14,7 +14,7 @@
 {% endmacro %}
 <section class="wide">
 <h2>In the backup</h2>
-<p class="key">{% if backup.last_ok %}The newest good backup is from {{ backup.last_ok }}, {{ backup.size }}. What was added since isn't in it.{{ example() }}{% else %}There is no good backup yet, so tealeaves has backed up nothing below.{% endif %}</p>
+<p class="key">{% if backup.last_ok %}The newest good backup is from {{ backup.last_ok }}{{ backup.size }}. What was added since isn't in it.{{ example() }}{% else %}There is no good backup yet, so tealeaves has backed up nothing below.{% endif %}</p>
 {{ rows(true, 'In the backup') }}
 </section>
 <section class="wide">

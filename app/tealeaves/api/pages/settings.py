@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ... import config as cfg, db, jobs, model_switch, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
-from ...privacy import gate, outbound
+from ...privacy import gate, outbound, own_names
 from .. import demo_off, guard, settings_page, signin
 from .shared import _go, render
 from .status import _day_and_time
@@ -36,7 +36,7 @@ def _settings(request: Request, section: str, index: bool):
                "timeouts": models.timeouts(c) if section == "models" else None,
                "switched": {"reader": model_switch.reading(conn, c), "embeddings": model_switch.search(conn, c)}
                if section == "models" else {}}
-        reader = models.reader_words(conn, c)
+        reader, known = models.reader_words(conn, c), own_names.known(conn)[0]
     ctx["wrong"] = models.needs_a_look(ctx["roles"])
     now = datetime.now(cfg.tz(c))
     for role in ctx["roles"]:
@@ -50,8 +50,8 @@ def _settings(request: Request, section: str, index: bool):
                for key, theirs in settings_page.changed_here(c, cfg.load_yaml(), sources, sec).items()}
     r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page,
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
-               summaries={s.id: settings_page.summary(s, c, telegram, reader) for s in settings_page.SECTIONS},
-               signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
+               summaries={s.id: settings_page.summary(s, c, telegram, reader, known) for s in settings_page.SECTIONS},
+               known_names=known, signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
                details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
                tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):

@@ -96,7 +96,7 @@ def _backup(conn, tz) -> dict:
         f"""SELECT status, started_at, finished_at, bytes, error, false, true FROM backups WHERE {schedules.BACKED_UP}
            ORDER BY started_at DESC, id DESC LIMIT 1""").fetchone()
     out = {"last_ok": _day_and_time(good[2].astimezone(tz), now) if good else None,
-           "size": _size(good[3] or 0) if good else None}
+           "size": f", {_size(good[3])}" if good and good[3] else ""}  # a restored database doesn't know its own backup's
     newest = next((r for r in rows if r[0] != "running" or r[5]), None)  # a try that has ended
     if newest and newest is not good and (good is None or newest[1] > good[1]):
         error = "it stopped before it finished" if newest[5] else (newest[4] or "no reason was recorded")

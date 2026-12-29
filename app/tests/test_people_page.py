@@ -105,6 +105,30 @@ def test_tracked_shows_four_then_links_to_all(conn):
     assert page.split('id="tracked"')[1].count('class="who"') == 8 and 'id="everyone"' not in page
 
 
+def test_a_search_finds_the_people_you_track_too(conn, monkeypatch):
+    """#587: they aren't among everyone else, so searching for one said that nobody matches."""
+    from tealeaves.api.pages import people
+    _import(conn, [_direct(str(10 + i), name, 20) for i, name in enumerate(("Ana", "Anton", "Anselm", "Ben"))]
+            + [_group("20", "Climbing", [("u30", "Annika")], 9)])
+    conn.execute("UPDATE persons SET tracked = true WHERE display_name <> 'Ben'")
+    conn.commit()
+    client = _client()
+
+    def found(url):
+        page = client.get(url).text.split('id="everyone"')[1]
+        return " ".join(re.sub(r"<[^>]+>", "", page.split("<p>You track ")[1].split("</p>")[0]).split()) if "<p>You track" in page else None
+    page = client.get("/people?q=ana").text
+    assert f'<p>You track <a href="/people/{_person(conn, "Ana")}">Ana</a>.</p>' in page and 'Nobody else matches "ana"' in page
+    assert found("/people?q=an") == "Ana, Annika, Anselm and Anton."
+    assert found("/people?q=an&who=groups") == "Annika." and found("/people?q=ant&who=direct") == "Anton."
+    monkeypatch.setattr(people, "TRACKED_FOUND_ROWS", 2)
+    assert found("/people?q=an") == "Ana, Annika and 2 more."
+    assert found("/people?q=an&who=excluded") is None and found("/people") is None
+    page = client.get("/people?q=ben").text
+    assert found("/people?q=ben") is None and [r.split()[0] for r in _rows(page)] == ["Ben"]
+    assert 'Nobody matches "zz"' in client.get("/people?q=zz").text
+
+
 def test_all_tracked_people_page_fifty_at_a_time(conn, monkeypatch):
     """#269: See all pages through the tracked people instead of listing them all at once."""
     from tealeaves.api.pages import shared
