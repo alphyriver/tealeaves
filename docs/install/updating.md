@@ -15,6 +15,21 @@ repository, follow [its own steps](older-installs.md#updating-it) instead, which
     docker compose exec backup tealeaves-backup.sh once
     ```
 
+    Two faults in 0.12.0 can stop this. 0.13.0 fixes both, and neither harms your data:
+
+    - **It says "another backup is running", and none is.** Run `docker compose restart backup`, then the command above again.
+    - **The backup fails because Postgres doesn't start again after a restart.** `docker compose logs postgres` then says
+        `postgres_password: Permission denied`. Do step 3 now, then make the backup with the new version, before you start the
+        rest of it:
+
+        ```bash
+        docker compose pull
+        docker compose up -d postgres backup
+        docker compose exec backup tealeaves-backup.sh once
+        ```
+
+        Copy the newest file to another place as above, and go on with step 4.
+
 3. **Keep your compose file and get the new one.** You need the old one if you ever [go back](#going-back). `.env` stays as it
     is, so don't download that again:
 

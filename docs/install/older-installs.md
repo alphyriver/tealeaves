@@ -19,6 +19,21 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
     docker compose exec backup tealeaves-backup.sh once
     ```
 
+    Two faults in 0.8.0 to 0.12.0 can stop this. 0.13.0 fixes both, and neither harms your data:
+
+    - **It says "another backup is running", and none is.** Run `docker compose restart backup`, then the command above again.
+    - **The backup fails because Postgres doesn't start again after a restart.** `docker compose logs postgres` then says
+        `postgres_password: Permission denied`. Do steps 3 and 4 now, and the build in step 5. Then make the backup with the new
+        version, before you start the rest of it:
+
+        ```bash
+        docker compose up -d postgres backup
+        docker compose exec backup tealeaves-backup.sh once
+        ```
+
+        With the released images, run the `docker compose pull` of step 5 in place of the build, and add `--no-build` to
+        `docker compose up`. Copy the newest file to another place as above, and go on with the rest of step 5.
+
     Versions before 0.8.0 have no `backup` service. With one of those, let Postgres write the copy. It isn't encrypted, so keep it
     somewhere safe:
 
