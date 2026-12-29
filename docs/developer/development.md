@@ -119,7 +119,8 @@ A picture is written twice, one line under the other: the light one with `#gh-li
 
 Two things look right on GitHub and wrong on the website, so a test looks for them. What belongs to a list item is indented by
 four spaces a level, and a blank line comes before a list. A link out of `docs/` has the file's address on GitHub. A new page goes
-in a menu in `zensical.toml`, and nothing on the website may load from another site.
+in a menu in `zensical.toml`, and nothing on the website may load from another site. A quote, `> **What can go wrong.** ...`, is
+a box there: only for a warning (lost data, something let out, a step that stops) or a note that a page is no longer current.
 
 `tests/test_docs.py` fails when a link or a path to a docs page in the code leads nowhere, when a page isn't listed, and when a
 setting in `docker/docker-compose.yml` is missing from the install guide or `docker/example.env`. Descriptions are generic: name a

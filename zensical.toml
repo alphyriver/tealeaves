@@ -88,7 +88,7 @@ font = false                      # else every page asks Google for its fonts
 features = [
   "content.code.copy",
   "navigation.footer",
-  "navigation.tabs",
+  "navigation.path",
   "navigation.top",
   "search.highlight",
   "toc.follow",

@@ -32,7 +32,9 @@ does nothing, and a one-to-one export alone never joins people.
 
 This happens when the first export uploaded was someone else's. Deleting its chats removes their messages, but the sender
 stays counted as you, also in later imports. Nothing on the pages undoes that yet. On a new install, start again with an
-empty database. **This deletes everything stored in it**, settings and accounts made on the pages included:
+empty database.
+
+> **This deletes everything in the database**, settings and accounts made on the pages included.
 
 ```bash
 docker compose stop api worker importer mcp backup   # and grafana, if it runs
