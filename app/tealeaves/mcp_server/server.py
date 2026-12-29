@@ -228,6 +228,7 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         llm = _sweep_llm(c, conn, text)
         anon = Anonymiser(conn, c, llm=llm)
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
+        payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
             clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
         except ExtraCheckNotRun as e:  # so that the app and its calls on the Apps page say why (#464)
@@ -251,6 +252,8 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
     return clean.payload
 
 
+# The parts of an answer that a model wrote, which may call you Me
+BY_A_MODEL = frozenset({"labels", "topics", "open_loops", "owes", "loops", "summaries", "matches"})
 MAX_REPLY_CHARS = 60_000  # one answer, as JSON after stand-ins; large replies were the trouble in archived issue 34
 PAGE = 20                 # items a page in the tools that list (#1); next_cursor asks for the next page
 
