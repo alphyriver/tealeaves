@@ -4,3 +4,25 @@
   These pages describe tealeaves {{ config.extra.release }}.
   <a href="https://github.com/kissahq/tealeaves/releases/tag/v{{ config.extra.release }}">What changed in it, on GitHub</a>
 {% endblock %}
+
+{# The open search is in a shadow root, where docs/assets/site.css can't reach: Zensical sets its letters small and tight.
+   By element, not by class, because the class names there change with each Zensical release. #}
+{% block scripts %}
+  {{ super() }}
+  <script>
+    // Zensical adds the search to the page a moment after it has loaded.
+    new MutationObserver((_, observer) => {
+      const root = [...document.body.children].find((element) => element.shadowRoot)?.shadowRoot;
+      if (!root) return;
+      observer.disconnect();
+      const style = document.createElement("style");
+      style.textContent = `
+        dialog[open], dialog[open] input { letter-spacing: normal; }
+        dialog[open] h2 { font-size: 0.8rem; }
+        dialog[open] h2 ~ div { font-size: 0.75rem; }
+        dialog[open] menu, dialog[open] [role="status"] { font-size: 0.68rem; }
+        dialog[open] code { font-size: 0.9em; }`;
+      root.append(style);
+    }).observe(document.body, { childList: true });
+  </script>
+{% endblock %}
