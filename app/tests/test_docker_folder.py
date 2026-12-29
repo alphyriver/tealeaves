@@ -445,3 +445,26 @@ def test_each_way_to_set_up_is_all_in_one_place():
             assert part in text, (name, part)
         for line in re.findall(r"^([A-Z_]+)=", text, re.M):  # every line it asks for is one example.env explains
             assert re.search(rf"^(# )?{line}=", example, re.M), (name, line)
+
+
+def test_the_bundled_programs_fetch_nothing_the_app_doesnt_use():
+    """#529: LiteLLM, Ollama and Grafana each contact the internet by themselves unless told not to."""
+    grafana = {"GF_ANALYTICS_REPORTING_ENABLED": "false", "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
+               "GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES": "false", "GF_PLUGINS_PREINSTALL_AUTO_UPDATE": "false",
+               "GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED": "true",
+               "GF_SECURITY_DISABLE_GRAVATAR": "true", "GF_NEWS_NEWS_FEED_ENABLED": "false"}
+    want = {"berriai/litellm": {"LITELLM_OFFLINE_MODE": "true"},
+            "ollama/ollama": {"OLLAMA_NO_CLOUD": "${OLLAMA_NO_CLOUD:-1}"},
+            "grafana/grafana": grafana}
+    seen = []
+    for path in (COMPOSE, DOCKER / "docker-compose.build.yml", APP / "docker-compose.yml"):
+        for name, service in yaml.safe_load(path.read_text())["services"].items():
+            for image, settings in want.items():
+                if image in service.get("image", ""):
+                    env = service.get("environment") or {}
+                    assert settings.items() <= env.items(), (path.name, name)
+                    if image == "grafana/grafana":   # the apps it would download at its first start
+                        apps = set(env["GF_PLUGINS_DISABLE_PLUGINS"].split(","))
+                        assert {"grafana-lokiexplore-app", "grafana-metricsdrilldown-app"} <= apps, path.name
+                    seen.append(image)
+    assert sorted(set(seen)) == sorted(want) and len(seen) == 6
