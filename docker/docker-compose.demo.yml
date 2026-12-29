@@ -24,7 +24,7 @@
 name: tealeaves-demo
 
 x-app: &app
-  image: ghcr.io/kissahq/tealeaves/app:${TEALEAVES_DEMO_TAG:-0.12.0}  # x-release-please-version
+  image: ghcr.io/kissahq/tealeaves/app:${TEALEAVES_DEMO_TAG:-0.13.0}  # x-release-please-version
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   environment: &appenv
@@ -37,7 +37,7 @@ x-app: &app
 
 services:
   demo-postgres:
-    image: ghcr.io/kissahq/tealeaves/app-postgres:${TEALEAVES_DEMO_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/kissahq/tealeaves/app-postgres:${TEALEAVES_DEMO_TAG:-0.13.0}  # x-release-please-version
     restart: unless-stopped
     environment:
       POSTGRES_DB: tealeaves
