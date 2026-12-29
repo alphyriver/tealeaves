@@ -66,7 +66,8 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 # 5: style matching turn by turn (#93). 6: politeness and values (#94). 7: emotions per quarter and all time (#19).
 # 8: Empath word categories in English messages, per quarter and all time (#19).
 # 9: formality from the classifier model on English messages, beside the word list (#18).
-STATS_VERSION = "9"
+# 10: tie strength counts the days since the first message to the newest one in the archive, not to that person's (#555).
+STATS_VERSION = "10"
 
 TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL | PARTICLES))
 
@@ -215,7 +216,7 @@ def tie_features(sums: dict, spans: dict, disclosure: dict, tz) -> dict[int, dic
     for pid, (first, last) in spans.items():
         a = acc[pid]
         f = {"days_since_last": (as_of - last).total_seconds() / 86400,
-             "days_known": (last - first).total_seconds() / 86400,
+             "days_known": (as_of - first).total_seconds() / 86400,
              "words_90d": a["words_90d"], "words_all": a["words_all"]}
         summarised, personal = disclosure.get(pid, (0, 0))
         if summarised >= TIE_MIN_SUMMARIES:
