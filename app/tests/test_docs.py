@@ -251,19 +251,12 @@ def test_the_website_has_every_page_in_a_menu():
 
 
 def test_the_website_opens_on_the_quick_start():
-    """docs/index.md is what the front address shows: without it, Zensical shows docs/README.md there and says nothing."""
+    """docs/README.md would be built to the same address, and the search and the sitemap would have both."""
+    assert _site()["exclude_docs"] == "/README.md"
     assert list(_site()["nav"][0].values())[0][0] == "index.md"
     assert (DOCS / "index.md").read_text(encoding="utf-8").startswith("# Quick start\n")
     rules = [line.split() for line in (DOCS / "_redirects").read_text().splitlines() if not line.startswith("#")]
     assert ["/quick-start/", "/", "302"] in rules and ["/quick-start", "/", "302"] in rules
-
-
-@pytest.mark.parametrize("name", [n for n in SITE_PAGES if n != "docs/README.md"])
-def test_no_page_links_to_the_list_that_the_website_leaves_out(name):
-    """The website would send such a link to the quick start, without a warning."""
-    page = ROOT / name
-    assert not [link for link in _links(_prose(page)) if not re.match(r"[a-z][a-z0-9+.-]*:|//|#", link)
-                and (page.parent / unquote(link.partition("#")[0])).resolve() == DOCS / "README.md"]
 
 
 def test_a_picture_has_a_light_and_a_dark_one_that_the_website_and_github_choose_between():

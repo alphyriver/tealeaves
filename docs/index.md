@@ -8,45 +8,61 @@ and how that changes.
 These steps go from an empty folder to your first imported chat. You need a machine with Docker and Compose, and Telegram Desktop.
 No graphics card and no language model are needed yet: [requirements](install/requirements.md) has the details.
 
-1. **Make a folder and download two files:**
+## Step 1: Get the files
 
-    ```bash
-    mkdir tealeaves && cd tealeaves
-    curl -fsSLo docker-compose.yml https://github.com/kissahq/tealeaves/releases/latest/download/compose.yaml
-    curl -fsSLo .env https://github.com/kissahq/tealeaves/releases/latest/download/example.env
-    ```
+Make a folder and download two files:
 
-    `ls -A` should list `.env` and `docker-compose.yml`.
+```bash
+mkdir tealeaves && cd tealeaves
+curl -fsSLo docker-compose.yml https://github.com/kissahq/tealeaves/releases/latest/download/compose.yaml
+curl -fsSLo .env https://github.com/kissahq/tealeaves/releases/latest/download/example.env
+```
 
-2. **Choose a password and set your time zone.** Open `.env` in a text editor. After `ADMIN_PASSWORD=`, write a password of at
-    least 12 characters. Remove the `#` in front of `TZ` and `TEALEAVES__TIMEZONE`, and set both, for example to
-    `Europe/Berlin`. `docker compose config --quiet` should print nothing.
+`ls -A` should list `.env` and `docker-compose.yml`.
 
-3. **Start tealeaves:**
+## Step 2: Set a password and time zone
 
-    ```bash
-    docker compose up -d
-    ```
+Open `.env` in a text editor. After `ADMIN_PASSWORD=`, write a password of at least 12 characters.
+Remove the `#` in front of `TZ` and `TEALEAVES__TIMEZONE`, and set both, for example to `Europe/Berlin`.
+`docker compose config --quiet` should print nothing.
 
-    The first start downloads about 5 GB. `docker compose ps` should then list every service as `Up`.
+## Step 3: Start tealeaves
 
-4. **Sign in.** Open <http://127.0.0.1:8080> on the same machine. The user name is `admin`, with your password. You should see
-    the Overview, with "Nothing has been read yet."
+In the same folder, run:
 
-5. **Export one chat.** In Telegram Desktop, signed in to your own account, open a one-to-one chat in which you have both written.
-    Open its three-dot menu, then **Export chat history**. Leave photos and files out, and choose **Machine-readable JSON**. You
-    should get a folder with a `result.json` in it.
+```bash
+docker compose up -d
+```
 
-6. **Upload it.** In tealeaves, open **Import** and go to **Upload an export**. Choose the `result.json` and press **Upload**.
-    You should see "Export saved." The importer picks the file up within a minute.
+The first start downloads about 5 GB. `docker compose ps` should then list every service as `Up`.
 
-7. **Check that it knows who you are.** Open **Chats** and select the import under **Recent imports**. When it is done, the page
-    should show how many messages were added and, under **Who you are**, your own name.
-    If that part is missing, nobody was recognised as you yet: upload a chat in which you wrote too.
-    [Someone else was taken as you](guides/importing.md#if-someone-else-was-taken-as-you) says what to do if it is another name.
+## Step 4: Sign in
 
-8. **Open the person.** Go to **People** and select their name. You should see how many messages you have exchanged and since
-    when. Charts follow within minutes. The one of who writes more covers the last 12 months, so it is missing for an older chat.
+Open <http://127.0.0.1:8080> on the same machine. The user name is `admin`, with your password. You should see the
+Overview, with "Nothing has been read yet."
+
+## Step 5: Export one chat
+
+In Telegram Desktop, signed in to your own account, open a one-to-one chat in which you have both written.
+Open its three-dot menu, then **Export chat history**. Leave photos and files out, and choose **Machine-readable JSON**. You
+should get a folder with a `result.json` in it.
+
+## Step 6: Upload the chat
+
+In tealeaves, open **Import** and go to **Upload an export**. Choose the `result.json` and press **Upload**.
+You should see "Export saved." The importer picks the file up within a minute.
+
+## Step 7: Check who you are
+
+Open **Chats** and select the import under **Recent imports**. When it is done, the page should show how many
+messages were added and, under **Who you are**, your own name.
+If that part is missing, nobody was recognised as you yet: upload a chat in which you wrote too.
+[Someone else was taken as you](guides/importing.md#if-someone-else-was-taken-as-you) says what to do if it is another name.
+
+## Step 8: Open the person
+
+Go to **People** and select their name. You should see how many messages you have exchanged and since when.
+Charts follow within minutes. The one of who writes more covers the last 12 months, so it is missing for an older chat.
 
 That is a working install. It counts your messages, and nothing from your chats has left your server.
 

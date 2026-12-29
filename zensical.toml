@@ -9,6 +9,7 @@ site_name = "tealeaves"
 site_url = "https://tealeaves.pages.dev/"   # the address, here only
 site_description = "Set up and use tealeaves, a self-hosted app for studying your own chat history."
 docs_dir = "docs"
+exclude_docs = "/README.md"   # the list of pages for readers on GitHub: here it would share the front address with index.md
 extra_css = ["assets/site.css"]
 repo_url = "https://github.com/kissahq/tealeaves"   # the link in the header: docs-site/partials/source.html, which asks GitHub for nothing
 # Pages that are built and found by the search, but aren't in a menu.

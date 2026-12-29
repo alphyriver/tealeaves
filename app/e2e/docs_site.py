@@ -4,15 +4,19 @@
     python -m e2e.docs_site --site ../site --out screenshots     # from the app folder; needs no database
 
 Opens every page and fails when one asks another site for anything, sets a cookie, logs an error, or is wider than the
-screen. Then it uses the search. Takes a picture of a few pages, and writes docs-site.md.
+screen, or when the search or the sitemap has a page twice or a heading that isn't there. Then it uses the search and the
+header by keyboard. Takes a picture of a few pages, and writes docs-site.md.
 """
 from __future__ import annotations
 
 import argparse
 import functools
 import http.server
+import json
+import re
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 
 from e2e.screenshots import WIDTHS
@@ -31,6 +35,24 @@ def serve(folder: Path) -> http.server.ThreadingHTTPServer:
     return server
 
 
+def lists(site: Path) -> list[str]:
+    """What is wrong in the search's list and the sitemap: both come from the pages that were built, so a page left out of
+    the website, or two for one address, shows here and nowhere else."""
+    problems = []
+    found = [item["location"] for item in json.loads((site / "search.json").read_text(encoding="utf-8"))["items"]]
+    mapped = re.findall(r"<loc>(.*?)</loc>", (site / "sitemap.xml").read_text(encoding="utf-8"))
+    for name, places in (("search", found), ("sitemap", mapped)):
+        problems += [f"the {name} has {place or '/'!r} {n} times" for place, n in Counter(places).items() if n > 1]
+        if not places:
+            problems.append(f"the {name} is empty")
+    for place in found:
+        path, _, heading = place.partition("#")
+        page = site / path / "index.html"
+        if not page.is_file() or (heading and f'id="{heading}"' not in page.read_text(encoding="utf-8")):
+            problems.append(f"the search leads to /{place}, which isn't there")
+    return problems
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--site", default="../site", help="the folder zensical build wrote")
@@ -43,7 +65,7 @@ def main(argv=None) -> int:
     home = f"http://127.0.0.1:{server.server_port}/"
 
     from playwright.sync_api import sync_playwright
-    problems = []
+    problems = lists(site)
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for width_name, (w, h) in WIDTHS.items():
@@ -70,6 +92,12 @@ def main(argv=None) -> int:
                 page.goto(home, wait_until="networkidle")
                 if (title := page.locator("article h1").inner_text()) and not title.startswith("Quick start"):
                     problems.append(f"the front address ({where}) shows {title!r}, not the quick start")
+                if width_name == "desktop":   # Tab goes through the header from left to right
+                    stops = page.evaluate("""[...document.querySelectorAll(".md-header :is(a, button, input, [tabindex])")]
+                        .map((e) => (e.matches("input") ? e.closest("form") : e).getBoundingClientRect())
+                        .filter((box) => box.width).map((box) => Math.round(box.x))""")
+                    if len(set(stops)) < 4 or stops != sorted(stops):
+                        problems.append(f"the header ({where}) isn't in the order that Tab follows: {stops}")
                 page.keyboard.press("/")
                 page.keyboard.type("reverse proxy")
                 try:

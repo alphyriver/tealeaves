@@ -92,14 +92,14 @@ The docs are sorted by who reads them, and `docs/README.md` lists every page, fo
 The menu of the website, and the lists in `docs/README.md`, go by what a reader wants to do, not by folder. So a page can change its
 place in the menu without a new address.
 
-The website opens on the quick start, because `index.md` comes before `README.md` there. So `docs/README.md` isn't on it, and a link to
-that page would lead to the quick start: a test looks for them. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
+The website opens on the quick start. `exclude_docs` in `zensical.toml` keeps `docs/README.md` out of it, as both would have the front
+address, so the strict build fails on a link to that page. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
 
 Ten rules for a page:
 
 1. It answers one question, and its first sentence says which.
 2. What most people need comes first. Exceptions come last, or on a page of their own.
-3. Steps are numbered. Each says what to do, then what you should see.
+3. Steps are numbered, as a list or, on the quick start, as headings. Each says what to do, then what you should see.
 4. It has up to about 1,000 words. Split a longer one, except a reference list.
 5. A page in `using/` has the same parts each time: what it is for, where it is, how to use it, what it needs, how far to trust it.
 6. Features have the names that they have in the app's menu.
