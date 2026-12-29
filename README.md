@@ -1,5 +1,9 @@
 <div align="center">
 
+[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-5d8432?style=for-the-badge&labelColor=ececec&logoColor=000000&logo=gnu)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/kissahq/tealeaves?style=for-the-badge&labelColor=ececec&logoColor=000000&logo=github&label=release&color=8a5a2b)](https://github.com/kissahq/tealeaves/releases/latest)
+[![Tests on main](https://img.shields.io/github/actions/workflow/status/kissahq/tealeaves/ci.yml?branch=main&event=push&style=for-the-badge&labelColor=ececec&logoColor=000000&logo=githubactions&label=tests)](https://github.com/kissahq/tealeaves/actions/workflows/ci.yml?query=branch%3Amain)
+
 <h1>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/logo/tealeaves-dark.svg">
@@ -8,9 +12,6 @@
 </h1>
 
 A private journal for your Telegram conversations. Remember what you promised, revisit the exchange, and see how your communication changes over time.
-
-[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-5d8432)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/kissahq/tealeaves?color=5d8432)](https://github.com/kissahq/tealeaves/releases/latest)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">

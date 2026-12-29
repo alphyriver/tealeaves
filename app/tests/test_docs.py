@@ -156,9 +156,12 @@ def test_the_readme_is_short_and_shows_the_app():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     install = readme[readme.index("## Install"):readme.index("## What it does")]
     assert len(readme.replace(install, "").split()) < 800
-    order = [readme.index(x) for x in ("docs/logo/", "A private journal", "docs/assets/overview-light.png", "[!IMPORTANT]",
+    order = [readme.index(x) for x in ("img.shields.io", "docs/logo/", "A private journal",
+                                       "docs/assets/overview-light.png", "[!IMPORTANT]",
                                        "## Try it", "## Install", "## What it does", "## Privacy")]
     assert order == sorted(order)
+    badges = re.findall(r"\[!\[[^\]]+\]\(https://img\.shields\.io/[^)]+\)\]\([^)]+\)", readme)   # each has a text and a link
+    assert len(badges) == readme.count("img.shields.io") == 3
     pictures = set(re.findall(r"docs/assets/([\w-]+\.png)", readme))
     assert pictures == {f"{name}-{mode}.png" for name in ("overview", "conversation", "person", "status") for mode in ("light", "dark")}
     assert sum((DOCS / "assets" / name).stat().st_size for name in pictures) < 1_200_000   # a phone loads half of them
