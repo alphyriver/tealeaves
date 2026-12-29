@@ -59,18 +59,7 @@ _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_m
 
 def _allowed(name: str) -> bool:
     caller = tokens.CURRENT.get()
-    return caller is not None and tokens.RETIRED_TOOLS.get(name, name) in caller.scope
-
-
-_WARNED: set[str] = set()
-
-
-def _warn_retired(name: str) -> None:
-    """Once per process for each retired tool name a client still calls (docs/reference/stability.md)."""
-    if name in tokens.RETIRED_TOOLS and name not in _WARNED:
-        _WARNED.add(name)
-        log.warning("an MCP client called %s, retired in 0.12.0: it answers as %s until 0.13.0", name,
-                    tokens.RETIRED_TOOLS[name])
+    return caller is not None and tokens.REMOVED_TOOLS.get(name, name) in caller.scope
 
 
 class ScopedServer(MCPServer):
@@ -83,10 +72,13 @@ class ScopedServer(MCPServer):
         caller = tokens.CURRENT.get()
         args = dict(arguments or {})
         if not _allowed(name):
-            if caller is not None and (name in tokens.TOOLS or name in tokens.RETIRED_TOOLS):
+            if caller is not None and (name in tokens.TOOLS or name in tokens.REMOVED_TOOLS):
                 await anyio.to_thread.run_sync(_record, caller, name, args, "refused", tokens.NOT_IN_SCOPE)
             raise ToolError(f"This token may not use {name}. Its scope is set on the Apps page.")
-        _warn_retired(name)
+        if name in tokens.REMOVED_TOOLS:
+            why = f"{name} was removed in 0.13.0. Use {tokens.REMOVED_TOOLS[name]} instead."
+            await anyio.to_thread.run_sync(_record, caller, name, args, "refused", why)
+            raise ToolError(why)
         state: dict = {}
         mark = _CALL.set(state)
         try:
@@ -982,12 +974,6 @@ def check_submit(task: str, answer: dict, model: str = "") -> dict:
         raise Refused(refused)
     # It is saved by now, so this answer has no words that a check could refuse: "saved" is the task's own id.
     return _respond("check_submit", out, keep=frozenset({"saved"}), text=False)
-
-
-# The work tools' names, retired in 0.12.0 (#162): each answers as the check tool that replaced it until 0.13.0.
-for _old, _new in tokens.RETIRED_TOOLS.items():
-    server.tool(name=_old, description=f"Retired: use {_new}, which this answers as. It is removed in 0.13.0.")(
-        globals()[_new])
 
 
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)

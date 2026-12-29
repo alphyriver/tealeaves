@@ -9,8 +9,8 @@ Each token may call only the tools in its scope. Every token sees stand-ins (Per
 is no option to send real names to any outside app (#46, 2026-12-19). The check tools (#41) read conversation text
 with stand-ins and save the reviewing model's checks of the local model's work, so they are in no preset but their
 own ("Checks by the reviewing model"), and the server token doesn't get them: you give them to a token on purpose.
-They were the work tools from migration 022 until 0.12.0 (#162); tokens given those keep them under the check names
-(migration 040), and the old names still answer, with a warning, until 0.13.0 (RETIRED_TOOLS).
+They were the work tools from migration 022 until 0.12.0 (#162). Those names are gone since 0.13.0, and a token given one
+keeps its access under the check name (REMOVED_TOOLS).
 
 The mcp_token secret, which every install had before 0.13.0, still works as "the server token" until the Apps page turns
 it off (mcp.server_token, #372). New installs have none, unless MCP_TOKEN in .env gives one.
@@ -62,9 +62,9 @@ CHECK_TOOLS = {
     "check_submit": "Save the reviewing model's answers to checks",
 }
 # Every kind of task the reviewing model does is a check of the local model's work, named check_* in config, jobs
-# and pages, so the MCP tools say so too (#162). The old names answer as the new ones, with a warning in the log,
-# until 0.13.0 (docs/reference/stability.md).
-RETIRED_TOOLS = {"work_list": "check_list", "work_next": "check_next", "work_submit": "check_submit"}
+# and pages, so the MCP tools say so too (#162). The old names are no longer tools (#579, docs/reference/stability.md):
+# a call to one is refused with the name to use, and a token's scope that holds one is read as the new name.
+REMOVED_TOOLS = {"work_list": "check_list", "work_next": "check_next", "work_submit": "check_submit"}
 TOOLS = {**READ_TOOLS, **TEXT_TOOLS, **CHECK_TOOLS}
 # Ready-made scopes offered when making a token. "custom" lets you tick tools one by one.
 PRESETS = {
@@ -98,8 +98,8 @@ def new_value() -> str:
 
 
 def current_names(tools) -> list[str]:
-    """Tool names as they are now: a retired name read as the name that replaced it."""
-    return [RETIRED_TOOLS.get(t, t) for t in tools or ()]
+    """Tool names as they are now: a removed name read as the name that replaced it."""
+    return [REMOVED_TOOLS.get(t, t) for t in tools or ()]
 
 
 def scope_label(scope) -> str:

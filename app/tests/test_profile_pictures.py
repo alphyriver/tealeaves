@@ -386,7 +386,7 @@ def test_no_mcp_tool_shows_a_picture(conn, tmp_path, monkeypatch, gate_open):
     conn.commit()
     caller = tokens.Caller(None, "test", tuple(tokens.TOOLS))
     args = {"person_profile": {"person": "Person_001"}, "get_metrics": {"metrics": ["messages.sent"]},
-            "search": {"query": "dinner"}, "work_submit": {"task": "none", "answer": {}}}
+            "search": {"query": "dinner"}, "check_submit": {"task": "none", "answer": {}}}
 
     async def answers():
         mark = tokens.CURRENT.set(caller)
