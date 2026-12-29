@@ -14,6 +14,8 @@ line in `.env` too:
     `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS`. A single underscore stays part of the name.
 - Values are read as YAML: `true`, `4`, `[Alex, Al]`, `{local-reader: my-reader}`. A key whose value is text keeps
     exactly what you wrote, so `TEALEAVES__IMPORT__SCHEDULE=0 3 * * *` needs no quotes.
+- Put a value with a `$`, a `#` or a backslash in it between single quotes, or Compose can read it as something else. The lines
+    that the Settings page shows are quoted where they need it.
 - A key set in the environment wins over the Settings page and over `config.yaml`. The Settings page shows it as
     set in the server's environment and can't change it.
 - After a change of `timezone` in `config.yaml`, run `docker compose restart`, as `up -d` restarts nothing when only that

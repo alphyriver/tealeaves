@@ -19,6 +19,7 @@ from markupsafe import Markup, escape
 
 from .. import config as cfg, logs, rebuild, runs, schedules, settings_list
 from .. import words as vocab
+from ..metrics import push
 from ..privacy import outbound
 
 
@@ -376,14 +377,16 @@ def details(c: cfg.Config, ui: set[str], section: Section) -> dict[str, dict]:
     .env, and what follows a change}."""
     yaml, out = set(cfg.flatten(cfg.own_yaml())), {}
     for row in section.rows:
-        fields, after = [], []
+        fields, after, locked = [], [], all(f.key in c.env for f in row.fields)
         for f in row.fields:
-            fields.append({"label": f.label, "default": words(f, settings_list.default(f.key, here=True)),
+            unless = settings_list.BY_KEY[f.key].unless
+            fields.append({"label": f.label, "default": words(f, settings_list.default(f.key, here=True)) +
+                           (f", unless {unless}" if unless else ""),
                            "source": SOURCES[settings_list.source(c, ui, yaml, f.key)],
                            "line": cfg.env_line(f.key, current(c, f))})
-            after.append(settings_list.after(f.key, works_out_figures(section.id, f.key)))
+            after.append(settings_list.after(f.key, works_out_figures(section.id, f.key), in_file=locked))
         if fields:
-            out[row.id] = {"fields": fields, "locked": all(f.key in c.env for f in row.fields),
+            out[row.id] = {"fields": fields, "locked": locked,
                            "after": " ".join(dict.fromkeys(a for a in after if a))}
     return out
 
@@ -396,29 +399,39 @@ def _said(value: Any) -> str:
     return settings_list.as_written(value)
 
 
-def _now(c: cfg.Config, key: str) -> str:
-    """A setting's value now, with what the server makes of it where that is more than the value."""
+def is_address(key: str) -> bool:
+    return key.endswith(("url", "endpoint"))
+
+
+def _now(c: cfg.Config, key: str, figures_to: str = "") -> str:
+    """A setting's value now, with what the server makes of it where that is more than the value. An address is shown
+    without a name and password in it. figures_to: where the figures go (push.address)."""
     if key.startswith("llm.model_server.") and key != "llm.model_server.ids":
         try:
             kind, url = runs.model_server(c)
         except ValueError as e:  # a kind it doesn't know: Settings says so instead of failing
             kind, url = str(e), ""
         return kind if key.endswith("kind") else logs.plain_address(url) or "not set"
-    return _said(c.get(key))
+    value = figures_to or c.get(key) if key == push.ADDRESS else c.get(key)
+    return _said(logs.plain_address(value) if is_address(key) and value else value)
 
 
 def _source(c: cfg.Config, key: str, source: str, now: str) -> str:
-    """Where the value now comes from. An unset model server is the reading model's own (runs.model_server)."""
+    """Where the value now comes from. An unset model server is the reading model's own (runs.model_server), and figures
+    can go on to the address they had before 0.13.0 (push.settle_address)."""
     if source == "default" and key in ("llm.model_server.kind", "llm.model_server.url") and now != _said(c.get(key)):
         return "the reading model's lines in .env" if os.environ.get("READER_API_BASE") else "the bundled Ollama"
+    if source == "default" and key == push.ADDRESS and now != _said(c.get(key)):
+        return "before 0.13.0, when it was the default"
     return SOURCES[source]
 
 
-def others(c: cfg.Config, ui: set[str]) -> list[tuple[str, list[dict]]]:
-    """The settings without a control on this page, by group: what each is, its value now and its default."""
+def others(c: cfg.Config, ui: set[str], figures_to: str = "") -> list[tuple[str, list[dict]]]:
+    """The settings without a control on this page, by group: what each is, its value now and its default. figures_to:
+    where the figures go (push.address)."""
     yaml, out = set(cfg.flatten(cfg.own_yaml())), []
     for group, (title, _about) in settings_list.GROUPS.items():
-        rows = [{"name": s.name, "what": rich(f"{s.what}. {s.again}".strip()), "key": s.key, "now": (now := _now(c, s.key)),
+        rows = [{"name": s.name, "what": rich(f"{s.what}. {s.again}".strip()), "key": s.key, "now": (now := _now(c, s.key, figures_to)),
                  "default": _said(settings_list.default(s.key, here=True)),
                  "source": _source(c, s.key, settings_list.source(c, ui, yaml, s.key), now), "line": cfg.env_name(s.key),
                  "elsewhere": settings_list.ELSEWHERE.get(s.key)}

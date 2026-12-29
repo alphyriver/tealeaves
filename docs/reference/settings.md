@@ -61,11 +61,11 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | --- | --- | --- | --- |
 | `COMPOSE_PROFILES` | empty | What else to run, with commas between: `ollama`, `obs`, and `names` for the [name model](../guides/name-model.md). |  |
 | `GPU` | empty | `nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used. |  |
-| `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1`. |  |
-| `LLM_READER` | `ollama_chat/qwen2.5:14b` | The reading model: it writes summaries and ratings, and answers questions. After a change, what the old one wrote stays until you [make it again](../install/switching-models.md). |  |
+| `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1`. If the reading model is there: the privacy checks have to be measured again before anything is sent. |  |
+| `LLM_READER` | `ollama_chat/qwen2.5:14b` | The reading model: it writes summaries and ratings, and answers questions. After a change, what the old one wrote stays until you [make it again](../install/switching-models.md). The privacy checks have to be measured again before anything is sent. |  |
 | `LLM_READER_ALT` | `ollama_chat/qwen3:14b` | A second reading model, for [comparing two](../install/local-models.md#compare-two-models). |  |
 | `LLM_EMBED` | `ollama/bge-m3` | The search model: an embedding model with 1024 dimensions. The search index is made again when it changes. |  |
-| `LLM_READER_API_BASE` | `LLM_API_BASE` | The reading model's own address, when it runs on [another server](../install/local-models.md#each-model-on-its-own-server). |  |
+| `LLM_READER_API_BASE` | `LLM_API_BASE` | The reading model's own address, when it runs on [another server](../install/local-models.md#each-model-on-its-own-server). The privacy checks have to be measured again before anything is sent. |  |
 | `LLM_READER_ALT_API_BASE` | `LLM_API_BASE` | The second reading model's. |  |
 | `LLM_EMBED_API_BASE` | `LLM_API_BASE` | The search model's. |  |
 | `LLM_OUTSIDE` | `anthropic/claude-sonnet-5-5` | The outside model, used only by jobs you route to it. Any model LiteLLM supports, as `provider/model`. |  |
@@ -78,7 +78,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `llm.timeout_seconds` | `600` | How long to wait for one answer, in seconds. The gateway's own limit, `LLM_REQUEST_TIMEOUT`, applies too: the lower of the two counts. A change is used with the worker's next job. | Settings, Server |
 | `analysis.models.local` | `local-reader` | The gateway's name for the reading model. Each chat's summaries are written again after its next import. The privacy checks have to be measured again before anything is sent. |  |
 | `analysis.models.embed` | `local-embed` | The gateway's name for the search model. Every summary is indexed again. |  |
-| `analysis.models.outside` | `outside-reader` | The gateway's name for the outside model. |  |
+| `analysis.models.outside` | `outside-reader` | The gateway's name for the outside model. If summaries are set to it, each chat's older ones are written again after its next import. That can send those conversations, and counts towards the monthly budget. |  |
 | `analysis.embeddings` | `true` | Index summaries, so that Ask, search and topics can go by meaning. |  |
 | `analysis.model_slots` | `1` | How many model jobs run at once, 1 to 4. The model server has to answer as many. |  |
 | `analysis.context_tokens` | not set | The most tokens in one request, for a model server that doesn't say. Not set is 16,384. |  |
@@ -110,10 +110,10 @@ What may be sent to an outside model or a connected app, and what checks it firs
 
 | Setting | Default | What it does | On the page |
 | --- | --- | --- | --- |
-| `analysis.outside.enabled` | `false` | Whether any job may use the outside model. With No, every job runs on your own. A change is used with the worker's next job. | Settings, Sharing |
+| `analysis.outside.enabled` | `false`, unless a job is set to the outside model | Whether any job may use the outside model. With No, every job runs on your own. A change is used with the worker's next job. If summaries are set to the outside model, each chat's older ones are written again after its next import. With Yes, that can send those conversations, and counts towards the monthly budget. | Settings, Sharing |
 | `analysis.outside.require_preview` | `per_job_type` | Asking before a send: per_job_type approves a kind of request for 30 days, always asks about each one, never sends without asking. | Settings, Sharing |
 | `analysis.outside.monthly_token_budget` | `2000000` | The most tokens sent to the outside model in a month. Requests over it wait. 0 is no limit. | Settings, Sharing |
-| `analysis.routes.session_summary` | `local` | Where summaries are written: local or outside. A change is used with the worker's next job. | Settings, Sharing |
+| `analysis.routes.session_summary` | `local` | Where summaries are written: local or outside. A change is used with the worker's next job. Each chat's older summaries are written again after its next import. With outside, that can send those conversations, and counts towards the monthly budget. | Settings, Sharing |
 | `analysis.routes.person_labels` | `local` | The same for how someone comes across. A change is used with the worker's next job. | Settings, Sharing |
 | `analysis.routes.open_loops` | `local` | The same for follow-ups. A change is used with the worker's next job. | Settings, Sharing |
 | `analysis.routes.topics` | `local` | The same for topics. A change is used with the worker's next job. | Settings, Sharing |
@@ -178,7 +178,7 @@ Addresses, ports, backups, sign-in and storage.
 | `storage.s3.bucket` | empty | An existing bucket. |  |
 | `storage.s3.prefix` | `photos/` | What each object's name starts with. |  |
 | `storage.s3.region` | `us-east-1` | The region the server expects. |  |
-| `metrics.victoriametrics_url` | empty | The VictoriaMetrics that figures are sent to, for the [dashboards](../guides/dashboards.md). Empty, none are sent. |  |
+| `metrics.victoriametrics_url` | empty | The VictoriaMetrics that figures are sent to, for the [dashboards](../guides/dashboards.md). Empty, none are sent. Without this line, an install from before 0.13.0 that sent them to the bundled one goes on doing so. |  |
 | `metrics.push_after_import` | `true` | Send figures there after each import. |  |
 | `metrics.min_messages_for_series` | `20` | Chats with fewer messages than this get no figures of their own on the dashboards. A change is used with the worker's next job. The figures are worked out again. | Settings, Server |
 | `import.inbox_dir` | `/data/inbox` | The folder inside the container that exports are read from. |  |

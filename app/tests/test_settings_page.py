@@ -299,6 +299,11 @@ def test_a_row_says_its_default_where_its_value_comes_from_and_what_a_change_doe
     assert ("Default 7 days Now from the server's environment Change Change the line below, then run docker compose up -d . "
             "A change is used with the next pull. In .env TEALEAVES__IMPORT__EDIT_RECHECK_DAYS=30") == details("edits")
     assert "Change Used right away. In .env" in details("pull_time", client.get("/settings/schedules").text)
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__SESSION_GAP_HOURS", "5")  # set in a file, so nothing starts on a save
+    gap = details("gap", client.get("/settings/analysis").text)
+    assert "Each chat is grouped again with its next import" in gap and "The figures follow with the next import." in gap
+    assert "Default No, only my own model, unless a job is set to the outside model Now from the default" in details(
+        "outside", client.get("/settings/sharing").text)
     assert 'class="facts"' not in page.split('id="tg_chats"')[1].split('<div class="how">')[0]  # no setting, no details
 
 
@@ -314,6 +319,24 @@ def test_server_lists_what_is_set_in_files_with_the_line_for_each(conn, monkeypa
     assert "Temperature for ratings The same for ratings. TEALEAVES__LLM__RATING_TEMPERATURE 0.0 From the default" in page
     assert '<a href="/apps">Turn it on or off</a>' in html and "Model timeout" in page
     assert "TEALEAVES__FILTERS__GROUP_SIZE_LIMIT" not in page.split("Set in files")[1]  # it has a control
+
+
+@needs_db
+def test_server_shows_where_the_figures_go_after_an_update(conn, monkeypatch):
+    """#430: without a line, an install from before 0.13.0 goes on sending them to the bundled VictoriaMetrics."""
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+
+    def figures():
+        page = unescape(_text(_client().get("/settings/server").text))
+        return re.search(r"TEALEAVES__METRICS__VICTORIAMETRICS_URL (.*?) Default: empty", page)[1]
+
+    assert figures() == "empty From the default"
+    cfg.set_state(conn, push.USES_BUNDLED, True)
+    conn.commit()
+    assert figures() == f"{push.BUNDLED} From before 0.13.0, when it was the default"
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://me:s3cret@192.168.1.10:8428")
+    assert figures() == "http://192.168.1.10:8428 From the server's environment"
 
 
 @needs_db

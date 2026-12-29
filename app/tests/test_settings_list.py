@@ -65,6 +65,42 @@ def test_where_a_value_comes_from():
     ui, own = {"timezone", "me.names"}, {"me.names", "filters.exclude.chats"}
     assert [sl.source(c, ui, own, k) for k in ("timezone", "me.names", "filters.exclude", "llm.thinking")] == [
         "environment", "app", "config.yaml", "default"]
+    # one part of a map, set in the environment
+    for name in ("TEALEAVES__FILTERS__EXCLUDE__CHATS", "TEALEAVES__LLM__MODEL_SERVER__IDS__LOCAL-READER"):
+        env = cfg.from_env({name: "[1]"})
+        key = "filters.exclude" if "EXCLUDE" in name else "llm.model_server.ids"
+        assert sl.source(cfg.Config({}, env.names), set(), set(), key) == "environment", name
+
+
+def test_no_address_shows_the_password_in_it():
+    keys = [k for k in cfg.public_keys() if settings_page.is_address(k)]
+    looks = [k for k, v in cfg.flatten(cfg.DEFAULTS).items() if isinstance(v, str) and "://" in v]
+    assert len(keys) >= 7 and set(looks) <= set(keys)
+    data = {}
+    for k in keys:
+        cfg.set_path(data, k, "https://me:s3cret@example.com/x")
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, data))
+    now = {r["key"]: r["now"] for _title, rows in settings_page.others(c, set(), "http://me:s3cret@example.com") for r in rows}
+    assert not [k for k, v in now.items() if "s3cret" in v]
+    assert {k: now[k] for k in keys if k != "metrics.victoriametrics_url"} == {
+        k: "https://example.com/x" for k in keys if k != "metrics.victoriametrics_url"}
+
+
+def test_what_a_change_sends_or_measures_again():
+    """What a reader plans around: that older summaries can be sent, and that the privacy checks have to be measured again."""
+    for key in ("analysis.outside.enabled", "analysis.routes.session_summary", "analysis.models.outside"):
+        assert "written again after its next import" in sl.after(key) and "can send those conversations" in sl.after(key), key
+    for key in ("LLM_READER", "LLM_READER_API_BASE", "LLM_API_BASE", "analysis.models.local", "llm.base_url"):
+        assert "privacy checks have to be measured again" in sl.after(key), key
+
+
+def test_a_change_in_a_file_waits_for_the_next_import():
+    assert sl.after("analysis.session_gap_hours", True) == (
+        "Every chat is grouped again, and conversations that change get a new summary. The figures are worked out again.")
+    assert sl.after("analysis.session_gap_hours", True, in_file=True) == (
+        "Each chat is grouped again with its next import, and conversations that change get a new summary. "
+        "The figures follow with the next import.")
+    assert sl.after("anonymiser.presidio", in_file=True) == sl.after("anonymiser.presidio") == sl.MEASURE
 
 
 def test_a_value_as_a_file_takes_it():

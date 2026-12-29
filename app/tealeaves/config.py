@@ -626,14 +626,25 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
 CHOSEN = ("timezone", "metrics.victoriametrics_url")
 
 
+def _quoted(text: str) -> str:
+    """Text as a .env file takes it, so that Compose reads back the same. It takes a $, a # after a space, a quote at the
+    start and spaces at the ends for something else. Between single quotes nothing changes, but they can't hold a quote
+    of their own or end in a backslash."""
+    if text and text == text.strip() and not re.search(r"""[$#'"\\\n]""", text):
+        return text
+    if text and not re.search(r"'|\n|\\$", text) and text == text.strip():
+        return f"'{text}'"
+    for plain, escaped in (("\\", "\\\\"), ('"', '\\"'), ("$", "\\$"), ("\n", "\\n")):
+        text = text.replace(plain, escaped)
+    return f'"{text}"'
+
+
 def env_line(key: str, value: Any) -> str:
     """The TEALEAVES__* line that sets key to value."""
     text = value if isinstance(value, str) else yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).strip()
     if text.endswith("\n..."):
         text = text[:-4].strip()
-    if isinstance(value, str) and (not value or value != value.strip() or "\n" in value):
-        text = json.dumps(value)  # quoted, so compose keeps it exactly
-    return f"{env_name(key)}={text}"
+    return f"{env_name(key)}={_quoted(text)}"
 
 
 def env_lines(c: "Config") -> list[str]:

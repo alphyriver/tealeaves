@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, jobs, model_switch, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
+from ...metrics import push
 from ...privacy import gate, outbound
 from .. import demo_off, guard, settings_page, signin
 from .shared import _go, render
@@ -24,6 +25,7 @@ def _settings(request: Request, section: str, index: bool):
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
         telegram = tg.state(tg.DbStore(conn)) == "logged_in"
         signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
+        figures_to = push.address(conn, c)
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
                "signin_now": signin.summary(conn) if section == "account" else "",
@@ -49,7 +51,7 @@ def _settings(request: Request, section: str, index: bool):
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
                summaries={s.id: settings_page.summary(s, c, telegram, reader) for s in settings_page.SECTIONS},
                signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
-               details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui) if section == "server" else [],
+               details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
                tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it

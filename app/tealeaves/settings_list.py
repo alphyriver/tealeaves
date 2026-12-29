@@ -32,6 +32,8 @@ RATINGS = "the next time someone's ratings are made, after new messages"
 
 RESCORE = "Messages that are already scored keep their score until `python -m tealeaves rescore`."
 MEASURE = "The privacy checks have to be measured again before anything is sent."
+MEASURE_READER = "If the reading model is there: " + MEASURE[0].lower() + MEASURE[1:]
+SENDS = "That can send those conversations, and counts towards the monthly budget."
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,8 @@ class Setting:
     name: str = ""    # its name on the Settings page, where it has no control of its own there
     when: str = ""    # for a setting the app can change: when a change is used
     again: str = ""   # what a change makes again, or what has to be made again by hand
+    later: str = ""   # the same after a change in a file, where the app doesn't start it at once
+    unless: str = ""  # when the default is the other one
 
 
 S = Setting
@@ -76,7 +80,8 @@ SETTINGS = [
     S("analysis.llm_hours", "everyday", "The hours in which the language model works, such as 01:00-07:00. Not set is any time. "
       "Imports and mood scoring run at any time", when=NOW),
     S("analysis.session_gap_hours", "everyday", "A longer pause starts a new conversation", when=NOW,
-      again="Every chat is grouped again, and conversations that change get a new summary."),
+      again="Every chat is grouped again, and conversations that change get a new summary.",
+      later="Each chat is grouped again with its next import, and conversations that change get a new summary."),
     S("analysis.max_session_messages", "everyday", "A conversation longer than this is summarised from its first and last "
       "messages", when=JOB),
     S("analysis.summary_min_messages", "everyday", "A conversation shorter than this gets no summary, unless one of its messages "
@@ -95,13 +100,13 @@ SETTINGS = [
     S("COMPOSE_PROFILES", "models", "What else to run, with commas between: `ollama`, `obs`, and `names` for the "
       "[name model](../guides/name-model.md)"),
     S("GPU", "models", "`nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used"),
-    S("LLM_API_BASE", "models", "Your own model server's address, ending in `/v1`"),
+    S("LLM_API_BASE", "models", "Your own model server's address, ending in `/v1`", again=MEASURE_READER),
     S("LLM_READER", "models", "The reading model: it writes summaries and ratings, and answers questions. After a "
-      "change, what the old one wrote stays until you [make it again](../install/switching-models.md)"),
+      "change, what the old one wrote stays until you [make it again](../install/switching-models.md)", again=MEASURE),
     S("LLM_READER_ALT", "models", "A second reading model, for [comparing two](../install/local-models.md#compare-two-models)"),
     S("LLM_EMBED", "models", "The search model: an embedding model with 1024 dimensions. The search index is made again when it changes"),
     S("LLM_READER_API_BASE", "models", "The reading model's own address, when it runs on "
-      "[another server](../install/local-models.md#each-model-on-its-own-server)"),
+      "[another server](../install/local-models.md#each-model-on-its-own-server)", again=MEASURE),
     S("LLM_READER_ALT_API_BASE", "models", "The second reading model's"),
     S("LLM_EMBED_API_BASE", "models", "The search model's"),
     S("LLM_OUTSIDE", "models", "The outside model, used only by jobs you route to it. Any model LiteLLM supports, as "
@@ -120,7 +125,8 @@ SETTINGS = [
     S("analysis.models.local", "models", "The gateway's name for the reading model", "Name for the reading model", again="Each chat's summaries are written again after its next import. " + MEASURE),
     S("analysis.models.embed", "models", "The gateway's name for the search model", "Name for the search model",
       again="Every summary is indexed again."),
-    S("analysis.models.outside", "models", "The gateway's name for the outside model", "Name for the outside model"),
+    S("analysis.models.outside", "models", "The gateway's name for the outside model", "Name for the outside model",
+      again="If summaries are set to it, each chat's older ones are written again after its next import. " + SENDS),
     S("analysis.embeddings", "models", "Index summaries, so that Ask, search and topics can go by meaning", "Index of summaries"),
     S("analysis.model_slots", "models", "How many model jobs run at once, 1 to 4. The model server has to answer as many",
       "Model jobs at once"),
@@ -161,12 +167,15 @@ SETTINGS = [
     S("llm.thinking", "models", "off, for a model that thinks before it answers. Not set leaves it to the model", "Thinking"),
     # --- privacy and sharing
     S("analysis.outside.enabled", "privacy", "Whether any job may use the outside model. With No, every job runs on your own",
-      when=JOB),
+      when=JOB, again="If summaries are set to the outside model, each chat's older ones are written again after its next "
+      "import. With Yes, t" + SENDS[1:], unless="a job is set to the outside model"),
     S("analysis.outside.require_preview", "privacy", "Asking before a send: per_job_type approves a kind of request for 30 "
       "days, always asks about each one, never sends without asking", when=NOW),
     S("analysis.outside.monthly_token_budget", "privacy", "The most tokens sent to the outside model in a month. Requests over "
       "it wait. 0 is no limit", when=NOW),
-    S("analysis.routes.session_summary", "privacy", "Where summaries are written: local or outside", when=JOB),
+    S("analysis.routes.session_summary", "privacy", "Where summaries are written: local or outside", when=JOB,
+      again="Each chat's older summaries are written again after its next import. With outside, that can send those "
+      "conversations, and counts towards the monthly budget."),
     S("analysis.routes.person_labels", "privacy", "The same for how someone comes across", when=JOB),
     S("analysis.routes.open_loops", "privacy", "The same for follow-ups", when=JOB),
     S("analysis.routes.topics", "privacy", "The same for topics", when=JOB),
@@ -174,7 +183,7 @@ SETTINGS = [
     S("analysis.routes.ask", "privacy", "Your own model answers the questions you ask, whatever this says", "Questions"),
     S("analysis.own_model_reads", "privacy", "What your own model reads: names, or stand_ins such as Person_001. It "
       "reads stand-ins anyway while it runs outside your network, or while the app can't tell where it runs", when=JOB,
-      again="Every summary is written again."),
+      again="Every summary is written again.", later="Each chat's summaries are written again after its next import."),
     S("anonymiser.presidio", "privacy", "A second look for names, places and numbers in anything sent out (Presidio)",
       when=NOW, again=MEASURE),
     S("anonymiser.llm_sweep", "privacy", "Your own model reads each request to the outside model again and replaces what was "
@@ -242,7 +251,8 @@ SETTINGS = [
     S("storage.s3.prefix", "deployment", "What each object's name starts with", "S3 prefix"),
     S("storage.s3.region", "deployment", "The region the server expects", "S3 region"),
     S("metrics.victoriametrics_url", "deployment", "The VictoriaMetrics that figures are sent to, for the "
-      "[dashboards](../guides/dashboards.md). Empty, none are sent", "Dashboards' database"),
+      "[dashboards](../guides/dashboards.md). Empty, none are sent. Without this line, an install from before 0.13.0 that sent "
+      "them to the bundled one goes on doing so", "Dashboards' database"),
     S("metrics.push_after_import", "deployment", "Send figures there after each import", "Send figures to the dashboards"),
     S("metrics.min_messages_for_series", "deployment", "Chats with fewer messages than this get no figures of their own on the "
       "dashboards", when=JOB),
@@ -270,11 +280,12 @@ def default(key: str, here: bool = False) -> Any:
     return cfg.get_path(cfg.defaults_here() if here else cfg.DEFAULTS, key)
 
 
-def after(key: str, figures: bool = False) -> str:
-    """What follows a change made in the app, in whole sentences. figures: whether saving it works them out again."""
+def after(key: str, figures: bool = False, in_file: bool = False) -> str:
+    """What follows a change, in whole sentences. figures: whether saving it works them out again. in_file: the change is
+    made in .env, where nothing starts until the next import."""
     s = BY_KEY[key]
-    parts = [f"A change is used {s.when}." if s.when != NOW else "", s.again,
-             "The figures are worked out again." if figures else ""]
+    parts = [f"A change is used {s.when}." if s.when != NOW else "", in_file and s.later or s.again,
+             ("The figures follow with the next import." if in_file else "The figures are worked out again.") if figures else ""]
     return " ".join(p for p in parts if p)
 
 
@@ -289,11 +300,14 @@ def as_written(value: Any) -> str:
 
 def source(c: cfg.Config, ui: set[str], yaml: set[str], key: str) -> str:
     """Where the value in use comes from: the environment, then this app, then config.yaml, then the default."""
-    if key in c.env:
+    def sets(k: str) -> bool:
+        return k == key or k.startswith(key + ".")  # a map can be set one part at a time
+
+    if any(map(sets, c.env)):
         return "environment"
     if key in ui:
         return "app"
-    return "config.yaml" if any(k == key or k.startswith(key + ".") for k in yaml) else "default"
+    return "config.yaml" if any(map(sets, yaml)) else "default"
 
 
 # ------------------------------------------------------------------------------------------------ the docs' page
@@ -324,6 +338,7 @@ each chat follows with its next import.
 def _cell(s: Setting, page: str, figures: bool) -> str:
     value = STACK[s.key] if in_env_only(s.key) else as_written(default(s.key))
     value = value if value in ("not set", "empty", "as GPU", "this file's release") else f"`{value}`"
+    value += f", unless {s.unless}" if s.unless else ""
     text = f"{s.what}. {after(s.key, figures) if s.when else s.again}".strip()
     return f"| `{s.key}` | {value} | {text} | {page} |"
 
