@@ -138,7 +138,8 @@ def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
         if platform != "telegram":
             continue
         conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = %s AND kind IN ('direct', 'bot')", (cid,))
-        conn.execute("""UPDATE imports SET report = jsonb_set(report, '{owner_guess,chat}', to_jsonb(%s::text))
+        conn.execute("""UPDATE imports SET report = jsonb_set(report #- '{owner_guess,name}', '{owner_guess,chat}',
+                                                                to_jsonb(%s::text))
                         WHERE report->'owner_guess'->>'chat' = %s
                           AND coalesce(report->'owner_guess'->>'kind', 'direct') IN ('direct', 'bot')""", (key, cid))
         if cid in groups:  # nothing says which of the two is meant
@@ -288,7 +289,6 @@ def forget(conn, pid: int) -> dict:
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
 
-
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as
     # ordinary words (#255).
@@ -306,6 +306,9 @@ def forget(conn, pid: int) -> dict:
             conn.execute(
                 "UPDATE handles SET platform_user_id = %s, username = NULL, phone_hash = NULL WHERE id = %s",
                 (suppression_key(platform, uid), hid))
+            # An import that was stopped before it stored anything may have taken them as you
+            conn.execute("""UPDATE imports SET report = jsonb_set(report #- '{owner_guess,name}', '{owner_guess,id}', to_jsonb(%s::text))
+                            WHERE platform = %s AND report->'owner_guess'->>'id' = %s""", (suppression_key(platform, uid), platform, uid))
 
     hash_chat_ids(conn, own_ids)  # after the handles, by which hide_excluded knows them
     numbers = {cid for platform, cid in own_ids if platform == "telegram" and cid.isdecimal()}

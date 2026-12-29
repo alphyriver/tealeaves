@@ -427,6 +427,104 @@ def test_who_you_are_is_checked_again_when_the_import_ends(conn, tmp_path, monke
         assert _tables_with(conn, str(ANA)) == []
 
 
+def _elsewhere(what):
+    """what(conn) in another connection and thread, as the web app does it: (the thread, a list of the errors)."""
+    errors = []
+
+    def run():
+        try:
+            with db.tx() as other:
+                what(other)
+        except Exception as e:
+            errors.append(e)
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, errors
+
+
+@needs_db
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("end", ["forget", "delete", "drop"])
+def test_a_guess_that_is_stored_already_is_cleaned_and_stays_clean(conn, tmp_path, monkeypatch, end, when):
+    """The guess is stored before the messages. Someone is forgotten, or the chat deleted, before the import comes to the
+    chat or after it, and neither waits for the other in a circle."""
+    if when == "before" or end != "forget":  # known already, and so is the chat; who you are isn't
+        _import(conn, _export(tmp_path, ONE_TO_ONE, owner=False))
+        conn.execute("DELETE FROM handles WHERE platform_user_id = 'user1'")
+        conn.execute("DELETE FROM imports")
+        conn.commit()
+    real, seen, stored = telegram_desktop.write_chats, [], "SELECT report->'owner_guess' FROM imports"
+
+    def web(other):
+        if end == "forget":
+            forget.forget(other, _ana(other))
+        else:
+            chats.delete(other, _one(other, "SELECT id FROM chats WHERE kind = 'direct'"), keep_out=end == "delete")
+
+    def write(*a, **k):
+        def act():
+            seen.append(_one(conn, stored))
+            conn.commit()
+            thread, errors = _elsewhere(web)
+            thread.join(15)
+            assert not thread.is_alive() and not errors
+            seen.append(_one(conn, stored))
+            conn.commit()
+        if when == "before":
+            act()
+        real(*a, **k)
+        if when == "after":
+            act()
+    monkeypatch.setattr(telegram_desktop, "write_chats", write)
+    _import(conn, _export(tmp_path, ONE_TO_ONE, owner=False))
+    chat = forget.chat_key("telegram", str(ANA)) if end == "forget" else str(ANA)
+    clean = {"id": "user1", "kind": "direct", "chat": chat}
+    assert seen == [{"id": "user1", "name": "Me", "kind": "direct", "chat": str(ANA)}, clean] and _one(conn, stored) == clean
+    if end == "forget":
+        assert _tables_with(conn, str(ANA)) == []
+
+
+@needs_db
+def test_a_guess_waits_for_a_forget_and_holds_nothing_it_needs(conn, tmp_path):
+    _import(conn, _export(tmp_path, GROUP))  # Ana is known, and who you are isn't
+    conn.execute("DELETE FROM handles WHERE platform_user_id = 'user1'")
+    conn.commit()
+    path = _export(tmp_path, ONE_TO_ONE, owner=False)
+    chats.hold_people(conn, alone=True)  # a Forget that has just begun
+    importer, errors = _elsewhere(lambda other: telegram_desktop.import_file(other, path, cfg.Config.load(other)))
+    importer.join(0.7)
+    assert importer.is_alive()
+    conn.execute("SET LOCAL lock_timeout = '3s'")
+    conn.execute("UPDATE imports SET current_chat = NULL")  # every import's row
+    forget.forget(conn, _ana(conn))
+    conn.commit()
+    importer.join(20)
+    assert not importer.is_alive() and not errors
+    assert _one(conn, "SELECT report->'owner_guess' FROM imports ORDER BY id DESC LIMIT 1") == {
+        "id": "user1", "kind": "direct", "chat": forget.chat_key("telegram", str(ANA))}
+    assert _tables_with(conn, str(ANA)) == []
+
+
+@needs_db
+@pytest.mark.parametrize("before", [False, True])
+def test_someone_forgotten_whom_a_stopped_import_took_as_you(conn, before):
+    """Nothing but the guess was stored, so they came in as someone else later."""
+    from tealeaves.api import import_report
+    iid = start_import(conn, "telegram", "desktop_json", None, None)
+    conn.execute("UPDATE imports SET report = %s WHERE id = %s", (json.dumps(
+        {"read": {}, "owner_guess": {"id": f"user{ANA}", "name": "Ana Vell", "kind": "direct", "chat": str(BEN)}}), iid))
+    if before:
+        _older(conn, ANA)
+        _migrate(conn)
+    else:
+        pid = _one(conn, "INSERT INTO persons (display_name) VALUES ('Ana Vell') RETURNING id")
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (pid, f"user{ANA}"))
+        forget.forget(conn, pid)
+    guess = _one(conn, "SELECT report->'owner_guess' FROM imports")
+    assert guess == {"id": forget.suppression_key("telegram", f"user{ANA}"), "kind": "direct", "chat": str(BEN)}
+    assert _tables_with(conn, str(ANA)) == [] and _tables_with(conn, "Ana Vell") == [] and import_report._guess(conn, guess) is None
+
+
 @needs_db
 def test_a_chat_list_that_is_being_read_doesnt_bring_the_row_back(conn, tmp_path):
     _import(conn, _export(tmp_path, ONE_TO_ONE))

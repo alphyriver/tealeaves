@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import chats as chat_store
 from .. import db, jobs, logs, people_merge
-from ..privacy.forget import chat_key, forgotten_ids, is_forgotten, suppression_key
+from ..privacy.forget import PREFIX, chat_key, forgotten_ids, is_forgotten, suppression_key
 
 log = logging.getLogger(__name__)
 
@@ -451,22 +451,38 @@ def start_import(conn, platform: str, source: str, file_name: str | None, file_h
     ).fetchone()[0]
 
 
-def _guess_now(conn, guess: dict) -> dict:
-    """owner_guess as it may be stored now: without the name when its chat was deleted or its person forgotten meanwhile, as
-    nothing of that chat is kept, and with a hash for a forgotten person's id."""
+def _guess_now(conn, import_id: int, guess: dict) -> dict:
+    """owner_guess as it may be stored now. What is stored with the import already goes first, as a Forget or a chat's delete
+    has taken out of that what may not stay. The name goes when its chat was deleted or a person of it was forgotten, as
+    nothing of that chat is kept, and a forgotten person's id is hashed."""
     cid, kind = guess["chat"], guess["kind"]
-    chat_store.hold_people(conn)
+    chat_store.hold_people(conn)  # before the import's row, which both change too
     chat_store.hold(conn, "telegram", cid)
-    why = gone(conn, "telegram", ParsedChat(cid, kind, None, None, "distinct_senders", f"user{cid}" if kind == "direct" else None))
-    if why:
+    guess = conn.execute("SELECT report->'owner_guess' FROM imports WHERE id = %s", (import_id,)).fetchone()[0] or guess
+    chat = ParsedChat(cid, kind, None, None, "distinct_senders", f"user{cid}" if kind == "direct" else None)
+    why, theirs = gone(conn, "telegram", chat), is_forgotten(conn, "telegram", guess["id"])
+    if why or theirs:
         guess = {k: v for k, v in guess.items() if k != "name"}
-    return {**guess, "chat": chat_key("telegram", cid)} if why == "forgotten" else guess
+    if why == "forgotten":
+        guess["chat"] = chat_key("telegram", cid)
+    if theirs and not guess["id"].startswith(PREFIX):
+        guess["id"] = suppression_key("telegram", guess["id"])
+    return guess
+
+
+def keep_guess(conn, import_id: int, guess: dict) -> None:
+    """Store owner_guess before anything of the import, so that one that is killed still says that it was a guess (#586).
+    In a transaction of its own: a Forget changes the same row, and write_chats waits for a Forget."""
+    conn.commit()
+    guess = _guess_now(conn, import_id, guess)
+    conn.execute("UPDATE imports SET report = %s WHERE id = %s", (Jsonb({"owner_guess": guess}), import_id))
+    conn.commit()
 
 
 def finish_import(conn, import_id: int, stats: ImportStats | None, status: str, error: str | None = None) -> None:
     s = stats or ImportStats()
     if s.owner_guess:
-        s = replace(s, owner_guess=_guess_now(conn, s.owner_guess))
+        s = replace(s, owner_guess=_guess_now(conn, import_id, s.owner_guess))
     conn.execute(
         """UPDATE imports SET finished_at = now(), messages_new = %s, messages_seen = %s, messages_updated = %s,
                   chats_skipped = %s, status = %s, error = %s, report = %s WHERE id = %s""",

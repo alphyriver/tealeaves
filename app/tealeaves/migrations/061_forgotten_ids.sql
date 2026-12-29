@@ -115,6 +115,10 @@ BEGIN
                                           to_jsonb(pg_temp.forgotten_hash('chat:' || (report->'owner_guess'->>'chat'))))
      WHERE coalesce(report->'owner_guess'->>'kind', 'direct') IN ('direct', 'bot')
        AND pg_temp.theirs(report->'owner_guess'->>'chat');
+    -- or they were the sender whom it took as you
+    UPDATE imports SET report = jsonb_set(report #- '{owner_guess,name}', '{owner_guess,id}',
+                                          to_jsonb(pg_temp.forgotten_hash(report->'owner_guess'->>'id')))
+     WHERE report->'owner_guess'->>'id' LIKE 'user%' AND pg_temp.theirs(substr(report->'owner_guess'->>'id', 5));
     UPDATE imports SET error = pg_temp.without_ids(error) WHERE error ~ '[0-9]' AND pg_temp.without_ids(error) <> error;
     UPDATE jobs SET last_error = pg_temp.without_ids(last_error)
      WHERE last_error ~ '[0-9]' AND pg_temp.without_ids(last_error) <> last_error;
