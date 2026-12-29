@@ -65,8 +65,8 @@ repository, follow [its own steps](older-installs.md#updating-it) instead, which
     docker compose up -d
     ```
 
-    If `.env` has no `COMPOSE_PROFILES` line, add the profiles you use to both, such as `docker compose --profile ollama up -d`,
-    or add the line.
+    If `.env` has no `COMPOSE_PROFILES` line, add it before these two, with the profiles you use, such as
+    `COMPOSE_PROFILES=ollama` for the bundled Ollama. Without it, they leave those services out.
 
 5. **Open Status.** It says when a setting needs a look and shows the worker carrying on.
 6. **Remove the old images** once all is well. `docker image ls` lists them; `docker image rm` with the old tag removes

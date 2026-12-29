@@ -528,6 +528,26 @@ def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):
         assert ok.status_code == 200 and len(ok.json()["result"]["tools"]) == 5
 
 
+@pytest.mark.parametrize("allowed, takes, refuses", [
+    ("tealeaves.lan:80,[::1]:80", ("tealeaves.lan", "tealeaves.lan:80", "[::1]", "[::1]:80"),
+     ("other.lan", "other.lan:80", "tealeaves.lan:8081", "[::2]")),
+    ("tealeaves.lan:8081", ("tealeaves.lan:8081",), ("tealeaves.lan", "tealeaves.lan:80")),
+    ("tealeaves.lan:8080", ("tealeaves.lan:8080",), ("tealeaves.lan", "tealeaves.lan:80")),
+    ("tealeaves.lan", ("tealeaves.lan",), ("tealeaves.lan:80",))])
+def test_only_port_80_may_be_left_out_of_the_host(conn, secrets, monkeypatch, allowed, takes, refuses):
+    """#586: with MCP_PUBLISH_PORT=80 clients send the host without its port, and were refused with 421."""
+    from starlette.testclient import TestClient
+    from tealeaves.mcp_server import server
+    (secrets / "mcp_token").write_text("server-secret")
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", allowed)
+    headers = {**MCP_HEADERS, "Authorization": "Bearer server-secret"}
+    with TestClient(server.build_app()) as mcp:
+        def status(host):
+            return mcp.post("/mcp", headers={**headers, "Host": host},
+                            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code
+        assert {h: status(h) for h in takes + refuses} == dict.fromkeys(takes, 200) | dict.fromkeys(refuses, 421)
+
+
 def test_heartbeat_keeps_going_after_a_failure(monkeypatch, caplog):
     from tealeaves.mcp_server import server
     beats = []

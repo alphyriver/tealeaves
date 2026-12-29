@@ -27,8 +27,9 @@ list, which is rougher than a model.
 
 **Downloads:** the images, about 5 GB.
 
-**It is ready when** the Overview opens after you sign in. Once you track someone, Status says that summaries are paused
-because the model server isn't answering. That is expected here, and nothing else waits for it.
+**It is ready when** the Overview opens after you sign in. Status says that no language model is set up and what that leaves
+out. Nothing else waits for one. On the Overview, two steps under "Setting up" need a model and stay open: press **Close this
+list** when you have done the others.
 
 ## Your own model server
 

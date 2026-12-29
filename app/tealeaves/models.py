@@ -241,6 +241,55 @@ def by_name(records: list[dict]) -> dict[str, dict]:
     return out
 
 
+# ---------------------------------------------------------------- whether there is a model at all (#586)
+
+NO_MODEL = "No language model is set up."
+CHOSEN = ("llm.base_url", "llm.model_server.kind", "llm.model_server.url", "llm.model_server.ids", "analysis.models.local",
+          "analysis.models.embed", "analysis.models.outside")   # one that isn't the default points at a model
+SERVER_LINES = ("LLM_API_BASE", "LLM_BASE_URL", *(f"{line}_API_BASE" for line, _model in LINES.values()))
+
+
+def set_up(conn, c) -> bool:
+    """Whether this install has, or ever had, a language model. Without one, only what is counted works, which is a normal
+    way to run it (docs/install/setups.md), so the pages say that instead of what is wrong. Anything that was set for a
+    model or seen of one counts: one that is down has to say so. Only for what the pages say, and never for what is sent."""
+    if os.environ.get("TEALEAVES_DEMO") == "1" or cfg.older_install():  # the second starts its Ollama by a flag, unseen here
+        return True
+    if any((os.environ.get(name) or "").strip() for name in (*SERVER_LINES, *(line for line, _model in LINES.values()))):
+        return True
+    if {"ollama", "*"} & _profiles() or cfg.outside_enabled(c):
+        return True
+    if any(c.get(key) not in (cfg.get_path(cfg.DEFAULTS, key), None, "") for key in CHOSEN):
+        return True
+    routes = recorded(conn)
+    if any(r and (not r.get("bundled") or r.get("model") != _shipped(a)) for a in _local(c) if (r := routes.get(a))):
+        return True   # a configuration of the gateway of one's own
+    return gate.ever_at_home(conn) or model_download.state(conn) is not None or health.ever_answered(conn) or conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM llm_usage) OR EXISTS (SELECT 1 FROM findings)
+               OR EXISTS (SELECT 1 FROM embeddings)""").fetchone()[0]
+
+
+def _profiles() -> set[str]:
+    return {p.strip() for p in os.environ.get("COMPOSE_PROFILES", "").split(",") if p.strip()}
+
+
+def _not_set_up(role: Role) -> Role:
+    """A row of the page on an install without a model: the reading model's says what sets one up, for all of them."""
+    role.state = "unset"
+    if role.id == "embeddings":
+        role.note = "Optional. The lines for the reading model set this one up too."
+    if role.id != "reader":
+        return role
+    role.note = "Optional. Everything that is counted works without one."
+    role.file, role.commands = ".env", [COMMAND]
+    role.line = f"COMPOSE_PROFILES={','.join([*sorted(_profiles()), 'ollama'])}"
+    role.more = ("That runs the bundled Ollama, which downloads its models by itself. For a model server of your own, put these "
+                 "in its place, with your server's address and models:",
+                 "LLM_API_BASE=http://192.168.1.20:8080/v1\nLLM_READER=openai/qwen2.5-14b-instruct\nLLM_EMBED=openai/bge-m3")
+    role.effect = "What was imported before is read then too, for the people you track. docs/install/setups.md says what each way needs."
+    return role
+
+
 # ---------------------------------------------------------------- where a model is set
 
 def _gateway_line(alias: str, model: str) -> dict:
@@ -559,6 +608,8 @@ def _reader(conn, c, routes, server, fresh) -> Role:
                 "can also check a request for names before it leaves.",
                 effect="Everything written from then on uses the new model. What is already written stays, and this page "
                        "then offers to make the summaries again and says how long that takes.")
+    if not set_up(conn, c):
+        return _not_set_up(role)
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type IS DISTINCT FROM 'embed'", alias)
     _through_gateway(role, conn, c, alias, routes, server, fresh)
     down = health.state(conn, alias)["down_since"]
@@ -609,6 +660,8 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
     role = Role("embeddings", "Search model", "Finds the conversations closest to a question, from their summaries. It "
                 "has to be an embedding model with 1,024 dimensions.",
                 effect="The search index is made again in the background with the new model.")
+    if c.get("analysis.embeddings", True) and not set_up(conn, c):
+        return _not_set_up(role)
     if not c.get("analysis.embeddings", True):
         role.state, role.note = "off", f"{cfg.env_name('analysis.embeddings')} is false, so questions find no conversations."
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type = 'embed'", alias)
@@ -627,6 +680,8 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
 def _comparison(conn, c, routes, server, fresh) -> Role:
     role = Role("comparison", "Second reading model", "Used only while you compare two models.",
                 never="Not used yet: no comparison has run", effect="Only the next comparison uses it.")
+    if not set_up(conn, c):
+        return _not_set_up(role)
     role.last = conn.execute(  # model-bakeoff keeps no usage: its comparison is a batch on the Checks page
         """SELECT max(created_at) FROM check_batches WHERE purpose = 'model'
              AND EXISTS (SELECT 1 FROM jsonb_each(sides) s WHERE s.value->>'label' = %s)""", (COMPARISON,)).fetchone()[0]
@@ -790,6 +845,8 @@ def needs_a_look(roles: list[Role]) -> str:
 
 def reader_words(conn, c) -> str:
     """The reader's model in a few words, for the list of sections."""
+    if not set_up(conn, c):
+        return "No model set up"
     alias = c.get("analysis.models.local") or "local-reader"
     routes, _server, _fresh = _routes(conn)
     model = (routes.get(alias) or {}).get("model") or (

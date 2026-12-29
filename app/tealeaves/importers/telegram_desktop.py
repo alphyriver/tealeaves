@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from psycopg.types.json import Jsonb
+
 from .. import config as cfg, db
 from ..privacy import own_names
 from ..privacy.forget import suppression_key
@@ -234,6 +236,8 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
         if told_by:  # kept with the import, so that its page can say who was taken as you
             name = next((m.sender_name for m in told_by.messages if m.sender_platform_id == me_id and m.sender_name), None)
             stats.owner_guess = {"id": me_id, "name": name, "chat": told_by.platform_chat_id, "kind": told_by.kind}
+            # stored with the first messages, so that an import that is killed still says it was a guess (#586)
+            conn.execute("UPDATE imports SET report = %s WHERE id = %s", (Jsonb({"owner_guess": stats.owner_guess}), iid))
         write_chats(conn, "telegram", "desktop_json", chats, me_id, iid, c, stats)
         read = [ch for ch in chats if ch.platform_chat_id in stats.chats]
         if apart and read:

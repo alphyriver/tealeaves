@@ -234,8 +234,9 @@ SETTINGS = [
     S("API_AUTH_HEADER", "deployment", "A header your proxy sets once someone has signed in there. Requests without it are "
       "refused"),
     S("MCP_BIND", "deployment", "The address the server for connected apps listens on"),
-    S("MCP_PUBLISH_PORT", "deployment", "That server's port"),
-    S("MCP_ALLOWED_HOSTS", "deployment", "The host names apps may reach it by"),
+    S("MCP_PUBLISH_PORT", "deployment", "That server's port, also in the address on the Apps page"),
+    S("MCP_ALLOWED_HOSTS", "deployment", "The host names apps may reach it by. By default, only this machine at "
+      "`MCP_PUBLISH_PORT`"),
     S("MCP_TRUSTED_PROXIES", "deployment", "The addresses the proxy in front of it connects from"),
     S("POSTGRES_BIND", "deployment", "The address Postgres listens on, for a Grafana outside this stack"),
     S("POSTGRES_PUBLISH_PORT", "deployment", "Postgres' port"),

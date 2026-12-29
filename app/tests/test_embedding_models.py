@@ -243,11 +243,16 @@ def test_another_alias_never_gets_the_recorded_model_of_the_one_before(conn, cha
 def test_an_indexing_with_nothing_to_do_doesnt_say_that_the_model_server_is_back(conn, monkeypatch):
     from tealeaves import health, jobs, worker
     said = []
-    monkeypatch.setattr(health, "mark_ok", lambda conn: said.append("up"))
+    monkeypatch.setattr(health, "mark_ok", lambda conn, *models: said.append("up"))
     for left, up in ((0, []), (2, ["up"])):
         jobs.enqueue(conn, "embed_sessions", {})
         conn.commit()
-        monkeypatch.setattr(worker, "run_job", lambda *a, left=left, **k: {"embedded": left})
+
+        def run(_conn, _c, llm, *_a, left=left, **_k):
+            llm.answered |= {llm.embed_alias} if left else set()
+            return {"embedded": left}
+
+        monkeypatch.setattr(worker, "run_job", run)
         worker.loop("gpu", threading.Event(), once=True)
         assert said == up
 

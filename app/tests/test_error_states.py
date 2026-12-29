@@ -133,7 +133,12 @@ def test_summaries_pause_while_the_model_server_is_down_and_carry_on(conn, secre
 
     conn.execute("UPDATE jobs SET run_after = now() WHERE id = %s", (jid,))
     conn.commit()
-    monkeypatch.setattr(worker, "run_job", lambda *a, **k: {"ok": True})
+
+    def answers(_conn, _c, llm, *_a, **_k):
+        llm.answered.add(llm.local_alias)
+        return {"ok": True}
+
+    monkeypatch.setattr(worker, "run_job", answers)
     worker.loop("gpu", threading.Event(), once=True)
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (jid,)).fetchone()[0] == "done"
     s = health.state(conn)

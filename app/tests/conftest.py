@@ -124,7 +124,20 @@ def _fresh_reader_place(request):
     gate._forget_place()
 
 
+@pytest.fixture(autouse=True)
+def _a_model_is_set_up(request):
+    """Pages say other things on an install that never had a language model (#586). A test's install has one, the bundled
+    Ollama as its .env would name it, unless it asks for none: pytest.mark.no_model."""
+    with pytest.MonkeyPatch.context() as patch:
+        if request.node.get_closest_marker("no_model"):
+            patch.delenv("COMPOSE_PROFILES", raising=False)
+        else:
+            patch.setenv("COMPOSE_PROFILES", "ollama")
+        yield
+
+
 def pytest_configure(config):
+    config.addinivalue_line("markers", "no_model: an install without a language model")
     config.addinivalue_line("markers", "real_reader_place: where your own model runs is asked, not taken as your network")
 
 
