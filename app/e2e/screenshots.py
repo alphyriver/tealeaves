@@ -842,6 +842,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
         ("people-skipped-group", "/people?q=Member+3-1&sort=name", {"skip_group": "Condo residents"}),
+        ("people-search-tracked", "/people?q=priya#everyone", {}),  # someone who isn't among everyone else (#587)
         ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
         ("people-selected-dark", "/people", {"select": 2, "dark": True}),
         ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
