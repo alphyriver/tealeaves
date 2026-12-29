@@ -19,6 +19,14 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
     docker compose exec backup tealeaves-backup.sh once
     ```
 
+    The folder on the server belongs to root. To copy a file out of it without `sudo`, see its name and take it through the
+    service, with that name in place of `NAME`:
+
+    ```bash
+    docker compose exec backup ls -t /backups/daily
+    docker compose cp backup:/backups/daily/NAME .
+    ```
+
     Two faults in 0.8.0 to 0.12.0 can stop this. 0.13.0 fixes both, and neither harms your data:
 
     - **It says "another backup is running", and none is.** Run `docker compose restart backup`, then the command above again.
@@ -31,8 +39,8 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
         docker compose exec backup tealeaves-backup.sh once
         ```
 
-        With the released images, run the `docker compose pull` of step 5 in place of the build, and add `--no-build` to
-        `docker compose up`. Copy the newest file to another place as above, and go on with the rest of step 5.
+        With the released images, first set `TEALEAVES_IMAGE` and `TEALEAVES_TAG` as step 5 says, then run its
+        `docker compose pull` in place of the build, and add `--no-build` to `docker compose up`. Copy the newest file to another place as above, and go on with the rest of step 5.
 
     Versions before 0.8.0 have no `backup` service. With one of those, let Postgres write the copy. It isn't encrypted, so keep it
     somewhere safe:

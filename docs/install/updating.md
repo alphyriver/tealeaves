@@ -15,6 +15,14 @@ repository, follow [its own steps](older-installs.md#updating-it) instead, which
     docker compose exec backup tealeaves-backup.sh once
     ```
 
+    The folder on the server belongs to root. To copy a file out of it without `sudo`, see its name and take it through the
+    service, with that name in place of `NAME`:
+
+    ```bash
+    docker compose exec backup ls -t /backups/daily
+    docker compose cp backup:/backups/daily/NAME .
+    ```
+
     Two faults in 0.12.0 can stop this. 0.13.0 fixes both, and neither harms your data:
 
     - **It says "another backup is running", and none is.** Run `docker compose restart backup`, then the command above again.
