@@ -211,11 +211,20 @@ def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
 
 def names_in_read_exports(conn, inbox: Path) -> None:
     """Once: your name from the exports that were read before it was kept (#548), as far as they are still in done/. Only
-    the start of each is read."""
+    the start of each is read. When the folder or a file couldn't be opened, all are looked at again at the next start; one
+    that is no export, or is damaged, won't get better."""
     if cfg.get_state(conn, OWN_NAMES_READ):
         return
-    for path in sorted((inbox / "done").glob("*")):
+    try:
+        paths = sorted((inbox / "done").iterdir())
+    except OSError as e:
+        log.warning("the exports in done/ can't be looked at for your name: %s", logs.what(e))
+        return
+    all_opened = True
+    for path in paths:
         try:
+            if path.is_dir():
+                os.listdir(path)  # an error here; looking for the export in it would find none
             if path.suffix.lower() == ".zip":
                 info = export_archive.read_json(path, telegram_desktop.account_information)
             else:
@@ -226,9 +235,11 @@ def names_in_read_exports(conn, inbox: Path) -> None:
                     info = telegram_desktop.account_information(f)
         except Exception as e:  # one that can't be read is no reason not to start
             log.warning("an export in done/ can't be looked at for your name: %s", logs.what(e))
+            all_opened = all_opened and not isinstance(e, OSError)
             continue
         own_names.keep_from_export(conn, info)
-    cfg.set_state(conn, OWN_NAMES_READ, True)
+    if all_opened:
+        cfg.set_state(conn, OWN_NAMES_READ, True)
 
 
 def scan_inbox(c: cfg.Config) -> list[dict]:

@@ -221,6 +221,9 @@ The names and usernames of your own accounts are kept as they are written, in a 
 - An export that was imported before 0.13.0 counts too, as long as it is still in the inbox's `done` folder. Otherwise upload the same export again: nothing is imported twice.
 - An HTML export and an export of one chat have no account information. There the sender who was taken to be you counts. From an export of one chat, that name goes when you delete the chat.
 - An account of yours that you forgot as a person isn't kept.
+- Parts of these names count too, as for a contact. A nickname of yours is matched whole only.
+- Someone else can have one of your names. Once their whole name is known or found, it gets their own stand-in, in lower case too.
+- While you have set no name, the app calls you Me, and your own model can write that in a summary. Where a summary, a reading or a follow-up goes out with stand-ins, it says Self instead.
 - When you train the name model, your names are marked as names in the messages it learns from, as your contacts' are.
 
 ## Forgetting someone

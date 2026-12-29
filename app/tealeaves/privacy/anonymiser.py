@@ -40,6 +40,7 @@ from cryptography.fernet import Fernet
 
 from .. import config as cfg
 from .. import logs
+from ..db import NO_NAME
 from ..llm import PlaceUnsaid
 from . import names as name_model
 from . import own_names
@@ -494,6 +495,18 @@ def structure_kept(raw: str, clean: str) -> bool:
         if not cs.strip() or speakers.setdefault(rs, cs) != cs:
             return False
     return len(set(speakers.values())) == len(speakers)
+
+
+_CALLED_ME = re.compile(rf"(?<![\w@#/]){NO_NAME}(?![\w@])")
+
+
+def _any_stand_in(surface: str) -> str:
+    """A pattern for surface with any stand-in where it has one."""
+    out, pos = [], 0
+    for m in TOKEN_RE.finditer(surface):
+        out += [re.escape(surface[pos:m.start()]), f"(?:{TOKEN_RE.pattern}|{re.escape(m.group(0))})"]
+        pos = m.end()
+    return "".join([*out, re.escape(surface[pos:])])
 
 
 def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
@@ -1049,13 +1062,11 @@ class Anonymiser:
             username = composed(username.lstrip("@"))
             entries.extend([("@" + username, tok), (username, tok)])
 
-        mine: list[str] = []  # your nicknames, which are names that an earlier import had you under as someone else
         for pid, name, nicks in rows:
             tok = tokens[pid]
             if not (pid == me and unnamed(name)):  # "me" is an ordinary word (#548)
                 add(name or "", tok)
             entries += [(composed(n), tok) for n in {*(nicks or [])} if n and not n.lower().startswith("unknown ")]
-            mine += (nicks or []) if pid == me else []
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         entries += [(composed(n.strip()), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
         for pid, username in handles:
@@ -1063,7 +1074,7 @@ class Anonymiser:
                 add_username(username, tokens[pid])
         # The names your accounts have, and their parts (#548). After the contacts', so that one you share stays theirs.
         names, usernames = own_names.known(self.conn)
-        for name in [*mine, *names]:
+        for name in names:
             add(name, SELF_TOKEN)
         for username in usernames:
             add_username(username, SELF_TOKEN)
@@ -1110,6 +1121,19 @@ class Anonymiser:
             self._names_apart = [(name_finder(apart(w), any_case=tok != "[NAME]"), tok, src, kind)
                                  for w, tok, src, kind in self._surfaces]
         return self._names_apart
+
+    def owner_as_self(self, written):
+        """What a model wrote, at any depth, with Self for you where it says Me: your own model is shown that word as your
+        name while you have none, and no other pass takes it for one (#548). Not in someone's words that it quotes, nor in a
+        longer known name."""
+        if isinstance(written, dict):
+            return {k: v if k == "quote" else self.owner_as_self(v) for k, v in written.items()}
+        if isinstance(written, list):
+            return [self.owner_as_self(v) for v in written]
+        if not isinstance(written, str) or not _CALLED_ME.search(text := composed(written)):
+            return written
+        names = [x[:2] for x in self._known_spans(text) if x[1] - x[0] > len(NO_NAME)]
+        return _CALLED_ME.sub(lambda m: m.group(0) if _inside(*m.span(), names) else SELF_TOKEN, text)
 
     # ---------- pass 2: Presidio ----------
     def _presidio_engine(self):
@@ -1378,6 +1402,9 @@ class Anonymiser:
         def not_in(spans: list[tuple], others: list[tuple]) -> list[tuple]:
             return [x for x in spans if not any(x[0] < o[1] and x[1] > o[0] for o in others)]
 
+        def over_another(x: tuple, spans: list[tuple]) -> bool:
+            return any(x[0] < y[1] and x[1] > y[0] and x[:2] != y[:2] for y in spans)
+
         def first_word(found: str) -> str:
             return re.split("['’]", found)[0].lower()
 
@@ -1397,34 +1424,47 @@ class Anonymiser:
             """Of what text has become, when its accents were apart."""
             return ApartView(cleaned) if has_loose_accents(text) else None
 
-        out = {}
+        def replaced(text: str, read: str, seen_apart: ApartView | None, spans: list[tuple]) -> tuple[str, list[Replacement]]:
+            """read, which is text composed, with its spans replaced."""
+            if caps:
+                # The rest of a word goes when a name was found only in a part of it, also after a number, which can be
+                # replaced itself.
+                words = capitalised(text, read, seen_apart, after_digits=True)
+                if seen_apart:
+                    words += seen_apart.composed_spans(capitalised(text, seen_apart.text, after_digits=True))
+                spans = spans + [
+                    (s, e, "person", "[NAME]" if numbered is None else number(read[s:e]), "caps") for s, e, *_ in words
+                    if any(x[0] < e and x[1] > s and (x[0] > s or x[1] < e) for x in spans)]
+            return self._apply(read, spans, rest)
+
+        out, originals = {}, {}
         for text in dict.fromkeys(texts):
             read = composed(text)
             seen_apart = view(text, read)
             spans = self._spans(read, seen_apart)
             if caps:
-                # Known names, which go first, take capitalised words from the check for those. Its other effects stay: a word
-                # replaced with its capital goes in lower case too, wherever no known name is found in that ...
+                # Known names, which go first, take capitalised words from the check for those. Its other effect stays: a word
+                # replaced with its capital goes in lower case too, wherever no known name is found in that.
                 for s, e, *_ in capitalised(text, read, seen_apart):
                     note_start(read, s, e)
                 for s, e, *_ in capitalised(text, seen_apart.text) if seen_apart else ():
                     note_start(seen_apart.text, s, e)
-                # ... and the rest of a word goes when a name was found only in a part of it, also after a number, which can
-                # be replaced itself.
-                words = capitalised(text, read, seen_apart, after_digits=True)
-                if seen_apart:
-                    words += seen_apart.composed_spans(capitalised(text, seen_apart.text, after_digits=True))
-                spans += [(s, e, "person", "[NAME]" if numbered is None else number(read[s:e]), "caps") for s, e, *_ in words
-                          if any(x[0] < e and x[1] > s and (x[0] > s or x[1] < e) for x in spans)]
-            out[text] = self._apply(read, spans, rest)
+            originals[text] = read, seen_apart, spans
+            out[text] = replaced(text, read, seen_apart, spans)
         if self._leaves:
             self._check_presidio()  # before the extra check, which can take minutes
-        new = len(out) > 1 and any(r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
+        # A name that was found around a shorter one that is known, "Zorbina Vexley" for one: the known one went first
+        around = any(x[4] in ("presidio", "name_model") and x[3] != "[NAME]" and over_another(x, spans)
+                     and not any(y[4] in ("known", "saved") and _inside(*x[:2], [y[:2]]) for y in spans)
+                     for _read, _view, spans in originals.values() for x in spans)
+        new = around or len(out) > 1 and any(
+            r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
         self.swept = sweep and self.llm is not None and self._reader_here()
+        finds: list[dict] = []
         if self.swept:
             if self.before_the_wait:
                 self.before_the_wait()
-            finds, self.sweep_down = [], None
+            self.sweep_down = None
             for piece in _together([cleaned for cleaned, _reps in out.values() if cleaned.strip()]):
                 finds += self._sweep_finds(piece)
                 if self.sweep_down:  # each piece could wait as long again, for a payload that is refused anyway
@@ -1436,6 +1476,19 @@ class Anonymiser:
             new = new or bool(finds)
         if new:  # as saved finds are matched: another text can have it in lower case, or be one where it was missed
             self._names = None
+            redone = []
+            for text, (read, seen_apart, before) in originals.items():
+                # Where one reaches over something that was replaced already, it is matched in the text as it was written,
+                # longest first: a shorter name in it, your own or a contact's, would leave the rest of it as it is
+                now = self._known_spans(read, seen_apart)
+                known = {x[:2] for x in before if x[4] in ("known", "saved")}
+                if any(x[:2] not in known and over_another(x, before) for x in now):
+                    out[text] = replaced(text, read, seen_apart, now + [x for x in before if x[4] not in ("known", "saved")])
+                    redone.append(text)
+            for text in redone if finds else ():
+                cleaned, reps = out[text]
+                cleaned, more = self._apply(cleaned, self._sweep_spans(cleaned, finds, view(text, cleaned)), rest)
+                out[text] = cleaned, reps + more
             for text, (cleaned, reps) in out.items():
                 cleaned, more = self._apply(cleaned, self._known_spans(cleaned, view(text, cleaned)), rest)
                 out[text] = (cleaned, reps + more)
@@ -1500,7 +1553,8 @@ class Anonymiser:
             surface = composed(surface.strip())
             kind = item.get("kind", "other")
             if TOKEN_RE.search(surface):
-                for m in re.finditer(re.escape(surface), text):
+                # Whichever stand-in is there: another one can have come in its place since the text was read
+                for m in re.finditer(_any_stand_in(surface), text):
                     spans += _words_beside_stand_ins(text, *m.span(), "llm_sweep", stand_ins, headers)
                 continue
             if not (one := _one_syllable(surface, view)) and refused_find(surface, self.loc):

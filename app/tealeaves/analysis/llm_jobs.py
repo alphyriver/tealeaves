@@ -164,9 +164,15 @@ class Ctx:
     def owner(self, route: str) -> str:
         """What a prompt on this route calls you. While your display name is only the placeholder, it isn't a name that the
         anonymiser replaces (#548), so a prompt with stand-ins says Self from the start."""
-        if db.unnamed(self.me_name) and (route == "outside" or self.moved or self.stand_ins):
-            return SELF_TOKEN
-        return self.me_name
+        return SELF_TOKEN if db.unnamed(self.me_name) and self._with_stand_ins(route) else self.me_name
+
+    def _with_stand_ins(self, route: str) -> bool:
+        return bool(route == "outside" or self.moved or self.stand_ins)
+
+    def by_a_model(self, route: str, text: str) -> str:
+        """A summary, note or follow-up as a prompt on this route has it: one with stand-ins says Self for you there too, as
+        its instructions do, also where it was written while you were called Me (#548)."""
+        return self.anon.owner_as_self(text) if self._with_stand_ins(route) else text
 
     def model_for(self, route: str) -> str:
         """The model a finding would record now, for a job's key and for what is still to do; a finding records the one
@@ -860,7 +866,8 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
         return {}
     version, template = load_prompt("follow_up_check")
     listing = "Follow-ups:\n" + "\n".join(
-        f"F{n} ({'me' if u['mine'] else 'them'}, {_fmt_time(u['from'] or u['checked_to'], ctx, sessions[0][1])}): {u['text']}"
+        f"F{n} ({'me' if u['mine'] else 'them'}, {_fmt_time(u['from'] or u['checked_to'], ctx, sessions[0][1])}): "
+        f"{ctx.by_a_model(ctx.route('open_loops'), u['text'])}"
         for n, u in enumerate(saved, 1)) + "\n\n"
     system = fill(template, owner=ctx.owner(ctx.route("open_loops")), other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
     bud = ctx.budget("open_loops", system, "follow_up_check")
@@ -961,8 +968,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     route, model = "local", ctx.llm.local_alias
     system = fill(template, owner=ctx.owner(ctx.route("topics")), other=other)
     bud = ctx.budget("topics", system)
-    texts = [tb.shorten(f"{ref} ({started.astimezone(ctx.tz):%Y-%m}): {p.get('summary', '')} "
-                        f"[topics: {', '.join(p.get('topics', []))}]", bud) for ref, started, p in lines]
+    texts = [tb.shorten(ctx.by_a_model(bud.route, f"{ref} ({started.astimezone(ctx.tz):%Y-%m}): {p.get('summary', '')} "
+                                       f"[topics: {', '.join(p.get('topics', []))}]"), bud) for ref, started, p in lines]
     batches = tb.pack(texts, bud, sep="\n", max_blocks=topics_per_call(bud, lines[-1][0]))
     failed: list[str] = []
     not_made = 0
@@ -1322,7 +1329,7 @@ def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_
         for n in res.get("notes", []):
             refs = [str(r) for r in n.get("refs", []) if str(r).strip()]
             if str(n.get("text", "")).strip():
-                notes.append(f"- {str(n['text']).strip()}" + (f" ({', '.join(refs)})" if refs else ""))
+                notes.append(f"- {ctx.by_a_model(bud.route, str(n['text']).strip())}" + (f" ({', '.join(refs)})" if refs else ""))
     return notes
 
 
@@ -1446,7 +1453,8 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     other = _name(ctx, pid)
     system = fill(template, owner=ctx.owner(ctx.route("person_labels")), subject=other, disagreements=5, disagreement_count=disagreements)
     body, sample, fit = _fit_profile(
-        ctx, "person_labels", system, other, [f"{ref}: {p.get('summary', '')}" for ref, _s, p in lines],
+        ctx, "person_labels", system, other,
+        [ctx.by_a_model(ctx.route("person_labels"), f"{ref}: {p.get('summary', '')}") for ref, _s, p in lines],
         f"Messages written by {other}:", _sample_messages(ctx, "m.sender_person_id = %s", (pid,), ref_by_session),
         "", [pid], ref_map.values())
     if chosen:
@@ -1508,7 +1516,8 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     system = fill(template, subject=ctx.owner(ctx.route("self_profile")))
     body, sample, fit = _fit_profile(
         ctx, "self_profile", system, "the people they talk to",
-        [f"S{i} (with {r[3]}): {r[2].get('summary', '')}" for i, r in enumerate(sessions, 1)],
+        [ctx.by_a_model(ctx.route("self_profile"), f"S{i} (with {r[3]}): {r[2].get('summary', '')}")
+         for i, r in enumerate(sessions, 1)],
         f"Messages written by {ctx.owner(ctx.route('self_profile'))}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [],
         ref_map.values())
     if chosen:
@@ -1717,8 +1726,8 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
 
 
 def _ask_lines(ctx: Ctx, rows) -> str:
-    return "\n".join(f"S{i} ({started.astimezone(ctx.tz):%Y-%m-%d}, with {who}): {p.get('summary', '')}"
-                     + (f" [topics: {', '.join(map(str, p.get('topics', [])))}]" if p.get("topics") else "")
+    return "\n".join(ctx.by_a_model(ctx.route("ask"), f"S{i} ({started.astimezone(ctx.tz):%Y-%m-%d}, with {who}): {p.get('summary', '')}"
+                                    + (f" [topics: {', '.join(map(str, p.get('topics', [])))}]" if p.get("topics") else ""))
                      for i, (_sid, started, who, p, *_rest) in enumerate(rows, 1))
 
 

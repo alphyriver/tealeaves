@@ -260,7 +260,7 @@ def _summaries(ctx, job: str, fixed: str, finding_id: int) -> str:
         """SELECT f.payload FROM sessions s
            JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE s.id = ANY(%s) ORDER BY s.started_at, s.id""", (sids,)).fetchall()
-    lines = [f"S{i}: {' '.join(str((p or {}).get('summary', '')).split())}" for i, (p,) in enumerate(rows, 1)]
+    lines = [ctx.anon.owner_as_self(f"S{i}: {' '.join(str((p or {}).get('summary', '')).split())}") for i, (p,) in enumerate(rows, 1)]
     return tb.shorten("\n".join(lines), tb.Budget(None, "outside", job, fixed))
 
 
@@ -286,7 +286,7 @@ def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
     if job == "check_traits":
         task["summaries"] = _summaries(ctx, job, instructions, finding_id)
     elif job == "check_pairs":
-        shown = (text_a, text_b) if a_first else (text_b, text_a)
+        shown = ctx.anon.owner_as_self([text_a, text_b] if a_first else [text_b, text_a])
         first, second = shown if look == 1 else shown[::-1]
         task["conversation"] = _transcript(ctx, job, "\n\n".join((instructions, first, second)), sid)
         task["summary_1"], task["summary_2"] = first, second

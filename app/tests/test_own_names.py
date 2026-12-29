@@ -2,17 +2,20 @@
 and the placeholder "Me" is no name (#548). Made-up names and numbers only. The tests with conn need DATABASE_URL."""
 import asyncio
 import json
+import re
 import zipfile
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from cryptography.fernet import Fernet
 
-from tealeaves import chats, check_jobs, importer_service, telegram_account as tg
+from tealeaves import chats, check_jobs, importer_service, people_merge, telegram_account as tg
 from tealeaves import config as cfg
 from tealeaves.analysis import llm_jobs
 from tealeaves.importers import telegram_desktop, telegram_html
-from tealeaves.privacy import forget, names_train, own_names
+from tealeaves.privacy import forget, gate, names_train, own_names
+from tealeaves.privacy.anonymiser import Anonymiser, Keyring
 from test_beside_other_scripts import _anon, _person, needs_db
 from test_cov_html_import import _msg as _html, _page, _write
 
@@ -20,6 +23,12 @@ pytestmark = needs_db
 ACCOUNT = {"user_id": 11, "first_name": "Zephyrine", "last_name": "Quillfeather", "username": "@zquill", "phone_number": "+65 0000 0000"}
 TEXT = "Thanks Zephyrine Quillfeather, ask zephyrine or @zquill. Tell me."
 CLEAN = "Thanks Self, ask Self or Self. Tell me."
+
+
+@pytest.fixture(autouse=True)
+def _key(monkeypatch):
+    key = Keyring(Fernet.generate_key().decode())
+    monkeypatch.setattr(Keyring, "load", classmethod(lambda _cls: key))
 
 
 def _message(n, sender, name, text="see you there"):
@@ -94,6 +103,23 @@ def test_a_name_you_share_with_a_contact_stays_theirs(conn):
     own_names.keep(conn, 11, "Zephyrine Quillfeather", [])
     a = _anon(conn)
     assert a.clean_text("zephyrine, Zephyrine Quillfeather", False)[0] == f"{a.person_token(pid)}, Self"
+
+
+def test_done_is_looked_at_again_when_it_or_a_file_couldnt_be_opened(conn, tmp_path, monkeypatch):
+    importer_service.names_in_read_exports(conn, tmp_path)  # no folder: a disk that isn't there yet
+    (tmp_path / "done").mkdir()
+    _export(tmp_path / "done")
+    opened = telegram_desktop.account_information
+
+    def fails(_f):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(telegram_desktop, "account_information", fails)
+    importer_service.names_in_read_exports(conn, tmp_path)
+    assert own_names.known(conn) == ([], []) and not cfg.get_state(conn, importer_service.OWN_NAMES_READ)
+    monkeypatch.setattr(telegram_desktop, "account_information", opened)
+    importer_service.names_in_read_exports(conn, tmp_path)
+    assert _clean(conn) == CLEAN and cfg.get_state(conn, importer_service.OWN_NAMES_READ)
 
 
 def test_a_username_right_beside_your_stand_in(conn):
@@ -200,8 +226,94 @@ def test_the_name_that_an_html_export_showed(conn, tmp_path):
 
 def test_a_name_an_earlier_import_had_you_under_counts_with_its_parts(conn):
     me = _me(conn)
-    conn.execute("UPDATE persons SET nicknames = '{Zephyrine Quillfeather}' WHERE id = %s", (me,))
+    pid = _person(conn, "Zephyrine Quillfeather")
+    conn.execute("UPDATE persons SET nicknames = '{My Other Phone}' WHERE id = %s", (pid,))
+    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'user11')", (pid,))
+    people_merge.claim_own_handle(conn, "telegram", "user11", me)
     assert _clean(conn, "Zephyrine Quillfeather, quillfeather") == "Self, Self"
+    assert _clean(conn, "my other phone, the phone is broken") == "Self, the phone is broken"
+
+
+def test_your_nicknames_are_matched_whole(conn):
+    me = _me(conn)
+    conn.execute("UPDATE persons SET nicknames = '{My Other Phone,Best Friend}' WHERE id = %s", (me,))
+    assert _clean(conn, "Best Friend, the phone is broken, my best shoes") == "Self, the phone is broken, my best shoes"
+
+
+# ---------- someone else who has one of your names ----------
+
+class _Finds:
+    """A name model that finds these, written like this."""
+    def __init__(self, *names):
+        self.names = names
+
+    def find(self, texts):
+        return [[(m.start(), m.end(), .9) for n in self.names for m in re.finditer(re.escape(n), t)] for t in texts]
+
+
+class _Reads(_Finds):
+    """An extra check that finds them."""
+    def complete_json(self, _job, messages, **_k):
+        return {"items": [{"text": n, "kind": "person"} for n in self.names if n in messages[1]["content"]]}
+
+
+@pytest.mark.parametrize("yours,theirs,texts,clean", [
+    ("Zorbina Quellmark", "Zorbina Vexley", ["Met Zorbina Vexley today", "zorbina vexley is late"], ["Met {0} today", "{0} is late"]),
+    ("Zorbina Quellmark", "Zorbina Hope", ["Met Zorbina Hope today", "zorbina hope is late"], ["Met {0} today", "{0} is late"]),
+    ("Orlan Ng", "Ng Ho", ["Saw Ng Ho", "Ng Ho and ng ho"], ["Saw {0}", "{0} and {0}"]),
+    ("Quellmark Zorbina", "Vexley Zorbina", ["Met Vexley Zorbina", "hi vexley zorbina, zorbina"], ["Met {0}", "hi {0}, Self"]),
+    ("Zorbina Quellmark", "Zorbina Vexley", ["Met Zorbina Vexley. zorbina vexley is late"], ["Met {0}. {0} is late"]),
+    ("Zorbina Quellmark", "Zorbina Vexley", ["Zorbina Vexley", "zorbina vexley e\u0301t"], ["{0}", "{0} \u00e9t"]),
+])
+@pytest.mark.parametrize("caps", [False, True])
+@pytest.mark.parametrize("contact", [False, True])
+def test_someone_with_your_first_name_keeps_nothing_in_the_text(conn, yours, theirs, texts, clean, caps, contact):
+    _me(conn)
+    pid = _person(conn, yours) if contact else own_names.keep(conn, 11, yours, [])
+    a = Anonymiser(conn, cfg.Config(cfg.DEFAULTS), llm=None, name_detector=_Finds(theirs))
+    out = a.pseudonymise(texts, "mcp:x", sweep=False, caps=caps).payload
+    them = a.token_for("person", theirs, "name_model")
+    mine = a.person_token(pid) if contact else "Self"
+    assert out == [t.format(them).replace("Self", mine) for t in clean]
+    assert not any(map(a.known_left, out))
+
+
+def test_the_extra_check_finds_someone_with_part_of_your_name(conn, monkeypatch):
+    monkeypatch.setattr(gate, "reader_on_network", lambda *_a, **_k: True)
+    _me(conn)
+    own_names.keep(conn, 11, "Orlan Ng", [])
+    a = Anonymiser(conn, cfg.Config(cfg.DEFAULTS), llm=_Reads("ng vexley", "Kelvane"), name_detector=None)
+    out = a.pseudonymise(["saw ng vexley and Kelvane", "Ng Vexley and Kelvane left"], "mcp:x", sweep=True).payload
+    them, other = (a.token_for("person", n, "llm_sweep") for n in ("ng vexley", "Kelvane"))
+    assert out == [f"saw {them} and {other}", f"{them} and {other} left"]
+
+
+# ---------- what a model wrote while you were called Me ----------
+
+def test_a_models_text_says_self_where_it_goes_out(conn):
+    _me(conn)
+    pid = _person(conn, "Me Linh")
+    a = _anon(conn)
+    said = {"summary": "Me asked Me Linh; Me's reply, tell me", "quote": "Me too", "refs": [1, "S1"], "by": "x@Me @Me Me@x"}
+    assert a.owner_as_self(said) == {"summary": "Self asked Me Linh; Self's reply, tell me", "quote": "Me too", "refs": [1, "S1"],
+                                     "by": "x@Me @Me Me@x"}
+    assert a.clean_text(a.owner_as_self("Me asked Me Linh"), False)[0] == f"Self asked {a.person_token(pid)}"
+
+
+@pytest.mark.parametrize("route,stand_ins,out", [("outside", False, "Self"), ("local", True, "Self"), ("local", False, "Me")])
+def test_a_prompt_has_the_same_word_for_you_in_a_summary(conn, route, stand_ins, out):
+    _me(conn)
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"own_model_reads": "stand_ins" if stand_ins else "names"}}))
+    ctx = llm_jobs.Ctx(conn, c, None, job_id=None)
+    assert ctx.by_a_model(route, "S1: Me asked Orlan") == f"S1: {out} asked Orlan"
+
+
+def test_a_check_task_says_self_in_the_texts_to_compare(conn, monkeypatch):
+    _me(conn)
+    ctx = llm_jobs.Ctx(conn, cfg.Config(cfg.DEFAULTS), None, job_id=None)
+    monkeypatch.setattr(check_jobs, "_transcript", lambda *_a: "")
+    task = check_jobs._raw_task(ctx, "check_pairs", (1, 1, [], "Me asked", "Orlan told Me", True, None), 1)
+    assert (task["summary_1"], task["summary_2"]) == ("Self asked", "Orlan told Self")
 
 
 # ---------- Forget and training ----------
