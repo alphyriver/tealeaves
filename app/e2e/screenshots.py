@@ -299,13 +299,13 @@ def _photos_only(seeded: dict, on: bool) -> None:
     from tealeaves import db
     people = list(seeded["people"].values())
     with db.tx() as conn:
-        conn.execute("DELETE FROM findings WHERE prompt_version = 'photos-only'")
+        conn.execute("DELETE FROM findings WHERE job_key LIKE 'photos-only|%'")
         conn.execute("DELETE FROM sessions WHERE content_hash = 'photos-only'")
         conn.execute("DELETE FROM messages WHERE platform_message_id LIKE 'photos-only-%'")
-        conn.execute("UPDATE persons SET tracked = %s WHERE display_name = 'Hannah Lee'", (on,))
+        conn.execute("UPDATE persons SET tracked = %s WHERE display_name = 'Hannah Lee' AND tracked <> %s", (on, on))
         if on:
             conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
-                SELECT 'summary', 'photos-only|' || s.id, p.id, s.chat_id, s.id, 'local', 'local-reader', 'photos-only', '{}'
+                SELECT 'summary', 'photos-only|' || s.id, p.id, s.chat_id, s.id, 'local', 'local-reader', 'v', '{}'
                 FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct'
                 JOIN persons p ON p.id = ch.counterpart_person_id AND p.tracked
                 WHERE NOT EXISTS (SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL)""")

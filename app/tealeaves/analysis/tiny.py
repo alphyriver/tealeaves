@@ -31,11 +31,23 @@ def skipped_sql(c, alias: str = "s") -> str:
             f" AND km.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at AND km.body ~* '{KEEP_RE}'))")
 
 
+def has_text_sql(alias: str = "s") -> str:
+    """A SQL condition, true for a session with text in it. One of photos or voice messages alone gives a model nothing to
+    read, so it gets no summary (#599)."""
+    return (f"EXISTS (SELECT 1 FROM messages tm WHERE tm.chat_id = {alias}.chat_id AND tm.body <> ''"
+            f" AND coalesce(tm.media_type, '') <> 'service' AND tm.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at)")
+
+
 def to_read_sql(c, alias: str = "s") -> str:
     """A SQL condition, true for a session that gets a summary once its turn comes, when its person's are made at all:
     it isn't skipped and has text in it."""
-    return (f"(NOT {skipped_sql(c, alias)} AND EXISTS (SELECT 1 FROM messages tm WHERE tm.chat_id = {alias}.chat_id AND tm.body <> ''"
-            f" AND coalesce(tm.media_type, '') <> 'service' AND tm.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at))")
+    return f"(NOT {skipped_sql(c, alias)} AND {has_text_sql(alias)})"
+
+
+def need_none(short: int, no_text: int) -> str:
+    """How many sessions get no summary, in words: "2 short ones and 1 without text need none", or "" when there are none."""
+    said = ([f"{short:,} short one{'s' if short != 1 else ''}"] if short else []) + ([f"{no_text:,} without text"] if no_text else [])
+    return f"{' and '.join(said)} need{'s' if short + no_text == 1 else ''} none" if said else ""
 
 
 WANTED = """FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id

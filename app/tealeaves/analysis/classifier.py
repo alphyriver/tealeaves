@@ -191,6 +191,20 @@ def classify_pending(conn, c, limit: int = 5000) -> int:
     return len(ids)
 
 
+def queue_unscored(conn) -> bool:
+    """Queue the messages that count on Status and have no score, though nothing would score them: up to 0.13.0 an edit that
+    left the text as it was took the score away for good (#599). Returns whether any message waits for a score."""
+    conn.execute(
+        """INSERT INTO message_rescore (message_id)
+           SELECT m.id FROM messages m JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+           WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
+             AND NOT EXISTS (SELECT 1 FROM message_scores s WHERE s.message_id = m.id)
+           ON CONFLICT DO NOTHING""")
+    return conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM message_rescore q JOIN messages m ON m.id = q.message_id
+                          JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded)""").fetchone()[0]
+
+
 def active_model(conn) -> tuple[str, str] | None:
     """The classifier whose scores the metrics use: the one with the most scored messages."""
     return conn.execute(

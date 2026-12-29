@@ -23,7 +23,7 @@
 {% if c.pull == 'out' %}<span class="muted">Kept out</span>{% if can_edit %}
 <form class="pulls" method="post" action="/chats/pulling" hx-post="/chats/pulling" hx-target="closest tr" hx-select="#{{ c.key }}" hx-swap="outerHTML" hx-select-oob="#chats-said:innerHTML,{{ shared }}">
 {{ which(c) }}{{ kept(**kwargs) }}<button id="pull-{{ c.key }}" name="pull" value="in">Include again<span class="visually-hidden">: {{ c.title or 'this chat' }}</span></button></form>{% endif %}
-{% elif not c.switch %}<span class="muted" id="pull-{{ c.key }}" tabindex="-1">{{ 'Uploaded once' if c.once else 'Not pulled' }}</span>
+{% elif not c.switch %}<span class="muted" id="pull-{{ c.key }}" tabindex="-1">{{ 'Uploaded only' if c.once else 'Not pulled' }}</span>
 {% elif not can_edit %}<span class="muted">{{ pulled_when if c.pull == 'night' else 'Not pulled' }}</span>
 {% else %}{% call pull_switch(c, shared ~ ',#note-' ~ c.key, **kwargs) %}<span class="narrow" aria-hidden="true">Pull</span><span class="visually-hidden">Pull {{ c.title or 'this chat' }}</span>{% endcall %}{% endif %}
 {% endmacro %}

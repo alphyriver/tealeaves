@@ -12,7 +12,8 @@ be used together. WhatsApp and Instagram exports are planned.
 
 If an upload breaks off, upload the export again. The half that was saved is deleted by itself within a quarter of an hour.
 
-Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
+Importing the same export again does nothing, and a newer one adds only new and edited messages. A message deleted in
+Telegram since then stays in tealeaves. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 
 By default, channels, bots and groups of more than 50 members are skipped. To change that, use "Also import" and "Largest group

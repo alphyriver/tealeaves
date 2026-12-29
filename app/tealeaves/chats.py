@@ -117,6 +117,9 @@ def let_in(conn, chat_id: int) -> bool:
                         (chat_id,)).fetchone():
         return False
     _requeue(conn, chat_id)
+    if conn.execute("""SELECT EXISTS (SELECT 1 FROM message_rescore q JOIN messages m ON m.id = q.message_id
+                                      WHERE m.chat_id = %s)""", (chat_id,)).fetchone()[0]:
+        jobs.enqueue(conn, "classify", {}, priority=20)  # kept out before its messages had a mood (#599)
     return True
 
 

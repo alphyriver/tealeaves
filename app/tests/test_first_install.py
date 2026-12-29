@@ -189,6 +189,7 @@ def test_the_steps_of_an_import_say_what_needs_a_model(conn, monkeypatch):
     assert page.count("Needs a language model") == 2 and "The worker is writing conversation summaries" not in page
     assert "Not summarised yet" not in _flat(_client().get("/").text)
     monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
+    monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)
     page = _flat(_client().get("/status").text)
     assert "Needs a language model" not in page and "The worker is writing conversation summaries" in page
     assert "Not summarised yet" in _flat(_client().get("/").text)
