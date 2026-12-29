@@ -134,8 +134,8 @@
 {% endif %}
 {% if sec.id == 'server' %}
 <h3 class="less" id="files">Set in files</h3>
-<p class="key">These are lines in <code>.env</code>, or keys in config.yaml, which <code>.env</code> wins over. After a change, run
-<code>docker compose up -d</code>. Passwords and keys are {% if older_install() %}files in <code>app/secrets</code>{% else %}lines of their own in <code>.env</code>{% endif %} and never show here.</p>
+<p class="key">These are lines in <code>.env</code>, or keys in config.yaml, which <code>.env</code> wins over. After a change in
+<code>.env</code>, run <code>docker compose up -d</code>, and after one in config.yaml, <code>docker compose restart</code>. Passwords and keys are {% if older_install() %}files in <code>app/secrets</code>{% else %}lines of their own in <code>.env</code>{% endif %} and never show here.</p>
 {% for title, rows in others %}<details class="server-yaml"><summary>{{ title }}: {{ rows|length }}</summary>
 {% if title == 'Models' %}<p class="key">Which model does what, and whether it works, is under <a href="/settings/models">Models</a>.</p>
 {% endif %}

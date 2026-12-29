@@ -244,6 +244,22 @@ def test_settings_show_the_readers_address_without_a_password_in_it(monkeypatch)
     assert _now(c, "llm.model_server.kind") == "openai" and _now(c, "llm.model_server.url") == "http://192.168.1.21:8080/v1"
 
 
+def test_settings_say_where_an_unset_model_server_comes_from(monkeypatch):
+    """#395: not "the default" beside a value that isn't the default."""
+    from tealeaves.api.settings_page import others
+
+    def said(c):
+        rows = {r["key"]: r for r in dict(others(c, set()))["Models"]}
+        return [(rows[f"llm.model_server.{k}"]["now"], rows[f"llm.model_server.{k}"]["source"]) for k in ("kind", "url")]
+
+    monkeypatch.delenv("READER_API_BASE", raising=False)
+    assert said(conf({})) == [("ollama", "the default"), ("http://ollama:11434", "the bundled Ollama")]
+    monkeypatch.setenv("READER_API_BASE", "http://192.168.1.21:8080/v1")
+    monkeypatch.setenv("READER_MODEL", "openai/reader")
+    lines = "the reading model's lines in .env"
+    assert said(conf({})) == [("openai", lines), ("http://192.168.1.21:8080/v1", lines)]
+
+
 def test_none_kind_and_unreachable_server_record_nothing(monkeypatch, secrets):
     seen = make_calls(monkeypatch)
     assert runs.model_server_models(conf({"model_server": {"kind": "none", "url": "http://x"}})) is None

@@ -9,6 +9,7 @@ reached from Account.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -406,13 +407,20 @@ def _now(c: cfg.Config, key: str) -> str:
     return _said(c.get(key))
 
 
+def _source(c: cfg.Config, key: str, source: str, now: str) -> str:
+    """Where the value now comes from. An unset model server is the reading model's own (runs.model_server)."""
+    if source == "default" and key in ("llm.model_server.kind", "llm.model_server.url") and now != _said(c.get(key)):
+        return "the reading model's lines in .env" if os.environ.get("READER_API_BASE") else "the bundled Ollama"
+    return SOURCES[source]
+
+
 def others(c: cfg.Config, ui: set[str]) -> list[tuple[str, list[dict]]]:
     """The settings without a control on this page, by group: what each is, its value now and its default."""
     yaml, out = set(cfg.flatten(cfg.own_yaml())), []
     for group, (title, _about) in settings_list.GROUPS.items():
-        rows = [{"name": s.name, "what": rich(f"{s.what}. {s.again}".strip()), "key": s.key, "now": _now(c, s.key),
+        rows = [{"name": s.name, "what": rich(f"{s.what}. {s.again}".strip()), "key": s.key, "now": (now := _now(c, s.key)),
                  "default": _said(settings_list.default(s.key, here=True)),
-                 "source": SOURCES[settings_list.source(c, ui, yaml, s.key)], "line": cfg.env_name(s.key),
+                 "source": _source(c, s.key, settings_list.source(c, ui, yaml, s.key), now), "line": cfg.env_name(s.key),
                  "elsewhere": settings_list.ELSEWHERE.get(s.key)}
                 for s in settings_list.SETTINGS
                 if s.group == group and s.key not in FIELDS and not settings_list.in_env_only(s.key)]
