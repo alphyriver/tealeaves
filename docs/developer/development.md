@@ -84,9 +84,26 @@ with `--profile ollama`, or point LiteLLM at the stand-in).
 
 The docs are sorted by who reads them, and [`docs/README.md`](../README.md) lists every page:
 
-- `install/` and `guides/` are for someone running tealeaves. They never need a page under `developer/`.
+- `quick-start.md` and `help.md` are for someone new, and `using/` has a page for each thing the app does.
+- `install/` and `guides/` are for someone running tealeaves. Nobody using or running it needs a page under `developer/`.
 - `reference/` says exactly what the app does and promises. Tests compare parts of it with the code.
 - `developer/` is for changing the code, and `developer/history/` for what is no longer current.
+
+The menu of the website, and the lists in `docs/README.md`, go by what a reader wants to do, not by folder. So a page can change its
+place in the menu without a new address.
+
+Ten rules for a page:
+
+1. It answers one question, and its first sentence says which.
+2. What most people need comes first. Exceptions come last, or on a page of their own.
+3. Steps are numbered. Each says what to do, then what you should see.
+4. It has up to about 1,000 words. Split a longer one, except a reference list.
+5. A page in `using/` has the same parts each time: what it is for, where it is, how to use it, what it needs, how far to trust it.
+6. Features have the names that they have in the app's menu.
+7. It has one picture where that saves words, in light and dark, with alt text, from the demo's invented data.
+8. A note box is only for something that can lose data, let something out or stop a step. At most two a page.
+9. A command can be copied as it is, and example values are plainly examples.
+10. It ends with where to go next.
 
 They are also a website, <https://tealeaves.pages.dev/>, built with [Zensical](https://zensical.org/) from `zensical.toml`, with
 its colours in `docs/assets/site.css` and its templates in `docs-site/`. To see it while you write, from the repository's folder:
@@ -96,6 +113,10 @@ python -m venv .venv-docs && .venv-docs/bin/pip install --require-hashes -r app/
 .venv-docs/bin/zensical serve             # http://localhost:8000
 .venv-docs/bin/zensical build --strict    # what CI runs: fails on a broken link
 ```
+
+A picture is written twice, one line under the other: the light one with `#gh-light-mode-only` at the end of its address, the dark one with
+`#gh-dark-mode-only`. GitHub and the website then show the one that fits. A `<picture>` can't follow the website's own
+light and dark switch, so use it only for the logo, which the website hides.
 
 Two things look right on GitHub and wrong on the website, so a test looks for them. What belongs to a list item is indented by
 four spaces a level, and a blank line comes before a list. A link out of `docs/` has the file's address on GitHub. A new page goes

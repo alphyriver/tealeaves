@@ -17,13 +17,29 @@ not_in_nav = """
 /developer/history/*
 """
 nav = [
-  { "Home" = "README.md" },
+  { "Start" = [
+    { "Home" = "README.md" },
+    "quick-start.md",
+    "install/demo.md",
+    "install/first-steps.md",
+    "help.md",
+  ] },
+  { "Using tealeaves" = [
+    "using/overview-and-follow-ups.md",
+    "using/conversations.md",
+    "using/person.md",
+    "using/you.md",
+    "using/search.md",
+    "using/ask.md",
+    "using/findings-and-checks.md",
+    "guides/importing.md",
+    "guides/outside-models-and-mcp.md",
+    "guides/run-exports-and-notebooks.md",
+  ] },
   { "Install" = [
     "install/requirements.md",
-    "install/demo.md",
     "install/setups.md",
     "install/install.md",
-    "install/first-steps.md",
     "install/settings.md",
     "install/local-models.md",
     "install/switching-models.md",
@@ -31,23 +47,23 @@ nav = [
     "install/older-installs.md",
     "install/postgres.md",
   ] },
-  { "Guides" = [
-    "guides/importing.md",
+  { "Running it" = [
+    "guides/backups.md",
     "guides/signing-in.md",
     "guides/reverse-proxy.md",
-    "guides/backups.md",
     "guides/dashboards.md",
     "guides/name-model.md",
-    "guides/outside-models-and-mcp.md",
-    "guides/run-exports-and-notebooks.md",
     "guides/troubleshooting.md",
+  ] },
+  { "Privacy" = [
+    "reference/privacy.md",
+    "reference/threat-model.md",
   ] },
   { "Reference" = [
     "reference/settings.md",
-    "reference/privacy.md",
-    "reference/threat-model.md",
     "reference/metrics-reference.md",
     "reference/stability.md",
+    { "Release notes on GitHub" = "https://github.com/kissahq/tealeaves/releases" },
   ] },
   { "Developer" = [
     "developer/architecture.md",
