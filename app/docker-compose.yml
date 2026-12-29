@@ -295,6 +295,7 @@ services:
       GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"   # no plugin updates at each start
       # not downloaded at the first start: apps of Grafana's own that the dashboards don't use
       GF_PLUGINS_DISABLE_PLUGINS: grafana-advisor-app,grafana-assistantonboarding-app,grafana-exploretraces-app,grafana-lokiexplore-app,grafana-metricsdrilldown-app,grafana-pyroscope-app
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"   # plugins are checked with the built-in key, none fetched
       GF_SECURITY_DISABLE_GRAVATAR: "true"   # no avatar from gravatar.com for a hash of a user's email address
       GF_NEWS_NEWS_FEED_ENABLED: "false"   # no news from grafana.com on the home page
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/tealeaves/grafana_admin_password

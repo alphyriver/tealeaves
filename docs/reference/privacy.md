@@ -31,7 +31,7 @@ What tealeaves connects to outside your server, and what goes there. The web pag
 
 An AI client isn't in the list because it connects to tealeaves, and not the other way round. The Grafana that comes with an install [built from source](../developer/build-from-source.md) or with `app/docker-compose.yml` downloads the plugin that draws some of the dashboards' panels from `grafana.com` and its storage, the first time it starts.
 
-The compose files switch off what else the model gateway (LiteLLM), the bundled Ollama and that Grafana would fetch or send by themselves: lists of models and prices, suggested models, usage statistics, update checks, other plugins, profile pictures and news. If you run one of these programs from your own files, it does as you set it up.
+The compose files switch off what else the model gateway (LiteLLM), the bundled Ollama and that Grafana would fetch or send by themselves: lists of models and prices, suggested models, usage statistics, update checks, other plugins, plugin signing keys, profile pictures and news. If you run one of these programs from your own files, it does as you set it up.
 
 ## What can leave the server
 

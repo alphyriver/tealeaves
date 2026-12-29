@@ -451,6 +451,7 @@ def test_the_bundled_programs_fetch_nothing_the_app_doesnt_use():
     """#529: LiteLLM, Ollama and Grafana each contact the internet by themselves unless told not to."""
     grafana = {"GF_ANALYTICS_REPORTING_ENABLED": "false", "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
                "GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES": "false", "GF_PLUGINS_PREINSTALL_AUTO_UPDATE": "false",
+               "GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED": "true",
                "GF_SECURITY_DISABLE_GRAVATAR": "true", "GF_NEWS_NEWS_FEED_ENABLED": "false"}
     want = {"berriai/litellm": {"LITELLM_OFFLINE_MODE": "true"},
             "ollama/ollama": {"OLLAMA_NO_CLOUD": "${OLLAMA_NO_CLOUD:-1}"},
