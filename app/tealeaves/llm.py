@@ -16,7 +16,7 @@ import httpx
 import jsonschema
 
 from . import config as cfg
-from . import logs
+from . import model_errors
 
 log = logging.getLogger(__name__)
 TOKENIZE_RETRY_SECONDS = 60  # after a failed /tokenize, estimate this long before asking again (#186)
@@ -30,7 +30,8 @@ ROUTES_AGAIN_TIMEOUT = 3   # and once it was slower than that: the same client d
 
 class LLMError(RuntimeError):
     """A model call that failed. status is the gateway's HTTP status when it answered with one, so a caller can say
-    what happened without quoting the gateway's reply (#64)."""
+    what happened without quoting the gateway's reply (#64). The message is kept and logged, so it is always in the app's
+    own words and never quotes the gateway, the model server or the answer (model_errors, #568)."""
 
     def __init__(self, *args, status: int | None = None):
         super().__init__(*args)
@@ -81,6 +82,10 @@ class NamesUnchecked(PlaceUnknown):
     read text for names now (#467). The job waits until it can."""
 
 
+class OddAnswer(LLMError):
+    """Something answered with a 200, but not in the shape of a chat or an embedding answer."""
+
+
 class ModelTooSlow(LLMError):
     """The model didn't answer in time, though its server is up as far as is known. The try counts, so a job that is
     always too slow fails instead of being asked for ever (#334). server_up: the server answered when asked."""
@@ -95,20 +100,6 @@ class NotOnYourNetwork(LLMError):
     or the gateway doesn't say where it runs (#408). Asking again changes nothing until the address does."""
 
 
-# How LiteLLM words a model server it can't reach, in the body of its 500.
-_UNREACHABLE = ("APIConnectionError", "Connection refused", "ConnectError", "connect error", "Cannot connect",
-                "Name or service not known", "timed out", "Timeout")
-
-
-def _unreachable(status: int, text: str) -> bool:
-    return status in (502, 503, 504) or (status == 500 and any(w.lower() in text.lower() for w in _UNREACHABLE))
-
-
-# How model servers word that they don't have a model: Ollama and llama-server's router "not found", vLLM "does not
-# exist", and others OpenAI's code. Any of these can also be about something else, so LLM._missing looks further.
-_NO_MODEL = re.compile(r"model .{1,200}? not found|model .{1,200}? does not exist|model_not_found", re.I)
-
-
 def _names_as_missing(text: str, model: str) -> bool:
     """Whether the answer says it of this very model. An account that may not use a model is told so in one breath with
     that it may not exist, which says nothing."""
@@ -116,17 +107,8 @@ def _names_as_missing(text: str, model: str) -> bool:
                                      text, re.I) is not None
 
 
+ODD = (KeyError, IndexError, TypeError, ValueError, AttributeError)  # what reading an answer of another shape raises
 SLOW_SECONDS = 10  # a gateway that reports a timeout sooner than this didn't wait for a slow model
-
-
-def _gave_up(status: int, text: str) -> bool:
-    """Whether the gateway's answer says it stopped waiting: LiteLLM's 408, a proxy's 504, or a 500 that says so."""
-    return status in (408, 504) or (status == 500 and ("timed out" in text.lower() or "timeout" in text.lower()))
-
-
-# How model servers and the gateway word a prompt that is longer than the window, in the body of a 400, 413 or 500.
-_TOO_LONG = ("context size", "context_size", "context length", "context_length", "context window", "contextwindow",
-             "prompt is too long")
 
 
 def _only_slow(e: ModelServerDown) -> bool:
@@ -139,7 +121,7 @@ def _only_slow(e: ModelServerDown) -> bool:
 
 def _too_long(status: int, text: str) -> str | None:
     """What to say when the answer is that the prompt doesn't fit, else None. Only numbers are taken from the answer."""
-    if status not in (400, 413, 500) or not any(w in text.lower() for w in _TOO_LONG):
+    if status not in (400, 413, 500) or not any(w in text.lower() for w in model_errors.TOO_LONG):
         return None
     prompt, window = (re.search(rf"{name}\W+(\d+)", text) for name in ("n_prompt_tokens", "n_ctx"))
     if status == 500 and not (prompt and window and int(prompt[1]) >= int(window[1])) \
@@ -479,7 +461,7 @@ class LLM:
         gateway has the server's key, or says nothing, the answer has to name this very model. Anything less sure is an
         error like any other, whose job fails after its tries."""
         from . import model_download, models
-        if status not in (400, 404, 500) or not _NO_MODEL.search(text):
+        if status not in (400, 404, 500) or not model_errors.NO_MODEL.search(text):
             return None
         if alias in model_download.in_use(self.c) and (gone := model_download.missing(self.c, [alias])):
             return ModelMissing("the model server doesn't have this model yet", alias=alias, model=next(iter(gone)), comes=True)
@@ -492,7 +474,7 @@ class LLM:
 
     def _check_gave_up(self, r: httpx.Response, seconds: float, alias: str) -> None:
         """Raise ModelTooSlow when the gateway stopped waiting for a model server that is up."""
-        if seconds >= SLOW_SECONDS and _gave_up(r.status_code, r.text) and self._server_up(alias):
+        if seconds >= SLOW_SECONDS and model_errors.gave_up(r.status_code, r.text) and self._server_up(alias):
             self.answered.add(alias)
             raise ModelTooSlow(f"the model gateway stopped waiting for the model after {seconds:.0f} seconds "
                                "(request_timeout in its config)", server_up=True)
@@ -568,15 +550,20 @@ class LLM:
                 time.sleep(5 * (attempt + 1))
                 continue
             if r.status_code != 200:
-                if local and _unreachable(r.status_code, r.text):
-                    raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})", alias=alias)
-                raise LLMError(f"LiteLLM {r.status_code}: {logs.clean_addresses(r.text)[:500]}", status=r.status_code)
-            data = r.json()
+                if local and model_errors.unreachable(r.status_code, r.text):
+                    raise ModelServerDown(model_errors.words(r.status_code, r.text), alias=alias)
+                raise LLMError(model_errors.words(r.status_code, r.text), status=r.status_code)
+            try:
+                data = r.json()
+                choice, usage = data["choices"][0], data.get("usage") or {}
+                text, finish = choice["message"]["content"] or "", choice.get("finish_reason")
+                if not isinstance(text, str) or not isinstance(usage, dict):
+                    raise TypeError
+            except ODD:
+                raise OddAnswer(model_errors.MODEL + model_errors.ODD_ANSWER) from None
             self.answered.add(alias)
-            self.last_finish_reason = data["choices"][0].get("finish_reason")
-            self.last_text = data["choices"][0]["message"]["content"] or ""
-            self.last_usage = data.get("usage") or {}
-            return self.last_text, self.last_usage
+            self.last_finish_reason, self.last_text, self.last_usage = finish, text, usage
+            return text, usage
         raise LLMError("LiteLLM failed after retries")
 
     def complete_json(self, job_type: str, messages: list[dict], schema: dict, route: str = "local",
@@ -671,14 +658,21 @@ class LLM:
         self._check_gave_up(r, time.monotonic() - t0, self.embed_alias)
         if gone := self._missing(self.embed_alias, r.status_code, r.text):
             raise gone
-        if r.status_code != 200 and _unreachable(r.status_code, r.text):
-            raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})", alias=self.embed_alias)
+        if r.status_code != 200 and model_errors.unreachable(r.status_code, r.text):
+            raise ModelServerDown(model_errors.words(r.status_code, r.text, model_errors.SEARCH_MODEL), alias=self.embed_alias)
         if r.status_code != 200:
-            raise LLMError(f"embeddings {r.status_code}: {logs.clean_addresses(r.text)[:300]}", status=r.status_code)
-        data = r.json()
+            raise LLMError(model_errors.words(r.status_code, r.text, model_errors.SEARCH_MODEL), status=r.status_code)
+        try:
+            data = r.json()
+            usage = data.get("usage") or {}
+            made = [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
+            if not isinstance(usage, dict):
+                raise TypeError
+        except ODD:
+            raise OddAnswer(model_errors.SEARCH_MODEL + model_errors.ODD_ANSWER) from None
         self.answered.add(self.embed_alias)
-        self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
-        return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
+        self._usage("local", self.embed_alias, "embed", usage, None, time.monotonic() - t0)
+        return made
 
 
 def _failure(e: Exception) -> str:
@@ -692,13 +686,16 @@ def _failure(e: Exception) -> str:
     return type(e).__name__
 
 
+FINISHES = ("stop", "length", "content_filter", "tool_calls", "function_call")  # the others are the server's own words
+
+
 def _counts(usage: dict | None, finish: str | None) -> str:
     """The answer's size and why it stopped, as counts."""
     parts = []
     if (usage or {}).get("completion_tokens") is not None:
         parts.append(f"answer {usage['completion_tokens']:,} tokens")
     if finish:
-        parts.append(f"finish {finish}")
+        parts.append(f"finish {finish if finish in FINISHES else 'other'}")
     return f" ({', '.join(parts)})" if parts else ""
 
 

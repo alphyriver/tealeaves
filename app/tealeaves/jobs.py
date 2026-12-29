@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
-from . import logs
+from . import logs, model_errors
 
 log = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def _copy_queued(conn, job_id: int, error: str) -> bool:
     if (copy := _waiting_copy(conn, job_id)) is None:
         return False
     _hand_on(conn, job_id, copy)
-    finish(conn, job_id, "done", f"{logs.clean_addresses(error)[:3900]}; a newer copy is queued")
+    finish(conn, job_id, "done", f"{logs.clean_addresses(error)[:3900]}{model_errors.COPY}")
     return True
 
 
@@ -128,7 +128,7 @@ def again(conn, job_id: int, why: str) -> None:
     """Run a job's work again from the start, when what it read went away while it ran: not a failed try."""
     job_type, scope = conn.execute("SELECT type, scope FROM jobs WHERE id = %s", (job_id,)).fetchone()
     _hand_on(conn, job_id, enqueue(conn, job_type, scope))
-    finish(conn, job_id, "done", f"{why}; a newer copy is queued")
+    finish(conn, job_id, "done", f"{why}{model_errors.COPY}")
 
 
 def hold(conn, job_id: int, status: str, error: str, budget_tokens: int | None = None) -> None:
@@ -256,10 +256,10 @@ def recover_stale(conn, minutes: int | None = 120, max_attempts: int = MAX_TRIES
                 FROM jobs j WHERE j.status = 'running' {old})
             UPDATE jobs SET status = CASE WHEN o.spent OR o.queued THEN 'failed' ELSE 'pending' END,
                    finished_at = CASE WHEN o.spent OR o.queued THEN now() END,
-                   last_error = %(err)s || CASE WHEN o.queued THEN '; a newer copy is queued' ELSE '' END,
+                   last_error = %(err)s || CASE WHEN o.queued THEN %(copy)s ELSE '' END,
                    run_after = now()
             FROM orphan o WHERE jobs.id = o.id RETURNING jobs.id, jobs.status""",
-        {"minutes": minutes, "max": max_attempts, "err": ORPHAN_ERROR},
+        {"minutes": minutes, "max": max_attempts, "err": ORPHAN_ERROR, "copy": model_errors.COPY},
     ).fetchall()
     for job_id, status in rows:
         if status == "failed":

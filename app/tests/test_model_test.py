@@ -143,7 +143,7 @@ def test_answers_of_another_shape_and_a_wrong_setting_are_said_and_break_nothing
     def chat(self, a, m, json_mode=True, **k):
         if json_mode:
             return good, {}
-        raise KeyError("choices")
+        raise llm.OddAnswer("the model answered, but not as a model server does")
     monkeypatch.setattr(llm.LLM, "chat", chat)
     assert _run(conn, stack)["steps"][-1]["ok"] is None
     bad = {"llm__model_server__kind": "lmstudio"}

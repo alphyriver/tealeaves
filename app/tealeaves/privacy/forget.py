@@ -9,6 +9,7 @@ What goes:
 - questions asked about them, and questions whose answers read a conversation they were in;
 - their profile picture, findings, the follow-ups you saved with them, rollups, pseudonyms, annotations, graph edges, chat memberships and
   waiting jobs about them;
+- the error text that runs and jobs kept from model servers before 0.13.0, whoever they were about (model_errors);
 - check items that show them or a group conversation they wrote in, and the requests on the Requests page made from
   their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
   log keeps only a hash, counts and size of what was sent.
@@ -32,7 +33,7 @@ import hashlib
 
 from psycopg.types.json import Jsonb
 
-from .. import ask, chats, db, jobs, photos
+from .. import ask, chats, db, jobs, model_errors, photos
 from . import outbound
 
 PREFIX = "forgotten:"
@@ -108,6 +109,7 @@ def forget(conn, pid: int) -> dict:
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
+    model_errors.clear_stored(conn)  # what a model server said, kept by runs and jobs from before 0.13.0 (#568)
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import config as cfg, health, model_download, runs
+from . import config as cfg, health, model_download, model_errors, runs
 from .analysis import retrieval
 from .privacy import gate
 
@@ -310,7 +310,7 @@ def _config_line(c, key: str, value: Any, command: str = COMMAND) -> dict:
 
 # ---------------------------------------------------------------- what the jobs last did
 
-NO_FAILURE = "payload rejected by you|you rejected this payload|a newer copy is queued"  # what else ends a job as failed
+NO_FAILURE = f"payload rejected by you|you rejected this payload|{model_errors.COPY[2:]}"  # what else ends a job as failed
 
 
 def _last_call(conn, where: str, *args) -> datetime | None:
@@ -319,7 +319,7 @@ def _last_call(conn, where: str, *args) -> datetime | None:
 
 def _search_failed(c) -> str:
     """How the error of a job starts that stopped at the search model, before it asked its own: a pattern."""
-    return rf"^(embeddings [0-9]|the embedding model |nothing was sent, because.*{re.escape(_local(c)[1])})"
+    return rf"^({model_errors.ABOUT_SEARCH}|nothing was sent, because.*{re.escape(_local(c)[1])})"
 
 
 def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, like: str = "", unlike: str = "") -> str | None:

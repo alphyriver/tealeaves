@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 import httpx
 
 from . import config as cfg, health, jobs, logs, model_download, models, rebuild, runs
-from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelMissing, ModelServerDown, ModelTooSlow, PromptTooLong
+from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelMissing, ModelServerDown, ModelTooSlow, OddAnswer, PromptTooLong
 from .privacy import gate, names, outbound
 
 KEY = "model_tests"        # in app state: {role: the last result}
@@ -31,7 +31,6 @@ LEAST_CONTEXT = 8_192      # what the jobs need at least: with half of it, topic
 READ = 0.9                 # of the full-size request the server must say it read
 PROBE_SECONDS = 5
 RETRY_SECONDS = 600        # how long after a test that got no answer at the address the worker tries it again
-ODD = (KeyError, IndexError, TypeError, ValueError, AttributeError)  # what an answer of another shape raises
 
 # The roles that can be tested, by the id the Models page uses, with their name on the command line.
 ROLES = {"reader": "reading", "embeddings": "search", "comparison": "second", "outside": "outside",
@@ -318,7 +317,7 @@ def _summary(t: Test, conn, c, llm, role: str, model: str, where: str, job_id: i
             got = llm.complete_json(JOB, asked, SCHEMAS["session_summary"], with_names=False)  # an invented chat
     except outbound.OverBudget as e:
         t.add("answers", False, f"Nothing was sent: it {e}.")
-    except ODD:
+    except OddAnswer:
         _odd(t)
     except LLMError as e:
         if e.status is not None or isinstance(e, (ModelServerDown, ModelTooSlow)):
@@ -340,10 +339,10 @@ def _embed(t: Test, llm, model: str, where: str) -> None:
     started = time.monotonic()
     try:
         got = llm.embed([SAID])
+    except OddAnswer:
+        _odd(t)
     except LLMError as e:
         _refused(t, e, model, where, "embeddings", llm.embed_alias)
-    except ODD:
-        _odd(t)
     t.add("answers", True, f"It answered in {_seconds(time.monotonic() - started)}.")
     size = len(got[0]) if got else 0
     if size != DIMENSIONS:
@@ -379,7 +378,7 @@ def _context(t: Test, c, llm, name: str, model: str, where: str, role: str, mine
                                 "more time.")
     except ModelServerDown as e:
         _refused(t, e, model, where, role, name)
-    except ODD:
+    except OddAnswer:
         usage = None
     except LLMError as e:
         t.add("context", False, f"It couldn't read a request of {words:,} words{f' ({e.status})' if e.status else ''}. {fix}")
