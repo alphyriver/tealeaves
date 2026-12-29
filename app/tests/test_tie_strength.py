@@ -39,7 +39,7 @@ def test_cues_from_the_counts_and_spans():
     feats = stats.tie_features(sums, spans, {1: (4, 1), 2: (2, 2)}, TZ)
     assert set(feats) == {1, 2}
     one = feats[1]
-    assert one["days_since_last"] == pytest.approx(2) and one["days_known"] == pytest.approx(398)
+    assert one["days_since_last"] == pytest.approx(2) and one["days_known"] == pytest.approx(400)
     assert one["words_all"] == 1150 and one["words_90d"] == 50
     assert one["disclosure_share"] == 0.25 and one["started_by_me"] == 0.75
     two = feats[2]
@@ -186,6 +186,25 @@ def test_since_you_last_talked_counts_to_today_as_the_top_of_the_page_does(conn)
 
 
 @needs_db
+def test_since_your_first_message_counts_to_today_and_not_to_the_last_one(conn):
+    """#555: for someone you last talked to a year ago, the row read a year too short."""
+    _me, ids = _people(conn)
+    pid = ids["Person 0"]
+    for person, first, last in ((pid, 1100, 400), (ids["Person 1"], 800, 20), (ids["Person 2"], 40, 30), (ids["Person 3"], 30, 21)):
+        conn.execute("""UPDATE messages m SET sent_at = now() - make_interval(days => CASE WHEN m.id = (
+                          SELECT min(x.id) FROM messages x WHERE x.chat_id = m.chat_id) THEN %s ELSE %s END, hours => 1)
+                        WHERE m.chat_id IN (SELECT id FROM chats WHERE counterpart_person_id = %s)""", (first, last, person))
+    _rebuild(conn)
+    assert _value(conn, pid, "tie_days_known") == pytest.approx(1080)  # the rank's: to the newest message in the archive
+    known = next(f for f in _tie(conn, pid)["features"] if f["key"] == "days_known")
+    assert known["shown"] == "3.0 years" and known["middle"] == 420  # the middle counts to today too
+    conn.commit()
+    html = _client().get(f"/people/{pid}").text
+    assert re.search(r"Since you last talked</th><td>13 months</td>", html)
+    assert re.search(r"Since your first message</th><td>3.0 years</td>", html)
+
+
+@needs_db
 def test_rank_agreement_with_the_models_closeness_once_ten_are_read(conn):
     _me, ids = _people(conn, n=4)
     pids = []
@@ -239,7 +258,7 @@ def test_no_score_no_section(conn):
 
 def _tie(conn, pid, now=None):
     from tealeaves.api import figures
-    return figures.tie_strength(conn, pid, figures.last_talked(conn), now or datetime.now(timezone.utc))
+    return figures.tie_strength(conn, pid, figures.talked(conn), now or datetime.now(timezone.utc))
 
 
 def _read_closeness(conn, pid, score):
