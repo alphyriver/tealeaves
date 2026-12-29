@@ -139,7 +139,7 @@ def test_an_empty_filter_says_so(conn):
     assert "No chat is pulled." in _body("/chats?show=night") and "No chat is kept out." in _body("/chats?show=out")
     page = _body()
     assert "Every chat tealeaves knows about." in page and "All 1</a>" in page and "the last pull" not in page
-    assert _row("Ana")[0].endswith("Uploaded once") and _switch(_row("Ana")[1]) is None
+    assert _row("Ana")[0].endswith("Uploaded only") and _switch(_row("Ana")[1]) is None
     assert "Telegram isn't connected" not in page and "When a new chat appears" not in page  # nothing to pull
 
 
@@ -212,7 +212,8 @@ def test_keeping_a_direct_chat_out_works_its_person_out_again(conn):
         _choose(pull, chat=ids["Ben"])
         queued = {(t, s.get("person_id")) for t, s in conn.execute("SELECT type, scope FROM jobs")}
         assert {("track_changed", ben), ("open_loops", ben), ("topics", ben), ("person_labels", ben),
-                ("rollups", None), ("self_profile", None)} == queued, pull
+                ("rollups", None), ("self_profile", None)} | (
+                    {("classify", None)} if pull == "night" else set()) == queued, pull  # its messages have no mood yet (#599)
 
 
 def test_a_chat_kept_out_stays_out_of_later_imports(conn):

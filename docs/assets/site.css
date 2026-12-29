@@ -88,12 +88,33 @@ body, button, input {
 .md-nav__item .md-nav__link--active { font-weight: 600; }
 .md-nav--primary > .md-nav__list > .md-nav__item > .md-nav__link:not(.md-nav__link--active) { color: var(--ink); font-weight: 600; }
 .md-nav--primary .md-nav__item .md-nav__link--active { color: var(--sencha); border-radius: 1rem; }
-/* The theme keeps room for a repository link that this site has in its footer: without it the search ends where the header does. */
-.md-header__source { display: none; }
+/* The link to GitHub (docs-site/partials/source.html): in the menu on a small screen, in the header from the desktop width. */
+.to-github { display: inline-flex; align-items: center; gap: 0.2rem; font-size: 0.78rem; font-weight: 500; }
+.to-github:hover { color: var(--sencha); }
+.to-github svg { width: 0.8rem; height: 0.8rem; fill: none; }
+.md-nav__source .to-github { display: flex; padding: 0.4rem 0.6rem; }
+.md-header__source, .to-github-first { display: none; }   /* the first is the theme's place for it: docs-site/main.html has ours */
+
+/* ---- From the desktop width up: the menu at the left edge, and the page centred in what is left ---- */
 @media screen and (min-width: 76.25em) {
-  .md-grid { max-width: 70rem; }
-  .md-sidebar--primary { width: 13.5rem; }
-  .md-content { max-width: 43rem; }
+  html { font-size: 125%; }   /* the theme makes all text larger on a wide window */
+  .md-header__inner, .md-banner__inner, .md-main__inner { max-width: none; }
+  .md-header__inner { padding: 0 0.6rem; }
+  .to-github-first { display: block; margin: 0 0.6rem; }
+
+  /* The line is drawn behind the menu, so that it goes on to the end of the page. */
+  .md-main { display: flex; flex-direction: column; }
+  .md-main__inner { flex: 1 0 auto; width: 100%; margin-top: 0; background: linear-gradient(var(--vein), var(--vein)) 15rem 0 / 1px 100% no-repeat; }
+  .md-sidebar--primary { width: 15rem; padding-left: 0.4rem; margin-right: auto; }
+  [dir] .md-sidebar--primary .md-sidebar__inner { padding-right: 0.4rem; }
+  .md-content { flex: 0 1 48.2rem; padding-top: 0.6rem; }   /* 45rem of text and its margins */
+  [dir] .md-sidebar--primary ~ .md-content > :is(.md-content__inner, .md-path):not([hidden]) { margin-left: 2rem; margin-right: 1.2rem; }
+  .md-sidebar--secondary { margin-right: auto; padding-top: 1.7rem; }
+  .md-content__inner { padding-bottom: 1.5rem; }
+  /* The links under the page and the last line are as wide as the page and "On this page" together, and above each other. */
+  .md-footer .md-grid { max-width: 60.3rem; margin-left: calc(15rem + max(0px, (100% - 75.3rem) / 2)); }
+  .md-typeset ul > li { margin-bottom: 0.6em; }
+  .md-typeset ol > li { margin-bottom: 1em; }
 }
 
 .logo-them { fill: var(--hojicha); stroke: var(--hojicha); }

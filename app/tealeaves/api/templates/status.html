@@ -16,7 +16,8 @@ Telegram, or by uploading an export of one chat.</p>
 {%- else -%}
 {% if st.importing %}A {{ 'Telegram pull' if st.importing.what == 'Telegram pull' else 'new import' }} is running: {% if st.importing.chats_total %}{{ st.importing.chats_done }} of {{ st.importing.chats_total }} chat{{ 's' if st.importing.chats_total != 1 }} done, {% endif %}{{ "{:,}".format(st.importing.new) }} new message{{ 's' if st.importing.new != 1 }} so far.
 {% endif -%}
-{% if st.steps[3].busy and st.summaries_left > 0 %}The worker is writing conversation summaries: {{ "{:,}".format(st.summaries_done) }} of {{ "{:,}".format(st.summaries_want) }} done{% if st.eta %}, {{ st.eta }} to go at this pace{% endif %}.{% if st.summaries_older %} The model changed, so every summary is being written again; until then each conversation shows the earlier model's summary.{% endif %} Profiles are rebuilt once that finishes.
+{% if st.steps[3].busy and st.summaries_left > 0 %}The worker is writing conversation summaries: {{ "{:,}".format(st.summaries_done) }} of {{ "{:,}".format(st.summaries_want) }} done{% if st.eta %}, {{ st.eta }} to go at this pace{% endif %}.{% if st.summaries_older %} The model changed, so every summary is being written again; until then each conversation shows the earlier model's summary.{% endif %} {{ st.profiles_wait or 'Profiles are rebuilt once that finishes.' }}
+{%- elif st.waits %}{{ st.waits }}{% if st.steps[4].busy %} The worker is updating profiles.{% endif %}
 {%- elif st.steps[2].busy %}The worker is scoring the mood of new messages.
 {%- elif st.steps[0].busy %}The worker is splitting new messages into conversations.
 {%- elif st.steps[4].busy %}The worker is updating profiles.
@@ -38,15 +39,15 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% if asked_outside == 'Settings' %}{% call notice("Questions are answered by your own model.", "An earlier choice in Settings asked for another model for them, which made every question fail. That choice isn't used any more.", '', 'ask-route') %}<form class="inline" method="post" action="/settings/sharing/reset/analysis.routes.ask"><button>Clear the old choice</button></form>{% endcall %}
 {% elif asked_outside %}{{ notice("Questions are answered by your own model.", "analysis.routes.ask asks for another model in " ~ asked_outside ~ ", but only your own model answers questions, so it isn't used. Take it out there.", '', 'ask-route') }}{% endif %}
 {% if pictures.waiting %}{{ notice(pictures.waiting ~ " profile picture" ~ ('s wait' if pictures.waiting != 1 else ' waits') ~ " to be deleted from S3.", "Their keys were deleted with them, so what S3 still holds can't be read. " ~ (("tealeaves tries again by itself, less often after each failure. The last try said: " ~ pictures.last_error ~ ".") if pictures.s3_set and pictures.last_error else ("tealeaves tries again by itself." if pictures.s3_set else "S3 is no longer fully set up, so they wait until it is. Its settings go in config.yaml or the server's environment, and its two keys are " ~ s3_keys)), '', 'pictures-deletes') }}{% endif %}
-{% if backup.kind == 'failed' %}{{ notice("The last backup failed: " ~ backup.error ~ ".", ("The newest good backup is from " ~ backup.last_ok ~ backup.size ~ ". " if backup.last_ok else "There is no good backup yet. ") ~ "The backup service tries again tonight; its log says more.", 'bad', 'backup') }}
-{% elif backup.kind == 'weekly' %}{{ notice("The last backup has no weekly copy.", "The backup service says: " ~ backup.error ~ ". The daily copy is from " ~ backup.last_ok ~ backup.size ~ ". The weekly one is tried again tonight.", '', 'backup') }}
-{% elif backup.kind == 'stale' %}{{ notice("The newest backup is " ~ backup.days ~ " days old.", "The last good one finished " ~ backup.last_ok ~ backup.size ~ ". Backups run every night, so check that the backup service is running.", 'bad', 'backup') }}
+{% if backup.kind == 'failed' %}{{ notice("The last backup failed: " ~ backup.error ~ ".", ("The newest good backup is from " ~ backup.last_ok ~ ", " ~ backup.size ~ ". " if backup.last_ok else "There is no good backup yet. ") ~ "The backup service tries again tonight; its log says more.", 'bad', 'backup') }}
+{% elif backup.kind == 'weekly' %}{{ notice("The last backup has no weekly copy.", "The backup service says: " ~ backup.error ~ ". The daily copy is from " ~ backup.last_ok ~ ", " ~ backup.size ~ ". The weekly one is tried again tonight.", '', 'backup') }}
+{% elif backup.kind == 'stale' %}{{ notice("The newest backup is " ~ backup.days ~ " days old.", "The last good one finished " ~ backup.last_ok ~ ", " ~ backup.size ~ ". Backups run every night, so check that the backup service is running.", 'bad', 'backup') }}
 {% endif %}
 {% set busy = not is_demo() and (st.importing or st.running or st.steps|selectattr('busy')|list) %}
 <p class="key live-note" data-key="live-note" data-live-every="{{ 'off' if is_demo() else 10 if busy else 60 }}"{% if is_demo() %} hidden{% endif %}>This page keeps itself up to date while it is open{{ ', checking every few seconds while the worker is busy' if busy }}.</p>
 <p class="visually-hidden" aria-live="polite" data-key="live-say" data-live-skip></p>
 {% if backup.kind != 'none' or not fresh %}<p class="key" data-key="{{ 'recovery' if backup.kind in ('failed', 'weekly', 'stale') else 'backup' }}">
-{%- if backup.kind == 'ok' %}Last database backup: {{ backup.last_ok }}{{ backup.size }}, encrypted. 
+{%- if backup.kind == 'ok' %}Last database backup: {{ backup.last_ok }}, {{ backup.size }}, encrypted. 
 {%- elif backup.kind == 'running' %}The first database backup is running now. 
 {%- elif backup.kind == 'none' %}No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with. 
 {%- endif %}{{ example() }} A backup holds the database only.{% if not (request.state.account and request.state.account.access == 'user') %} <a href="/status/recovery">See what else a recovery needs</a>{% endif %}</p>{% endif %}
@@ -90,7 +91,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% if cover.rows %}
 <section class="wide" data-key="coverage">
 <h2>What has been read{{ example() }}</h2>
-<p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: {{ 'not summarised' if is_demo() else 'waiting for the worker' if model else 'not summarised, as no model is set up' }}. Outlined: no messages that month.</p>
+<p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: {{ 'not summarised' if is_demo() else 'not summarised yet' if model else 'not summarised, as no model is set up' }}. Outlined: no messages that month.</p>
 <div class="coverage" tabindex="0" role="region" aria-label="What has been read, month by month">
 {% for r in cover.rows %}<div class="row"><span>{{ r.name }}</span>
 <div class="squares" role="img" aria-label="{{ r.name }}: {{ r.squares|selectattr('state', 'equalto', 'done')|list|length }} of the last 48 months fully summarised">{% for q in r.squares %}<i class="{{ q.state }}" title="{{ q.title }}"></i>{% endfor %}</div></div>
