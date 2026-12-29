@@ -99,6 +99,9 @@ def forget(conn, pid: int) -> dict:
                 "DELETE FROM metric_rollups WHERE person_id = %(p)s",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(p)s",
                 "DELETE FROM pseudonyms WHERE person_id = %(p)s",
+                # an account of yours that you forget as a person (#548)
+                """DELETE FROM own_names o USING handles h WHERE h.person_id = %(p)s AND h.platform = 'telegram'
+                     AND h.platform_user_id = 'user' || o.user_id""",
                 "DELETE FROM annotations WHERE person_id = %(p)s",
                 "DELETE FROM edges WHERE person_a = %(p)s OR person_b = %(p)s",
                 "DELETE FROM reactions WHERE person_id = %(p)s",

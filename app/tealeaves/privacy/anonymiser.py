@@ -2,7 +2,8 @@
 
 Passes, in order:
 1. Known names: every person's display name (and its parts), Telegram usernames, saved nicknames
-   and your names from Settings, Account (me.names), which become Self.
+   and your own names, which become Self: those your export or Telegram account gives (own_names.py) and those from
+   Settings, Account (me.names).
 2. Pattern and NER pass: emails, URLs, international phone numbers, street addresses, codes and dates; the
    patterns of each country set in anonymiser.regions (#204), such as Singapore's (sg: towns, phone numbers, NRIC
    and FIN, postal codes, block and unit numbers); then Presidio with spaCy for names, places and organisations when installed.
@@ -34,12 +35,14 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import psycopg
 from cryptography.fernet import Fernet
 
 from .. import config as cfg
 from .. import logs
 from ..llm import PlaceUnsaid
 from . import names as name_model
+from . import own_names
 
 log = logging.getLogger(__name__)
 
@@ -195,16 +198,17 @@ def name_finder(name: str, any_case: bool = True) -> NameFinder:
     fits = _short_name_fits if short and not has_digit and _LATIN_CHAR.search(name) else None
     first = has_digit and (short or re.match(r"\d+(?!\w)", name) is not None)  # a digit makes it longer
     last = has_digit and (short or re.search(r"(?<!\w)\d+$", name) is not None)
+    not_at = "" if re.search(r"\s", name) else "(?<!@)"  # after an @, one word is a username, and "Tan Åsa" is still the name
     for reading in ("latin", "other"):
         if _READINGS[f"{reading} with digits"].search(name):
             continue
         if not has_digit:
-            return NameFinder(re.compile(rf"(?<![\w@]){re.escape(name)}(?!\w)", flags), reading, fits, plain)
+            return NameFinder(re.compile(rf"(?<!\w){not_at}{re.escape(name)}(?!\w)", flags), reading, fits, plain)
         before, after = (r"\w" if longer else r"[^\W\d]" for longer in (first, last))
-        return NameFinder(re.compile(rf"(?<!{before})(?<!@){re.escape(name)}(?!{after})", flags),
+        return NameFinder(re.compile(rf"(?<!{before}){not_at}{re.escape(name)}(?!{after})", flags),
                           f"{reading} with digits", fits, plain)
     before, after = _longer(name[0], first), _longer(name[-1], last)  # letters of two kinds, such as Latin and Cyrillic
-    return NameFinder(re.compile(f"(?<![{before}])(?<![@_]){re.escape(name)}(?![{after}])(?!_)", flags), AS_IT_IS, fits)
+    return NameFinder(re.compile(f"(?<![{before}])(?<!_){not_at}{re.escape(name)}(?![{after}])(?!_)", flags), AS_IT_IS, fits)
 
 
 # A two-letter given name in Hangul or kana (#536) is also a piece of many ordinary words, so on its own it counts only at the
@@ -851,6 +855,7 @@ def _again_re(words) -> re.Pattern:
 
 
 _FROM_CONFIG = object()
+SAVE_WAIT_MS = 2000  # the longest that saving a stand-in apart waits for a lock, which the caller itself can hold
 
 
 def _name_parts(name: str) -> tuple[set[str], set[str]]:
@@ -877,10 +882,14 @@ def _name_parts(name: str) -> tuple[set[str], set[str]]:
 
 
 class Anonymiser:
-    def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None, name_detector=_FROM_CONFIG):
+    def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None, name_detector=_FROM_CONFIG,
+                 saves: bool = True):
         """name_detector: the name-detection model to ask (#67), or None for none; by default the names service
-        when anonymiser.name_model.enabled is on."""
+        when anonymiser.name_model.enabled is on. saves: False for a measurement, whose finds only this object knows."""
         self.conn = conn
+        self.saves = saves
+        self._unsaved: dict[tuple[str, str], tuple[str, str, str]] = {}  # {(kind, hash): (value, stand-in, source)} without saves
+        self._own_transaction = False  # new stand-ins can't be saved apart from the caller's work
         self.c = c
         self.loc = locale_for(c)
         self.keys = keyring or Keyring.load()
@@ -903,14 +912,19 @@ class Anonymiser:
 
     # ---------- tokens ----------
     def _next_token(self, prefix: str) -> str:
-        n = self.conn.execute(
-            "SELECT count(*) FROM pseudonyms WHERE token LIKE %s", (prefix + "\\_%",)
-        ).fetchone()[0]
+        """A stand-in that nobody has had: a sequence gives each number once, also to two pieces of work at the same time
+        and after a person who had one was forgotten (#487)."""
         while True:
-            n += 1
+            n = self.conn.execute("SELECT nextval(%s::regclass)", (f"pseudonym_numbers_{prefix.lower()}",)).fetchone()[0]
             tok = f"{prefix}_{n:03d}"
             if not self.conn.execute("SELECT 1 FROM pseudonyms WHERE token = %s", (tok,)).fetchone():
                 return tok
+
+    def _unsaved_token(self, prefix: str) -> str:
+        """The next stand-in for a find that isn't saved: past the saved ones, and taking no number from them."""
+        n = self.conn.execute("SELECT coalesce(max(substring(token FROM '_([0-9]{1,18})$')::bigint), 0) FROM pseudonyms "
+                              "WHERE token LIKE %s", (prefix + "\\_%",)).fetchone()[0]
+        return f"{prefix}_{n + 1 + len(self._unsaved):03d}"
 
     def token_for(self, kind: str, real: str, source: str, person_id: int | None = None) -> str:
         h = self.keys.h(real)
@@ -924,26 +938,66 @@ class Anonymiser:
         if row or (kind, real.lower()) in self._saved:
             return row[0] if row else self._saved[kind, real.lower()]
         prefix = {"person": "Person", "place": "Place", "org": "Org", "handle": "Handle"}.get(kind, "Name")
-        tok = self._next_token(prefix)
-        self.conn.execute(
-            """INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, person_id, source)
-               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (kind, real_value_hash) DO NOTHING""",
-            (kind, self.keys.enc(real), h, tok, person_id, source),
-        )
-        return tok
+        if not self.saves:
+            if (kind, h) not in self._unsaved:
+                self._unsaved[kind, h] = (real, self._unsaved_token(prefix), source)
+            return self._unsaved[kind, h][1]
+        return self._save([(kind, prefix, real, h, source, person_id)])[0]
+
+    def _save(self, new: list[tuple]) -> list[str]:
+        """The stand-in of each (kind, prefix, value, hash, source, person id), saved in a short transaction of its own.
+        The caller's can go on for minutes while your own model reads: work that found the same name would wait for its end,
+        and two that wait for each other fail (#487). In the caller's transaction only when that can't be, as for a person
+        whom that one has just added."""
+        new = [(*x, self._next_token(x[1])) for x in new]
+        if not self._own_transaction:
+            try:
+                with psycopg.connect(self.conn.info.dsn, password=self.conn.info.password or None) as aside:
+                    # Without waiting for the disk: the caller's commit, before anything is sent, puts these on it too
+                    aside.execute(f"SET LOCAL lock_timeout = '{SAVE_WAIT_MS}ms'; SET LOCAL synchronous_commit = off")
+                    return [self._insert(aside, *x) for x in new]
+            except psycopg.Error as e:
+                log.info("new stand-ins are saved with the work that found them: %s", type(e).__name__)
+                self._own_transaction = not isinstance(e, psycopg.errors.ForeignKeyViolation)
+        return [self._insert(self.conn, *x) for x in new]
+
+    def _insert(self, conn, kind: str, prefix: str, real: str, h: str, source: str, person_id: int | None, tok: str) -> str:
+        while True:
+            row = conn.execute(
+                """INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, person_id, source)
+                   VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING token""",
+                (kind, self.keys.enc(real), h, tok, person_id, source)).fetchone()
+            # Nothing written: someone else has just saved this name, and has given it its stand-in
+            row = row or conn.execute("SELECT token FROM pseudonyms WHERE kind = %s AND real_value_hash = %s", (kind, h)).fetchone()
+            if row:
+                return row[0]
+            tok = self._next_token(prefix)  # that number was put into the table by hand
 
     def person_token(self, person_id: int) -> str:
+        return self._person_tokens([person_id])[person_id]
+
+    def _person_tokens(self, ids: list[int]) -> dict[int, str]:
+        """The stand-in of each of these people. New ones are saved together, and in one order, so that two pieces of work
+        that do this at once never wait for each other in a circle."""
         from ..db import me_person_id
 
-        if person_id == me_person_id(self.conn):
-            return SELF_TOKEN
-        row = self.conn.execute(
-            "SELECT token FROM pseudonyms WHERE kind = 'person' AND person_id = %s AND source = 'known' ORDER BY id LIMIT 1",
-            (person_id,),
-        ).fetchone()
-        if row:
-            return row[0]
-        return self.token_for("person", f"person-id:{person_id}", "known", person_id)
+        out = dict(self.conn.execute(
+            """SELECT DISTINCT ON (person_id) person_id, token FROM pseudonyms
+               WHERE kind = 'person' AND source = 'known' AND person_id = ANY(%s) ORDER BY person_id, id""", (ids,)).fetchall())
+        if (me := me_person_id(self.conn)) in ids:
+            out[me] = SELF_TOKEN
+        new = [(pid, f"person-id:{pid}") for pid in sorted({*ids} - {*out})]
+        if not self.saves:
+            return out | {pid: self.token_for("person", value, "known", pid) for pid, value in new}
+        # One that is saved by its value already belongs to someone merged into another person since
+        hashes = {pid: self.keys.h(value) for pid, value in new}
+        had = dict(self.conn.execute("SELECT real_value_hash, token FROM pseudonyms WHERE kind = 'person' AND "
+                                     "real_value_hash = ANY(%s)", (list(hashes.values()),)).fetchall()) if new else {}
+        out |= {pid: had[h] for pid, h in hashes.items() if h in had}
+        if new := [x for x in new if x[0] not in out]:
+            out |= zip([pid for pid, _v in new],
+                       self._save([("person", "Person", value, hashes[pid], "known", pid) for pid, value in new]))
+        return out
 
     def person_for_token(self, token: str) -> int | None:
         from ..db import me_person_id
@@ -960,7 +1014,7 @@ class Anonymiser:
         """(what finds it, stand-in, source, kind) for every name the app knows, longest first."""
         if self._names is not None:
             return self._names
-        from ..db import me_person_id
+        from ..db import me_person_id, unnamed
 
         me = me_person_id(self.conn)
         entries: list[tuple[str, ...]] = []  # (surface form, token), then with its source and kind
@@ -970,37 +1024,49 @@ class Anonymiser:
         rows = self.conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall()
         handles = self.conn.execute(
             "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall()
+        tokens = self._person_tokens([pid for pid, *_ in rows])
+
+        def add(name: str, tok: str) -> None:
+            """A display name in every form that is matched. "Unknown 12345" is the importer's placeholder for someone with
+            no name: neither it nor its parts ("Unknown", the bare id) is a name."""
+            stored, name = name, composed(name)
+            if re.fullmatch(r"unknown(?:\s+\S+)?", name.strip(), re.IGNORECASE):
+                return
+            forms, surnames = _name_parts(name)
+            exact.update(surnames)
+            if stored != name:  # "Lệ" has four characters with its accents apart: enough to be matched in any case
+                longer = {composed(f) for f in _name_parts(stored)[0]} - forms
+                # Two letters of Hangul or kana are too much of a piece of other words for that: only in a text like it.
+                in_apart.extend((f, tok) for f in longer if UNSPACED.search(f))
+                forms |= {f for f in longer if not UNSPACED.search(f)}
+            given.extend((g, tok) for g in given_names(name) - forms)
+            if joined := run_together(name):
+                given.extend([(joined, tok)] if len(joined) == 2 else [])
+                forms |= {joined} if len(joined) > 2 else set()
+            entries.extend((f, tok) for f in forms if f and not f.lower().startswith("unknown "))
+
+        def add_username(username: str, tok: str) -> None:
+            username = composed(username.lstrip("@"))
+            entries.extend([("@" + username, tok), (username, tok)])
+
+        mine: list[str] = []  # your nicknames, which are names that an earlier import had you under as someone else
         for pid, name, nicks in rows:
-            tok = SELF_TOKEN if pid == me else self.person_token(pid)
-            stored, name, nicks = name or "", composed(name or ""), [composed(n) for n in nicks or [] if n]
-            # "Unknown 12345" is the importer's placeholder for someone with no name: neither it nor its parts
-            # ("Unknown", the bare id) is a name, so only the nicknames you gave such a person are matched.
-            placeholder = bool(re.fullmatch(r"unknown(?:\s+\S+)?", name.strip(), re.IGNORECASE))
-            forms: set[str] = set()
-            if not placeholder:
-                forms, surnames = _name_parts(name)
-                exact |= surnames
-                if stored != name:  # "Lệ" has four characters with its accents apart: enough to be matched in any case
-                    longer = {composed(f) for f in _name_parts(stored)[0]} - forms
-                    # Two letters of Hangul or kana are too much of a piece of other words for that: only in a text like it.
-                    in_apart += [(f, tok) for f in longer if UNSPACED.search(f)]
-                    forms |= {f for f in longer if not UNSPACED.search(f)}
-                given += [(g, tok) for g in given_names(name) - forms]
-                if joined := run_together(name):
-                    given += [(joined, tok)] if len(joined) == 2 else []
-                    forms |= {joined} if len(joined) > 2 else set()
-            forms |= set(nicks)
-            for f in forms:
-                if f and not f.lower().startswith("unknown "):
-                    entries.append((f, tok))
+            tok = tokens[pid]
+            if not (pid == me and unnamed(name)):  # "me" is an ordinary word (#548)
+                add(name or "", tok)
+            entries += [(composed(n), tok) for n in {*(nicks or [])} if n and not n.lower().startswith("unknown ")]
+            mine += (nicks or []) if pid == me else []
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         entries += [(composed(n.strip()), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
         for pid, username in handles:
-            if not username.strip("@ "):
-                continue
-            tok = SELF_TOKEN if pid == me else self.person_token(pid)
-            username = composed(username.lstrip("@"))
-            entries += [("@" + username, tok), (username, tok)]
+            if username.strip("@ "):
+                add_username(username, tokens[pid])
+        # The names your accounts have, and their parts (#548). After the contacts', so that one you share stays theirs.
+        names, usernames = own_names.known(self.conn)
+        for name in [*mine, *names]:
+            add(name, SELF_TOKEN)
+        for username in usernames:
+            add_username(username, SELF_TOKEN)
         # Saved finds from earlier Presidio and LLM sweeps.
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
@@ -1017,6 +1083,8 @@ class Anonymiser:
                 continue
             if not refused_find(value, self.loc):
                 saved.append((value, tok, "saved", kind))
+        saved += [(value, tok, "saved", kind) for (kind, _h), (value, tok, source) in self._unsaved.items()
+                  if source in ("presidio", "llm_sweep", "name_model") and not refused_find(value, self.loc)]
         self.unreadable_finds = unreadable
         if unreadable:
             log.warning("%d saved finds can't be decrypted with this pseudonym.key, so they can't be replaced",

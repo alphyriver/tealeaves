@@ -416,3 +416,22 @@ def test_one_hangul_syllable_that_is_found_is_replaced_there_and_not_saved(conn,
 ])
 def test_no_role_is_kept_of_a_forgotten_person(name, kept):
     assert names_train.person_forms(name, [], [], forgotten=True) == kept
+
+
+# ---------- a full name after an @ ----------
+
+@needs_db
+@pytest.mark.parametrize("written", [str, nfd, str.lower])
+@pytest.mark.parametrize("detector,llm", [(None, None), (Finds("Tan Åsa"), None), (None, Sweep("Tan Åsa"))])
+def test_a_full_name_after_an_at_sign_goes_whole(conn, written, detector, llm):
+    tok = _anon(conn).person_token(_person(conn, "Tan Åsa"))
+    a = _anon(conn, detector, llm)
+    assert a.known_left(written("hi @Tan Åsa ok"))
+    assert a.clean_text(written("hi @Tan Åsa ok"), llm is not None)[0] == f"hi @{tok} ok"
+
+
+@needs_db
+def test_one_word_after_an_at_sign_is_still_a_username(conn):
+    tok = _anon(conn).person_token(_person(conn, "Zorbina Quell 12"))
+    a = _anon(conn)
+    assert a.clean_text("@zorbina, @zorbina quell 12 and @quell 12", False)[0] == f"@zorbina, @{tok} and @{tok}"

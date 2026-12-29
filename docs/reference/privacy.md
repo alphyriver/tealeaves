@@ -48,7 +48,7 @@ What each path carries from your chats, and whether it is on.
 
 Every payload bound for an outside model passes `privacy/anonymiser.py` in three passes:
 
-1. **Known names**: each person's display name and its parts, Telegram usernames, the nicknames you add on the People page, and your own names from Settings, Account, which become Self.
+1. **Known names**: each person's display name and its parts, Telegram usernames, the nicknames you add on the People page, and your own names, which become Self. Those are the names and usernames of your Telegram account and in an export's account information ([kept](#your-own-names) since 0.13.0), and what you add under Settings, Account.
 2. **Patterns and NER**: emails, URLs, international phone numbers, street addresses, booking-style codes and dates; the [patterns of each country](#patterns-for-a-country) you list in `anonymiser.regions` (none by default); then Presidio with spaCy for names, places and organisations; then, once you turn it on (`anonymiser.name_model.enabled`), the name-detection model, which finds names written in lower case too (below).
 3. **Local LLM sweep**: the local model lists anything still identifying, and its finds are saved so pass 1 catches them next time. Saved finds from Presidio, the name model and the sweep are counted by source on the Requests page, under Review the names found. If a batch of them starts replacing ordinary words, retire the finds from one check saved on or after a day there: they are no longer replaced in every text, a check that finds one again still replaces it, and nothing is deleted, so you can restore them. The same section counts the finds replaced everywhere that are only ordinary English words (from the same word list, leaving out words that are also names, such as Grace or Mark), lists them in a fold on that page only, and retires or restores just those. A long text is read in overlapping pieces of 6,000 characters, so nothing past the first piece goes unread.
 4. **Capitalised words**, for all text from your conversations that leaves, and what was written from them: any capitalised word, accented ones included, that isn't an ordinary English word (about 10,600, from SCOWL, without the words that are common names), a country on that list, the app's own wording, a day, a month, a family word such as Mum, a title, a chat word or a stand-in becomes `[NAME]`, in case it is the name of someone who isn't a contact. That word is replaced in lower case too, wherever it comes up in the same request, except in the app's own instructions. An everyday word that is a surname too (Little, Good) is left in lower case when its only capitals are at the start of a line or sentence. Words that are also common names (Grace, Will, Tan, Jun) are replaced even so. `[NAME]` is never saved. The notes of a label task say how many words were replaced. For an outside model each word gets a number (`[NAME_1]`), so that its answer can be shown to you with the word in place.
@@ -56,6 +56,10 @@ Every payload bound for an outside model passes `privacy/anonymiser.py` in three
 When the finds of two checks overlap, every word of both is replaced (#455). A known first name inside a full name that a model found keeps that person's stand-in, and the rest of the name becomes `[NAME]`, as it could be someone else's. The full name is saved, so it has a stand-in of its own from then on.
 
 A name in Latin letters is found with or without a space between it and Chinese, Japanese, Korean or Thai (#489). The same goes for towns, phone numbers and the other patterns. A name inside a longer word in the same letters isn't: "Zoe" doesn't match in "Zoey". A name in letters of a script without spaces is found wherever they stand. Only a two-letter given name in Hangul or kana, taken from a longer name (민준 from 김민준), has to stand at the start of a word, with the word's end, a particle or a form of address after it, as two such letters are also a piece of many ordinary words (#536).
+
+Your name is treated as a contact's: its parts count too, and a part that is also an everyday word or a common surname (Will, Tan) becomes `[NAME]`, and only with a capital. A contact who shares a name with you keeps their stand-in for it. While you have set no display name, the app calls you "Me". That is no name, so "me" stays as written (#548).
+
+Every stand-in has its own number, which no one else gets later, also when its person is forgotten (#487). A new one is saved at once, so it stays when the text it was made for isn't sent in the end.
 
 A known name is found with a digit right beside it too: "zoe3" and "3zoe" (#534). When "zoe3" is itself a name the app knows, such as someone's username, it is that one. A name of up to three letters counts there only with a capital, so that "min" doesn't match in "10min", and a single letter never does.
 
@@ -206,6 +210,16 @@ The server keeps what you import (messages, chat titles, people's names, usernam
 | Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `BACKUP_AGE_RECIPIENT` holds the public key |
 
 Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym table and the Telegram login can't be read.
+
+### Your own names
+
+The names and usernames of your own accounts are kept as they are written, in a table of their own (`own_names`) that the dashboards' role can't read, so that they can be replaced with Self (#548). They come from the account information in a full JSON export and from the Telegram account you connect. Nothing new is asked of Telegram for it.
+
+- An earlier name stays when you change it or disconnect the account, as your older messages still have it. Deleting a chat doesn't remove it either. No page removes one.
+- An export that was imported before 0.13.0 counts too, as long as it is still in the inbox's `done` folder. Otherwise upload the same export again: nothing is imported twice.
+- An HTML export and an export of one chat have no account information. There the sender who was taken to be you counts. From an export of one chat, that name goes when you delete the chat.
+- An account of yours that you forgot as a person isn't kept.
+- When you train the name model, your names are marked as names in the messages it learns from, as your contacts' are.
 
 ## Forgetting someone
 

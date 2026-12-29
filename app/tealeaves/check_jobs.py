@@ -38,7 +38,7 @@ from dataclasses import dataclass
 import jsonschema
 from psycopg.types.json import Jsonb
 
-from . import checks, eligible
+from . import checks, db, eligible
 from . import config as cfg
 from .analysis import budget as tb
 from .analysis import llm_jobs
@@ -218,11 +218,11 @@ def still_open(conn, tasks: list[dict]) -> bool:
 
 
 def _names(conn, person_ids: list[int], me: int) -> list[str]:
-    """Display names that must not be in a task: the people in it and you. The importer's "Unknown 123"
-    placeholder is no name."""
-    rows = conn.execute("SELECT display_name FROM persons WHERE id = ANY(%s)", (list(person_ids) + [me],)).fetchall()
-    return [n.strip() for (n,) in rows
-            if n and n.strip() and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.IGNORECASE)]
+    """Display names that must not be in a task: the people in it and you. The importer's "Unknown 123" and your own "Me"
+    are placeholders and no names."""
+    rows = conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s)", (list(person_ids) + [me],)).fetchall()
+    return [n.strip() for pid, n in rows
+            if n and n.strip() and not (pid == me and db.unnamed(n)) and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.IGNORECASE)]
 
 
 def _strings(v) -> list[str]:
@@ -247,7 +247,7 @@ def _transcript(ctx, job: str, fixed: str, sid: int) -> str:
     rows = session_messages(ctx.conn, sid, TRANSCRIPT_MESSAGES)
     started = rows[0][1] if rows else None
     bud = tb.Budget(None, "outside", job, fixed)
-    _kept, text = tb.keep_ends(rows, lambda rs: llm_jobs.transcript(ctx, rs, started), bud)
+    _kept, text = tb.keep_ends(rows, lambda rs: llm_jobs.transcript(ctx, rs, started, owner=ctx.owner("outside")), bud)
     return tb.shorten(text, bud)
 
 

@@ -23,8 +23,8 @@ from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import (Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable,
-                                  composed)
+from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed,
+                                  PresidioUnavailable, composed)
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -158,6 +158,13 @@ class Ctx:
         """Your own model reads stand-ins too (analysis.own_model_reads), and always unless it is known to be on your
         network (#3, #464)."""
         return _reads_stand_ins(self.c, not gate.reader_on_network(self.c))
+
+    def owner(self, route: str) -> str:
+        """What a prompt on this route calls you. While your display name is only the placeholder, it isn't a name that the
+        anonymiser replaces (#548), so a prompt with stand-ins says Self from the start."""
+        if db.unnamed(self.me_name) and (route == "outside" or self.moved or self.stand_ins):
+            return SELF_TOKEN
+        return self.me_name
 
     def model_for(self, route: str) -> str:
         """The model a finding would record now, for a job's key and for what is still to do; a finding records the one
@@ -325,12 +332,13 @@ def _fmt_time(ts: datetime, ctx: Ctx, relative_to: datetime | None) -> str:
     return f"{local:%Y-%m-%d %a %H:%M}"
 
 
-def transcript(ctx: Ctx, rows, relative_to: datetime | None, numbers: dict[int, int] | None = None) -> str:
+def transcript(ctx: Ctx, rows, relative_to: datetime | None, numbers: dict[int, int] | None = None,
+               owner: str | None = None) -> str:
     """The messages as a model reads them, a line each. numbers ({message id: n}) puts "#n" before a line, so that an
-    answer can name the message (#289)."""
+    answer can name the message (#289). owner: what your lines are labelled with (Ctx.owner)."""
     lines = []
     for mid, sent_at, sender, is_me, body, name, media in rows:
-        who = ctx.me_name if is_me else (name or "Unknown")
+        who = (owner or ctx.me_name) if is_me else (name or "Unknown")
         text = body if body else f"<{media or 'media'}>"
         n = f"#{numbers[mid]} " if numbers else ""
         lines.append(f"{n}[{_fmt_time(sent_at, ctx, relative_to)}] {who}: {text}")
@@ -501,9 +509,9 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         rows = ends(whole, limit)
         if not any(r[4] for r in rows):
             continue
-        system = fill(template, owner=ctx.me_name)
+        system = fill(template, owner=ctx.owner(ctx.route("session_summary")))
         bud = ctx.budget("session_summary", system)
-        sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started), bud)
+        sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started, owner=ctx.owner(bud.route)), bud)
         fitted = tb.shorten(user, bud)  # one message longer than the whole window
         read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
         user = fitted
@@ -631,13 +639,14 @@ def _numbered(ctx: Ctx, sessions, start: datetime | None, bud: tb.Budget) -> tup
     call alone keeps its first and last messages. Returns ({S-ref: session id}, the blocks, how much of each session
     they hold, {S-ref: {number: message id}} for the messages sent)."""
     ref_map, lines = _refs(sessions)
+    owner = ctx.owner(bud.route)
     blocks, reads, messages = [], {}, {}
     for ref, started, _p in lines:
         whole = session_messages(ctx.conn, ref_map[ref])
         rows = ends(whole, OPEN_LOOPS_MESSAGES)
         numbers = {r[0]: n for n, r in enumerate(whole, 1)}
         head = f"=== {ref} ({_fmt_time(started, ctx, start)}) ===\n"
-        kept, block = tb.keep_ends(rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, start, numbers), bud)
+        kept, block = tb.keep_ends(rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, start, numbers, owner), bud)
         blocks.append(tb.shorten(block, bud))
         reads[ref_map[ref]] = read_counts(len(whole), len(rows), len(kept), cut=blocks[-1] != block)
         messages[ref] = {numbers[r[0]]: r[0] for r in kept}
@@ -697,7 +706,7 @@ def _find_open_loops(ctx: Ctx, pid: int) -> dict:
                supersede_prefix=f"open_loops|person:{pid}|", rows=[])
         return {"person_id": pid, "loops": 0}
     sessions, chosen = _pick(ctx, "open_loops", sessions, None)
-    system = fill(template, owner=ctx.me_name, other=_name(ctx, pid),
+    system = fill(template, owner=ctx.owner(ctx.route("open_loops")), other=_name(ctx, pid),
                   day="Day 14" if ctx.c.get("anonymiser.dates") == "relative" else "2026-05-09")
     bud = ctx.budget("open_loops", system)
     ref_map, blocks, reads, messages = _numbered(ctx, sessions, start, bud)
@@ -755,6 +764,7 @@ def _new_messages(ctx: Ctx, sessions, new: set[int], bud: tb.Budget) -> tuple[di
     read in pieces, as what settles a follow-up can be anywhere in it. Returns ({S-ref: session id}, [(the messages, the
     block)], {S-ref: {number: message id}}, the new messages in them)."""
     ref_map, lines = _refs(sessions)
+    owner = ctx.owner(bud.route)
     blocks, messages, seen = [], {}, set()
     for ref, started, _p in lines:
         whole = session_messages(ctx.conn, ref_map[ref])
@@ -765,7 +775,7 @@ def _new_messages(ctx: Ctx, sessions, new: set[int], bud: tb.Budget) -> tuple[di
         if not any(r[4] for r in rows):
             continue  # stickers and photos only: nothing to read
         head = f"=== {ref} ({_fmt_time(started, ctx, sessions[0][1])}) ===\n"
-        blocks += tb.pieces(rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, sessions[0][1], numbers),
+        blocks += tb.pieces(rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, sessions[0][1], numbers, owner),
                             bud, OPEN_LOOPS_MESSAGES)
         messages[ref] = {numbers[r[0]]: r[0] for r in rows}
     return ref_map, blocks, messages, seen
@@ -842,7 +852,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
     listing = "Follow-ups:\n" + "\n".join(
         f"F{n} ({'me' if u['mine'] else 'them'}, {_fmt_time(u['from'] or u['checked_to'], ctx, sessions[0][1])}): {u['text']}"
         for n, u in enumerate(saved, 1)) + "\n\n"
-    system = fill(template, owner=ctx.me_name, other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
+    system = fill(template, owner=ctx.owner(ctx.route("open_loops")), other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
     bud = ctx.budget("open_loops", system, "follow_up_check")
     ref_map, blocks, messages, seen = _new_messages(ctx, sessions, {mid for _at, mid in new}, bud)
     # The prompt holds the follow-ups' own words too, so it was made from the conversations they are from as well: when one
@@ -939,7 +949,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     # exact match.
     merged: dict[str, set[int]] = {}
     route, model = "local", ctx.llm.local_alias
-    system = fill(template, owner=ctx.me_name, other=other)
+    system = fill(template, owner=ctx.owner(ctx.route("topics")), other=other)
     bud = ctx.budget("topics", system)
     texts = [tb.shorten(f"{ref} ({started.astimezone(ctx.tz):%Y-%m}): {p.get('summary', '')} "
                         f"[topics: {', '.join(p.get('topics', []))}]", bud) for ref, started, p in lines]
@@ -1292,7 +1302,7 @@ def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_
     """Summaries too many for one call, read in chunks that fit and turned into shorter notes that keep their
     session references (map); the profile then reads the notes (reduce)."""
     _version, template = load_prompt("period_notes")
-    system = fill(template, owner=ctx.me_name, other=other)
+    system = fill(template, owner=ctx.owner(ctx.route(job_type)), other=other)
     bud = ctx.budget(job_type, system, "period_notes")
     texts = [tb.shorten(line, bud) for line in lines]
     notes = []
@@ -1424,7 +1434,7 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     ref_by_session = {v: k for k, v in ref_map.items()}
     disagreements = sum(1 for _r, _s, p in lines if p.get("disagreement"))
     other = _name(ctx, pid)
-    system = fill(template, owner=ctx.me_name, subject=other, disagreements=5, disagreement_count=disagreements)
+    system = fill(template, owner=ctx.owner(ctx.route("person_labels")), subject=other, disagreements=5, disagreement_count=disagreements)
     body, sample, fit = _fit_profile(
         ctx, "person_labels", system, other, [f"{ref}: {p.get('summary', '')}" for ref, _s, p in lines],
         f"Messages written by {other}:", _sample_messages(ctx, "m.sender_person_id = %s", (pid,), ref_by_session),
@@ -1485,11 +1495,11 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
            ORDER BY 1, 2""", (tracked_only,)).fetchall()
     extra = ("\n\nStyle by contact (difference from your average):\n" + "\n".join(
         f"{n}: {m} {v}" for n, m, v in style)) if style else ""
-    system = fill(template, subject=ctx.me_name)
+    system = fill(template, subject=ctx.owner(ctx.route("self_profile")))
     body, sample, fit = _fit_profile(
         ctx, "self_profile", system, "the people they talk to",
         [f"S{i} (with {r[3]}): {r[2].get('summary', '')}" for i, r in enumerate(sessions, 1)],
-        f"Messages written by {ctx.me_name}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [],
+        f"Messages written by {ctx.owner(ctx.route('self_profile'))}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [],
         ref_map.values())
     if chosen:
         fit["chosen"] = chosen
@@ -1637,7 +1647,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         return {"skipped": "the question was deleted"}
     question, pid, start, end = q
     version, template = load_prompt("ask")
-    system = fill(template, owner=ctx.me_name)
+    system = fill(template, owner=ctx.owner(ctx.route("ask")))
     bud = ctx.budget("ask", system)
     model, (vector,) = embedding.vectors(ctx.conn, ctx.llm, [question])
     if ctx.c.get("analysis.embeddings", True):
