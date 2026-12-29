@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from tealeaves import config as cfg
-from tealeaves import db, health, jobs, model_download, runs, worker
+from tealeaves import db, health, jobs, model_download, models, runs, worker
 from tealeaves.llm import LLM, LLMError, ModelMissing
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs a database")
@@ -175,7 +175,7 @@ def test_a_mistyped_reader_doesnt_keep_the_search_model_away(conn, ollama, monke
     assert states[1]["model"] == "embedder" and states[1]["failed"] == {"reader:14b": "file does not exist"}
     s = model_download.state(conn)
     assert s["failed"] == {"reader:14b": "file does not exist"} and s["for"] == {"reader:14b": ["reading"]}
-    assert model_download.held(conn) == jobs.CHAT_TYPES
+    assert models.held(conn, _config()) == jobs.CHAT_TYPES
 
 
 @needs_db

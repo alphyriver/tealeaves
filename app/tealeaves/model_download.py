@@ -160,8 +160,3 @@ def held_by(conn, job_type: str) -> dict[str, str | None]:
     """The missing models that a type of job waits for, each with why its download failed, or None."""
     now = state(conn) or {"for": {}, "failed": {}}
     return {name: now["failed"].get(name) for name, uses in now["for"].items() if any(job_type in NEEDED_BY[u] for u in uses)}
-
-
-def held(conn) -> set[str]:
-    """The types of job that wait for a missing model."""
-    return {t for uses in (state(conn) or {"for": {}})["for"].values() for u in uses for t in NEEDED_BY[u]}
