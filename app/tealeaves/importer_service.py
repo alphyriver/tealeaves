@@ -337,6 +337,10 @@ def main() -> None:
         if schedules.pull_schedule(c) != schedule:  # changed on the settings page
             schedule, next_pull = schedules.pull_schedule(c), _next_pull(c, tz)
             log.info("pull schedule is now %s (next %s)", schedule, next_pull)
+        if c.unread:  # exports, a pull that was asked for and the nightly one wait until it is corrected (#639, #640)
+            _housekeep_photos(c)
+            _idle(int(c.get("import.inbox_poll_seconds") or 60))
+            continue
         try:
             scan_inbox(c)
         except Exception as e:

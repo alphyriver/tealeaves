@@ -110,6 +110,10 @@ day.
 **Some chats are missing.** Channels, bots, Saved Messages and groups over the size limit are skipped. On the Chats page, "See
 what is left out" lists them.
 
+**"Nothing is imported, because a setting can't be read."** The setting says which chats or messages stay out, so nothing comes
+in while tealeaves can't tell what it means. Correct it as the page shows, and what waits is imported by itself
+([settings](../install/settings.md#settings)).
+
 **The same person shows up twice.** One copy came from an HTML export, which has no ids for people. Merge them on the People
 page.
 

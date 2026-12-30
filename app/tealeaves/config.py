@@ -18,6 +18,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass, field
+from datetime import date
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -319,7 +320,9 @@ def set_path(d: dict, dotted: str, value: Any) -> None:
     parts = dotted.split(".")
     cur = d
     for p in parts[:-1]:
-        cur = cur.setdefault(p, {})
+        if not isinstance(cur.get(p), dict):  # not there, or a value that is no map, which what is set here replaces
+            cur[p] = {}
+        cur = cur[p]
     cur[parts[-1]] = value
 
 
@@ -599,6 +602,7 @@ class EnvSettings:
     retired: list[str] = field(default_factory=list)          # "OLD (now NEW)"
     unknown: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    unread: dict[str, str] = field(default_factory=dict)      # as names, for a value of KEEPS_OUT that can't be used
 
 
 def _env_value(dotted: str, raw: str) -> Any:
@@ -622,6 +626,10 @@ def _env_value(dotted: str, raw: str) -> Any:
     if not ok:
         raise ValueError(f"takes {want.get(kind, kind.__name__)}")
     return value
+
+
+def _under(dotted: str, key: str) -> bool:
+    return dotted == key or dotted.startswith(key + ".")
 
 
 def _env_key(name: str) -> str:
@@ -669,7 +677,10 @@ def from_env(environ=None) -> EnvSettings:
         try:
             value = _env_value(dotted, raw)
         except ValueError as e:
-            out.problems.append(f"{name} {e}")
+            if any(_under(dotted, key) for key in KEEPS_OUT):
+                out.unread[dotted] = name
+            else:
+                out.problems.append(f"{name} {e}")
             continue
         if dotted.startswith("analysis.routes.") and value == _OLD_ROUTE:
             out.retired.append(f"{name}={_OLD_ROUTE} (now outside)")
@@ -717,6 +728,101 @@ def _warn_zone(c: "Config") -> None:
                                             "and time is in UTC. Use a name such as Europe/Berlin.", name)
 
 
+def _is_chat_list(value: Any) -> bool:
+    """Whether filters.exclude is unset or {chats: [ids]}. An id is a number, as Telegram's exports have it, or what
+    telegram_html.title_hash makes of a chat's name. Any other entry would match no chat."""
+    if value is None:
+        return True
+    if not isinstance(value, dict) or set(value) - {"chats"}:
+        return False
+    ids = value.get("chats")
+    return ids is None or isinstance(ids, list) and all(
+        type(x) in (int, str) and re.fullmatch(r"[1-9][0-9]*|html-[0-9a-f]{16}", str(x)) for x in ids)
+
+
+def _is_start_date(value: Any) -> bool:
+    """Whether filters.history_from is unset or a day written as 2020-01-01, as it is compared with each message's as text."""
+    if value is None or isinstance(value, str) and not value.strip():
+        return True
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return False
+    with contextlib.suppress(ValueError):
+        return bool(date.fromisoformat(value))
+    return False
+
+
+# What keeps chats and messages out: the key -> (whether a value can be read, one that can, its names, which in another
+# place of config.yaml set nothing: chats: beside exclude: and not under it, or exclude.chats: as one name). Nothing is
+# imported while one can't be read, as going on without it would bring in what is meant to stay out (#639, #640).
+A_DAY = "2020-01-01"
+KEEPS_OUT = {
+    "filters.exclude": (_is_chat_list, {"chats": [1234, 5678]}, {"exclude", "chats"}),
+    "filters.history_from": (_is_start_date, A_DAY, {"history_from"}),
+}
+
+
+@dataclass(frozen=True)
+class Unread:
+    """A setting of KEEPS_OUT that can't be read, or filters itself. set_as is how it stands there, without the value of an
+    exclude list, as people write names in one. example is the same line as it can be read, and short is that in one line."""
+    set_as: str
+    example: str
+    short: str
+    in_env: bool = False
+
+    def __str__(self) -> str:
+        return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} can't be read, so nothing is "
+                f"imported until it is corrected. It is written like this: {self.short}")
+
+
+def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unread]:
+    """The settings of KEEPS_OUT that can't be read. file is what load_yaml gave, before what is saved and the environment
+    were set in data."""
+    def in_file(set_as: str, **example) -> Unread:
+        lines = [f"  {k}: {v}" if v == A_DAY else f"  {k}:\n    chats: {v['chats']}" for k, v in example.items()]
+        short = ", ".join(f"{k}: {v if v == A_DAY else _as_yaml(v)}" for k, v in example.items())
+        return Unread(set_as, "\n".join(["filters:", *lines]), f"filters: {{{short}}}")
+
+    out = []
+    own = file.get("filters")
+    if own is not None and not isinstance(own, dict):  # such as exclude:{chats:[1234]}, without the spaces
+        out.append(in_file("filters", **{key.split(".")[1]: example for key, (_, example, _) in KEEPS_OUT.items()}))
+        own = None
+    elsewhere = [(str(k), v) for k, v in file.items() if k != "filters"]
+    elsewhere += [(path, v) for k, v in (own or {}).items() if (path := f"filters.{k}") not in KEEPS_OUT]
+    for key, (can_read, example, names) in KEEPS_OUT.items():
+        in_env = {k: name for k, name in env.names.items() if _under(k, key)}
+        wrong = {k: name for k, name in env.unread.items() if _under(k, key)}
+        misplaced = [(path, v) for path, v in elsewhere if v and names & set(path.split("."))]
+        if not wrong:
+            if not can_read(get_path(data, key)):
+                misplaced = [(key, get_path(file, key))]
+                if key in in_env or can_read(get_path(file, key)):
+                    wrong = in_env
+            elif in_env or key in saved or not misplaced:
+                continue
+        for k, name in wrong.items():
+            line = env_line(key, example) if k == key else env_line("filters.exclude.chats", example["chats"])
+            out.append(Unread(f"{name}={os.environ[name][:60]}" if example == A_DAY else name, line, line, in_env=True))
+        if not wrong:
+            path, value = misplaced[0]
+            out.append(in_file(f"{path}: {_as_yaml(value)[:60]}" if example == A_DAY else path, **{key.split(".")[1]: example}))
+    return out
+
+
+def _warn_unread(c: "Config") -> None:
+    for u in c.unread:
+        if f"unread:{u}" not in _warned_env:
+            _warned_env.add(f"unread:{u}")
+            logging.getLogger(__name__).error("%s", u)
+
+
+def may_import(c: "Config") -> None:
+    """Raises SettingError while a setting that keeps chats or messages out can't be read."""
+    if c.unread:
+        raise SettingError(" ".join(str(u) for u in c.unread))
+
+
 def zone_line(c: "Config") -> str:
     """The line that sets timezone, as it stands in .env or in config.yaml."""
     if "timezone" in c.env:
@@ -742,12 +848,15 @@ def _quoted(text: str) -> str:
     return f'"{text}"'
 
 
+def _as_yaml(value: Any) -> str:
+    """A value in one line, text as it is."""
+    text = value if isinstance(value, str) else yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).strip()
+    return text[:-4].strip() if text.endswith("\n...") else text
+
+
 def env_line(key: str, value: Any) -> str:
     """The TEALEAVES__* line that sets key to value."""
-    text = value if isinstance(value, str) else yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).strip()
-    if text.endswith("\n..."):
-        text = text[:-4].strip()
-    return f"{env_name(key)}={_quoted(text)}"
+    return f"{env_name(key)}={_quoted(_as_yaml(value))}"
 
 
 def env_lines(c: "Config") -> list[str]:
@@ -771,14 +880,15 @@ class Config:
     """Effective config: defaults <- config.yaml <- settings rows with source='ui' <- the environment (TEALEAVES__*).
     env holds the keys the environment set, {key: variable name}. kept_local holds the keys of OWN_MODEL_ONLY that ask
     for another model, {key: where that is set}: the variable, "Settings" or "config.yaml". zone is what known_zone said of
-    timezone, None while no database has been asked."""
+    timezone, None while no database has been asked. unread is what stops every import (KEEPS_OUT)."""
 
     def __init__(self, data: dict, env: dict[str, str] | None = None, kept_local: dict[str, str] | None = None,
-                 zone: str | None = None):
+                 zone: str | None = None, unread: list[Unread] | None = None):
         self.data = data
         self.env = env or {}
         self.kept_local = kept_local or {}
         self.zone = zone
+        self.unread = unread or []
 
     def get(self, dotted: str, default: Any = None) -> Any:
         return get_path(self.data, dotted, default)
@@ -789,6 +899,7 @@ class Config:
     @classmethod
     def load(cls, conn=None) -> "Config":
         data = load_yaml()
+        file = {**data, "filters": copy.deepcopy(data.get("filters"))}  # as it is written there, for _unread
         saved = {}
         if conn is not None:
             saved = dict(conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall())
@@ -798,7 +909,8 @@ class Config:
         _warn_env(env)
         for key, value in env.values.items():
             set_path(data, key, value)
-        c = cls(data, env.names, _keep_local(data, env.names, saved))
+        c = cls(data, env.names, _keep_local(data, env.names, saved), unread=_unread(file, data, env, saved))
+        _warn_unread(c)
         if conn is not None:
             c.zone = known_zone(conn, _zone_set(c))
             _warn_zone(c)
