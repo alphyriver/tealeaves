@@ -917,6 +917,7 @@ table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600;
 @media (max-width: 760px) {
   .askform .span2 { grid-column: auto; }
   .asked li { grid-template-columns: minmax(0, 1fr); }
+  .asked .state { white-space: normal; }  /* on a line of its own here, and it wraps at the end of it */
   .transcript li { grid-template-columns: 3rem minmax(0, 1fr) auto; }
   .transcript .text { order: 1; }
   .fu-new, .fu-acts button, .fu-later button { min-height: 44px; }
