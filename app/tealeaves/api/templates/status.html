@@ -58,6 +58,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% if failed %}
 <section class="wide" data-key="attention">
 <h2>Needs a look{{ example() }}</h2>
+{% if failed_total > failed|length %}<p class="key">The newest {{ failed|length }} of {{ "{:,}".format(failed_total) }} jobs that failed. The older ones come up as these are tried again.</p>{% endif %}
 {% for f in failed %}<div class="attention" data-key="job-{{ f.id }}">
 <p style="margin:0"><b>{{ f.what }}</b>{% if f.who %} for {{ f.who }}{% endif %} failed after {{ f.tries }} tr{{ 'y' if f.tries == 1 else 'ies' }}.{% if f.error %} <span class="muted">{{ f.error }}</span>{% endif %}</p>
 <form class="inline" method="post" action="/jobs/{{f.id}}/retry"><button{{ off('jobs', 'demo-retry-' ~ f.id) }}>Try again</button></form>{{ why('jobs', 'demo-retry-' ~ f.id) }}
