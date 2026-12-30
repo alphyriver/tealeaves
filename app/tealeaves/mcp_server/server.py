@@ -126,8 +126,13 @@ SHOWN_SUMS = ("messages.sent", "messages.received", "words.sent", "words.receive
 MAX_WINDOW_DAYS = 3650
 
 
-def _since(window_days: int) -> date:
-    return date.today() - timedelta(days=max(1, min(int(window_days), MAX_WINDOW_DAYS)))
+def _today(c) -> date:
+    """The day it is in the app's time zone, which the rollups' days are in too (#618)."""
+    return datetime.now(cfg.tz(c)).date()
+
+
+def _since(c, window_days: int) -> date:
+    return _today(c) - timedelta(days=max(1, min(int(window_days), MAX_WINDOW_DAYS)))
 
 
 def _weighted_median(pairs: list[tuple[float, float]]) -> float:
@@ -547,7 +552,7 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         me = db.me_person_id(conn)
         if pid is None or pid == me:
             return _respond("person_profile", {"error": "unknown person token"}, text=False)
-        since = _since(window_days)
+        since = _since(c, window_days)
         read = Read(people={pid})
         withheld = _withheld(conn, c)
         last = conn.execute(
@@ -579,7 +584,7 @@ def self_profile(window_days: int = 180, compare_with: list[str] | None = None) 
         c = cfg.Config.load(conn)
         me = db.me_person_id(conn)
         anon = Anonymiser(conn, c)
-        since = _since(window_days)
+        since = _since(c, window_days)
         withheld = _withheld(conn, c)
         wanted = None
         if compare_with:
@@ -620,7 +625,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
                 return _respond("get_metrics", {"error": "unknown person token"}, text=False)
         if period not in ("day", "week", "month", "quarter"):
             period = "week"
-        since = _since(window_days)
+        since = _since(c, window_days)
         # "messages" means both directions: messages.sent and messages.received
         wanted = [x for m in list(metrics)[:20] for x in ((m,) if "." in m else (m, f"{m}.sent", f"{m}.received"))]
         rows = conn.execute(
@@ -628,7 +633,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
                WHERE scope = %s AND coalesce(person_id,0) = coalesce(%s,0) AND period = %s AND period_start >= %s
                  AND metric = ANY(%s) ORDER BY period_start""",
             (scope, pid, period, since, wanted)).fetchall()
-        today = date.today()
+        today = _today(c)
         series: dict[str, list] = {}
         for metric, start, value in rows:
             series.setdefault(metric, []).append({"days_ago": (today - start).days, "value": round(value, 4)})

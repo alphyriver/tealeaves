@@ -120,3 +120,26 @@ def test_style_shift_follows_window_days(archive, conn):
     assert row["msg_length_diff"] == 4.0 - 200 / 20  # against your average with everyone in the window
     yearly = self_profile(window_days=400)["style_shift_by_contact"]
     assert next(iter(yearly.values()))["msg_length"] == 22.0
+
+
+@pytest.mark.parametrize("zone, now, today", [
+    ("Asia/Singapore", "2026-12-06T22:30:00+00:00", date(2026, 12, 7)),    # the next day already
+    ("America/New_York", "2026-12-07T02:30:00+00:00", date(2026, 12, 6)),  # still the day before
+])
+def test_a_window_begins_on_a_day_of_the_apps_zone(archive, conn, monkeypatch, zone, now, today):
+    """#618: the rollups' days are the app's, so the window's first day and "days ago" are too, whatever the server's."""
+    from tealeaves.mcp_server import server
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(now).astimezone(tz)
+
+    monkeypatch.setattr(server, "datetime", Pinned)
+    monkeypatch.setenv("TEALEAVES__TIMEZONE", zone)
+    for back in (0, 1, 7, 8):
+        conn.execute("""INSERT INTO metric_rollups (person_id, scope, period, period_start, metric, value)
+                        VALUES (NULL, 'all', 'day', %s, 'messages.sent', %s)""", (today - timedelta(days=back), back))
+    conn.commit()
+    points = server.get_metrics(["messages.sent"], window_days=7, period="day")["series"]["messages.sent"]
+    assert [(p["days_ago"], p["value"]) for p in points] == [(7, 7), (1, 1), (0, 0)]

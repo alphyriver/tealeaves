@@ -3,6 +3,8 @@
 Datasource uids: tealeaves-vm (VictoriaMetrics, Prometheus type) and tealeaves-pg (Postgres, read-only role).
 The Postgres role reads only the views in schema grafana (migration 035): numbers, counts, dates, labels and
 people's display names, never text from the chats. Query grafana.<view>, not the tables.
+Days are the app's: use TODAY, day() and shown() below, never current_date or ::date on a time, which take the zone of
+the connection (#618).
 Radar and calendar panels use the Business Charts plugin (volkovlabs-echarts-panel).
 """
 from __future__ import annotations
@@ -14,6 +16,20 @@ OUT = Path(__file__).resolve().parent.parent / "grafana" / "dashboards"
 VM = {"type": "prometheus", "uid": "tealeaves-vm"}
 PG = {"type": "grafana-postgresql-datasource", "uid": "tealeaves-pg"}
 PID = "substring('$person' from 2)::bigint"   # p017 -> 17
+ZONE = "(SELECT name FROM grafana.app_timezone)"
+TODAY = f"(now() AT TIME ZONE {ZONE})::date"
+
+
+def day(at: str) -> str:
+    """SQL for the day of a time, in the app's zone."""
+    return f"({at} AT TIME ZONE {ZONE})::date"
+
+
+def shown(date: str) -> str:
+    """SQL for a date in a table, as text. Grafana takes a date for midnight in UTC and shows it in the browser's zone,
+    so west of UTC it would be the day before."""
+    return f"to_char({date}, 'YYYY-MM-DD')"
+
 
 _id = 0
 
@@ -147,18 +163,18 @@ def overview():
              legend="contacts"),
         prom("Mood across all chats (weekly mean, -1 to 1)", [f'tealeaves_sentiment_mean{{{sel},period="week"}}'], 12, 12,
              legend="{{direction}}", minv=-1, maxv=1),
-        sql("Most talked to, last 90 days", """
+        sql("Most talked to, last 90 days", f"""
 SELECT p.display_name AS person,
        sum(r.value) FILTER (WHERE r.metric = 'messages.sent') AS sent,
        sum(r.value) FILTER (WHERE r.metric = 'messages.received') AS received,
-       max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%') AS last_active
+       {shown("max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%')")} AS last_active
 FROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id
-WHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= current_date - 90
+WHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= {TODAY} - 90
 GROUP BY p.display_name ORDER BY coalesce(sum(r.value) FILTER (WHERE r.metric LIKE 'messages.%'), 0) DESC
 LIMIT 20""", 0, 20, w=12, h=10),
-        sql("Gone quiet: tracked people with no messages for 30+ days", """
-SELECT p.display_name AS person, max(m.sent_at)::date AS last_message,
-       current_date - max(m.sent_at)::date AS days_quiet
+        sql("Gone quiet: tracked people with no messages for 30+ days", f"""
+SELECT p.display_name AS person, {shown(day("max(m.sent_at)"))} AS last_message,
+       {TODAY} - {day("max(m.sent_at)")} AS days_quiet
 FROM grafana.persons p JOIN grafana.chats ch ON ch.counterpart_person_id = p.id
      JOIN grafana.messages m ON m.chat_id = ch.id
 WHERE p.tracked GROUP BY p.display_name
@@ -200,7 +216,7 @@ def person():
               (f'tealeaves_style_matching_turn{{{s},period="week",direction="received"}}', "their replies to you")],
              12, 15, w=12, minv=0, maxv=1),
         echarts("Calendar of messages", f"""
-SELECT m.sent_at::date AS day, count(*) AS messages FROM grafana.messages m JOIN grafana.chats ch ON ch.id = m.chat_id
+SELECT {day("m.sent_at")} AS day, count(*) AS messages FROM grafana.messages m JOIN grafana.chats ch ON ch.id = m.chat_id
 WHERE ch.counterpart_person_id = {PID} GROUP BY 1 ORDER BY 1""", CALENDAR_JS, 0, 23, w=24, h=14),
         echarts("How they write (Big Five style ratings, 1 to 5)", f"""
 SELECT '$person' AS who, trait, score FROM grafana.traits
@@ -214,13 +230,13 @@ ORDER BY 1""", 10, 37, w=14, h=12,
             desc="Scores, and the confidence the model gave itself, from 0 to 1. That isn't a measured chance of being right. "
                  "The quotes it gave as evidence stay in tealeaves."),
         sql("Follow-ups", f"""
-SELECT owed_by AS next_step, status, count(*) AS follow_ups, max(window_end)::date AS latest
+SELECT owed_by AS next_step, status, count(*) AS follow_ups, {shown(day("max(window_end)"))} AS latest
 FROM grafana.open_loops WHERE person_id = {PID}
 GROUP BY 1, 2 ORDER BY 1, 2""", 0, 49, w=12, h=10,
             desc="How many promises, questions and plans are open or closed, and who has the next step. What "
                  "each one says stays in tealeaves."),
         sql("Topics", f"""
-SELECT count(*) AS topics, sum(sessions) AS sessions, max(window_end)::date AS latest
+SELECT count(*) AS topics, sum(sessions) AS sessions, {shown(day("max(window_end)"))} AS latest
 FROM grafana.topics WHERE person_id = {PID}""", 12, 49, w=12, h=10,
             desc="How many topics came up, and in how many sessions. Their names stay in tealeaves."),
         prom("Their share of the words you sent one to one (monthly)",
@@ -282,8 +298,8 @@ FROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id
 WHERE r.scope = 'self_by_person' AND r.period = 'all' AND p.tracked
 GROUP BY p.display_name ORDER BY 2 DESC NULLS LAST""", 10, 18, w=14, h=12,
             desc="Positive numbers mean you do more of it with this person than you do on average."),
-        sql("Your next step, by person", """
-SELECT p.display_name AS person, count(*) AS follow_ups, max(o.window_end)::date AS latest
+        sql("Your next step, by person", f"""
+SELECT p.display_name AS person, count(*) AS follow_ups, {shown(day("max(o.window_end)"))} AS latest
 FROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id
 WHERE o.owed_by = 'you' AND o.status = 'open'
 GROUP BY p.display_name ORDER BY 2 DESC, 3 DESC""", 0, 30, w=24, h=9,
@@ -295,21 +311,21 @@ GROUP BY p.display_name ORDER BY 2 DESC, 3 DESC""", 0, 30, w=24, h=9,
 
 def topics():
     p = [
-        sql("Topics by person", """
-SELECT p.display_name AS person, count(*) AS topics, sum(t.sessions) AS sessions, max(t.window_end)::date AS latest
+        sql("Topics by person", f"""
+SELECT p.display_name AS person, count(*) AS topics, sum(t.sessions) AS sessions, {shown(day("max(t.window_end)"))} AS latest
 FROM grafana.topics t JOIN grafana.persons p ON p.id = t.person_id
 GROUP BY p.display_name ORDER BY 3 DESC NULLS LAST LIMIT 50""", 0, 0, w=12, h=12,
             desc="How many topics came up with each person, and in how many sessions. Their names stay in tealeaves."),
-        sql("Follow-ups by person", """
+        sql("Follow-ups by person", f"""
 SELECT p.display_name AS person,
        count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS your_next_step,
        count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS you_are_waiting_on,
-       count(*) FILTER (WHERE o.status <> 'open') AS closed, max(o.window_end)::date AS latest
+       count(*) FILTER (WHERE o.status <> 'open') AS closed, {shown(day("max(o.window_end)"))} AS latest
 FROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id
 GROUP BY p.display_name ORDER BY 2 DESC, 3 DESC""", 12, 0, w=12, h=12,
             desc="Open and closed follow-ups: promises, questions and plans. What each one says stays in tealeaves."),
-        sql("Session moods per day", """
-SELECT date_trunc('day', window_start) AS time,
+        sql("Session moods per day", f"""
+SELECT date_trunc('day', window_start, {ZONE}) AS time,
        count(*) FILTER (WHERE mood = 'positive') AS positive, count(*) FILTER (WHERE mood = 'neutral') AS neutral,
        count(*) FILTER (WHERE mood = 'negative') AS negative, count(*) FILTER (WHERE mood = 'mixed') AS mixed
 FROM grafana.summaries WHERE $__timeFilter(window_start)

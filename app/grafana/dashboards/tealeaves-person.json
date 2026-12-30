@@ -411,7 +411,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT m.sent_at::date AS day, count(*) AS messages FROM grafana.messages m JOIN grafana.chats ch ON ch.id = m.chat_id\nWHERE ch.counterpart_person_id = substring('$person' from 2)::bigint GROUP BY 1 ORDER BY 1"
+     "rawSql": "SELECT (m.sent_at AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date AS day, count(*) AS messages FROM grafana.messages m JOIN grafana.chats ch ON ch.id = m.chat_id\nWHERE ch.counterpart_person_id = substring('$person' from 2)::bigint GROUP BY 1 ORDER BY 1"
     }
    ],
    "gridPos": {
@@ -529,7 +529,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT owed_by AS next_step, status, count(*) AS follow_ups, max(window_end)::date AS latest\nFROM grafana.open_loops WHERE person_id = substring('$person' from 2)::bigint\nGROUP BY 1, 2 ORDER BY 1, 2"
+     "rawSql": "SELECT owed_by AS next_step, status, count(*) AS follow_ups, to_char((max(window_end) AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date, 'YYYY-MM-DD') AS latest\nFROM grafana.open_loops WHERE person_id = substring('$person' from 2)::bigint\nGROUP BY 1, 2 ORDER BY 1, 2"
     }
    ],
    "gridPos": {
@@ -566,7 +566,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) AS topics, sum(sessions) AS sessions, max(window_end)::date AS latest\nFROM grafana.topics WHERE person_id = substring('$person' from 2)::bigint"
+     "rawSql": "SELECT count(*) AS topics, sum(sessions) AS sessions, to_char((max(window_end) AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date, 'YYYY-MM-DD') AS latest\nFROM grafana.topics WHERE person_id = substring('$person' from 2)::bigint"
     }
    ],
    "gridPos": {

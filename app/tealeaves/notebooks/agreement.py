@@ -40,7 +40,7 @@ def report(conn) -> str:
     if not rows:
         return "# The local model against the reviewing model\n\nNo metric a model makes has a check status yet.\n"
     run = max((r["run_id"] for r in rows if r["run_id"]), default=None)
-    when = max(r["at"] for r in rows)
+    when = max(r["at"] for r in rows).astimezone(_ro.zone(conn))
     counts = {s: sum(r["status"] == s for r in rows) for s in COMPARED}
     lines = ["# The local model against the reviewing model", "",
              f"Check status as of run {run}, {when:%-d %b %Y}: {counts['agree']} agree, "

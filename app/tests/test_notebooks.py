@@ -94,6 +94,19 @@ def test_agreement_report(conn):
 
 
 @needs_db
+def test_the_agreement_reports_day_is_in_the_apps_zone(conn, singapore):
+    """#618: late in the evening in UTC it is the next day in Singapore."""
+    from tealeaves import db
+    from tealeaves.notebooks import agreement
+    _status(conn, "openness", "agree", [{"field": "openness", "rho": 0.61, "n": 9, "unit": "people"}], _run(conn))
+    conn.execute("UPDATE metric_status SET at = '2026-12-06 22:30+00'")
+    db.note_timezone(conn)
+    conn.execute("SET LOCAL TIME ZONE 'UTC'")
+    conn.execute("SET ROLE grafana_ro")
+    assert ", 7 Dec 2026: 1 agree" in agreement.report(conn)
+
+
+@needs_db
 def test_stability_report(conn):
     from psycopg.types.json import Jsonb
     from tealeaves.notebooks import stability

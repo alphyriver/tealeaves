@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 ROLE = "grafana_ro"
 
@@ -20,6 +21,11 @@ def check_role(conn) -> None:
     user = conn.execute("SELECT current_user").fetchone()[0]
     if user != ROLE:
         raise NotReadOnly(f"Reports read only as {ROLE}, which can't read message text; this connection is {user}.")
+
+
+def zone(conn) -> ZoneInfo:
+    """The app's time zone, which a report's days are in."""
+    return ZoneInfo(conn.execute("SELECT name FROM grafana.app_timezone").fetchone()[0])
 
 
 def dsn() -> str:

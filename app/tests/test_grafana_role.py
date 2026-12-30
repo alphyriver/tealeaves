@@ -7,7 +7,9 @@ import importlib.util
 import json
 import os
 import re
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -30,6 +32,7 @@ ALLOWED_TEXT = {
     "grafana.regression_reports.traits", "grafana.regression_reports.topics",       # statistics (#86)
     "grafana.open_loops.owed_by", "grafana.open_loops.status", "grafana.summaries.mood",
     "grafana.traits.family", "grafana.traits.kind", "grafana.traits.trait",
+    "grafana.app_timezone.name",           # the one setting it reads: the zone that days are counted in (#618)
 }
 NOT_TEXT = {"bigint", "integer", "smallint", "boolean", "double precision", "real", "numeric", "date",
             "timestamp with time zone"}
@@ -220,3 +223,74 @@ def test_the_views_use_the_rule_of_eligible(conn):
     ours = conn.execute("SELECT pg_get_viewdef('rule'::regclass)").fetchone()[0].split("WHERE")[1]
     view = conn.execute("SELECT pg_get_viewdef('grafana.messages'::regclass)").fetchone()[0].split("WHERE")[1]
     assert view == ours
+
+
+def _dashboard_rows(conn, pid: int) -> dict[tuple[str, str], list]:
+    """What every dashboard query gives the role, as Grafana would send it for this person."""
+    conn.execute("SET ROLE grafana_ro")
+    try:
+        return {(uid, where): conn.execute(_render(query).replace("p001", f"p{pid:03d}")).fetchall()
+                for uid, dash in _built_dashboards().items() for where, query in _queries(dash)}
+    finally:
+        conn.execute("RESET ROLE")
+
+
+@needs_db
+def test_the_dashboards_count_days_in_the_apps_zone(conn, singapore):
+    """#618: 22:30 on a Sunday in UTC is 06:30 on Monday in Singapore, on every dashboard as on the app's pages."""
+    from tealeaves import db
+    pid = _seed(conn)["pid"]
+    late = datetime(2026, 3, 1, 22, 30, tzinfo=timezone.utc)
+    conn.execute("UPDATE messages SET sent_at = %s", (late,))
+    conn.execute("UPDATE findings SET window_start = %s, window_end = %s", (late, late))
+    db.note_timezone(conn)
+    conn.execute("SET LOCAL TIME ZONE 'UTC'")
+    rows = _dashboard_rows(conn, pid)
+    sg = ZoneInfo("Asia/Singapore")
+    assert rows["tealeaves-person", "Calendar of messages"] == [(date(2026, 3, 2), 1)]
+    today = conn.execute("SELECT now()").fetchone()[0].astimezone(sg).date()
+    assert rows["tealeaves-overview", "Gone quiet: tracked people with no messages for 30+ days"] == [
+        ("Example Person", "2026-03-02", (today - date(2026, 3, 2)).days)]
+    for where in (("tealeaves-person", "Follow-ups"), ("tealeaves-person", "Topics"), ("tealeaves-topics", "Topics by person"),
+                  ("tealeaves-topics", "Follow-ups by person"), ("tealeaves-self", "Your next step, by person")):
+        assert [r[-1] for r in rows[where]] == ["2026-03-02"], where
+    assert [r[0] for r in rows["tealeaves-topics", "Session moods per day"]] == [datetime(2026, 3, 2, tzinfo=sg)]
+
+
+@needs_db
+def test_no_dashboard_query_takes_the_zone_of_its_connection(conn):
+    """The same rows whatever zone the connection has: these two are 25 hours apart, so never on the same day."""
+    pid = _seed(conn)["pid"]
+    today = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date").fetchone()[0]
+    conn.execute("DELETE FROM metric_rollups")
+    for back in (89, 90, 91):  # around the start of "last 90 days"
+        conn.execute("""INSERT INTO metric_rollups (person_id, scope, period, period_start, metric, value)
+                        VALUES (%s, 'person', 'day', %s, 'messages.sent', 5)""", (pid, today - timedelta(days=back)))
+    seen = []
+    for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):
+        conn.execute("SELECT set_config('TimeZone', %s, true)", (zone,))
+        seen.append(_dashboard_rows(conn, pid))
+    for where, rows in seen[0].items():
+        assert rows == seen[1][where], where
+    assert seen[0]["tealeaves-overview", "Most talked to, last 90 days"][0][1] == 10
+
+
+@needs_db
+def test_the_view_gives_the_zone_the_app_uses_and_no_other_setting(conn, singapore, monkeypatch):
+    from tealeaves import db
+
+    def view():
+        conn.execute("SET ROLE grafana_ro")
+        try:
+            got = conn.execute("SELECT * FROM grafana.app_timezone")
+            return [c.name for c in got.description], got.fetchall()
+        finally:
+            conn.execute("RESET ROLE")
+    assert view() == (["name"], [("UTC",)])  # before the app has kept one
+    conn.commit()
+    db.migrate()  # as every service does at its start
+    assert view() == (["name"], [("Asia/Singapore",)])
+    conn.commit()
+    monkeypatch.setenv("TEALEAVES__TIMEZONE", "America/New_York")  # .env wins, and isn't in the settings table
+    db.migrate()
+    assert view() == (["name"], [("America/New_York",)])

@@ -426,7 +426,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.sent') AS sent,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.received') AS received,\n       max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%') AS last_active\nFROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id\nWHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= current_date - 90\nGROUP BY p.display_name ORDER BY coalesce(sum(r.value) FILTER (WHERE r.metric LIKE 'messages.%'), 0) DESC\nLIMIT 20"
+     "rawSql": "SELECT p.display_name AS person,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.sent') AS sent,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.received') AS received,\n       to_char(max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%'), 'YYYY-MM-DD') AS last_active\nFROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id\nWHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= (now() AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date - 90\nGROUP BY p.display_name ORDER BY coalesce(sum(r.value) FILTER (WHERE r.metric LIKE 'messages.%'), 0) DESC\nLIMIT 20"
     }
    ],
    "gridPos": {
@@ -462,7 +462,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person, max(m.sent_at)::date AS last_message,\n       current_date - max(m.sent_at)::date AS days_quiet\nFROM grafana.persons p JOIN grafana.chats ch ON ch.counterpart_person_id = p.id\n     JOIN grafana.messages m ON m.chat_id = ch.id\nWHERE p.tracked GROUP BY p.display_name\nHAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet"
+     "rawSql": "SELECT p.display_name AS person, to_char((max(m.sent_at) AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date, 'YYYY-MM-DD') AS last_message,\n       (now() AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date - (max(m.sent_at) AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date AS days_quiet\nFROM grafana.persons p JOIN grafana.chats ch ON ch.counterpart_person_id = p.id\n     JOIN grafana.messages m ON m.chat_id = ch.id\nWHERE p.tracked GROUP BY p.display_name\nHAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet"
     }
    ],
    "gridPos": {
