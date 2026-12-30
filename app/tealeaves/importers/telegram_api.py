@@ -177,6 +177,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     from telethon.errors import FloodWaitError
     from telethon.sessions import StringSession
 
+    cfg.may_import(c)
     api_id = int(cfg.read_secret("telegram_api_id"))
     api_hash = cfg.read_secret("telegram_api_hash")
     iid = start_import(conn, "telegram", "api", None, None)
@@ -196,7 +197,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         from ..privacy.forget import chat_key, suppression_key
         from ..telegram_account import pullable, record_dialog, selection, wanted
 
-        mode = c.get("import.platforms.telegram.selection") or "all"
+        mode = c.get("import.platforms.telegram.selection") or "ask"
         include, exclude = selection(conn)
         # Deleted chats, and direct chats with someone you forgot, are not fetched at all.
         deleted = {r[0] for r in conn.execute(

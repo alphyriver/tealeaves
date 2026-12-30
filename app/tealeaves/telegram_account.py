@@ -26,7 +26,7 @@ from .privacy.forget import is_forgotten
 # a chat with neither is undecided, and the mode says what happens to it: all_except pulls it, only and ask
 # leave it out, and ask also lists it on the Chats page when it appeared after asking began.
 # "all" (pull every chat, switches ignored) is from before 0.6.0 and is kept so existing configs still work.
-SELECTION_MODES = ("all", "only", "all_except", "ask")
+# The modes are config.SELECTION_MODES. Any other value stops every import (#647), and is read as ask here.
 # The Chats page's three answers to "When a new chat appears", and the mode each one sets.
 NEW_CHAT_POLICIES = {"pull": "all_except", "ask": "ask", "skip": "only"}
 PENDING_MINUTES = 15
@@ -86,11 +86,11 @@ def normalise_phone(phone: str) -> str:
 
 def wanted(mode: str, pid: str, include: set[str], exclude: set[str]) -> bool:
     """Whether the API pull fetches the chat pid under the chosen selection mode."""
-    if mode in ("only", "ask"):
-        return pid in include
+    if mode == "all":
+        return True
     if mode == "all_except":
         return pid not in exclude
-    return True
+    return pid in include
 
 
 def pullable(kind: str, member_count: int | None, group_limit: int) -> bool:
@@ -300,7 +300,7 @@ def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: in
 
 def policy(mode: str) -> str:
     """The Chats page's answer for a selection mode: pull, ask or skip."""
-    return {"only": "skip", "ask": "ask"}.get(mode, "pull")
+    return {"only": "skip", "all_except": "pull", "all": "pull"}.get(mode, "ask")
 
 
 def set_pull(conn, pids, on: bool, mode: str) -> str:

@@ -50,7 +50,7 @@ Fixes are made for [the newest release only, as the policy on GitHub says](https
 
 Every key below is read from `config.yaml` ([what each one does](settings.md)), and those
 on the Settings page can also be set there. On start, the log warns about a retired key (read as its new name) and
-about a key tealeaves doesn't read, such as a misspelling.
+about a key tealeaves doesn't read, such as a misspelling, a name written with dots, or a name that is there twice.
 
 Every key can also be set in the server's environment, under a name that follows the key: `TEALEAVES__`, then the
 key in capitals with each dot written as a double underscore, so `storage.photos` is `TEALEAVES__STORAGE__PHOTOS`
