@@ -201,19 +201,19 @@ def test_never_is_only_kept_from_config_yaml(conn):
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "never")
     conn.commit()
     page = client.get("/settings/sharing").text
-    assert re.search(r'<option value="never" selected>Send without asking \(set in config.yaml\)</option>', page)
+    assert re.search(r'<option value="never" selected>Send without asking</option>', page)
 
 
 @needs_db
-def test_changed_here_says_what_config_yaml_says_and_can_go_back(conn):
+def test_changed_here_says_the_default_and_can_go_back(conn):
     client = _client()
     client.post("/settings/importing", data={"filters.group_size_limit": "120"})
     page = _text(client.get("/settings/importing").text)
-    assert "1 setting in this section differs from config.yaml. The value here wins. Use config.yaml for all" in page
-    assert "Largest group to analyse: 120 members here, 50 members in config.yaml." in page
+    assert "1 setting in this section differs from its default. Use the default for all" in page
+    assert "Largest group to analyse: 120 members here, 50 members by default. Use the default" in page
     assert "Largest group to analyse Changed here" in page and page.count("Changed here") == 1
     res = client.post("/settings/importing/reset/filters.group_size_limit", follow_redirects=False)
-    assert "uses+the+config.yaml+value+again" in res.headers["location"]
+    assert "Largest+group+to+analyse+uses+the+default+again." in res.headers["location"]
     assert "filters.group_size_limit" not in _ui(conn)
     assert "Changed here" not in client.get("/settings/importing").text
     assert client.post("/settings/importing/reset/anonymiser.presidio",
@@ -221,16 +221,16 @@ def test_changed_here_says_what_config_yaml_says_and_can_go_back(conn):
 
 
 @needs_db
-def test_a_whole_section_can_go_back_to_config_yaml(conn):
+def test_a_whole_section_can_go_back_to_the_defaults(conn):
     client = _client()
     client.post("/settings/importing", data={"filters.group_size_limit": "120", "filters.include_bots": "on",
                                              "import.edit_recheck_days": "30"})
     client.post("/settings/account", data={"me.names": "Alex"})
     conn.execute("DELETE FROM jobs")
     conn.commit()
-    assert "3 settings in this section differ from config.yaml. The values here win." in _text(client.get("/settings/importing").text)
+    assert "3 settings in this section differ from their defaults. Use the default for all" in _text(client.get("/settings/importing").text)
     res = client.post("/settings/importing/reset", follow_redirects=False)
-    assert "3+settings+use+the+config.yaml+value+again.+The+figures+are+being+rebuilt." in res.headers["location"]
+    assert "3+settings+use+the+default+again.+The+figures+are+being+rebuilt." in res.headers["location"]
     assert _ui(conn).keys() & {"filters.group_size_limit", "filters.include_bots", "import.edit_recheck_days", "me.names"} == {"me.names"}
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 1
     assert "Nothing+changed." in client.post("/settings/importing/reset", follow_redirects=False).headers["location"]

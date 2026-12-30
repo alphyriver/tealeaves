@@ -32,6 +32,8 @@ def asset(path: str) -> str:
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["asset"] = asset
 templates.env.globals["older_install"] = cfg.older_install   # where a key goes: a file there, a line in .env elsewhere
+# Where a setting goes: the line for .env, which wins over config.yaml on an install that has one (#616).
+templates.env.globals.update(env_name=cfg.env_name, env_line=cfg.env_line, has_yaml=cfg.has_yaml)
 
 # The demo (#502): a notice on every page, its examples marked, and what can't work switched off with the reason.
 templates.env.globals.update(is_demo=readiness.demo, demo_notice=demo_off.NOTICE, demo_off=demo_off.reason)

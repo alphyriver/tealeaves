@@ -268,7 +268,7 @@ def choices(f: Field, value: Any) -> tuple:
     if f.key == "import.edit_recheck_days":
         return f.choices + ((value, f"{value} days"),)
     if f.key == "analysis.outside.require_preview" and value == "never":
-        return f.choices + (("never", "Send without asking (set in config.yaml)"),)
+        return f.choices + (("never", "Send without asking"),)
     return f.choices + ((value, str(value)),)
 
 
@@ -449,8 +449,8 @@ def others(c: cfg.Config, ui: set[str], figures_to: str = "") -> list[tuple[str,
 
 
 def changed_here(c: cfg.Config, yaml: dict, sources: dict, section: Section) -> dict[str, Any]:
-    """{key: config.yaml's value} for each setting in the section changed on this page and differing from
-    config.yaml. A key the server's environment sets isn't listed: the environment wins over both."""
+    """{key: config.yaml's value, or the default} for each setting in the section changed on this page and differing
+    from it. A key the server's environment sets isn't listed: the environment wins over both."""
     base = cfg.Config(yaml)
     return {f.key: current(base, f) for row in section.rows for f in row.fields
             if sources.get(f.key) == "ui" and f.key not in c.env and current(base, f) != current(c, f)}

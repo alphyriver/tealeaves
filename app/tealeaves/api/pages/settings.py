@@ -247,9 +247,9 @@ def _window(c, seconds: float) -> str | None:
 @router.post("/settings/{section}/reset")
 @router.post("/settings/{section}/reset/{key}")
 async def reset_settings(request: Request, section: str, key: str = ""):
-    """Go back to config.yaml, for one setting or for every one changed in the section: drop what the page stored.
-    It asks first where that writes summaries again, as saving the same value would. Going back for every setting never
-    switches sending to an outside model on: that takes its own button, or Yes on the page."""
+    """Go back to config.yaml, or to the default without one, for one setting or for every one changed in the section:
+    drop what the page stored. It asks first where that writes summaries again, as saving the same value would. Going
+    back for every setting never switches sending to an outside model on: that takes its own button, or Yes on the page."""
     if key in cfg.OWN_MODEL_ONLY:  # an old choice Settings no longer offers (#400): Status has the button
         with db.tx() as conn:
             conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
@@ -277,8 +277,9 @@ async def reset_settings(request: Request, section: str, key: str = ""):
         cfg.sync_yaml_to_settings(conn)
         notes = _after_settings(conn, section, changes) if changes else ""
     n = len(changes)
-    msg = (f"{settings_page.FIELDS[key].label} uses the config.yaml value again." if key else
-           f"{n} setting{'s use' if n != 1 else ' uses'} the config.yaml value again." if n else "Nothing changed.")
+    before = "the config.yaml value" if cfg.has_yaml() else "the default"
+    msg = (f"{settings_page.FIELDS[key].label} uses {before} again." if key else
+           f"{n} setting{'s use' if n != 1 else ' uses'} {before} again." if n else "Nothing changed.")
     if stays_off:
         notes += (" Sending to an outside model stays No here, though config.yaml says Yes. To switch it on, choose Yes, "
                   "or use its own button under See what differs.")

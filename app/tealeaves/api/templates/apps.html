@@ -2,7 +2,7 @@
 {% set msg = request.query_params.get('msg') %}{% set qerror = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error or qerror %}<p class="bad">{{ error or qerror }}</p>{% endif %}
 <p class="lede">Apps that may ask tealeaves questions, each with a token of its own. They get stand-ins such as Person_001 and never real names, whatever the token. <a href="/requests#sent">See what was sent to them</a></p>
-{% if not mcp_on %}<p class="bad">The MCP server is off: mcp.enabled is false in config.yaml, so no app can connect.</p>{% endif %}
+{% if not mcp_on %}<p class="bad">The MCP server is off, so no app can connect. To turn it on, set <code>{{ env_line('mcp.enabled', true) }}</code> in <code>.env</code> and run <code>docker compose up -d</code>.</p>{% endif %}
 {% if mcp_down and not is_demo() %}<div class="notice bad-notice" role="alert"><p class="title">The MCP server isn't answering.</p>
 <p> Connected apps can't reach tealeaves until it is back.
 {% if mcp_live %}Asked at {{ mcp_live.at }}: {{ mcp_live.why }}.{% elif mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
@@ -90,11 +90,11 @@
 <p class="key">For any app on your network that speaks MCP. Web and phone apps can't connect over the internet yet; until then, an MCP proxy on your network can pass tealeaves on to them with a token made here.</p>
 <label class="appfield" for="mcp-address">Server address</label>
 <div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
-{% if guessed %}<p class="muted">Worked out from this page's address and the MCP port. If apps reach the server another way, set <code>mcp.public_url</code> in config.yaml and it shows here.</p>{% endif %}
+{% if guessed %}<p class="muted">Worked out from this page's address and the MCP port. If apps reach the server another way, set <code>{{ env_name('mcp.public_url') }}</code> in <code>.env</code> to that address and run <code>docker compose up -d</code>. It then shows here.</p>{% endif %}
 {% if mcp_on and (not mcp_live or mcp_live.ok) and not is_demo() %}<p class="muted" id="live-check">{% if mcp_live %}Asked at {{ mcp_live.at }}: the MCP server answered.
 {%- else %}The live check is off, so this page goes by the note the MCP server writes every 5 minutes. To ask it
-directly each time this page opens, set <code>mcp.internal_url</code> in config.yaml to where tealeaves reaches it, such as
-<code>http://mcp:8081</code>.{% endif %}</p>{% endif %}
+directly each time this page opens, set <code>{{ env_name('mcp.internal_url') }}</code> in <code>.env</code> to where tealeaves reaches it, such as
+<code>http://mcp:8081</code>, and run <code>docker compose up -d</code>.{% endif %}</p>{% endif %}
 
 <details class="config"><summary>Config for an MCP client</summary>
 <pre>{{ snippet('YOUR_TOKEN') }}</pre>

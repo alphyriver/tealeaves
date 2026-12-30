@@ -66,7 +66,7 @@ def test_choices_keep_a_config_yaml_value_the_page_does_not_offer():
     assert choices(edits, 7) == edits.choices
     assert choices(edits, 14)[-1] == (14, "14 days")
     preview = _f("analysis.outside.require_preview")
-    assert choices(preview, "never")[-1] == ("never", "Send without asking (set in config.yaml)")
+    assert choices(preview, "never")[-1] == ("never", "Send without asking")
     reads = _f("analysis.own_model_reads")
     assert choices(reads, "codes")[-1] == ("codes", "codes")
     assert choices(reads, None) == reads.choices
@@ -176,7 +176,7 @@ def test_your_names_and_telegram_id_are_saved_and_checked(conn):
                       follow_redirects=False)
     assert res.headers["location"] == "/settings/account?msg=Nothing+changed."
     res = client.post("/settings/account/reset/me.telegram_user_id", follow_redirects=False)
-    assert "Telegram+user+id+uses+the+config.yaml+value+again." in res.headers["location"]
+    assert "Telegram+user+id+uses+the+default+again." in res.headers["location"]
     assert _ui(conn) == {"me.names": ["Alex", "Lex"]}
 
 
