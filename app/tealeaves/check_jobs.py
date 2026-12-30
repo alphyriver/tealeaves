@@ -44,7 +44,7 @@ from .analysis import budget as tb
 from .analysis import llm_jobs
 from .analysis.sessions import session_messages
 from .privacy import gate, outbound
-from .privacy.anonymiser import SELF_TOKEN, PresidioFailed, names_in, structure_kept
+from .privacy.anonymiser import LINE_HEADER_RE, SELF_TOKEN, PresidioFailed, names_in, structure_kept
 
 # A task's and the answer's fields that are the app's own fixed text, with no names: they go out exactly as written,
 # so a saved find that is an everyday word ("number", "integer") can't alter the instructions or make the schema
@@ -242,14 +242,38 @@ def name_left(text: str, names: list[str]) -> bool:
     return names_in(text, names)
 
 
-def _transcript(ctx, job: str, fixed: str, sid: int) -> str:
+def _own_headers(text: str, messages: list[str]) -> dict[int, str]:
+    """{line number: header} for the headers that the app wrote in text, which is messages, a header before each, joined and
+    perhaps cut at the end. A line inside a message that only looks like a header is none (#562)."""
+    lines, at, out = text.split("\n"), 0, {}
+    for message in messages:
+        header = LINE_HEADER_RE.match(message)
+        if header and at < len(lines) and lines[at].startswith(header.group(0)):
+            out[at] = header.group(0)
+        at += message.count("\n") + 1
+    return out
+
+
+def _without_headers(text: str, headers: dict[int, str]) -> str:
+    """text without the _own_headers of what it was made from, for the last check: "Sun" in "[Day 3 Sun 18:00]" is a day and
+    never a contact's name. Signs take a header's place, so that no words come together that were apart."""
+    lines = text.split("\n")
+    for at, header in headers.items():
+        if at < len(lines) and lines[at].startswith(header):
+            lines[at] = "[]" + lines[at][len(header):]
+    return "\n".join(lines)
+
+
+def _transcript(ctx, job: str, fixed: str, sid: int) -> tuple[str, dict[int, str]]:
     """The conversation, start and end kept when it is long, packed so the task (with `fixed`: the instructions and
-    any summaries) fits an outside model's window."""
+    any summaries) fits an outside model's window; and its _own_headers."""
     rows = session_messages(ctx.conn, sid, TRANSCRIPT_MESSAGES)
     started = rows[0][1] if rows else None
     bud = tb.Budget(None, "outside", job, fixed)
-    _kept, text = tb.keep_ends(rows, lambda rs: llm_jobs.transcript(ctx, rs, started, owner=ctx.owner("outside")), bud)
-    return tb.shorten(text, bud)
+    owner = ctx.owner("outside")
+    kept, text = tb.keep_ends(rows, lambda rs: llm_jobs.transcript(ctx, rs, started, owner=owner), bud)
+    text = tb.shorten(text, bud)
+    return text, _own_headers(text, [llm_jobs.transcript(ctx, [row], started, owner=owner) for row in kept])
 
 
 def _summaries(ctx, job: str, fixed: str, finding_id: int) -> str:
@@ -277,23 +301,25 @@ def _sources(conn, item: tuple) -> list[int]:
               WHERE f.id = %s)""", (finding_id,)).fetchall()]
 
 
-def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
-    """One task from the fixed list: never the subject line, the person ids or a name."""
+def _raw_task(ctx, job: str, item: tuple, look: int | None) -> tuple[dict, dict[int, str]]:
+    """One task from the fixed list, never the subject line, the person ids or a name; and the _own_headers in its
+    conversation."""
     iid, sid, _person_ids, text_a, text_b, a_first, finding_id = item
     _version, template = llm_jobs.load_prompt(job)
     instructions = llm_jobs.fill(template, owner=SELF_TOKEN)  # fixed text: never your name, never pseudonymised
     task = {"task": f"C{iid}" + (f".{look}" if look else ""), "kind": KINDS[job].words,
             "instructions": instructions, "answer_schema": KINDS[job].schema}
+    headers: dict[int, str] = {}
     if job == "check_traits":
         task["summaries"] = _summaries(ctx, job, instructions, finding_id)
     elif job == "check_pairs":
         shown = ctx.anon.owner_as_self([text_a, text_b] if a_first else [text_b, text_a])
         first, second = shown if look == 1 else shown[::-1]
-        task["conversation"] = _transcript(ctx, job, "\n\n".join((instructions, first, second)), sid)
+        task["conversation"], headers = _transcript(ctx, job, "\n\n".join((instructions, first, second)), sid)
         task["summary_1"], task["summary_2"] = first, second
     else:
-        task["conversation"] = _transcript(ctx, job, instructions, sid)
-    return task
+        task["conversation"], headers = _transcript(ctx, job, instructions, sid)
+    return task, headers
 
 
 def _open_items(conn, bid: int, job: str) -> list[tuple[tuple, int | None]]:
@@ -339,7 +365,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             if item[0] in gone:
                 continue
             sources = _sources(ctx.conn, item)
-            raw = _raw_task(ctx, job, item, look)
+            raw, headers = _raw_task(ctx, job, item, look)
             ctx.anon.new_request()  # a task you approved must come out the same whichever came before it
             try:
                 clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next", keep=FIXED_FIELDS, every_check=True)
@@ -369,8 +395,10 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             # Each string on its own, so a name at the start of a line isn't hidden behind JSON's "\n".
             names = _names(ctx.conn, item[2], ctx.me) + [n.strip() for n in (ctx.c.get("me.names") or [])
                                                           if n and n.strip()]
-            said = [s for k, v in clean.payload.items() if k not in FIXED_FIELDS for s in _strings(v)]
-            if any(name_left(s, names) for s in _strings(clean.payload)) or any(map(ctx.anon.known_left, said)):
+            # The layout is as it was, so the app's own line headers are where it wrote them; nothing else is passed over.
+            read = {k: _without_headers(v, headers) if k == "conversation" else v for k, v in clean.payload.items()}
+            said = [s for k, v in read.items() if k not in FIXED_FIELDS for s in _strings(v)]
+            if any(name_left(s, names) for s in _strings(read)) or any(map(ctx.anon.known_left, said)):
                 _leave_out(ctx.conn, bid, item[0], "name_left")
                 gone.add(item[0])
                 tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]

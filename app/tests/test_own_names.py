@@ -317,8 +317,8 @@ def test_a_prompt_has_the_same_word_for_you_in_a_summary(conn, route, stand_ins,
 def test_a_check_task_says_self_in_the_texts_to_compare(conn, monkeypatch):
     _me(conn)
     ctx = llm_jobs.Ctx(conn, cfg.Config(cfg.DEFAULTS), None, job_id=None)
-    monkeypatch.setattr(check_jobs, "_transcript", lambda *_a: "")
-    task = check_jobs._raw_task(ctx, "check_pairs", (1, 1, [], "Me asked", "Orlan told Me", True, None), 1)
+    monkeypatch.setattr(check_jobs, "_transcript", lambda *_a: ("", {}))
+    task, _headers = check_jobs._raw_task(ctx, "check_pairs", (1, 1, [], "Me asked", "Orlan told Me", True, None), 1)
     assert (task["summary_1"], task["summary_2"]) == ("Self asked", "Orlan told Self")
 
 

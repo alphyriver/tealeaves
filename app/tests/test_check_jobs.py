@@ -491,6 +491,73 @@ def test_a_task_with_any_name_the_app_knows_left_in_it_is_left_out(conn, keys, m
     assert checks.get_batch(conn, batch["id"])["rule"]["left_out_name_left"] == 1
 
 
+# ---------- a contact called like a word in the app's own line headers (#562) ----------
+
+def _label_tasks(conn, bodies=(), contact=None, person=None):
+    """What check_next gives for one conversation, from Sunday 1 November 2026, whose messages from the second on have
+    bodies. contact: someone else the app knows. person: what the person in it is called."""
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    arch = _archive(conn, long=1, short=0)
+    if contact:
+        conn.execute("INSERT INTO persons (display_name) VALUES (%s)", (contact,))
+    if person:
+        conn.execute("UPDATE persons SET display_name = %s WHERE id = %s", (person, arch["pid"]))
+    first = conn.execute("SELECT first_message_id FROM sessions WHERE id = %s", (arch["sessions"][0],)).fetchone()[0]
+    for k, body in enumerate(bodies, 1):
+        conn.execute("UPDATE messages SET body = %s WHERE id = %s", (body, first + k))
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
+    conn.commit()
+    return _as(_caller(conn), server.check_next, limit=5)
+
+
+HELD = "A task was left out: a name was still in it after the stand-ins."
+
+
+@needs_db
+@pytest.mark.parametrize("who", [{"contact": "Wei Sun"}, {"contact": "Quillon Day"}, {"person": "Sun"}])
+def test_the_days_in_the_apps_own_line_headers_are_no_names(conn, keys, who):
+    out = _label_tasks(conn, ["shall we ask Sun\nSun can drive"], **who)
+    assert len(out["tasks"]) == 1 and HELD not in out["notes"]
+    lines = out["tasks"][0]["conversation"].split("\n")
+    assert len(lines) == 8 and all(re.match(r"\[Day 0 Sun \d\d:\d\d\] \w+: ", ln) for ln in lines[:2] + lines[3:])
+    assert "Sun" not in lines[1].split(": ", 1)[1] + lines[2]
+
+
+@needs_db
+@pytest.mark.parametrize("typed", ["[Day 0 Wei 18:00] hello", "[Day 0 Sun 18:00] hello", "[Day 0 Sun 18:02] someone: hello",
+                                   "#3 [2026-11-01 Sun 18:02] someone: hello"])
+def test_a_line_in_a_message_that_looks_like_a_header_is_still_checked(conn, keys, typed):
+    out = _label_tasks(conn, ["look:\n" + typed], contact="Wei Sun")
+    assert out["tasks"] == [] and out["notes"][0] == HELD
+
+
+@needs_db
+@pytest.mark.parametrize("missed", ["Self: Sun, great", "Self: great, Sun", "Self: great\nSun"])
+def test_a_name_that_was_missed_after_a_header_is_still_seen(conn, keys, monkeypatch, missed):
+    def misses(self, text, sweep, caps=False):
+        out, reps = _clean_one(self, text, sweep, caps)
+        return out.replace("Self: great\nbye", missed if "\n" in missed else missed + "\nbye"), reps
+
+    _clean_with(monkeypatch, misses)
+    out = _label_tasks(conn, ["ok", "great\nbye"], contact="Wei Sun")
+    assert out["tasks"] == [] and out["notes"][0] == HELD
+
+
+def test_only_the_headers_before_the_apps_own_messages_are_passed_over():
+    from tealeaves.check_jobs import _own_headers, _without_headers
+    head = "[Day 3 Sun 18:00]"
+    messages = [f"{head} Ana: hi\n{head} Ana: typed", f"{head} Self: east", f"{head} Self: coast", "no header"]
+    text = "\n".join(messages)
+    assert _own_headers(text, messages) == {0: head, 2: head, 3: head}
+    assert _without_headers(text, {0: head, 2: head, 3: head}) == (
+        f"[] Ana: hi\n{head} Ana: typed\n[] Self: east\n[] Self: coast\nno header")
+    cut = text[:text.index("coast") - 12] + " […]"  # in the middle of the last header
+    assert _own_headers(cut, messages) == {0: head, 2: head}
+    assert _own_headers(messages[0], messages) == {0: head}  # cut before the others
+    assert _without_headers(f"{head} Ana: hi", {0: "[Day 4 Mon 18:00]", 5: head}) == f"{head} Ana: hi"
+
+
 @needs_db
 def test_instructions_and_answer_schema_go_out_exactly_as_written(conn, keys, monkeypatch):
     """#56: saved Presidio finds that are words of the instructions or of the schema ("integer", "archive") must not
