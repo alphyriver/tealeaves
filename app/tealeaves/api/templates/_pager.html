@@ -1,17 +1,37 @@
-{# The count and page numbers under a long list (#269): 50 a page, the page and any filters kept in the URL.
-   Every list that can grow past one page is paged with this; none opens whole in place. A short preview (its first
-   6 or 8 rows) links to the paged list instead. key names the page parameter, so two paged lists on one page don't
-   move each other, and anchor brings the browser back to the list. #}
-{% macro pager(base, page, pages, first, last, total, params={}, key='page', anchor='') %}
-{% set q = params|dictsort|selectattr(1)|list|urlencode %}{% set pre = base ~ '?' ~ (q ~ '&' if q) ~ key ~ '=' %}
-<nav class="pg" aria-label="Pages"><span class="muted">{{ "{:,}".format(first) }}–{{ "{:,}".format(last) }} of {{ "{:,}".format(total) }}</span>
-{% if pages > 1 %}<div>
-{% if page > 1 %}<a href="{{ pre }}{{ page - 1 }}{{ anchor }}" rel="prev">Previous</a>{% else %}<a aria-disabled="true">Previous</a>{% endif %}
-{% for n in range(1, pages + 1) %}{% if n == 1 or n == pages or (n - page)|abs <= 2 %}
-<a href="{{ pre }}{{ n }}{{ anchor }}"{% if n == page %} aria-current="page"{% else %} aria-label="Page {{ n }}"{% endif %}>{{ n }}</a>
-{% elif (n - page)|abs == 3 %}<span class="gap" aria-hidden="true">…</span>{% endif %}{% endfor %}
-{% if page < pages %}<a href="{{ pre }}{{ page + 1 }}{{ anchor }}" rel="next">Next</a>{% else %}<a aria-disabled="true">Next</a>{% endif %}
-</div>{% endif %}</nav>
-{% endmacro %}
-{# The same for a page dict from _page_of() in pages/shared.py. #}
-{% macro pager_of(base, p, params={}, key='page', anchor='') %}{{ pager(base, p.page, p.pages, p.first, p.last, p.total, params, key, anchor) }}{% endmacro %}
+{# The footer of every list that can grow (#269, #600): which rows show, the other pages, and how many rows a page has. p is from
+   _paged() or _page_of() in pages/shared.py, params are the search and filters, and anchor is the top of the list, where
+   every link and button here leads back to. A list with no more rows than the smallest page has no footer, whatever the
+   choice is; a longer one keeps it, so that the choice can be changed back. A short preview (its first 6 or 8 rows) links to
+   the paged list instead. label tells two lists on one page apart. #}
+
+{# From the second page on, the address says how many rows a page has: it shows the same ones to everyone. #}
+{% macro _to(base, p, params, n, anchor) %}{% set rows = p.size if n > 1 or p.size != p.own or params.rows else '' %}
+{%- set q = (params|dictsort|rejectattr(0, 'equalto', 'rows')|list + [(p.key or 'page', n if n > 1), ('rows', rows)])|selectattr(1)|list|urlencode %}
+{{- base }}{{ '?' ~ q if q }}{{ anchor }}{% endmacro %}
+
+{# A phone has room for the first page, this one and the last: .mid goes there, and .fold is the gap it leaves. #}
+{% macro _numbers(base, p, params={}, anchor='') %}{% if p.pages > 1 %}{% set page, pages = p.page, p.pages %}<div>
+{% if page > 1 %}<a href="{{ _to(base, p, params, page - 1, anchor) }}" rel="prev">Previous</a>
+<a href="{{ _to(base, p, params, 1, anchor) }}" aria-label="Page 1">1</a>{% else %}<a aria-disabled="true">Previous</a>{% endif %}
+{% if page > 2 %}<span class="gap{{ ' fold' if page < 5 }}" aria-hidden="true">…</span>{% endif %}
+{% for n in range([page - 2, 2]|max, page) %}<a class="mid" href="{{ _to(base, p, params, n, anchor) }}" aria-label="Page {{ n }}">{{ n }}</a>
+{% endfor %}<a href="{{ _to(base, p, params, page, anchor) }}" aria-current="page">{{ page }}</a>
+{% for n in range(page + 1, [page + 3, pages]|min) %}<a class="mid" href="{{ _to(base, p, params, n, anchor) }}" aria-label="Page {{ n }}">{{ n }}</a>
+{% endfor %}{% if page < pages - 1 %}<span class="gap{{ ' fold' if page > pages - 4 }}" aria-hidden="true">…</span>{% endif %}
+{% if page < pages %}<a href="{{ _to(base, p, params, pages, anchor) }}" aria-label="Page {{ pages }}">{{ pages }}</a>
+<a href="{{ _to(base, p, params, page + 1, anchor) }}" rel="next">Next</a>{% else %}<a aria-disabled="true">Next</a>{% endif %}
+</div>{% endif %}{% endmacro %}
+
+{% macro pager(base, p, params={}, anchor='', label='Pages') %}{% if p.total > ROWS[0] %}
+<nav class="pg" aria-label="{{ label }}"><span class="muted">Showing {{ "{:,}".format(p.first) }} to {{ "{:,}".format(p.last) }} of {{ "{:,}".format(p.total) }}</span>
+{{ _numbers(base, p, params, anchor) }}
+<form method="post" action="/rows" role="group" aria-label="Rows on a page"><input type="hidden" name="back" value="{{ _to(base, p, params, p.page, anchor) }}">
+<span class="muted" aria-hidden="true">Rows</span>{% for n in ROWS %} <button name="rows" value="{{ n }}"{% if n == p.size %} aria-current="true"{% endif %}>{{ n }}</button>{% endfor %}</form></nav>
+{% endif %}{% endmacro %}
+
+{# The messages of a conversation are read rather than looked through, so they have pages of one length and no choice. #}
+{% macro message_pages(base, p) %}<nav class="pg" aria-label="Pages"><span class="muted">{{ "{:,}".format(p.first) }}–{{ "{:,}".format(p.last) }} of {{ "{:,}".format(p.total) }}</span>
+{{ _numbers(base, p) }}</nav>{% endmacro %}
+
+{# In a form that comes back to the list: the rows it was on. #}
+{% macro same_rows(keep) %}{% for key, value in keep.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endmacro %}

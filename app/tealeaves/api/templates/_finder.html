@@ -25,7 +25,7 @@
 {# what: "chat" or "person", for a list with a search. shows: {key: label} of the filter, in params under show_name.
    sorts: the same for the order, under "sort". params: what the address holds now, '' where it is the first choice. #}
 {% macro finder(base, params={}, what='', shows={}, show='', show_name='show', counts={}, sorts={}, sort='', anchor='', id='list', live='') %}
-<div class="showfind wide">
+<div class="showfind wide" id="{{ id }}">
 {% if shows %}{{ _choices(base, params, show_name, 'Show', shows, show, counts, anchor, id ~ '-shows', live) }}{% endif %}
 {% if what %}<form class="find" role="search" method="get" action="{{ base }}{{ anchor }}"><label for="{{ id }}-q">Find a {{ what }}</label> <input type="search" id="{{ id }}-q" name="q" value="{{ params.q or '' }}">
 {%- for key, value in params.items() %}{% if value and key != 'q' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %} <button>Find</button></form>{% endif %}

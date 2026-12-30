@@ -10,7 +10,7 @@ from ... import config as cfg, db, follow_ups, photos, runs, traits, words as vo
 from .. import figures
 from .follow_ups import local_days, note as decision_note
 from .people import _traits
-from .shared import _today, render
+from .shared import _page_of, _paged, _today, render
 
 router = APIRouter()
 
@@ -32,7 +32,7 @@ def you(request: Request):
         made = runs._made(conn, """WHERE f.id = (SELECT id FROM findings WHERE kind = 'self_profile'
                                     AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1)""", (), tz)
         summary = figures.self_summary(conn, me, today, tz) if me else None
-        style, style_total = figures.self_style(conn)
+        style = figures.self_style(conn)
         counts = figures.follow_up_counts(conn)
         groups = [{"key": key, "name": name, "total": counts[key],
                    "rows": figures.follow_ups(conn, key, figures.FOLLOW_UP_ROWS)}
@@ -51,40 +51,31 @@ def you(request: Request):
                   made_at=prof[2] if prof else None, reader=reader, read=prof[3] if prof else None, made=made, summary=summary,
                   traits=_traits(labels) if labels else [], big_five=big_five,
                   by_contact=[x for x in (labels or {}).get("style_by_contact") or [] if isinstance(x, dict)][:8],
-                  style=style, style_total=style_total, follow_ups=groups,
+                  style=style[:figures.YOU_ROWS], style_total=len(style), follow_ups=groups,
                   decision=decision, tomorrow=today + timedelta(days=1))
 
 
-def _paged(total: int, page: int) -> dict:
-    """Where a page of 50 starts, for a list of total rows; past the end, the last page."""
-    pages = max(1, -(-total // figures.YOU_PAGE))
-    page = min(max(page, 1), pages)
-    offset = (page - 1) * figures.YOU_PAGE
-    return {"page": page, "pages": pages, "first": offset + 1, "last": min(offset + figures.YOU_PAGE, total), "total": total}
-
-
 @router.get("/you/style", response_class=HTMLResponse)
-def you_style(request: Request, page: int = 1):
-    """Every person's line of the style table, 50 to a page."""
+def you_style(request: Request):
+    """Every person's line of the style table."""
     with db.tx() as conn:
-        at = _paged(figures.self_style(conn, 1)[1], page)
-        rows, _ = figures.self_style(conn, figures.YOU_PAGE, at["first"] - 1)
-    return render(request, "you_style.html", rows=rows, **at)
+        paged = _page_of(request, figures.self_style(conn))
+    return render(request, "you_style.html", paged=paged)
 
 
 @router.get("/you/follow-ups", response_class=HTMLResponse)
-def you_follow_ups(request: Request, show: str = "", page: int = 1):
-    """Every suggested follow-up, those of one group or the plans, and those you decided about (#289), 50 to a page."""
+def you_follow_ups(request: Request, show: str = ""):
+    """Every suggested follow-up, those of one group or the plans, and those you decided about (#289)."""
     show = show if show in {**figures.FOLLOW_UP_LISTS, **follow_ups.SHOWS} else ""
     with db.tx() as conn:
         counts = figures.follow_up_counts(conn)
         today = _today(conn)
         saved = follow_ups.counts(conn, today)
-        at = _paged({**counts, **saved}[show], page)
-        rows = (follow_ups.listed(conn, show, today, limit=figures.YOU_PAGE, offset=at["first"] - 1) if show in saved
-                else figures.follow_ups(conn, show, figures.YOU_PAGE, at["first"] - 1))
+        paged = _paged(request, {**counts, **saved}[show])
+        rows = (follow_ups.listed(conn, show, today, limit=paged["size"], offset=paged["offset"]) if show in saved
+                else figures.follow_ups(conn, show, paged["size"], paged["offset"]))
         local_days(rows, cfg.tz(cfg.Config.load(conn)))
         decision = decision_note(conn, request)
     return render(request, "you_follow_ups.html", rows=rows, show=show,
                   lists={"": "All suggestions", **figures.FOLLOW_UP_LISTS, **follow_ups.SHOWS},
-                  tallies={**counts, **saved}, decision=decision, tomorrow=today + timedelta(days=1), **at)
+                  tallies={**counts, **saved}, decision=decision, tomorrow=today + timedelta(days=1), paged=paged)

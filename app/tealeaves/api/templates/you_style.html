@@ -3,9 +3,9 @@
 {% block crumb %}<p class="crumb"><a href="/you">You</a> / Your style</p>{% endblock %}
 {% block body %}
 <p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first. Figures in brackets, and the emoji and style matching columns, are the difference from your own average.</p>
-<table class="you-style" aria-label="How you write to each person">
+<table class="you-style" id="style" aria-label="How you write to each person">
 <thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
-<tbody>{% for r in rows %}<tr>
+<tbody>{% for r in paged.rows %}<tr>
 <td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
 <td data-label="Messages you sent">{{ '{:,}'.format(r.messages_sent|int) }}</td>
 <td data-label="Words a message">{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
@@ -14,5 +14,5 @@
 <td data-label="Your typical reply">{{ r.reply }}</td>
 </tr>{% else %}<tr><td colspan=6 class="muted">No one yet: this needs at least five messages you sent one to one.</td></tr>{% endfor %}</tbody>
 </table>
-{% if total %}{{ pager('/you/style', page, pages, first, last, total) }}{% endif %}
+{{ pager('/you/style', paged, anchor='#style') }}
 {% endblock %}

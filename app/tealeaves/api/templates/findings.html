@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_runs.html" import runs_table %}{% block title %}Findings{% endblock %}
+{% extends "base.html" %}{% from "_runs.html" import runs_table %}{% from "_pager.html" import pager, same_rows %}{% block title %}Findings{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok" role="status">{{ msg }}</p>{% endif %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
@@ -30,7 +30,7 @@ page shows what you expected before you opened the data.</p>
 {% if e.finding %}<p class="said">Found <span class="muted">{{ e.found.strftime('%-d %b %Y, %H:%M') }}</span></p>
 <p class="prose">{{ e.finding }}</p>{% endif %}
 <details{% if not e.finding %} open{% endif %}><summary>{{ 'Change the finding' if e.finding else 'Write what you found' }}</summary>
-<form class="stack" method="post" action="/findings/{{ e.id }}/finding">
+<form class="stack" method="post" action="/findings/{{ e.id }}/finding">{{ same_rows(paged.keep) }}
 <label class="field">What you found<textarea name="finding" rows="3" maxlength="{{ limits.finding }}">{{ e.finding or '' }}</textarea></label>
 {% if not e.run_id %}<label class="field">The run it came from<select name="run">
 <option value="">None</option>
@@ -38,11 +38,12 @@ page shows what you expected before you opened the data.</p>
 </select></label>{% endif %}
 <div><button class="primary">Save the finding</button></div>
 </form>
-<form class="removal" method="post" action="/findings/{{ e.id }}/delete" data-confirm="Delete this entry? This can&#39;t be undone.">
+<form class="removal" method="post" action="/findings/{{ e.id }}/delete" data-confirm="Delete this entry? This can&#39;t be undone.">{{ same_rows(paged.keep) }}
 <p class="key">Deleting removes the question, what you expected and what you found. The runs stay.</p>
 <button class="danger">Delete this entry</button></form>
 </details>
 </article>{% endfor %}
+{{ pager('/findings', paged, anchor='#entries') }}
 {% else %}<p class="key">No entries yet. Write the first question above, before you open the numbers it is about.</p>{% endif %}
 <p class="key">Entries stay on this server in their own table. The dashboards' database role can't read them, and no
 connected app can.</p>
@@ -51,8 +52,8 @@ connected app can.</p>
 <section class="wide" id="runs" data-key="runs">
 <h2>Runs</h2>
 <p class="key">Each time the worker counts messages or asks the model something, it records a run with the models and prompts it used. These are the latest run of each kind and the runs you pinned. Pin a run to keep it as a baseline: its counts and the model's output stay after later runs replace them.</p>
-{{ runs_table(runs, '/findings#runs') }}
-{% if runs_total > runs|length %}<p class="muted"><a href="/runs">See all {{ "{:,}".format(runs_total) }} runs</a>, 50 to a page.</p>{% endif %}
+{{ runs_table(runs, '/findings' ~ ('?' ~ paged.keep|urlencode if paged.keep) ~ '#runs') }}
+{% if runs_total > runs|length %}<p class="muted"><a href="/runs">See all {{ "{:,}".format(runs_total) }} runs</a></p>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

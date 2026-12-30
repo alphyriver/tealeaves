@@ -9,7 +9,7 @@ turned off once an OIDC account is an admin, and turned back on from the server 
 The single sign-on setup can also come from the deploy config (#190): TEALEAVES_OIDC_* environment variables, or
 auth.oidc in config.yaml, with the environment winning. Then Settings shows it read-only, and when admin or user
 groups are given, each sign-in's groups claim decides the account's access (admin, user or turned away) in place
-of an admin letting accounts in one by one. A user reads every page and changes nothing.
+of an admin letting accounts in one by one. A user reads every page and changes nothing but how many rows its lists show.
 
 A session is a random token in an HttpOnly cookie. Only its SHA-256 is stored, so reading the database doesn't
 let anyone sign in. Sessions last auth.session_days (7) without use and are renewed at most once an hour while
@@ -291,7 +291,7 @@ def session(conn, token: str | None, days: int = 7, max_days: int = 30) -> tuple
     if not token:
         return None, False
     row = conn.execute(
-        """SELECT s.id, s.last_seen_at, a.id, a.provider, a.username, a.access, c.builtin_enabled, c.oidc_enabled
+        """SELECT s.id, s.last_seen_at, a.id, a.provider, a.username, a.access, c.builtin_enabled, c.oidc_enabled, a.list_rows
            FROM auth_sessions s JOIN accounts a ON a.id = s.account_id LEFT JOIN auth_config c ON c.id = 1
            WHERE s.token_hash = %s AND s.expires_at > now() AND s.created_at > now() - make_interval(days => %s)""",
         (_hash(token), max_days)).fetchone()
@@ -303,7 +303,12 @@ def session(conn, token: str | None, days: int = 7, max_days: int = 30) -> tuple
     if renewed:
         conn.execute("UPDATE auth_sessions SET last_seen_at = now(), expires_at = %s WHERE id = %s",
                      (_now() + timedelta(days=days), row[0]))
-    return {"id": row[2], "provider": row[3], "username": row[4], "access": row[5], "session_id": row[0]}, renewed
+    return {"id": row[2], "provider": row[3], "username": row[4], "access": row[5], "session_id": row[0], "rows": row[8]}, renewed
+
+
+def keep_rows(conn, account_id: int, rows: int) -> None:
+    """How many rows this account's long lists show from now on (#600)."""
+    conn.execute("UPDATE accounts SET list_rows = %s WHERE id = %s", (rows, account_id))
 
 
 def end_session(conn, token: str | None) -> None:

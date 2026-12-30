@@ -157,7 +157,7 @@ def test_the_send_log_shows_eight_then_pages(conn, key):
     assert "Send 00: 3 people Approved by you 10 tokens" in page and "Send 07" in page and "Send 08" not in page
     assert "Showing 8 of 60. Size in tokens. See every sent request" in page and "Connected app" in page
     full = _flat(client.get("/requests/sent?page=2").text)
-    assert "51–60 of 60" in full and "Send 50" in full and "Send 49" not in full
+    assert "Showing 21 to 40 of 60" in full and "Send 20" in full and "Send 19" not in full
 
 
 def test_what_an_outside_model_sees(conn, key, singapore):

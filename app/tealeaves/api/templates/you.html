@@ -42,7 +42,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <td data-label="Your typical reply">{{ r.reply }}</td>
 </tr>{% endfor %}</tbody>
 </table>
-<p class="key">Figures in brackets, and the emoji and style matching columns, are the difference from your own average: above 0 is more than you usually do with others.{% if style_total > style|length %} <a href="/you/style">See all {{ '{:,}'.format(style_total) }} people</a>, 50 to a page.{% endif %}</p>
+<p class="key">Figures in brackets, and the emoji and style matching columns, are the difference from your own average: above 0 is more than you usually do with others.{% if style_total > style|length %} <a href="/you/style">See all {{ '{:,}'.format(style_total) }} people</a>{% endif %}</p>
 </section>
 {% endif %}
 

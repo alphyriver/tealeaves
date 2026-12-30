@@ -346,7 +346,6 @@ RUN_PAGES = {"self_profile": "/you"}
 STATUS_WORDS = {"running": "Running", "done": "Finished", "failed": "Failed", "held": "Held"}
 NOTE_MAX = 200
 STATUS_RUNS = 8   # rows of the runs table on Status; the rest are on /runs
-RUNS_PAGE = 50
 
 
 def set_pin(conn, run_id: int, pinned: bool, note: str | None = None) -> bool:
@@ -506,13 +505,12 @@ def count_runs(conn, show: str = "all") -> int:
     return conn.execute(f"SELECT count(*) FROM analysis_runs r {where}", params).fetchone()[0]
 
 
-def list_runs(conn, tz, show: str = "all", limit: int = RUNS_PAGE, offset: int = 0) -> tuple[list[dict], int]:
+def list_runs(conn, tz, show: str = "all", limit: int = 50, offset: int = 0) -> list[dict]:
     where, params = RUN_SHOWS.get(show, RUN_SHOWS["all"])
-    total = count_runs(conn, show)
     rows = conn.execute(
         f"""SELECT {RUN_COLUMNS} FROM analysis_runs r LEFT JOIN jobs j ON j.id = r.job_id {where}
             ORDER BY r.id DESC LIMIT %s OFFSET %s""", params + (limit, offset)).fetchall()
-    return [describe(conn, r, tz) for r in rows], total
+    return [describe(conn, r, tz) for r in rows]
 
 
 def get_run(conn, run_id: int, tz) -> dict | None:

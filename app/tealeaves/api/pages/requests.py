@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, timedelta
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -13,12 +13,11 @@ from ... import config as cfg, db, jobs, models
 from ...privacy import gate, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
-from .shared import _int_or_none, render
+from .shared import _int_or_none, _paged, _rows_of, render, RowsOf
 
 router = APIRouter()
 
 SENT_FIRST_ROWS = 8
-SENT_PAGE = 50
 
 
 def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
@@ -55,11 +54,12 @@ def _texts(body) -> list[tuple[str, str]]:
     return [(heading, body[key]) for key, heading in TEXTS.items()]
 
 
-def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
-    """The requests waiting for your OK, the oldest first, or just one of them."""
+def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) -> list[dict]:
+    """Some of the requests waiting for your OK, the oldest first, or just the one with this id."""
     rows = conn.execute(
         """SELECT id, job_type, destination, payload, replacements, created_at FROM outbound_pending
-           WHERE status = 'pending' AND (%s::bigint IS NULL OR id = %s) ORDER BY id""", (pid, pid)).fetchall()
+           WHERE status = 'pending' AND (%s::bigint IS NULL OR id = %s) ORDER BY id LIMIT %s OFFSET %s""",
+        (pid, pid, limit, offset)).fetchall()
     out = []
     for pid, job_type, dest, payload, reps, created in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
@@ -254,7 +254,8 @@ def requests_page(request: Request):
         tz = cfg.tz(c)
         gate_st = gate.status(conn, c)
         finds = _finds(conn, tz)
-        ctx = {"waiting": _waiting(conn, tz),
+        paged = _paged(request, conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0])
+        ctx = {"paged": paged, "waiting": _waiting(conn, tz, limit=paged["size"], offset=paged["offset"]),
                "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES,
                              "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
                             for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])],
@@ -268,14 +269,14 @@ def requests_page(request: Request):
 
 
 @router.get("/requests/waiting/{pid}", response_class=HTMLResponse)
-def requests_preview(request: Request, pid: int):
-    """One waiting request, exactly as it would be sent, with the same answers as on the list."""
+def requests_preview(request: Request, pid: int, page: str = "", rows: str = ""):
+    """One waiting request, exactly as it would be sent, with the same answers as on the list, and the way back to it."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         found = _waiting(conn, cfg.tz(c), pid)
     if not found:
-        return RedirectResponse("/requests?msg=" + quote_plus("That request is no longer waiting.") + "#waiting", status_code=303)
-    return render(request, "requests_preview.html", w=found[0],
+        return _waiting_back(_rows_of(page, rows), "That request is no longer waiting.")
+    return render(request, "requests_preview.html", w=found[0], keep=_rows_of(page, rows),
                   mode=c.get("analysis.outside.require_preview") or "per_job_type")
 
 
@@ -406,16 +407,13 @@ def requests_retire_names(source: str = Form(...), since: str = Form(""), action
 
 
 @router.get("/requests/sent", response_class=HTMLResponse)
-def requests_sent(request: Request, page: int = 1):
-    """Every send, newest first, 50 to a page."""
+def requests_sent(request: Request):
+    """Every send, newest first."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
-        total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
-        pages = max(1, -(-total // SENT_PAGE))
-        page = min(max(page, 1), pages)
-        rows = _sent_rows(conn, tz, SENT_PAGE, (page - 1) * SENT_PAGE)
-    return render(request, "requests_sent.html", sent=rows, total=total, page=page, pages=pages,
-                  first=(page - 1) * SENT_PAGE + 1, last=(page - 1) * SENT_PAGE + len(rows))
+        paged = _paged(request, conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0])
+        rows = _sent_rows(conn, tz, paged["size"], paged["offset"])
+    return render(request, "requests_sent.html", sent=rows, paged=paged)
 
 
 def _decide(pid: int, action: str) -> str:
@@ -451,24 +449,30 @@ def _decide(pid: int, action: str) -> str:
         return "Declined. Nothing was sent."
 
 
+def _waiting_back(rows_of: dict, msg: str = "") -> RedirectResponse:
+    """Back to the requests waiting, to the rows a form was on."""
+    q = urlencode(({"msg": msg} if msg else {}) | rows_of)
+    return RedirectResponse("/requests" + (f"?{q}" if q else "") + "#waiting", status_code=303)
+
+
 @router.post("/requests/waiting/{pid}")
-def requests_decide(pid: int, action: str = Form(...), kind: str = Form("")):
+def requests_decide(pid: int, rows_of: RowsOf, action: str = Form(...), kind: str = Form("")):
     """Your answer to one waiting request. kind, ticked, lets that kind go without asking for 30 days."""
     if action not in ("approve", "approve_type", "reject"):
-        return RedirectResponse("/requests#waiting", status_code=303)
+        return _waiting_back(rows_of)
     if action == "approve" and kind:
         with db.tx() as conn:  # ticked on a page opened before Settings asked about every request
             action = "approve" if cfg.Config.load(conn).get("analysis.outside.require_preview") == "always" else "approve_type"
-    return RedirectResponse("/requests?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
+    return _waiting_back(rows_of, _decide(pid, action))
 
 
 @router.post("/requests/waiting")
-def requests_answer(approve: str = Form(""), decline: str = Form(""), kind: str = Form("")):
+def requests_answer(rows_of: RowsOf, approve: str = Form(""), decline: str = Form(""), kind: str = Form("")):
     """The same, from the list, where one form holds every request's buttons and the one tick under them."""
     pid = _int_or_none(approve or decline)
     if pid is None:
-        return RedirectResponse("/requests#waiting", status_code=303)
-    return requests_decide(pid, "approve" if approve else "reject", kind)
+        return _waiting_back(rows_of)
+    return requests_decide(pid, rows_of, "approve" if approve else "reject", kind)
 
 
 @router.post("/requests/approved/{job_type}/stop")

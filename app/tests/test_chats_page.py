@@ -156,20 +156,21 @@ def test_nightly_pulls_change_the_words(conn):
         "/chats/pulling", data={"pull": "night", "pid": "556"}).text)
 
 
-def test_a_long_list_pages_and_keeps_the_filter_and_search(conn, monkeypatch):
-    from tealeaves.api.pages import shared
-    monkeypatch.setattr(shared, "LIST_PAGE", 5)
-    for i in range(12):
+def test_a_long_list_pages_and_keeps_the_filter_and_search(conn):
+    for i in range(42):
         _dialog(conn, f"d{i}", title=f"Person {i:02}", last=NOW - timedelta(days=i))
     _mode(conn, "only")
     first = _body("/chats?q=person&show=no")
-    assert "1–5 of 12" in first and "Person 04" in first and "Person 05" not in first
-    assert 'href="/chats?q=person&amp;show=no&amp;page=2#chatlist" rel="next"' in first
+    assert "Showing 1 to 20 of 42" in first and "Person 19" in first and "Person 20" not in first
+    assert 'href="/chats?q=person&amp;show=no&amp;page=2&amp;rows=20#chatlist" rel="next"' in first
     last = _body("/chats?q=person&show=no&page=99")
-    assert "11–12 of 12" in last and "Person 11" in last
-    res = _choose("night", pid="d11", q="person", show="no", page="3")
-    assert res.headers["location"] == "/chats?q=person&show=no&page=3&done=night&at=td11"
-    assert "Person 11 is pulled from the next pull on." in _body(res.headers["location"])
+    assert "Showing 41 to 42 of 42" in last and "Person 41" in last
+    row = _row("Person 41", "/chats?q=person&show=no&page=3")[1]
+    assert re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', row) == [
+        ("pid", "d41"), ("q", "person"), ("show", "no"), ("page", "3"), ("rows", "20"), ("pull", "no")]
+    res = _choose("night", pid="d41", q="person", show="no", page="3", rows="20")
+    assert res.headers["location"] == "/chats?q=person&show=no&page=3&rows=20&done=night&at=td41"
+    assert "Person 41 is pulled from the next pull on." in _body(res.headers["location"])
 
 
 def test_the_latest_message_is_told_in_words():

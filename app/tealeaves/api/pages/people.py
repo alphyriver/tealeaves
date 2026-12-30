@@ -22,7 +22,6 @@ from .shared import _go, _int_or_none, _page_of, _today, render, TRACKED_PEOPLE
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-PEOPLE_PAGE = 50
 TRACKED_FIRST_ROWS = 4
 TRACKED_FOUND_ROWS = 8   # people you track that a search names, above the list of everyone else
 RECENT_ROWS = 8          # conversations on a person's page, after the one where you left off
@@ -91,11 +90,10 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
 
 
 @router.get("/people", response_class=HTMLResponse)
-def people(request: Request, q: str = "", who: str = "all", sort: str = "messages", page: int = 1,
-           tracked: str = "", tracked_page: int = 1):
-    """The people you track first (the 4 that changed most since your last visit), then everyone else in a table of
-    50 a page that you can search, filter and sort. ?tracked=all pages through every tracked person instead, 50 a
-    page (?tracked_page=N). Rows are selected with a checkbox and acted on together (#227, selection.js); ?done= and the
+def people(request: Request, q: str = "", who: str = "all", sort: str = "messages", tracked: str = ""):
+    """The people you track first (the 4 that changed most since your last visit), then everyone else in a table with
+    pages (?page=N) that you can search, filter and sort. ?tracked=all pages through every tracked person instead
+    (?tracked_page=N). Rows are selected with a checkbox and acted on together (#227, selection.js); ?done= and the
     rest say what an action did."""
     account = getattr(request.state, "account", None)
     q, who = q.strip(), who if who in PEOPLE_WHO else "all"
@@ -142,7 +140,8 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         r["strip"], r["drift"] = st.get("weeks"), st.get("drift")
         r["about"] = (_rhythm(st.get("active", 0)) + (f", mostly about {topics[r['id']]}" if topics.get(r["id"]) else "")
                       if r["messages"] else "Only in chats that aren't analysed" if r["groups"] else "No messages yet")
-    followed.sort(key=lambda r: (r["drift"] is None, -(r["last"].timestamp() if r["last"] else 0)))
+    # Every order ends with the id: two people who are the same in all else would change places between two pages (#600).
+    followed.sort(key=lambda r: (r["drift"] is None, -(r["last"].timestamp() if r["last"] else 0), r["name"].casefold(), r["id"]))
     others = [r for r in rows if not r["tracked"] and not r["excluded"]]
     counts = {"all": len(others), "direct": sum(1 for r in others if r["direct"]),
               "groups": sum(1 for r in others if not r["direct"]),
@@ -159,34 +158,31 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
             found_tracked = sorted(found(r for r in followed if who == "all" or (who == "direct") == r["direct"]),
                                    key=lambda r: r["name"].casefold())
     if sort == "recent":
-        pool.sort(key=lambda r: (r["last"] is None, -(r["last"].timestamp() if r["last"] else 0), r["name"].casefold()))
+        pool.sort(key=lambda r: (r["last"] is None, -(r["last"].timestamp() if r["last"] else 0), r["name"].casefold(), r["id"]))
     elif sort == "circle":
-        pool.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0, -r["messages"], r["name"].casefold()))
+        pool.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0, -r["messages"], r["name"].casefold(), r["id"]))
     elif sort == "name":
-        pool.sort(key=lambda r: r["name"].casefold())
+        pool.sort(key=lambda r: (r["name"].casefold(), r["id"]))
     else:
-        pool.sort(key=lambda r: (-r["messages"], r["name"].casefold()))
-    pages = max(1, -(-len(pool) // PEOPLE_PAGE))
-    page = min(max(page, 1), pages)
-    shown = pool[(page - 1) * PEOPLE_PAGE:page * PEOPLE_PAGE]
+        pool.sort(key=lambda r: (-r["messages"], r["name"].casefold(), r["id"]))
+    paged = _page_of(request, pool)
     peak = max((r["messages"] for r in pool), default=0) or 1
-    for r in shown:
+    for r in paged["rows"]:
         r["when"] = _when(r["last"], now)
         r["bar_mine"], r["bar_theirs"] = 100 * r["mine"] / peak, 100 * r["theirs"] / peak
-    tracked_paged = _page_of(followed, tracked_page) if tracked == "all" else None
+    tracked_paged = _page_of(request, followed, "tracked_page") if tracked == "all" else None
     by_id = {r["id"]: r for r in followed}
     most = [{**by_id[pid], "lately": m, "talks": talks.get(pid, 0), "when": _when(by_id[pid]["last"], now)}
             for pid, m in changed.items()]
-    back = {"tracked": "all", "tracked_page": tracked_paged["page"]} if tracked_paged else {
-        "q": q, "who": who if who != "all" else "", "sort": sort if sort != "messages" else "", "page": page}
-    return render(request, "people.html", note=note, back=urlencode({k: v for k, v in back.items() if v and v != 1}),
+    back = {"tracked": "all", **tracked_paged["keep"]} if tracked_paged else {
+        "q": q, "who": who if who != "all" else "", "sort": sort if sort != "messages" else "", **paged["keep"]}
+    return render(request, "people.html", note=note, back=urlencode({k: v for k, v in back.items() if v}),
                   view="tracked" if tracked_paged else "excluded" if who == "excluded" else "everyone",
                   since=since and since.astimezone(tz), can_edit=not (account and account.get("access") == "user"),
                   tracked_rows=tracked_paged["rows"] if tracked_paged else most,
                   tracked_total=len(followed), all_tracked=tracked == "all", tracked_paged=tracked_paged, everyone=everyone, spread=spread,
                   found_tracked=found_tracked[:TRACKED_FOUND_ROWS], found_more=len(found_tracked[TRACKED_FOUND_ROWS:]),
-                  with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
-                  pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
+                  with_messages=len(rows) - counts["excluded"], people=paged["rows"], paged=paged,
                   pictures=pictures, q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
 
 
@@ -216,7 +212,7 @@ def _people_back(back: str, **said) -> str:
     else:
         given = parse_qs(back)
         path = "/people"
-        params = {k: given[k][0] for k in ("q", "who", "sort", "page", "tracked", "tracked_page") if k in given}
+        params = {k: given[k][0] for k in ("q", "who", "sort", "page", "tracked", "tracked_page", "rows") if k in given}
     params |= {k: ".".join(map(str, v)) if isinstance(v, list) else v for k, v in said.items() if v}
     return path + ("?" + urlencode(params) if params else "") + ("#done" if said else "")
 
@@ -526,9 +522,9 @@ def merge_pick(request: Request, pid: int, q: str = ""):
     else:
         found = [r for r in others if r["name"].casefold() == name
                  or name in (n.casefold() for n in r["nicknames"])]
-    found.sort(key=lambda r: (r["name"].casefold() != name, -r["messages"]))
+    found.sort(key=lambda r: (r["name"].casefold() != name, -r["messages"], r["name"].casefold(), r["id"]))
     return render(request, "person_merge.html", person={"id": row[0], "name": row[1]}, q=q,
-                  found=found[:20], more=max(0, len(found) - 20))
+                  paged=_page_of(request, found))
 
 
 @router.get("/people/{pid}/merge/{other}", response_class=HTMLResponse)

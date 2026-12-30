@@ -38,7 +38,7 @@ summaries, and names the conversations it used. {% if place == 'lan' or is_demo(
 <span class="state {{ r.state }}">{{ state(r) }}</span>
 </li>{% endfor %}
 </ul>
-{% if total > rows|length %}<p class="key"><a href="/ask/all">See all {{ "{:,}".format(total) }} questions</a>, 50 to a page.</p>{% endif %}
+{% if total > rows|length %}<p class="key"><a href="/ask/all">See all {{ "{:,}".format(total) }} questions</a></p>{% endif %}
 <p class="key">Questions and answers are kept on this server, with the conversations each answer read. Forgetting a person or deleting a chat deletes the answers that read their conversations.</p>
 <form method="post" action="/ask/delete-all" class="removal" data-confirm="Delete every question and its answer? This can&#39;t be undone.">
 <p class="key">Deleting every question removes the answers too. Your chats and their summaries stay.</p>

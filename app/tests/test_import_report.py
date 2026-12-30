@@ -124,8 +124,8 @@ def test_many_people_with_the_same_name_have_a_paged_list(conn):
     page = _page(iid)
     assert "All 60 names" in page and page.count("See if they are one") == import_report.SAME_NAME_ROWS
     assert "3 people, with 0, 0 and 0 messages" in page
-    names = _client().get(f"/import/history/{iid}/names?page=2").text
-    assert names.count("See if they are one") == 10 and "51–60 of 60" in names and "<th scope=\"col\">Messages from each</th>" in names
+    names = _client().get(f"/import/history/{iid}/names?page=3").text
+    assert names.count("See if they are one") == 20 and "Showing 41 to 60 of 60" in names and "<th scope=\"col\">Messages from each</th>" in names
     for other, back in ((999999, "/import/history"), (start_import(conn, "telegram", "desktop_json", "y", "i"), None)):
         conn.commit()
         r = _client().get(f"/import/history/{other}/names", follow_redirects=False)

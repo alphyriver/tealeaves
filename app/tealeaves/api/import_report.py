@@ -122,4 +122,4 @@ def _same_name(conn, groups: list[list[int]]) -> list[dict]:
                 same.sort(key=lambda i: (-people[i][1], i))
                 out.append({"name": people[same[0]][0], "ids": same[:people_actions.MOST],
                             "messages": [people[i][1] for i in same]})
-    return sorted(out, key=lambda r: r["name"].casefold())
+    return sorted(out, key=lambda r: (r["name"].casefold(), r["ids"]))

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_notice.html" import notice %}{% from "_sent.html" import sent_table %}{% block title %}Requests{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import notice %}{% from "_sent.html" import sent_table %}{% from "_pager.html" import pager, same_rows %}{% block title %}Requests{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}
 <p class="lede">What is waiting for your OK, and what was sent to an outside model or a connected app. Anything sent there uses stand-ins such as Person_001 in place of names.</p>
@@ -13,15 +13,16 @@
 <p class="key">{% if mode == 'never' %}Requests go without asking, so nothing waits here. To be asked first, set <code>{{ env_line('analysis.outside.require_preview', 'per_job_type') }}</code> in <code>.env</code> and run <code>docker compose up -d</code>.
 {%- else %}Nothing goes until you approve it{% if waiting and not gate_open %}, and then as soon as every privacy check passes{% endif %}. Preview shows exactly what would be sent.{% if not outside_on and not waiting %} Sending to an outside model is off, so only checks by the reviewing model can ask.{% endif %}{% endif %}</p>
 {% if waiting %}
-<form method="post" action="/requests/waiting" class="asks">
+<form method="post" action="/requests/waiting" class="asks">{{ same_rows(paged.keep) }}
 {% for w in waiting %}<div class="ask"><div><p class="name">{{ w.title }}{% if w.what %}, {{ w.what }}{% endif %}</p>
 <p class="muted">To {{ w.to }}. About {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}{{ ', checks passed' if gate_open }}.</p></div>
-<div class="acts"><a class="button-link" href="/requests/waiting/{{ w.id }}" aria-label="Preview {{ w.title }}">Preview</a>
+<div class="acts"><a class="button-link" href="/requests/waiting/{{ w.id }}{{ '?' ~ paged.keep|urlencode if paged.keep }}" aria-label="Preview {{ w.title }}">Preview</a>
 <button name="decline" value="{{ w.id }}" aria-label="Decline {{ w.title }}">Decline</button>
 <button class="primary" name="approve" value="{{ w.id }}" aria-label="Approve {{ w.title }}">Approve</button></div></div>
 {% endfor %}
 {% if mode == 'per_job_type' %}<label class="tick"><input type="checkbox" name="kind" value="1"> When I approve, let that kind go without asking for 30 days</label>{% endif %}
 </form>
+{{ pager('/requests', paged, anchor='#waiting') }}
 {% elif mode != 'never' %}<p>Nothing is waiting for your OK.</p>{% endif %}
 </section>
 

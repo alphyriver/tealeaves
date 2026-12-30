@@ -3,7 +3,7 @@
    answer doesn't say it was saved. Without scripts a Save button sends it. #}
 
 {# Where a form came from, so the page after it is the same one. #}
-{% macro kept(q='', show='all', page=1, back='') %}{% for k, v in {'q': q, 'show': show if show != 'all' else '', 'page': page if page != 1 else '', 'back': back}.items() if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}{% endmacro %}
+{% macro kept() %}{% for k, v in kwargs.items() if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}{% endmacro %}
 
 {% macro which(c) %}{% if c.id %}<input type="hidden" name="chat" value="{{ c.id }}">{% else %}<input type="hidden" name="pid" value="{{ c.pid }}">{% endif %}{% endmacro %}
 
@@ -30,9 +30,9 @@
 
 {# The bar for the chats selected (#343), like the one on People (#227): selection.js fills it, and keeps the selection
    while you page, search and filter. #}
-{% macro bar(q, show, page) %}
+{% macro bar(place) %}{% set show = place.show %}
 <form class="pickbar" id="pickbar" method="post" action="/chats/pulling" data-once tabindex="-1" aria-label="Actions for the chats selected">
-<input type="hidden" name="which" value="picked">{{ kept(q, show, page) }}
+<input type="hidden" name="which" value="picked">{{ kept(**place) }}
 <p class="hint">{% if show == 'out' %}Select chats to include them again.{% else %}Select chats to pull them, stop pulling them or keep them out.{% endif %}</p>
 <p class="count" role="status" data-count></p>
 <div class="acts"><button type="button" class="link" data-clear>Clear</button>

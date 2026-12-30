@@ -58,20 +58,18 @@ def test_a_chats_page_lists_every_conversation_newest_first(conn):
     assert re.findall(r'href="/conversations/(\d+)"', page) == [str(s) for s in reversed(sids)]
     for s in sids:
         assert _get(f"/conversations/{s}").status_code == 200
-    assert "1–3 of 3" in page and "Next" not in page
+    assert "Showing" not in page and "Next" not in page
 
 
 def test_a_long_list_is_paged_in_the_database(conn):
     from tealeaves import ask
     cid, _pid, sids = _chat(conn, n=120)
-    first, second, last = (_get(f"/chats/{cid}?page={p}").text for p in (1, 2, 99))
+    first, second, last = (_get(f"/chats/{cid}?page={p}&rows=50").text for p in (1, 2, 99))
     assert [len(_rows(p)) for p in (first, second, last)] == [50, 50, 20]
-    assert "101–120 of 120" in last and f'href="/chats/{cid}?page=2#conversations"' in last
-    got = [r["id"] for p in (1, 2, 3) for r in ask.in_chat(conn, cid, p)["rows"]]
-    assert got == sids[::-1]
-    assert ask.in_chat(conn, cid, -4)["page"] == 1
+    assert "Showing 101 to 120 of 120" in last and f'href="/chats/{cid}?page=2&amp;rows=50#conversations"' in last
+    assert [r["id"] for at in (0, 50, 100) for r in ask.in_chat(conn, cid, 50, at)] == sids[::-1]
     # the summaries are looked up for the page's own rows, not for the whole chat
-    assert len(ask.in_chat(conn, cid, 1, per_page=7)["rows"]) == 7
+    assert len(ask.in_chat(conn, cid, 7)) == 7 and ask.count_in_chat(conn, cid) == 120
 
 
 def test_groups_have_a_list_and_a_chat_left_out_has_none(conn):
