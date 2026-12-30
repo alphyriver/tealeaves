@@ -60,7 +60,8 @@ INFORMAL = {"lol", "haha", "hahaha", "lah", "leh", "lor", "sia", "liao", "meh", 
 FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate", "sincerely", "dear",
           "apologies", "regarding", "therefore", "however", "furthermore", "您", "请"}
 
-# Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions).
+# Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions), and the
+# worker counts everything again after the update (#614).
 # 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
 # 3: share of your messaging per person and in your top 5, 15 and 50 (#91). 4: tie strength per person (#92).
 # 5: style matching turn by turn (#93). 6: politeness and values (#94). 7: emotions per quarter and all time (#19).

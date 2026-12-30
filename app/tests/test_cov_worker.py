@@ -450,6 +450,77 @@ def test_main_runs_one_loop_per_queue_until_interrupted(conn, monkeypatch):
     assert sorted(started) == ["cpu", "gpu"] and sorted(stopped) == ["cpu", "gpu"]
 
 
+# ---------------------------------------------------------------- an update that counts differently (#614)
+
+@pytest.fixture
+def start(conn, fake_llm):
+    """Start the worker, with its loops doing nothing, and say which counts of the figures then wait or run."""
+    from tealeaves import db, jobs, worker
+
+    def interrupt(seconds):
+        raise KeyboardInterrupt
+
+    def run():
+        conn.commit()
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(db, "migrate", lambda: None)
+            patch.setattr(jobs, "take_worker_lock", lambda: None)
+            patch.setattr(worker, "loop", lambda queue, stop, once=False: stop.wait(10))
+            patch.setattr(worker.time, "sleep", interrupt)
+            worker.main()
+            for t in threading.enumerate():
+                if t.name.startswith("worker-"):
+                    t.join(5)
+        return [r[0] for r in conn.execute(
+            "SELECT status FROM jobs WHERE type = 'rollups' AND status IN ('pending', 'running') ORDER BY id")]
+    return run
+
+
+def _counted(conn, monkeypatch, version):
+    """Count the figures the way that version does."""
+    from tealeaves import jobs, worker
+    monkeypatch.setattr(worker.stats, "STATS_VERSION", version)
+    jobs.enqueue(conn, "rollups", {})
+    _run_once(conn, "cpu")
+
+
+def test_an_update_that_counts_differently_has_the_figures_counted_again_once(conn, start, monkeypatch):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    _seed(conn, sessions=2)
+    _counted(conn, monkeypatch, "1")
+    assert start() == []  # the same version
+    monkeypatch.setattr(worker.stats, "STATS_VERSION", "2")
+    assert start() == ["pending"]
+    assert start() == ["pending"]  # not beside the one that waits
+    _run_once(conn, "cpu")
+    assert conn.execute("SELECT versions->>'stats', status FROM analysis_runs WHERE kind = 'rollups' ORDER BY id").fetchall() == [
+        ("1", "done"), ("2", "done")]
+    assert start() == []  # and not again at the next start
+
+
+def test_an_install_without_figures_has_nothing_to_count_again(start):
+    assert start() == []
+
+
+def test_a_count_that_failed_after_the_update_isnt_queued_at_each_start(conn, start, monkeypatch):
+    """Else a count that takes the worker down with it would get new tries at every start, and never be over (#78)."""
+    from test_cov_llm_jobs import _seed
+    from tealeaves import jobs, worker
+    _seed(conn, sessions=1)
+    _counted(conn, monkeypatch, "1")
+
+    def broken(*a, **kw):
+        raise RuntimeError("no figures today")
+    monkeypatch.setattr(worker.stats, "rebuild_rollups", broken)
+    _counted(conn, monkeypatch, "2")
+    assert start() == ["pending"]  # its own next try, a minute later
+    conn.execute("UPDATE jobs SET attempts = %s, run_after = now() WHERE type = 'rollups' AND status = 'pending'",
+                 (jobs.MAX_TRIES - 1,))
+    _run_once(conn, "cpu")
+    assert start() == [] and "rollups" in _types(conn, "failed")
+
+
 def test_run_job_sends_classify_to_the_gpu_handler(conn, monkeypatch):
     from test_cov_llm_jobs import _seed
     from tealeaves import worker
