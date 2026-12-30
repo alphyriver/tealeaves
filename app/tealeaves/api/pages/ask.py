@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, models, schedules
 from ...privacy import gate
-from .shared import _int_or_none, render, _tz_name
+from .shared import _int_or_none, _paged, render, _tz_name
 from .status import _gpu_paused
 
 router = APIRouter()
@@ -73,17 +73,14 @@ def ask_submit(request: Request, question: str = Form(""), person: str = Form(""
 
 
 @router.get("/ask/all", response_class=HTMLResponse)
-def ask_all(request: Request, page: int = 1):
+def ask_all(request: Request):
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
-        total = ask_store.count(conn)
-        pages = max(1, -(-total // ask_store.PAGE))
-        page = min(max(page, 1), pages)
-        rows = ask_store.recent(conn, ask_store.PAGE, (page - 1) * ask_store.PAGE)
+        paged = _paged(request, ask_store.count(conn))
+        rows = ask_store.recent(conn, paged["size"], paged["offset"])
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
-    return render(request, "ask_all.html", rows=rows, total=total, page=page, pages=pages,
-                  first=(page - 1) * ask_store.PAGE + 1 if total else 0, last=min(page * ask_store.PAGE, total))
+    return render(request, "ask_all.html", rows=rows, paged=paged)
 
 
 @router.get("/ask/{qid}", response_class=HTMLResponse)
@@ -127,10 +124,10 @@ def ask_delete_all():
 
 
 @router.get("/conversations/{sid}", response_class=HTMLResponse)
-def conversation_page(request: Request, sid: int, page: int = 1, message: str = ""):
+def conversation_page(request: Request, sid: int, page: str = "", message: str = ""):
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
-        conv = ask_store.conversation(conn, sid, page, message=_int_or_none(message))
+        conv = ask_store.conversation(conn, sid, _int_or_none(page) or 1, message=_int_or_none(message))
         analysed = not conn.execute(f"SELECT {eligible.read_left_out('%s::bigint[]')}", ([sid],)).fetchone()[0]
     if conv is None:
         gone = render(request, "conversation_gone.html")  # from a page still open, or an old address (#285)

@@ -46,7 +46,7 @@
 
 <section data-key="log">
 <h2>Questions about this run</h2>
-{% if logged %}<ul>{% for e in logged %}<li><a href="/findings#entry-{{ e.id }}">{{ e.question }}</a><span class="muted">, written {{ e.created.strftime('%-d %b %Y') }}{{ '; found ' ~ e.found.strftime('%-d %b %Y') if e.found else '; no finding yet' }}</span></li>{% endfor %}</ul>{% endif %}
+{% if logged %}<ul>{% for e in logged %}<li><a href="/findings?entry={{ e.id }}#entry-{{ e.id }}">{{ e.question }}</a><span class="muted">, written {{ e.created.strftime('%-d %b %Y') }}{{ '; found ' ~ e.found.strftime('%-d %b %Y') if e.found else '; no finding yet' }}</span></li>{% endfor %}</ul>{% endif %}
 <p class="key"><a href="/findings?run={{ r.id }}#new">Write a question about this run</a>, with what you expect, before you look at its numbers.</p>
 </section>
 

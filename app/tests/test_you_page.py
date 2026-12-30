@@ -1,5 +1,5 @@
 """The You page (#162): your own messages, the app's profile of you, your style with each person and your follow-ups,
-with the full tables 50 to a page, the nav entry and the Status runs table linking a self_profile run to the
+with the full tables on pages of their own, the nav entry and the Status runs table linking a self_profile run to the
 page. Synthetic data only. Needs DATABASE_URL (see conftest.py) and skips without it.
 """
 import json
@@ -81,19 +81,19 @@ def test_long_lists_link_to_their_full_tables(conn):
     conn.execute("""INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload)
                     VALUES ('open_loop', 'theirs', %s, 'local', 'local-reader', 'v1',
                             '{"text": "Their promise", "owner": "them"}'::jsonb)""", (ids["Person 0"],))
-    rows, total = figures.self_style(conn)
-    assert total == 10 and len(rows) == figures.YOU_ROWS and rows[0]["name"] == "Person 0"
+    rows = figures.self_style(conn)
+    assert len(rows) == 10 and rows[0]["name"] == "Person 0"
     assert figures.follow_up_counts(conn) == {"": 11, "offered": 10, "waiting": 1, "plans": 0}
     conn.commit()
     c = _client()
     html = c.get("/you").text
-    assert '<a href="/you/style">See all 10 people</a>' in html
+    assert '<a href="/you/style">See all 10 people</a>' in html and html.split('id="style"')[1].count('<td class="name">') == figures.YOU_ROWS
     assert ('<a href="/you/follow-ups?show=offered">See all 10<span class="visually-hidden"> under Your next step</span></a>'
             in html and html.count("Send thing") == figures.FOLLOW_UP_ROWS)
     style = c.get("/you/style").text
-    assert "Your style" in style and ">Person 9</a>" in style and "1–10 of 10" in style
+    assert "Your style" in style and ">Person 9</a>" in style and 'aria-label="Pages"' not in style
     owed = c.get("/you/follow-ups?page=7").text  # past the end: the last page
-    assert "Your follow-ups" in owed and "Send thing 9" in owed and "1–11 of 11" in owed
+    assert "Your follow-ups" in owed and "Send thing 9" in owed and 'aria-label="Pages"' not in owed
 
 
 @needs_db
@@ -129,7 +129,7 @@ def test_follow_ups_come_first_and_a_plan_counts_under_who_would_act_as_on_the_o
     assert [g["total"] for g in figures.open_with(conn, pid, "Person 0", today)] == [4, 2]  # and their own page
     assert "Suggestions" in part and "excerpts of your conversations" in part and "conversation summaries" not in part
     plans = c.get("/you/follow-ups?show=plans").text
-    assert "See the exhibition" in plans and "Send the photos" not in plans and "1–2 of 2" in plans
+    assert "See the exhibition" in plans and "Send the photos" not in plans
     assert '<option value="plans" selected>Possible plans (2)</option>' in plans and "All suggestions (6)</option>" in plans
     assert "Your next step (4)</option>" in plans and "What you&#39;re waiting on (2)</option>" in plans  # as on /you
     assert all(t in c.get("/you/follow-ups?show=offered").text for t in ("Get coffee", "Send the photos"))

@@ -17,7 +17,7 @@ from e2e.motion import Checks, _sql
 from e2e.screenshots import WIDTHS, start
 
 PULLING = "**/chats/pulling"
-OFF = "/chats?show=no&q=contact"  # 50 chats that aren't pulled, one press each
+OFF = "/chats?show=no&q=contact&rows=50"  # 50 chats that aren't pulled, one press each
 
 
 class Switches(Checks):

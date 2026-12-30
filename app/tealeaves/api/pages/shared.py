@@ -8,9 +8,10 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import Request
+from fastapi import Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import escape, Markup
@@ -93,18 +94,52 @@ def _int_or_none(value: str | None) -> int | None:
     return int(value) if value.isascii() and value.isdigit() and len(value) <= 18 else None
 
 
-LIST_PAGE = 50  # rows a page of every long list (#269), as the paged tables already have
+# How many rows a long list shows (#600): the first until an account chooses another, for every list at once. A list with no
+# more rows than the first has no footer.
+ROWS = (20, 50, 100)
+PAGE_KEYS = ("page", "tracked_page", "people_page")   # what the address calls a list's page: two lists on a page have two names
+templates.env.globals["ROWS"] = ROWS
 
 
-def _page_of(items: list, page: int, size: int | None = None) -> dict:
-    """One page of a long list, for the pager in _pager.html (#269): a page past either end shows the first or the
-    last. A list that can grow past one page is paged this way; it never opens whole in place."""
-    size = size or LIST_PAGE
-    pages = max(1, -(-len(items) // size))
-    page = min(max(page, 1), pages)
-    rows = items[(page - 1) * size:page * size]
-    return {"rows": rows, "page": page, "pages": pages, "first": (page - 1) * size + 1 if rows else 0,
-            "last": (page - 1) * size + len(rows), "total": len(items)}
+def _own_rows(request: Request) -> int:
+    """How many rows the account that is signed in chose."""
+    chosen = (getattr(request.state, "account", None) or {}).get("rows")
+    return chosen if chosen in ROWS else ROWS[0]
+
+
+def _paged(request: Request, total: int, key: str = "page", at: int | None = None) -> dict:
+    """Which rows of a list of total rows the address asks for, for the footer in _pager.html (#269, #600). Every list that can
+    grow is cut with this, or with _page_of when all of it is read anyway; none opens whole in place. key names its page in
+    the address. A page past the end shows the last, and what isn't a page or one of ROWS counts as not given. at: a row's
+    place in the list, counted from 0, to show the page it is on.
+
+    keep is what a link or a form carries to come back to the same rows. From the second page on it says how many rows a page
+    has, so the address shows the same ones to an account that chose another number."""
+    own, asked = _own_rows(request), _int_or_none(request.query_params.get("rows"))
+    size = asked if asked in ROWS else own
+    pages = max(1, -(-total // size))
+    page = at // size + 1 if at is not None else _int_or_none(request.query_params.get(key)) or 1
+    page = min(page, pages)
+    offset = (page - 1) * size
+    keep = ({key: page} if page > 1 else {}) | ({"rows": size} if page > 1 or size != own else {})
+    return {"key": key, "page": page, "pages": pages, "size": size, "own": own, "offset": offset, "total": total,
+            "first": offset + 1 if total else 0, "last": min(offset + size, total), "keep": keep}
+
+
+def _rows_of(page: str = Form(""), rows: str = Form("")) -> dict:
+    """The rows that a form was on (keep of _paged), as same_rows() in _pager.html writes them: what its answer adds to the
+    list's address to come back to them."""
+    page, rows = _int_or_none(page) or 1, _int_or_none(rows)
+    return ({"page": page} if page > 1 else {}) | ({"rows": rows} if rows in ROWS else {})
+
+
+RowsOf = Annotated[dict, Depends(_rows_of)]
+
+
+def _page_of(request: Request, items: list, key: str = "page") -> dict:
+    """The same for a list that is read whole, with the rows of the page."""
+    p = _paged(request, len(items), key)
+    return p | {"rows": items[p["offset"]:p["offset"] + p["size"]]}
 
 
 def _tz_name(conn) -> str:

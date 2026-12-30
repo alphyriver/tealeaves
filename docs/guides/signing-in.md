@@ -27,7 +27,7 @@ Any OpenID Connect provider works.
     and the group or user that may sign in. Save, then press Test sign-in.
 3. Sign in through the provider. A new account waits until an admin lets it in: sign in as `admin`, open Settings,
     Account, Sign-in, and choose Make admin, Make user or Turn away. A user reads every page but the admin ones and changes
-    nothing.
+    nothing but how many rows their own lists show.
 4. If you like, turn the built-in admin off on the same page. That is allowed only while a single sign-on account is an
     admin, so you can't lock yourself out.
 
@@ -48,7 +48,7 @@ it and can't change it.
 | `OIDC_CLIENT_SECRET` | The client secret, if the provider gives one |
 | `TEALEAVES_OIDC_CLIENT_SECRET_FILE` | A file with the client secret, instead of the line above |
 | `TEALEAVES_OIDC_ADMIN_GROUPS` | Groups whose members are admins, with commas between them |
-| `TEALEAVES_OIDC_USER_GROUPS` | Groups whose members are users, who read and change nothing |
+| `TEALEAVES_OIDC_USER_GROUPS` | Groups whose members are users, who read and change nothing but how many rows their lists show |
 | `TEALEAVES_OIDC_GROUPS_CLAIM` | The claim in the ID token that lists the groups (`groups`) |
 | `TEALEAVES_OIDC_PROVIDER_NAME` | The name on the sign-in button (default: Sign in with SSO) |
 

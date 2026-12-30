@@ -450,9 +450,9 @@ def test_a_long_list_of_questions_shows_eight_and_pages_the_rest(conn):
     page = c.get("/ask").text
     assert page.count('<span class="mon">') == 8 and "See all 53 questions" in page and "question 52?" in page
     first = c.get("/ask/all").text
-    assert len(re.findall(r'href="/ask/\d', first)) == 50 and "1–50 of 53" in first and "question 52?" in first
+    assert len(re.findall(r'href="/ask/\d', first)) == 20 and "Showing 1 to 20 of 53" in first and "question 52?" in first
     last = c.get("/ask/all?page=9").text
-    assert "51–53 of 53" in last and "question 0?" in last
+    assert "Showing 41 to 53 of 53" in last and "question 0?" in last
     r = c.post("/ask/delete-all", follow_redirects=False)
     assert r.headers["location"] == "/ask?deleted=all-53"
     assert "Deleted every question (53)." in c.get(r.headers["location"]).text
@@ -576,7 +576,6 @@ def test_a_conversation_page_shows_its_summary_and_messages_fifty_to_a_page(conn
                  (chat_id,))
     conn.commit()
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ask, "PAGE", 3)
         mp.setattr(ask.conversation, "__defaults__", (3, None))
         second = c.get(f"/conversations/{sids[0]}?page=2").text
     assert "<h1>In Lunch club," in second and "4–4 of 4" in second \

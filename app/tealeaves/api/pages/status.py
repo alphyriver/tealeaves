@@ -70,6 +70,7 @@ def _gpu_paused(conn, tz) -> dict | None:
 
 
 BACKUP_STALE_DAYS = schedules.STALE_DAYS      # a backup older than this is a warning on Status (#4)
+FAILED_ROWS = 20            # failed jobs under Needs a look, the newest
 BACKUP_STUCK_HOURS = 6     # a backup still marked running after this was stopped before it finished
 
 
@@ -172,7 +173,8 @@ def status_page(request: Request):
             """SELECT id, type, scope, attempts, last_error FROM jobs f WHERE status = 'failed'
                AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id
                                  AND d.status = 'done')
-               ORDER BY id DESC LIMIT 20""").fetchall()
+               ORDER BY id DESC LIMIT %s""", (FAILED_ROWS,)).fetchall()
+        failed_total = overview.failed_jobs(conn)
         counts = conn.execute(
             f"""SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats WHERE skipped_reason IS NULL AND NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),
@@ -196,11 +198,12 @@ def status_page(request: Request):
         model = models.set_up(conn, c)
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": logs.clean_addresses(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
-    return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
+    return render(request, "status.html", queues=q, failed=problems, failed_total=failed_total, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, tests=failing, reading=reading, search=search, backup=backup, collation=collation, imports_any=imports_any,
                   pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures, ready=ready, model=model, demo=readiness.demo(),
-                  zone_set=bool(cfg.is_set(c, "timezone") and c.get("timezone")),
-                  asked_outside=c.kept_local.get("analysis.routes.ask"))
+                  zone_set=bool(cfg.is_set(c, "timezone") and str(c.get("timezone") or "").strip()),
+                  asked_outside=c.kept_local.get("analysis.routes.ask"),
+                  unknown_zone=cfg.unknown_zone(c), zone_line=cfg.zone_line(c), zone_in_env="timezone" in c.env)
 
 
 @router.get("/status/recovery", response_class=HTMLResponse)

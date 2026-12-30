@@ -1,13 +1,13 @@
-{% extends "base.html" %}{% block title %}{{ w.title }}{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/requests#waiting">Requests</a></p>{% endblock %}
+{% extends "base.html" %}{% from "_pager.html" import same_rows %}{% from "_kind_tick.html" import kind_tick %}{% block title %}{{ w.title }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/requests{{ '?' ~ keep|urlencode if keep }}#waiting">Requests</a></p>{% endblock %}
 {% block body %}
 <p class="lede">Exactly what would be sent to {{ w.to }}, once, if you approve it.</p>
 <p class="key">Asked {{ w.asked.strftime('%-d %b at %H:%M') }}. {% if w.what %}It holds {{ w.what }}, about{% else %}About{% endif %} {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}. Names, numbers and places replaced: {{ "{:,}".format(w.replacements) }}.</p>
 {% for heading, text in w.texts %}<h2 id="text-{{ loop.index }}">{{ heading }}</h2>
 <pre class="payload" tabindex="0" role="region" aria-labelledby="text-{{ loop.index }}">{{ text|highlight }}</pre>
 {% else %}<pre class="payload" tabindex="0" role="region" aria-label="What would be sent">{{ (w.body|pretty)|highlight }}</pre>
-{% endfor %}<form method="post" action="/requests/waiting/{{ w.id }}" class="asks">
-{% if mode == 'per_job_type' %}<label class="tick"><input type="checkbox" name="kind" value="1"> When I approve, let that kind go without asking for 30 days</label>{% endif %}
+{% endfor %}<form method="post" action="/requests/waiting/{{ w.id }}" class="asks">{{ same_rows(keep) }}
+{% if mode == 'per_job_type' %}{{ kind_tick(kinds) }}{% endif %}
 <div class="acts"><button name="action" value="reject">Decline</button> <button class="primary" name="action" value="approve">Approve</button></div>
 </form>
 {% endblock %}

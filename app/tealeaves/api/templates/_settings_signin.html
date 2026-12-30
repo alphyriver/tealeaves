@@ -2,10 +2,10 @@
 <h3 class="less" id="accounts">Accounts</h3>
 {% if o.by_groups %}<p class="key">Who may open tealeaves. Groups in the sign-in provider decide it at every sign-in:
 {% if o.admin_groups %}members of {{ o.admin_groups|join(', ') }} are admins{% endif %}{% if o.admin_groups and o.user_groups %}, and {% endif %}
-{%- if o.user_groups %}members of {{ o.user_groups|join(', ') }} are users, who can read every page but not change anything{% endif %}.
+{%- if o.user_groups %}members of {{ o.user_groups|join(', ') }} are users, who can read every page and change nothing but how many rows their lists show{% endif %}.
 Anyone else is turned away.</p>
 {% else %}<p class="key">Who may open tealeaves. Accounts from single sign-on wait here until an admin lets them in as an
-admin, or as a user who can read every page but not change anything.</p>{% endif %}
+admin, or as a user, who can read every page and change nothing but how many rows their lists show.</p>{% endif %}
 <table class="accounts" aria-label="Accounts"><thead><tr><th scope="col">Account</th><th scope="col">Signs in with</th>
 <th scope="col">Access</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
 <tbody>{% for a in s.accounts %}<tr>

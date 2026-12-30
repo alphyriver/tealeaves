@@ -868,15 +868,14 @@ def emotions(conn, pid: int) -> dict | None:
 
 
 YOU_ROWS = 8      # rows a section of the You page shows before its link to the full table
-YOU_PAGE = 50     # rows a page of a full table shows
 STYLE_COLUMNS = ("messages_sent", "msg_length", "msg_length_diff", "emoji_rate_diff", "formality_diff",
                  "style_matching_diff", "reply_latency_median")
 
 
-def self_style(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]:
+def self_style(conn) -> list[dict]:
     """How you write to each person against your own average (#162, the design doc's "style shift by contact"),
     from the self_by_person rollups over all time: people you sent at least five messages to one to one, the most
-    messages first. Excluded and forgotten people are left out. Returns a page of rows and how many there are."""
+    messages first. Excluded and forgotten people are left out."""
     rows = conn.execute(
         """SELECT r.person_id, p.display_name, r.metric, r.value FROM metric_rollups r
            JOIN persons p ON p.id = r.person_id
@@ -889,7 +888,7 @@ def self_style(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict]
                     key=lambda p: (-p["messages_sent"], p["name"], p["id"]))
     for p in ranked:
         p["reply"] = duration(p.get("reply_latency_median"))
-    return ranked[offset:offset + limit], len(ranked)
+    return ranked
 
 
 # Follow-ups that are still open, in the conversations that may be analysed: every page that counts or lists them
@@ -953,7 +952,7 @@ def follow_up_counts(conn) -> dict[str, int]:
     return dict(zip(("", *FOLLOW_UP_LISTS), row))
 
 
-def follow_ups(conn, show: str = "", limit: int = YOU_PAGE, offset: int = 0) -> list[dict]:
+def follow_ups(conn, show: str = "", limit: int = 50, offset: int = 0) -> list[dict]:
     """What is open between you and others, newest conversation first: the text, the person, whose step is next, whether
     it is a plan, and the conversation it is from (sid, None when it is gone). show narrows it to one of FOLLOW_UP_LISTS.
     What is kept out or forgotten is left out."""
