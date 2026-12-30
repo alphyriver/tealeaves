@@ -212,8 +212,10 @@ def _still_there(conn, read: Read) -> bool:
             and (not read.tasks or check_jobs.still_open(conn, read.tasks)))
 
 
-def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None) -> dict:
-    """keep: fields of the app's own fixed text that go out unchanged (Anonymiser.pseudonymise). text: whether the
+def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None,
+             transcripts: frozenset[str] = frozenset()) -> dict:
+    """keep: fields of the app's own fixed text that go out unchanged, and transcripts: those with a transcript (both
+    Anonymiser.pseudonymise). text: whether the
     answer has any words from your conversations, or written from them. It then gets every check that the measurement
     behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words. read: what it
     was made from, which an answer with text must say: your own model can take minutes over it, and by then the gate may
@@ -228,7 +230,7 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
         payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
-            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
+            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts)
         except ExtraCheckNotRun as e:  # so that the app and its calls on the Apps page say why (#464)
             raise Refused(str(e)) from None
         finally:
@@ -962,7 +964,8 @@ def check_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict
         finally:
             llm.http.close()
     # Each task got every check on its own (check_jobs.next_tasks), and the notes are the app's words.
-    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"]))
+    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"]),
+                    transcripts=check_jobs.TRANSCRIPTS)
 
 
 @server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "

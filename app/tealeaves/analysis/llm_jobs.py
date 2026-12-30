@@ -24,7 +24,7 @@ from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_sw
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed,
-                                  PresidioUnavailable, composed)
+                                  PresidioUnavailable, composed, no_headers)
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -217,21 +217,25 @@ class Ctx:
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
             schema: str | None = None, answer_schema: dict | None = None,
-            session_ids=(), optional: bool = False, holds: dict[str, int] | None = None) -> tuple[dict, str, str]:
+            session_ids=(), optional: bool = False, holds: dict[str, int] | None = None,
+            transcripts: bool = False) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
         which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
         sets the batch size in it, #59). session_ids: the conversations the prompt was made from, so that deleting
         one deletes a request held from it (#275). optional: the job goes on without this call when you decline it.
-        holds: how much the prompt holds, for the Requests page (#451)."""
+        holds: how much the prompt holds, for the Requests page (#451). transcripts: user is made of transcript()s, whose
+        line headers stay."""
         route = self.route(job_type)
+        headed = frozenset({"user"} if transcripts else ())
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
             outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
             try:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}",
-                                               every_check=True, own={"system": _prompt_words()}, numbered=True)
+                                               every_check=True, own={"system": _prompt_words()}, numbered=True,
+                                               transcripts=headed)
             except PresidioUnavailable as e:  # the gate is shut by now, and it isn't a failed try
                 raise outbound.GateShut(f"waits until the privacy checks pass: {e}") from e
             except PresidioFailed as e:  # this text alone: it fails as one the model can't answer does
@@ -248,7 +252,7 @@ class Ctx:
         # model client, right before each request, for a text that may hold names (#480).
         # Once one of a job's prompts was refused, the others for the same finding read stand-ins too: it names one model.
         place = self.moved or gate.reader_place(self.c)
-        clean = self._cleaned(job_type, system, user, place) if _reads_stand_ins(self.c, place != "lan") else None
+        clean = self._cleaned(job_type, system, user, place, headed) if _reads_stand_ins(self.c, place != "lan") else None
         try:
             res = self._ask_your_own(job_type, clean, system, user, schema, place)
         except (NotOnYourNetwork, PlaceUnknown) as e:
@@ -256,20 +260,20 @@ class Ctx:
                 raise
             log.info("%s: your own model isn't known to be on your network any more, so it is asked with stand-ins", job_type)
             place = self.moved = "unknown" if isinstance(e, PlaceUnknown) else "outside"
-            clean = self._cleaned(job_type, system, user, place)
+            clean = self._cleaned(job_type, system, user, place, headed)
             res = self._ask_your_own(job_type, clean, system, user, schema, place)
         self.odd = 0
         if clean:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
         return res, route, _marked(self.llm.local_alias, clean is not None)
 
-    def _cleaned(self, job_type: str, system: str, user: str, place: str) -> CleanPayload:
+    def _cleaned(self, job_type: str, system: str, user: str, place: str, headed: frozenset[str]) -> CleanPayload:
         """A prompt for your own model with stand-ins: the same replacements as for the reviewing model, but with no
         preview, log or extra check. Unless place is lan, nothing is made when what finds names can't
         read the text."""
         try:
             return self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                          sweep=False, numbered=True, leaves=place != "lan")
+                                          sweep=False, numbered=True, leaves=place != "lan", transcripts=headed)
         except NameModelUnavailable as e:  # only for one that isn't known to be on your network
             unsent = _unsent(place, e)
             if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
@@ -351,13 +355,14 @@ def _fmt_time(ts: datetime, ctx: Ctx, relative_to: datetime | None) -> str:
 def transcript(ctx: Ctx, rows, relative_to: datetime | None, numbers: dict[int, int] | None = None,
                owner: str | None = None) -> str:
     """The messages as a model reads them, a line each. numbers ({message id: n}) puts "#n" before a line, so that an
-    answer can name the message (#289). owner: what your lines are labelled with (Ctx.owner)."""
+    answer can name the message (#289). owner: what your lines are labelled with (Ctx.owner). Only the app's own headers
+    start a line in it, whatever a message holds (no_headers): the checks for names go by that."""
     lines = []
     for mid, sent_at, sender, is_me, body, name, media in rows:
         who = (owner or ctx.me_name) if is_me else (name or "Unknown")
         text = body if body else f"<{media or 'media'}>"
         n = f"#{numbers[mid]} " if numbers else ""
-        lines.append(f"{n}[{_fmt_time(sent_at, ctx, relative_to)}] {who}: {text}")
+        lines.append(f"{n}[{_fmt_time(sent_at, ctx, relative_to)}] " + no_headers(f"{who}: {text}"))
     return "\n".join(lines)
 
 
@@ -536,7 +541,7 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         ctx.moved = None  # each summary is a finding of its own, so a refusal holds for that one only
         try:
             res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid],
-                                        holds={"messages": len(sent)})
+                                        holds={"messages": len(sent)}, transcripts=True)
         except LLMError as e:
             ctx.carry_on(e)
             failures[str(sid)], why[str(sid)] = _kind(e), str(e)
@@ -733,7 +738,7 @@ def _find_open_loops(ctx: Ctx, pid: int) -> dict:
     for idx in chunks:
         res, route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i] for i in idx), [pid],
                                     session_ids=ref_map.values(),
-                                    holds={"conversations": len(idx), "messages": sum(sent[i] for i in idx)})
+                                    holds={"conversations": len(idx), "messages": sum(sent[i] for i in idx)}, transcripts=True)
         loops += res.get("loops", [])
     fit = {"chunks": len(chunks), "sessions_shortened": shortened}
     if chosen:
@@ -881,7 +886,8 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
         try:
             res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i][1] for i in idx), [pid],
                                          schema="follow_up_check", session_ids=read, optional=True,
-                                         holds={"follow-ups": len(saved), "messages": sum(len(blocks[i][0]) for i in idx)})
+                                         holds={"follow-ups": len(saved), "messages": sum(len(blocks[i][0]) for i in idx)},
+                                         transcripts=True)
         except (LLMError, tb.PromptTooLong, outbound.Declined, outbound.OverBudget) as e:
             if isinstance(e, LLMError):
                 ctx.carry_on(e)
