@@ -288,6 +288,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                 import_id: int, c: cfg.Config, total: ImportStats | None = None) -> ImportStats:
     """Store what an export or a page of a pull holds, a chat at a time. total: where the counts go, chat by chat as each
     is stored, so that an import that breaks halfway still has those of the chats before it (#404)."""
+    cfg.may_import(c)
     total = ImportStats() if total is None else total
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
     me_pid = db.ensure_me(conn, c)

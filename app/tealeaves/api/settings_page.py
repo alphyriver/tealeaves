@@ -262,6 +262,11 @@ def current(c: cfg.Config, f: Field) -> Any:
     return v
 
 
+def misread(start_date: Any) -> bool:
+    """Whether the start date set in config.yaml or .env is no date, so that its control is empty (#640)."""
+    return not cfg.KEEPS_OUT["filters.history_from"][0](start_date)
+
+
 def choices(f: Field, value: Any) -> tuple:
     """The options for a choice, plus the current value when config.yaml set one the page doesn't offer."""
     if f.kind != "choice" or any(v == value for v, _ in f.choices) or value is None:
@@ -292,8 +297,8 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
             raise Invalid(f"{f.label}: enter a whole number from {f.low:,} to {f.high:,}.")
         return int(m[1])
     if f.kind == "date":
-        if not raw:
-            return None
+        if not raw:  # a date in config.yaml that can't be read leaves the control empty, which clears nothing
+            return now if misread(now) else None
         try:
             return date.fromisoformat(raw).isoformat()
         except ValueError:
