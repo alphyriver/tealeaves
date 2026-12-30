@@ -4,8 +4,8 @@
 
 On each page of e2e/screenshots.py, in light and dark, on a desktop and a phone: axe-core's rules for WCAG 2.2 A and AA
 and its best practices, among them contrast, labels and the size of what is pressed. On top of those, that nothing is
-wider than the screen at six widths, also with a wider font than this computer's, that every table has a name, and that Tab reaches every control, each with a ring
-around it and in view. Prints each check, writes accessibility.md, and fails if a check does.
+wider than the screen at six widths, also with a wider font than this computer's, nor on a phone with text at 200%, that every
+table has a name, and that Tab reaches every control, each with a ring around it and in view. Prints each check, writes accessibility.md, and fails if a check does.
 
 axe.min.js is in the axe-core package on npm; .github/workflows/screenshots.yml says which version, and checks its hash.
 """
@@ -39,6 +39,11 @@ WIDER = """async () => { const own = ['DejaVu Sans', 'Liberation Sans', 'Noto Sa
     :root { --sans: Wider, system-ui, sans-serif; }`;
   document.head.append(style);
   return document.fonts.load('16px Wider').then((found) => found.length > 0, () => false); }"""
+
+# Text at twice its size on a phone (#646), as someone sets it in a browser: the page keeps its width and rem grows. True once
+# the page is drawn that way, or drawn as before when there is no size.
+TEXT_SIZE = """(size) => { document.documentElement.style.fontSize = size;
+  return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(true)))); }"""
 
 NAMELESS = """() => [...document.querySelectorAll('table')].filter((t) => t.checkVisibility() && !t.caption
   && !t.ariaLabel && !t.getAttribute('aria-labelledby')).map((t) => t.outerHTML.slice(0, 80))"""
@@ -119,7 +124,7 @@ class Accessibility(Checks):
 
     def one_page(self, name: str, path: str, setup: dict, session: str | None) -> None:
         self.where = name
-        found, wide, nameless, wider, uneven = [], {}, [], {}, []
+        found, wide, nameless, wider, uneven, enlarged = [], {}, [], {}, [], None
         for width in WIDTHS:
             p = self.open(width, path, setup, session)
             found += [f"{width}, {f}" for f in self.rules(p)]
@@ -127,6 +132,10 @@ class Accessibility(Checks):
             uneven += [f"{width}: {u}" for u in p.evaluate(UNEVEN)]
             if width == "desktop":
                 keys = self.tabbing(p)
+            else:
+                p.evaluate(TEXT_SIZE, "200%")
+                enlarged = p.evaluate(TOO_WIDE)
+                p.evaluate(TEXT_SIZE, "")
             for font, past in (("own", wide), ("wider", wider)):
                 if font == "wider" and not p.evaluate(WIDER):
                     past["font"] = "none of the fonts WIDER names is on this computer"
@@ -139,6 +148,7 @@ class Accessibility(Checks):
         self.check("axe finds nothing, in light and dark, on a desktop and a phone", found == [], found[:8])
         self.check("nothing is wider than the screen, from 320 px", wide == {}, wide)
         self.check("nor with a font a tenth wider", wider == {}, wider)
+        self.check("nor on a phone with text at 200%", enlarged is None, enlarged)
         self.check("page numbers are as wide as their list", uneven == [], uneven[:4])
         self.check("every table has a name", nameless == [], nameless[:4])
         self.check("Tab reaches every control, each with a ring and in view", keys == [], keys[:6])
