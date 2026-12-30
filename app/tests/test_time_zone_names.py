@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 # Each hands the zone to Postgres or shows days in it; /people and /settings failed on an older name
 PAGES = ("/", "/people", "/you", "/chats", "/events", "/ask", "/requests", "/apps", "/findings", "/import", "/runs",
-         "/settings/schedules", "/settings/sharing", "/settings/analysis", "/status")
+         "/settings/schedules", "/settings/sharing", "/settings/analysis", "/settings/server", "/status")
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +80,7 @@ def test_an_older_name_counts_as_the_current_one_everywhere(conn, monkeypatch, c
     c = cfg.Config.load(conn)
     assert (cfg.tz_name(c), cfg.tz(c), cfg.unknown_zone(c)) == ("America/New_York", ZoneInfo("America/New_York"), "")
     assert "America/New_York , where it is" in _text(client.get("/settings/schedules").text)
+    assert "America/New_York From the server's environment" in _text(client.get("/settings/server").text)
     assert "zone-unknown" not in client.get("/status").text
     db.note_timezone(conn)  # what the dashboards read
     assert conn.execute("SELECT now() AT TIME ZONE name = now() AT TIME ZONE 'America/New_York' FROM grafana.app_timezone"
@@ -102,6 +103,7 @@ def test_a_name_that_is_no_zone_is_utc_and_status_shows_the_line(conn, monkeypat
     schedules = _text(client.get("/settings/schedules").text)
     assert "UTC , where it is" in schedules
     assert "Europe/Berln, set in the server's environment, isn't a time zone that tealeaves knows, so it uses UTC." in schedules
+    assert "UTC, as Europe/Berln isn't known From the server's environment" in _text(client.get("/settings/server").text)
     db.note_timezone(conn)
     assert conn.execute("SELECT name FROM grafana.app_timezone").fetchone()[0] == "UTC"
 
