@@ -62,6 +62,8 @@ def test_the_profile_counts_and_style_table(conn):
     assert "as the local model read it: family" in html
     assert "<b>Person 0</b>: Longer messages." in html
     assert "Read from 4,321 words you wrote" in html and "The model's own confidence, averaged over its ratings: 0.6, on a scale from 0 to 1" in html
+    assert "A model made these readings, and they aren't checked against how you see yourself." in html
+    assert "your labels" not in html  # nobody is asked for any (#605)
     assert html.index(">Person 0</a>") < html.index(">Person 1</a>")  # more messages first
     assert ">Person 2</a>" not in html
     assert "See all" not in html  # two people: no full table needed
