@@ -726,6 +726,7 @@ ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__
 READER_AT = {"READER_API_BASE": "http://192.168.1.21:8080/v1", "READER_MODEL": "openai/qwen2.5-14b-instruct"}  # (#397)
 ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
+NO_SUCH_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berln"}  # (#625)
 
 S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT": "https://s3.example.com",
          "TEALEAVES__STORAGE__S3__BUCKET": "tealeaves-pictures", "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true"}
@@ -1046,6 +1047,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-schedules-zones", "/settings/schedules", {"env": ENV_ZONE}),  # the backup's clock is another one (#396)
         ("settings-schedules-waiting", "/settings/schedules", {"backup": "quiet", "telegram": "logged_out", "new_chats": True}),
         ("settings-schedules-zones-dark", "/settings/schedules", {"dark": True, "env": ENV_ZONE}),
+        ("settings-schedules-zone-unknown", "/settings/schedules", {"env": NO_SUCH_ZONE}),
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
         ("settings-sharing", "/settings/sharing", {}),
@@ -1096,6 +1098,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
         ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": ".server-yaml > summary:has-text('Models:')"}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
+        ("status-zone-unknown", "/status", {"env": NO_SUCH_ZONE}),
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
         ("apps-revoke", "/apps", {"open": ".revoke > summary"}),

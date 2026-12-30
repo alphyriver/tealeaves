@@ -420,6 +420,8 @@ def _now(c: cfg.Config, key: str, figures_to: str = "") -> str:
         except ValueError as e:  # a kind it doesn't know: Settings says so instead of failing
             kind, url = str(e), ""
         return kind if key.endswith("kind") else logs.plain_address(url) or "not set"
+    if key == "timezone":
+        return cfg.tz_name(c) + (f", as {name} isn't known" if (name := cfg.unknown_zone(c)) else "")
     value = figures_to or c.get(key) if key == push.ADDRESS else c.get(key)
     return _said(logs.plain_address(value) if is_address(key) and value else value)
 

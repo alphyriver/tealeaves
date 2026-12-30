@@ -201,8 +201,9 @@ def status_page(request: Request):
     return render(request, "status.html", queues=q, failed=problems, failed_total=failed_total, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, tests=failing, reading=reading, search=search, backup=backup, collation=collation, imports_any=imports_any,
                   pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures, ready=ready, model=model, demo=readiness.demo(),
-                  zone_set=bool(cfg.is_set(c, "timezone") and c.get("timezone")),
-                  asked_outside=c.kept_local.get("analysis.routes.ask"))
+                  zone_set=bool(cfg.is_set(c, "timezone") and str(c.get("timezone") or "").strip()),
+                  asked_outside=c.kept_local.get("analysis.routes.ask"),
+                  unknown_zone=cfg.unknown_zone(c), zone_line=cfg.zone_line(c), zone_in_env="timezone" in c.env)
 
 
 @router.get("/status/recovery", response_class=HTMLResponse)

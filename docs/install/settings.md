@@ -20,6 +20,8 @@ line in `.env` too:
     set in the server's environment and can't change it.
 - After a change of `timezone` in `config.yaml`, run `docker compose restart`, as `up -d` restarts nothing when only that
     file changed. Pulls and the Grafana dashboards keep to the old time zone until then.
+- An older name of a time zone, such as `US/Eastern`, counts as its current name, `America/New_York`. With a name that isn't
+    known, everything is in UTC, and the Status page shows the line to correct.
 - For the settings it has a control for, the Settings page shows the line with the value now, under Details. Server lists the
     others.
 - If a name matches no key, is retired, or has a value the key can't take, the log and the Status page say so.
