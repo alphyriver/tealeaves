@@ -122,7 +122,7 @@ def test_approving_a_kind_says_how_many_others_go_with_it(conn, key):
     loops, [person] = _waiting_of(conn, "open_loops", 2), _waiting_of(conn, "person_summary", 1)
     conn.commit()
     names = [outbound.purpose_label(k) for k in ("topics", "open_loops")]
-    assert said("/requests") == f"This also approves the others of that kind that are waiting: 24 more for {names[0]}, 1 more for {names[1]}."
+    assert said("/requests") == f"This also approves the others of that kind that are waiting: {names[0]} (24 more); {names[1]} (1 more)."
     assert said(f"/requests/waiting/{topics[0]}") == ours
     assert said(f"/requests/waiting/{loops[0]}") == "This also approves the other one of this kind that is waiting."
     assert said(f"/requests/waiting/{person}") is None

@@ -410,6 +410,9 @@ def test_what_is_done_on_a_page_comes_back_to_it(conn):
     pid = Page("everyone", "/people?page=2").rows[0]
     assert after("everyone", "/people?page=2", "/people/act", action="track", id=pid) == here
     assert after("chats", "/chats?page=2", "/chats/pulling", pull="out", id=Page("chats", "/chats?page=2").rows[0]) == here
+    conn.execute("UPDATE chats SET kind = 'group', size_confirm_needed = true")
+    conn.commit()
+    assert after("chats", "/chats?page=2", r"/chats/\d+/confirm-size", members="5") == here
     assert after("runs", "/runs?page=2&rows=20", r"/runs/\d+/pin") == here
     assert after("follow-ups", "/you/follow-ups?page=2", "/follow-ups/decide", state="kept") == here
     assert after("findings", "/findings?page=2", r"/findings/\d+/delete") == here
