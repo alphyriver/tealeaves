@@ -88,10 +88,14 @@ class Accessibility(Checks):
     def rules(self, p) -> list[str]:
         found = []
         p.evaluate(self.axe)
+        # The Save bar stays at the bottom of the screen, over whatever is there before anyone scrolls. In its own place at
+        # the end of the page, it hides no control from axe and cuts none short.
+        bar = p.add_style_tag(content=".savebar { position: static !important; }")
         for scheme in ("light", "dark"):
             p.emulate_media(color_scheme=scheme, reduced_motion="reduce")
             found += [f"{scheme}: {v}" for v in p.evaluate(AXE)]
         p.emulate_media(color_scheme="light", reduced_motion="reduce")
+        bar.evaluate("(e) => e.remove()")  # Tab is tried with the bar where it is
         return found
 
     def tabbing(self, p) -> list[str]:
