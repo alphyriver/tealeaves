@@ -60,6 +60,12 @@ def test_the_words_of_a_name_that_is_stored_with_a_low_line(conn, nobody):
     assert a.clean_text("pellix, Quellmark, pellix quellmark, big pell", False)[0] == f"{tok}, {tok}, {tok}, {tok}"
 
 
+def test_what_a_low_line_was_part_of_still_counts(conn, nobody):
+    pid = _person(conn, "美_Jo 玲")
+    a = nobody()
+    assert a.clean_text("JO, 美 jo 玲", False)[0] == "{0}, {0}".format(a.person_token(pid))
+
+
 def test_a_username_and_an_ordinary_find_are_not_read_as_words_with_a_space(conn, nobody):
     pid = _person(conn, "Pellix", username="call_me")
     a = nobody()

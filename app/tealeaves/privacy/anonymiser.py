@@ -189,6 +189,7 @@ def _short_name_fits(text: str, s: int, e: int) -> bool:
 
 # What is written between the words of a name: a space, a _ or a -, one or more
 _BETWEEN_WORDS = re.compile(r"(?<=[^ _-])[ _-]+(?=[^ _-])")
+_LOW_LINES = re.compile("(?<=[^ _-])_+(?=[^ _-])")
 
 
 def name_finder(name: str, any_case: bool = True, spaces: bool = True) -> NameFinder:
@@ -1109,9 +1110,10 @@ class Anonymiser:
             stored, name = name, composed(name)
             if re.fullmatch(r"unknown(?:\s+\S+)?", name.strip(), re.IGNORECASE):
                 return
-            as_stored = name
-            stored, name = (_BETWEEN_WORDS.sub(lambda m: m.group(0) if m.group(0).strip("_") else " ", n) for n in (stored, name))
             forms, surnames = _name_parts(name)
+            if "_" in name:  # its words count too when a _ is all that is between them (#651)
+                stored, name = (_LOW_LINES.sub(" ", n) for n in (stored, name))
+                forms, surnames = (a | b for a, b in zip((forms, surnames), _name_parts(name)))
             exact.update(surnames)
             if stored != name:  # "Lệ" has four characters with its accents apart: enough to be matched in any case
                 longer = {composed(f) for f in _name_parts(stored)[0]} - forms
@@ -1122,7 +1124,6 @@ class Anonymiser:
             if joined := run_together(name):
                 given.extend([(joined, tok)] if len(joined) == 2 else [])
                 forms |= {joined} if len(joined) > 2 else set()
-            forms.add(as_stored.strip())
             names_too.update(forms)
             entries.extend((f, tok) for f in forms if f and not f.lower().startswith("unknown "))
 
