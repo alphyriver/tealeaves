@@ -292,6 +292,7 @@ LABELS = ("ADDRESS", "CODE", "DATE", "EMAIL", "ID", "NAME", "PHONE", "POSTCODE",
 TOKEN_RE = re.compile(WORD_START + _STAND_IN_WORD + rf"|\[(?:{'|'.join(LABELS)}|NAME_[0-9]+)\]")
 _NUMBERED = re.compile(r"(?:person|place|org|handle|name)_[0-9]{3,}", re.IGNORECASE)
 _LIKE_A_LABEL = re.compile(r"\[([A-Z_]+\d*)\]")
+_ADDRESS_SIGN = re.compile(r"[/@=&?%#]|\w\.\w")  # in a run of characters without a space: it may be a link or an email address
 
 SG_TOWNS = {
     "ang mo kio", "bedok", "bishan", "boon lay", "bukit batok", "bukit merah", "bukit panjang", "bukit timah",
@@ -478,13 +479,14 @@ def no_headers(text: str) -> str:
     return LINE_HEADER_RE.sub(r" \g<0>", text)
 
 
+_HEADER_START = re.compile(r"(?:Day -?\d|\d{4}-\d{2}-\d{2})")
+
+
 def _in_brackets(text: str, s: int, e: int) -> tuple[int, int]:
-    """text[s:e], a find, without the square brackets and spaces at its ends."""
-    while s < e and text[s] in "[] ":
-        s += 1
-    while s < e and text[e - 1] in "[] ":
-        e -= 1
-    return s, e
+    """text[s:e], a find, without the square brackets and spaces at its ends, unless it is of a line header: that is no name,
+    and with its bracket it is refused (#130)."""
+    m = re.compile(r"[\[\] ]*(.*?)[\[\] ]*\Z", re.DOTALL).match(text, s, e)
+    return (s, e) if _HEADER_START.match(m.group(1)) else m.span(1)
 
 
 def starts_sentence(text: str, s: int) -> bool:
@@ -948,6 +950,8 @@ class Anonymiser:
         self._surfaces: list[tuple[str, str, str, str]] = []  # what _names was made from
         self._names_apart: list[tuple[NameFinder, str, str, str]] | None = None
         self._like_stand_ins: set[str] = set()  # known names, in lower case, with the form of a stand-in (#649)
+        self._any_case: set[str] = set()  # the known names that are found in any case, in lower case
+        self._with_brackets: re.Pattern | None = None  # those with a square bracket in them
         self._saved: dict[tuple[str, str], str] = {}  # {(kind, a saved find in lower case): its stand-in}
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
         self._presidio_read = False  # whether it read one of this payload's
@@ -1147,6 +1151,9 @@ class Anonymiser:
         like = {bare for f, *_x in entries if _NUMBERED.fullmatch(bare := f.lower().lstrip("@"))}
         self._like_stand_ins = like and like - {t for t, in self.conn.execute(
             "SELECT lower(token) FROM pseudonyms WHERE lower(token) = ANY(%s)", (list(like),))}
+        self._any_case = {f.lower() for f, tok, *_x in self._surfaces if tok != "[NAME]"}
+        bracketed = sorted((f for f in self._any_case if "[" in f), key=len, reverse=True)
+        self._with_brackets = re.compile("|".join(map(re.escape, bracketed)), re.IGNORECASE) if bracketed else None
         self._saved = {(kind, value.lower()): tok for value, tok, _src, kind in saved}
         self._names = out
         return out
@@ -1165,15 +1172,19 @@ class Anonymiser:
         if not _LIKE_A_LABEL.search(text):
             return text
         self._known_names()
-        known = {f.lower() for f, *_x in self._surfaces}
+        names = [m.span() for m in self._with_brackets.finditer(text)] if self._with_brackets else []
 
         def read(m: re.Match) -> str:
             whole, word = m.group(0), m.group(1)
-            if whole.lower() in known:
+            if _inside(*m.span(), names):
                 return whole
-            if TOKEN_RE.fullmatch(whole):
-                return f"[ {word}]" if word.lower() in known else whole
-            return whole if word.lower() in known else whole.replace("_", " ")  # a username keeps its _
+            known, label = word.lower() in self._any_case, TOKEN_RE.fullmatch(whole)
+            if known != bool(label):  # a username keeps its _, and a label stays as it is
+                return whole
+            # What is found as far as the next space, such as a link, must still be found whole
+            beside = re.split(r"\s", text[:m.start()])[-1] + re.split(r"\s", text[m.end():], maxsplit=1)[0]
+            apart = "-" if _ADDRESS_SIGN.search(beside) else " "
+            return f"[{apart}{word}]" if label else whole.replace("_", apart)
 
         return _LIKE_A_LABEL.sub(read, text)
 
@@ -1622,7 +1633,7 @@ class Anonymiser:
                 for m in re.finditer(_any_stand_in(surface), text):
                     spans += _words_beside_stand_ins(text, *m.span(), "llm_sweep", stand_ins, headers)
                 continue
-            surface = surface.strip("[] ")
+            surface = surface[slice(*_in_brackets(surface, 0, len(surface)))]
             if not (one := _one_syllable(surface, view)) and refused_find(surface, self.loc):
                 continue
             hits = [m for m in re.finditer(re.escape(surface), text)

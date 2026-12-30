@@ -79,6 +79,43 @@ def test_a_number_right_after_it(conn, keys, monkeypatch, gate_open):  # noqa: F
     assert re.fullmatch(r"\[Person_\d{3} 12\]( \[Person_\d{3}\]){3}", out), out
 
 
+def test_a_link_goes_whole(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    """Whatever is in it, up to the next space, as before."""
+    _person(conn, "Phone Zorb")
+    a = _anon(conn, monkeypatch, (), (), ())
+    for link in ("https://x.com/a[USER_ID]=998877", "www.zorb.dev/?q[FOO_BAR]=vexlo&u=1", "https://zorb.example/p[FOO_BAR]/quiet",
+                 "https://x.com/[PHONE]/vexlo", "https://[FOO_BAR]/quiet"):
+        out = _out(a, f"see {link} now")
+        assert out.startswith("see [URL]") and out.endswith(" now")
+        assert not re.search("998877|vexlo|quiet|FOO|USER|u=1|PHONE", out), out
+
+
+def test_a_name_beside_the_signs_of_a_link(anon):
+    out = _out(anon, "to/[ANA_QUELLMARK] or a=[ANA_9]")
+    assert "ANA" not in out and "QUELLMARK" not in out
+
+
+def test_the_words_of_a_line_header_are_never_saved(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    for found in ("[Day 3", "[Day 3 Sun 18:00]", "[2026-11-01"):
+        a = _anon(conn, monkeypatch, (found,), (found,), (found,))
+        text = f"{'[2026-11-01' if '-' in found else '[Day 3'} Sun 18:00] Self: on Day 3 ok"
+        assert _out(a, text, transcripts=frozenset({"x"})) == text
+    assert not conn.execute("SELECT 1 FROM pseudonyms WHERE source <> 'known'").fetchall()
+
+
+def test_everything_in_an_answer(anon):
+    person = _out(anon, "Ana Quellmark")
+    said = {"a": ["[ANA]", {"b": ("[ANA_QUELLMARK]", 3)}], "kept": "[ANA]"}
+    assert anon.pseudonymise(said, "mcp:summaries", every_check=True, keep=frozenset({"kept"})).payload == \
+        {"a": [f"[{person}]", {"b": [f"[{person}]", 3]}], "kept": "[ANA]"}
+
+
+def test_a_transcript_keeps_its_layout(anon):
+    text = "[Day 3 Sun 18:00] [ANA_QUELLMARK]: hi [ANA]\n[Day 3 Sun 18:01] Self: ok [PHONE]\n[Day 3 Sun 18:02] [ANA_QUELLMARK]: ok"
+    out = _out(anon, text, transcripts=frozenset({"x"}))
+    assert an.structure_kept(text, out) and "ANA" not in out and out.count("Sun 18:0") == 3 and "Self: ok [PHONE]" in out
+
+
 def test_a_capitalised_word_goes_there_too(anon):
     assert _out(anon, "Vexlora said [VEXLORA]") == "[NAME] said [[NAME]]"
 
@@ -100,14 +137,18 @@ def test_a_label_stays_as_it_is(conn, keys, monkeypatch, gate_open):  # noqa: F8
 
 
 def test_a_known_name_that_is_written_like_a_label_or_a_stand_in(conn, keys, monkeypatch, gate_open):  # noqa: F811
-    code, number = _person(conn, "Tov Vexlo", ["Code", "[ZORB_X]"]), _person(conn, "Pello Zorb", username="Name_2001")
+    code, number = _person(conn, "Tov Vexlo", ["Code", "[ZORB_X]", "[ZORB_X] Vex"]), _person(conn, "Pello Zorb", username="Name_2001")
     a = _anon(conn, monkeypatch, (), (), ())
     code, number = a.person_token(code), a.person_token(number)
-    for said, out in (("[CODE] ok", f"[ {code}] ok"), ("[ZORB_X] ok", f"{code} ok"), ("ask Name_2001", f"ask {number}"),
+    for said, out in (("[CODE] ok", f"[ {code}] ok"), ("[ZORB_X] ok", f"{code} ok"), ("[Zorb_x] vex", code), ("[ZORB_X] vex", code),
+                      ("ask Name_2001", f"ask {number}"),
                       ("ask @Name_2001", f"ask {number}"), ("[NAME_2001]", f"[ {number}]"), ("[Name_2001]", f"[{number}]")):
         assert _out(a, said) == out
         assert not a.known_left(out)
     assert a.known_left("ask Name_2001") and a.known_left("ask [Name_2001]")
+    _person(conn, "Vexlo Id")
+    a._names = None
+    assert _out(a, "ref [ID] ok") == "ref [ID] ok"    # "Id" is found only as it is written, so nothing is gained there
     assert _out(a, "code ZX81QW99") == f"{code} [CODE]"    # the app's own, written after the name was replaced
 
 
