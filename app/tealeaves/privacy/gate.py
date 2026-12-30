@@ -569,12 +569,14 @@ def require_on_network(c, alias: str, timeout: float = 3) -> None:
 
 def record_embedding(conn, c) -> str | None:
     """The worker's part (#408): record where the embedding model runs, for the pages. None, and nothing written, when
-    the gateway doesn't answer."""
-    from ..llm import ModelServerDown, embed_alias
+    the gateway doesn't answer. It gets more time while something waits for the answer (note_skipped), or a gateway that is
+    always slow would hold that for good though the model can be used (#565)."""
+    from .. import config as cfg
+    from ..llm import ModelServerDown, ROUTES_TIMEOUT, embed_alias
 
     alias = embed_alias(c)
     try:
-        place = network_place(c, alias)
+        place = network_place(c, alias, **({"timeout": ROUTES_TIMEOUT} if cfg.get_state(conn, SKIPPED_KEY) else {}))
     except ModelServerDown:
         return None
     _keep(conn, EMBED_KEY, place, _whose(c)[0], alias)
