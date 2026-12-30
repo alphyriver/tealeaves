@@ -140,6 +140,7 @@ jobs:
 
       - name: Choose where it goes
         if: ${{ env.HAS_TOKEN == 'true' }}
+        shell: bash   # with pipefail, so that the step fails when the script does
         env:
           AGAIN: ${{ github.event_name == 'schedule' && '--again' || '' }}
         run: |

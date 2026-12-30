@@ -103,6 +103,7 @@ def test_the_workflow_starts_on_what_the_pages_are_made_from():
 
 def test_publishing_the_docs_never_waits_among_the_releases():
     docs, release = (yaml.safe_load((WORKFLOWS / name).read_text()) for name in ("docs-site.yml", "release.yml"))
+    assert all(step.get("shell") == "bash" for step in docs["jobs"]["publish"]["steps"] if "| tee" in step.get("run", ""))   # pipefail
     group = docs["concurrency"]["group"]
     assert group.startswith("docs-site-") and "inputs.docs_tag" in group and docs["concurrency"]["cancel-in-progress"] is False
     assert release["concurrency"]["group"] == "release"
