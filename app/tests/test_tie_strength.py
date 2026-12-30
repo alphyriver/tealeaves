@@ -1,6 +1,6 @@
 """Tie strength (#92): the cues and the equal-weight score on synthetic counts, the rebuild against a real
-database, the rank and cues the person page shows, the rank agreement with closeness ratings once ten people
-are rated, and the page itself, folded until you've rated closeness. Synthetic data only.
+database, the rank and cues the person page shows, the rank agreement with the local model's closeness reading
+once ten people are read, and the page itself. Synthetic data only.
 
 The cue and score tests need nothing; the rest need DATABASE_URL (see conftest.py) and skip without it.
 """
