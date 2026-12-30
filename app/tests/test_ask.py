@@ -389,6 +389,21 @@ def test_the_ask_page_asks_and_lists_questions(conn, chat):
     assert "the rest are searchable once the worker has indexed them" in page and "See all" not in page
 
 
+def test_the_ask_page_says_that_group_chats_arent_searched(conn, chat):
+    """Also with "Who gets summaries" on everyone, a group gets none, so a question can't find it (#604)."""
+    from tealeaves import rebuild, worker
+    group = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title)
+                            VALUES ('telegram', '902', 'group', 'Climbing') RETURNING id""").fetchone()[0]
+    conn.execute("INSERT INTO chat_members (chat_id, person_id) VALUES (%s, %s)", (group, chat[1]))
+    worker._queue_llm(conn, _cfg(analysis__tracked_only_llm=False, analysis__embeddings=False), [chat[0], group])
+    assert conn.execute("SELECT scope->'chat_id' FROM jobs WHERE type = 'session_summary'").fetchall() == [(chat[0],)]
+    assert conn.execute(rebuild.SUMMARY_CHATS, {"tracked_only": False}).fetchall() == [(chat[0],)]
+    conn.commit()
+    page = _client().get("/ask").text
+    assert "Group chats have no summaries, so they aren't searched." in page
+    assert "narrows the search to your one-to-one chats with them;" in page and "group chats you share" not in page
+
+
 @pytest.mark.parametrize("bad, says", [
     ({"date_from": "2026-05-02", "date_to": "2026-05-01"}, "The from date is after the to date"),
     ({"date_from": "2026-05-02", "date_to": "soon"}, "The to date isn't a date"),
