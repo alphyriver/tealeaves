@@ -192,6 +192,7 @@ REBUILDS_FIGURES = {"importing", "analysis", "server"}
 LEAVES_FIGURES = {"import.edit_recheck_days", "import.platforms.telegram.profile_pictures",
                   "llm.timeout_seconds"}  # of those sections, what no figure reads
 CONFIRM = ("analysis.session_gap_hours", "analysis.own_model_reads")  # changes that rewrite summaries
+NAMES = "me.names"
 FIELDS = {f.key: f for s in SECTIONS for r in s.rows for f in r.fields}
 
 
@@ -454,6 +455,14 @@ def changed_here(c: cfg.Config, yaml: dict, sources: dict, section: Section) -> 
     base = cfg.Config(yaml)
     return {f.key: current(base, f) for row in section.rows for f in row.fields
             if sources.get(f.key) == "ui" and f.key not in c.env and current(base, f) != current(c, f)}
+
+
+def names_gone(c: cfg.Config, changes: dict[str, Any]) -> list[str]:
+    """Your names that these changes (changed_here) would clear."""
+    if NAMES not in changes:
+        return []
+    stay = {str(name).casefold() for name in changes[NAMES] or []}
+    return [str(name) for name in c.get(NAMES) or [] if str(name).casefold() not in stay]
 
 
 def labels() -> dict[str, str]:

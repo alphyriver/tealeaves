@@ -228,6 +228,17 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
                   measured=secs != rebuild.FALLBACK_SECONDS, saves=True)
 
 
+def _names_confirm(request, conn, c, sec, changes, gone):
+    """Before going back clears any of your names: which ones, whether the app knows each from elsewhere, and what else
+    goes back."""
+    known = {name.casefold() for names in own_names.known(conn) for name in names}
+    others = [f"{f.label}: {settings_page.words(f, settings_page.current(c, f))} to {settings_page.words(f, theirs)}"
+              for key, theirs in changes.items() if key != settings_page.NAMES for f in [settings_page.FIELDS[key]]]
+    return render(request, "settings_names_confirm.html", sec=sec, action=request.url.path, others=others,
+                  names={name: name.casefold() in known for name in gone},
+                  stay=", ".join(changes[settings_page.NAMES] or []))
+
+
 def _each(seconds: float) -> str:
     n = round(seconds)
     return f"about {n} second{'s' if n != 1 else ''}" if n else "less than a second"
@@ -248,8 +259,9 @@ def _window(c, seconds: float) -> str | None:
 @router.post("/settings/{section}/reset/{key}")
 async def reset_settings(request: Request, section: str, key: str = ""):
     """Go back to config.yaml, or to the default without one, for one setting or for every one changed in the section:
-    drop what the page stored. It asks first where that writes summaries again, as saving the same value would. Going
-    back for every setting never switches sending to an outside model on: that takes its own button, or Yes on the page."""
+    drop what the page stored. It asks first where that writes summaries again, as saving the same value would, and where
+    it clears any of your names (#623). Going back for every setting never switches sending to an outside model on: that
+    takes its own button, or Yes on the page."""
     if key in cfg.OWN_MODEL_ONLY:  # an old choice Settings no longer offers (#400): Status has the button
         with db.tx() as conn:
             conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
@@ -273,6 +285,9 @@ async def reset_settings(request: Request, section: str, key: str = ""):
         rewrites = [k for k in settings_page.CONFIRM if k in changes]
         if rewrites and form.get("confirmed") != "1":
             return _settings_confirm(request, conn, c, sec, form, changes, rewrites, action=request.url.path)
+        # the answer says which names it showed, so one added since is asked about too
+        if (gone := settings_page.names_gone(c, changes)) and not set(gone) <= set(form.getlist("cleared")):
+            return _names_confirm(request, conn, c, sec, changes, gone)
         conn.execute("DELETE FROM settings WHERE key = ANY(%s) AND source = 'ui'", (list(changes),))
         cfg.sync_yaml_to_settings(conn)
         notes = _after_settings(conn, section, changes) if changes else ""

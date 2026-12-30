@@ -1028,6 +1028,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-dark", "/settings", {"dark": True}),
         ("settings-account", "/settings/account", {}),
         ("settings-account-dark", "/settings/account", {"dark": True}),
+        ("settings-account-clear-names", "/settings/account", {"press": ".yaml-note p button"}),  # it asks first (#623)
         ("settings-importing", "/settings/importing", {}),
         ("settings-importing-dark", "/settings/importing", {"dark": True}),
         ("settings-schedules", "/settings/schedules", {}),
