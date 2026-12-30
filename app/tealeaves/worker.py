@@ -121,6 +121,14 @@ def _drop_pushes(conn, c) -> None:
         conn.execute("DELETE FROM jobs WHERE type = 'metrics_push' AND status IN ('failed', 'pending')")
 
 
+def _settle_statuses(conn) -> None:
+    """Work the check statuses out again where there are any (#560): one stored by an earlier version can rest on what that
+    version compared, such as an outside model's summaries, and nothing in it says so. A row is stored only for one that
+    comes out differently."""
+    if conn.execute("SELECT EXISTS (SELECT 1 FROM metric_status)").fetchone()[0]:
+        check_status.refresh_quietly(conn)
+
+
 def _queue_check_start(conn, c) -> None:
     """The reviewing model's labels for the Checks batches (#176), where the reviewing model labels at least one kind through the MCP server."""
     if any(cfg.check_route(c, j) == "mcp" for j in cfg.CHECK_JOB_TYPES):
@@ -321,6 +329,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         models.record(conn, c)  # which model each name goes to, for the Models page (#391)
         conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own
         model_test.after_change(conn, c)  # a new or changed model is tested once (#392)
+        conn.commit()  # the gateway can take a while to answer the next question
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         conn.commit()  # a job that wrote the note below marks the server up after it, so don't hold the one for the other
@@ -420,7 +429,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-        health.gateway_answered(conn)
+        health.only_slow(conn, llm.answered)
         conn.commit()
         log.warning("[%s] %s job %s waits: %s", queue, job_type, job_id, e)
     except ModelServerDown as e:
@@ -495,6 +504,7 @@ def main(once: bool = False) -> None:
         _queue_count(conn)
         _queue_scoring(conn)
         _queue_indexing(conn, c)
+        _settle_statuses(conn)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]

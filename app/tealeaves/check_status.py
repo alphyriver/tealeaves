@@ -16,6 +16,10 @@ ratings of the same people, and its conversation labels against the counts in th
 model is the one the MCP client reported, which the app can't verify. Two models agreeing shows they are
 consistent, not that they are right.
 
+A job of the local model can be routed to an outside model. What that one made isn't compared, only the local model's:
+the table on Checks names the model that made each metric's current results, by the route stored with them (#560), and says
+where a figure is about the local model's alone.
+
 refresh() works the statuses out and stores a row for each metric whose status or figure changed, with the run
 (and the check batch) it came from, so a page reads the newest row and the regression check can compare the
 statuses as of two runs. Only numbers are stored: no message text, no names.
@@ -28,7 +32,7 @@ from dataclasses import dataclass, field
 
 from psycopg.types.json import Jsonb
 
-from . import agreement, checks, logs, words as vocab
+from . import agreement, checks, config as cfg, eligible, logs, words as vocab
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +62,9 @@ MAKERS = {
     "llm": "the local model",
     "classifier": "a classifier model",
 }
+# The findings a metric can rest on, each with the job that writes them.
+JOBS = {"summary": "session_summary", "topic": "topics", "open_loop": "open_loops", "label": "person_labels",
+        "self_profile": "self_profile"}
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,7 @@ class Metric:
     # or "conflict:style" (The reviewing model's answers), or
     # "halves:<rollup>" (its own earlier and later halves, for a descriptive metric: stable or not)
     compare: tuple[str, ...] = field(default=())
+    rests_on: str | None = None            # for "llm": the kind of finding it is read from, a key of JOBS
 
     @property
     def descriptive(self) -> bool:
@@ -78,8 +86,8 @@ class Metric:
         return self.made in ("count", "words")
 
 
-def _m(key, name, made, rollups=(), compare=()):
-    return Metric(key, name, made, tuple(rollups), tuple(compare))
+def _m(key, name, made, rollups=(), compare=(), rests_on=None):
+    return Metric(key, name, made, tuple(rollups), tuple(compare), rests_on)
 
 
 REGISTRY: list[Metric] = [
@@ -113,24 +121,24 @@ REGISTRY: list[Metric] = [
     _m("emotions", "Emotions in the messages", "classifier", ("emotion_*",)),
     _m("formality_model", "Formality from a classifier model", "classifier", ("formality_model*",),
        ("formality:model",)),
-    # The local model's conversation summaries, counted up (#82)
+    # The conversation summaries, counted up (#82)
     _m("follow_up_questions", "Follow-up questions in conversations", "llm", ("follow_up_rate.*",),
-       ("sessions:follow_up_questions_me", "sessions:follow_up_questions_them")),
+       ("sessions:follow_up_questions_me", "sessions:follow_up_questions_them"), "summary"),
     _m("sharing_counts", "Personal sharing in conversations", "llm", ("self_disclosure_rate", "self_disclosure_rate.*",
                                                        "disclosure_share"),
-       ("sessions:self_disclosure_me", "sessions:self_disclosure_them")),
-    _m("disagreement", "Disagreements in conversations", "llm", (), ("sessions:disagreement",)),
-    _m("summaries", "Conversation summaries", "llm"),
-    _m("topics", "Topics", "llm"),
-    _m("open_loops", vocab.FOLLOW_UPS_TITLE, "llm"),
-    # The local model's reading of each person (person_labels), checked against the reviewing model's ratings (#37)
-    *[_m(key, name, "llm", (), (f"traits:{key}",)) for key, name, _top in checks.TRAIT_FIELDS],
-    _m("interests", "Interests", "llm"),
-    _m("values", "What seems to matter to them", "llm"),
-    _m("humour_styles", "Humour styles", "llm"),
-    _m("conflict_handling", "Conflict handling", "llm", (), ("conflict:style",)),
+       ("sessions:self_disclosure_me", "sessions:self_disclosure_them"), "summary"),
+    _m("disagreement", "Disagreements in conversations", "llm", (), ("sessions:disagreement",), "summary"),
+    _m("summaries", "Conversation summaries", "llm", rests_on="summary"),
+    _m("topics", "Topics", "llm", rests_on="topic"),
+    _m("open_loops", vocab.FOLLOW_UPS_TITLE, "llm", rests_on="open_loop"),
+    # The reading of each person (person_labels), checked against the reviewing model's ratings (#37)
+    *[_m(key, name, "llm", (), (f"traits:{key}",), "label") for key, name, _top in checks.TRAIT_FIELDS],
+    _m("interests", "Interests", "llm", rests_on="label"),
+    _m("values", "What seems to matter to them", "llm", rests_on="label"),
+    _m("humour_styles", "Humour styles", "llm", rests_on="label"),
+    _m("conflict_handling", "Conflict handling", "llm", (), ("conflict:style",), "label"),
     # Your own profile (self_profile): The reviewing model doesn't rate you, so nothing to compare it with yet
-    _m("self_profile", "Your own profile", "llm"),
+    _m("self_profile", "Your own profile", "llm", rests_on="self_profile"),
 ]
 BY_KEY = {m.key: m for m in REGISTRY}
 TRAIT_KEYS = [key for key, _name, _top in checks.TRAIT_FIELDS]
@@ -240,13 +248,14 @@ def _politeness_results(conn) -> dict[str, dict]:
 
 
 def _session_results(conn) -> dict[str, dict]:
-    """{field: figure} from the reviewing model's conversation labels against the current summaries of those conversations."""
+    """{field: figure} from the reviewing model's conversation labels against the local model's current summaries of those
+    conversations. One that an outside model wrote isn't compared (#560)."""
     labels = agreement.session_labels(conn)
     if not labels:
         return {}
     models = agreement.label_sources(conn)["models"]
     outputs = {sid: payload for sid, payload in conn.execute(
-        """SELECT session_id, payload FROM findings WHERE kind = 'summary' AND superseded_by IS NULL
+        """SELECT session_id, payload FROM findings WHERE kind = 'summary' AND superseded_by IS NULL AND route = 'local'
              AND session_id = ANY(%s)""", (list(labels),)).fetchall()}
     res = agreement.session_agreement(labels, outputs)
     out = {}
@@ -331,7 +340,8 @@ def as_of(conn, run_id: int) -> dict[str, str]:
 
 def refresh(conn, run_id: int | None = None, batch_id: int | None = None) -> int:
     """Work the statuses out and store a row for each metric whose status or figure changed; returns how many.
-    Without a run, the row is kept with the newest finished run, so as_of() still places it."""
+    Without a run (a finished check batch, the worker's start), the row is kept with the newest finished run, so as_of()
+    still places it, and gives the newer status for that run from then on."""
     if run_id is None:
         row = conn.execute("SELECT max(id) FROM analysis_runs WHERE status = 'done'").fetchone()
         run_id = row[0] if row else None
@@ -359,6 +369,26 @@ def refresh_quietly(conn, run_id: int | None = None, batch_id: int | None = None
 
 
 # ---------------------------------------------------------------- words for the pages
+
+def readers(routes: list[str] | None) -> str:
+    """The models that made something, by the routes stored with it: 'the local model and the outside model'. Local where
+    none is given."""
+    return " and ".join(f"the {r} model" for r in routes or ["local"])
+
+
+def made_through(conn, c) -> dict[str, list[str]]:
+    """{kind of finding: the routes its current ones took}, over every chat and person that is analysed now (#560). Where
+    there is none yet, the route its job would take."""
+    out: dict[str, list[str]] = {}
+    for kind, route in conn.execute(
+            f"""SELECT DISTINCT f.kind, f.route FROM findings f LEFT JOIN sessions s ON s.id = f.session_id
+                LEFT JOIN chats ch ON ch.id = coalesce(s.chat_id, f.chat_id)
+                LEFT JOIN persons p ON p.id = coalesce(f.person_id, ch.counterpart_person_id)
+                WHERE f.superseded_by IS NULL AND f.kind = ANY(%s) AND (ch.id IS NULL OR {eligible.CHAT})
+                  AND {eligible.PERSON} ORDER BY 1, 2""", (list(JOBS),)).fetchall():
+        out.setdefault(kind, []).append(route)
+    return {kind: out.get(kind) or [cfg.route(c, job)] for kind, job in JOBS.items()}
+
 
 def _sample(statuses: dict, keys: list[str]) -> str:
     """'7 people', '12 conversations' or '5 to 7 people': how many examples the comparisons of these metrics rest on."""
@@ -423,7 +453,7 @@ def person_lines(conn, scores: dict[str, list[tuple]] | None = None,
         two = any(a is not None and b is not None for a, b in pairs)
         local, reviewer = (any(p[i] is not None for p in pairs) for i in (0, 1))
         makers = {BY_KEY[k].made for k in keys}
-        readers = " and ".join(f"the {r} model" for r in (routes or {}).get(section) or ["local"])
+        read_by = readers((routes or {}).get(section))
         if all(BY_KEY[k].descriptive for k in keys):
             how = MAKERS["words"] if makers == {"words"} else (
                 MAKERS["count"] if makers == {"count"} else "counted from the messages and with published word lists")
@@ -433,7 +463,7 @@ def person_lines(conn, scores: dict[str, list[tuple]] | None = None,
                 "The local model and the reviewing model each read this. A score both gave is compared beside it. "
                 "Two models answering the same shows they are consistent, not that they are right.")
         else:
-            made = " and ".join(sorted({readers if BY_KEY[k].made == "llm" else MAKERS[BY_KEY[k].made]
+            made = " and ".join(sorted({read_by if BY_KEY[k].made == "llm" else MAKERS[BY_KEY[k].made]
                                         for k in keys if not BY_KEY[k].descriptive}))
             without = "no second model's answer about this person here"
             if reviewer:  # the reviewing model scored something here, and no score has both
@@ -445,13 +475,24 @@ def person_lines(conn, scores: dict[str, list[tuple]] | None = None,
     return out
 
 
-def table(statuses: dict) -> list[dict]:
-    """Every metric with its status, for the checks page."""
+def table(statuses: dict, routes: dict[str, list[str]] | None = None) -> list[dict]:
+    """Every metric with its status, for the checks page. routes says which models made the current results
+    (made_through; the local model where none is given). An outside model's are never compared, so a figure says that it is
+    about the local model's once an outside model made some too. Where it made them all, the metric as it is now isn't checked: a figure from before is
+    given as one about the local model's earlier results."""
     out = []
     for m in REGISTRY:
         s = statuses.get(m.key) or {}
         status = s.get("status") or ("descriptive" if m.descriptive else "unchecked")
         checks_ = (s.get("figure") or {}).get("checks", [])
+        took = (routes or {}).get(m.rests_on or "") or ["local"]
+        made = readers(took) if m.made == "llm" else MAKERS[m.made]
+        about = ""
+        if "local" not in took:
+            status, about = "unchecked", "the local model's earlier results only: "
+            checks_ = [c for c in checks_ if c["n"]]
+        elif len(took) > 1:
+            about = "the local model's results only: "
         figure = None
         sample = _sample(statuses, [m.key])
         if checks_:
@@ -469,11 +510,10 @@ def table(statuses: dict) -> list[dict]:
                     text += f", unclear to the reviewing model for {c['unclear']} of {c['labelled']} people the model labelled"
                 if text not in parts:
                     parts.append(text)
-            figure = "; ".join(parts)
-            if status in ("agree", "disagree") and (day := _checked(statuses, [m.key])):
+            figure = about + "; ".join(parts)
+            if s.get("status") in ("agree", "disagree") and (day := _checked(statuses, [m.key])):
                 figure += f"; last checked on {day}"
-        out.append({"key": m.key, "name": m.name, "made": MAKERS[m.made][0].upper() + MAKERS[m.made][1:],
-                    "status": status,
+        out.append({"key": m.key, "name": m.name, "made": made[0].upper() + made[1:], "status": status,
                     "status_name": status_words(m.key, status, sample), "tag": TAG_CLASS[status], "figure": figure})
     return out
 

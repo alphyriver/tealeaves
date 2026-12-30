@@ -1013,10 +1013,10 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         try:
             merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
         except NOT_NOW as e:
-            if ctx.route("topics") != "outside" and not _only_search_down(ctx, e):
+            if ctx.route("topics") != "outside" and not _only_search_waits(ctx, e):
                 raise
             # The outside model was paid for these, so they are kept, and a job of their own groups them (#472). So are
-            # those of your own model while only the search model's server is down: it goes on with other jobs (#533).
+            # those of your own model while only the search model waits: it goes on with other jobs (#533, #565).
             grouped, not_grouped, stopped = {"grouping_failed": len(merged)}, f"that waits ({e})", e
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
@@ -1028,7 +1028,9 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     # Every job locks these in the same order: a person's topics, the note, the model server.
     if stopped or ctx.group_later:
         gate.note_skipped(ctx.conn)
-    if isinstance(stopped, ModelServerDown) and not isinstance(stopped, PlaceUnsaid):  # that one is only slow (#480)
+    if isinstance(stopped, PlaceUnsaid):
+        health.only_slow(ctx.conn, ctx.llm.answered)
+    elif isinstance(stopped, ModelServerDown):
         health.mark_down(ctx.conn, str(stopped), stopped.gateway, stopped.alias)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
     if not_grouped:
@@ -1047,10 +1049,11 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
 NOT_NOW = (ModelServerDown, outbound.GateShut, ExtraCheckUnavailable, NameModelUnavailable)
 
 
-def _only_search_down(ctx: Ctx, e: Exception) -> bool:
-    """Whether what stopped the grouping is the search model's server, and your reading model runs on another one."""
-    return isinstance(e, ModelServerDown) and not e.gateway and e.alias == ctx.llm.embed_alias \
-        and health.server_of(ctx.conn, e.alias) != health.server_of(ctx.conn, ctx.llm.local_alias)
+def _only_search_waits(ctx: Ctx, e: Exception) -> bool:
+    """Whether what stopped the grouping holds the search model alone: the gateway is too slow to say where that one runs,
+    or its server is down, and your reading model runs on another one."""
+    return isinstance(e, ModelServerDown) and not e.gateway and e.alias == ctx.llm.embed_alias and (
+        isinstance(e, PlaceUnsaid) or health.server_of(ctx.conn, e.alias) != health.server_of(ctx.conn, ctx.llm.local_alias))
 
 
 def _topic_rows(pid: int, topics: dict[str, set[int]], started_of: dict, fit: dict, *, route, model, version) -> list[dict]:
