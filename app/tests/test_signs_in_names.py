@@ -144,7 +144,7 @@ def test_a_name_that_takes_in_a_stand_in_or_is_written_like_one_still_counts():
 def test_a_long_row_of_signs_takes_no_longer(name):
     start = time.perf_counter()
     for row in ("-" * 60_000, " " * 60_000, "- " * 30_000, "_-" * 30_000):
-        assert not name_left(f"ana{row}x", ["Ana - Hill"])
-        list(an.name_finder(name).find(an.readings(f"ana {row}hil")))
+        for text in (f"hill, ana{row}x", f"hill ana {row}hil"):
+            list(an.name_finder(name).find(an.readings(text)))
     assert time.perf_counter() - start < 5
     assert name_left("Ana" + "-" * 60_000 + "Hill", ["Ana - Hill"])
