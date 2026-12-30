@@ -1162,7 +1162,7 @@ def main() -> None:
     db.migrate()
     with db.tx() as conn:
         if not cfg.Config.load(conn).get("mcp.enabled", True):
-            log.info("mcp.enabled is false in config.yaml; the MCP server is not started")
+            log.info("The MCP server is off, so it is not started. To turn it on, set %s in .env.", cfg.env_line("mcp.enabled", True))
             return
     uvicorn.run(build_app(), host="0.0.0.0", port=int(os.environ.get("MCP_PORT", "8081")), log_level="info")
 

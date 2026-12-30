@@ -25,8 +25,8 @@ admin, or as a user who can read every page but not change anything.</p>{% endif
 
 <h3 class="less" id="sso">Single sign-on</h3>
 <p class="key">Sign in through any OpenID Connect provider.</p>
-{% if o.from_deploy %}<p class="key">Set in the server's deploy config (<code>TEALEAVES_OIDC_*</code> environment variables or
-<code>auth.oidc</code> in config.yaml), so it is changed there and can't be changed here.</p>
+{% if o.from_deploy %}<p class="key">Set in the server's deploy config (<code>TEALEAVES_OIDC_*</code> environment variables{% if has_yaml() %} or
+<code>auth.oidc</code> in config.yaml{% endif %}), so it is changed there and can't be changed here.</p>
 <div class="set"><div class="what"><h3>Single sign-on</h3></div><div class="how"><p>On, with a button that says Sign in with {{ s.provider }}</p></div></div>
 <div class="set"><div class="what"><h3>Issuer URL</h3></div><div class="how"><p><code>{{ o.issuer }}</code></p></div></div>
 <div class="set"><div class="what"><h3>Client ID</h3></div><div class="how"><p>{% if o.client_id %}<code>{{ o.client_id }}</code>{% else %}<span class="warn">Missing</span>{% endif %}</p></div></div>

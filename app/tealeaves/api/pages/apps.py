@@ -69,7 +69,7 @@ def _since_words(then: datetime | None, now: datetime) -> str:
 
 
 def _mcp_address(request: Request, c: cfg.Config) -> tuple[str, bool]:
-    """(address, guessed): mcp.public_url from config.yaml, else this page's host on the port that the MCP server is
+    """(address, guessed): mcp.public_url when it is set, else this page's host on the port that the MCP server is
     published on. app/docker-compose.yml always publishes the same one."""
     url = (c.get("mcp.public_url") or "").strip()
     if url:

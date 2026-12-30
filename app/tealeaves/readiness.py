@@ -19,7 +19,7 @@ LIST = db.SETUP_LIST  # in app state: open or closed
 
 READINGS = ("session_summary", "topics", "open_loops", "person_labels", "self_profile")
 HELD = {"awaiting_approval": "your OK", "waiting_budget": "the outside model budget", "waiting_gate": "every privacy check to pass"}
-ZONE = "If that isn't your time zone, set TEALEAVES__TIMEZONE in .env, or timezone in config.yaml."
+ZONE = "If that isn't your time zone, set TEALEAVES__TIMEZONE in .env."
 OWN_OUTSIDE = ("No job goes to the outside model. Your own model is at an address outside your network, so it gets stand-ins, "
                "never names.")
 OWN_UNKNOWN = ("No job goes to the outside model. The app can't tell where your own model runs, so it gets stand-ins, never names. "

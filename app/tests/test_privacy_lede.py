@@ -52,7 +52,8 @@ def test_send_without_asking_and_stand_ins_are_said_plainly(conn, key):
     cfg.set_ui_setting(conn, "analysis.own_model_reads", "stand_ins")
     conn.commit()
     page = _page("/requests")
-    assert "config.yaml lets requests go without asking, so nothing waits here." in page
+    assert ("Requests go without asking, so nothing waits here. To be asked first, set "
+            "TEALEAVES__ANALYSIS__OUTSIDE__REQUIRE_PREVIEW=per_job_type in .env and run docker compose up -d .") in page
     assert "until you approve it" not in page
 
 
