@@ -313,7 +313,7 @@ def test_every_documented_key_has_a_working_environment_name():
         default = cfg.get_path(cfg.DEFAULTS, key, None)
         name = cfg.env_name(key)
         assert name == "TEALEAVES__" + key.upper().replace(".", "__")
-        env = cfg.from_env({name: sample.get(type(default), "null")})
+        env = cfg.from_env({name: "true" if key in cfg.CAREFUL and default is None else sample.get(type(default), "null")})
         assert env.names == {key: name} and not (env.unknown or env.retired or env.problems), key
 
 

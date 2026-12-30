@@ -378,9 +378,10 @@ def read_yaml(source) -> Any:
 
 
 @functools.lru_cache(maxsize=1)
-def _more_than_once(text: bytes) -> frozenset[str]:
-    """The settings, and the maps that hold them, that a config.yaml has more than once (#647), also when each is in a map
-    of its own that is there twice."""
+def _names_in(text: bytes) -> tuple[frozenset[str], frozenset[str]]:
+    """The settings, and the maps that hold them, that a config.yaml has, and those it has more than once (#647), also when
+    each is in a map of its own that is there twice. A value in place of a map, such as outside: false, has each key of
+    CAREFUL that goes under it."""
     seen: Counter[tuple[str, ...]] = Counter()  # a name as it is written, as one with dots is another than the setting
 
     def walk(node, above: tuple[str, ...]) -> None:
@@ -389,15 +390,24 @@ def _more_than_once(text: bytes) -> frozenset[str]:
                 if isinstance(k, yaml.ScalarNode) and k.tag != "tag:yaml.org,2002:merge":
                     seen[names := (*above, k.value)] += 1
                     key = ".".join(names)
-                    if isinstance(get_path(DEFAULTS, _retired_as(key) or key), dict):  # so that an alias of itself ends
+                    read_as = _retired_as(key) or key
+                    if not isinstance(get_path(DEFAULTS, read_as), dict):
+                        continue  # so that an alias of itself ends
+                    if isinstance(v, yaml.MappingNode):
                         walk(v, names)
+                    elif v.value and v.tag != "tag:yaml.org,2002:null":
+                        seen.update((*names, *k[len(read_as) + 1:].split(".")) for k in CAREFUL if _under(k, read_as))
 
     walk(yaml.compose(text, Loader=_YamlLoader), ())
-    return frozenset(".".join(names) for names, n in seen.items() if n > 1)
+    return frozenset(map(".".join, seen)), frozenset(".".join(names) for names, n in seen.items() if n > 1)
+
+
+def _names() -> tuple[frozenset[str], frozenset[str]]:
+    return _names_in(config_path().read_bytes()) if has_yaml() else (frozenset(), frozenset())
 
 
 def more_than_once() -> frozenset[str]:
-    return _more_than_once(config_path().read_bytes()) if has_yaml() else frozenset()
+    return _names()[1]
 
 
 def config_path() -> Path:
@@ -510,7 +520,9 @@ def upgrade_old_names(data: dict) -> list[str]:
         old = analysis.pop("claude")
         found.append("analysis.claude")
         if isinstance(old, dict):
-            analysis["outside"] = _deep_merge(old, analysis.get("outside") or {})
+            new = analysis.get("outside")
+            if new is None or new == "" or isinstance(new, dict):  # any other value, such as false, stays (_take_care)
+                analysis["outside"] = _deep_merge(old, new or {})
     models = analysis.get("models")
     if isinstance(models, dict) and "claude" in models:
         found.append("analysis.models.claude")
@@ -598,7 +610,8 @@ def own_yaml() -> dict:
                     "indented under the one before.", ", ".join(unknown))
     several = more_than_once()
     names = ", ".join(sorted(key for key in several if not any(_under(key, k) for k in several - {key})
-                             and not isinstance(get_path(data, key), Repeated)))  # which stops imports, and is named there
+                             # which stops imports, or counts as the careful choice, and is named there
+                             and not isinstance(get_path(data, key), Repeated) and (_retired_as(key) or key) not in CAREFUL))
     if names and f"several:{names}" not in _warned_env:
         _warned_env.add(f"several:{names}")
         log.warning("config.yaml has these names more than once, and only the last of each is read: %s. Put what "
@@ -704,7 +717,9 @@ def take_compose_settings(environ=None) -> None:
     environ = os.environ if environ is None else environ
     for m in re.finditer(r"^((?:TEALEAVES|LLM)_[A-Z0-9_]+)=(.*(?:\n(?!(?:TEALEAVES|LLM)_[A-Z0-9_]+=).*)*)",
                          environ.get(COMPOSE_SETTINGS) or "", re.M):
-        environ[m[1]] = m[2].strip()
+        key = _env_key(m[1])
+        if m[2].strip() or (_retired_as(key) or key) not in CAREFUL:  # an empty one of those is as if it weren't there
+            environ[m[1]] = m[2].strip()
 
 
 def from_env(environ=None) -> EnvSettings:
@@ -728,6 +743,8 @@ def from_env(environ=None) -> EnvSettings:
             value = _env_value(dotted, raw)
         except ValueError as e:
             out.problems.append(f"{name} {e}")
+            continue
+        if dotted in CAREFUL and (value is None or not str(value).strip()):  # not there: what is set elsewhere holds
             continue
         if dotted.startswith("analysis.routes.") and value == _OLD_ROUTE:
             out.retired.append(f"{name}={_OLD_ROUTE} (now outside)")
@@ -831,9 +848,11 @@ KEEPS_OUT = {
 # Settings of what leaves the server, or of what a model may read: the key -> (its choices, the one that is used in place
 # of a value that is none of them). Only true and false themselves are switches: in quotes they are text.
 SWITCH = (True, False)
+BUDGET = range(10 ** 18)  # 0 is no limit
 CAREFUL = {
     "analysis.outside.enabled": (SWITCH, False),
     "analysis.outside.require_preview": (("always", "per_job_type", "never"), "always"),
+    "analysis.outside.monthly_token_budget": (BUDGET, DEFAULTS["analysis"]["outside"]["monthly_token_budget"]),
     "analysis.own_model_reads": (("names", "stand_ins"), "stand_ins"),
     "import.platforms.telegram.api_pull": (SWITCH, False),
     "anonymiser.presidio": (SWITCH, True),
@@ -847,34 +866,63 @@ CAREFUL = {
 
 def _set_in(key: str, file: dict, data: dict) -> tuple[str, Any]:
     """The name that gives key its value, and that value: key itself, or a name above it that holds no map in config.yaml,
-    such as outside: false."""
-    if (value := get_path(data, key, _ABSENT)) is not _ABSENT:
+    such as outside: false, or claude: false as it was called."""
+    if (value := get_path(data, key)) is not None and value != "":
         return key, value
     parts = key.split(".")
     for above in (".".join(parts[:n]) for n in range(1, len(parts))):
         if (value := get_path(file, above)) is not None and not isinstance(value, dict):
             return above, value
+    if key == "analysis.outside.enabled":
+        old = get_path(_file(), "analysis.claude")
+        if old is not None and old != "" and not isinstance(old, dict):
+            return "analysis.claude", old
     return key, None
 
 
+def _there_twice(key: str) -> str | None:
+    """The name that config.yaml has more than once, when it has key and that name is key or a map above it."""
+    written, several = _names()
+    if not any((_retired_as(name) or name) == key for name in written):
+        return None
+    return min((name for name in several if _under(key, _retired_as(name) or name)), key=len, default=None)
+
+
+def _is_whole(value: Any) -> bool:
+    """Whether a value is a number of tokens, also in quotes, and not 0."""
+    return type(value) is int and value > 0 or isinstance(value, str) and bool(re.fullmatch("[1-9][0-9]{0,17}", value))
+
+
 def _take_care(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[str]:
-    """Set each key of CAREFUL that can't be read to its careful choice, and say which line to correct. An empty one is
-    unset, which no line is said for. file is as for _unread."""
+    """Set each key of CAREFUL that can't be read, or that config.yaml has more than once, to its careful choice, and say
+    which line to correct. An empty one is unset, which no line is said for. file is as for _unread."""
     said = []
     for key, (choices, careful) in CAREFUL.items():
         name, value = _set_in(key, file, data)
+        if choices is BUDGET:
+            if name == key and _is_whole(value):
+                set_path(data, key, value := int(value))
+            # a lower limit that is set as well stays
+            careful = min(careful, *(int(v) for v in (careful, saved.get(key), get_path(file, key)) if _is_whole(v)))
+        twice = None if key in saved or key in env.names else _there_twice(key)
+        if twice:
+            set_path(data, key, careful)
+            said.append(f"{twice} is in config.yaml more than once, so {key} counts as {_as_yaml(careful)}. Put what belongs "
+                        "under one name together, and take the others out.")
+            continue
         if value is None or value == "":
-            if get_path(DEFAULTS, key) == careful:
+            if get_path(DEFAULTS, key) == CAREFUL[key][1]:
                 set_path(data, key, careful)
             continue
-        if name == key and any(type(value) is type(v) and value == v for v in choices):  # 1 == True
+        if name == key and type(value) is type(careful) and value in choices:  # 1 == True
             continue
         set_path(data, key, careful)
         if key in env.names:
             line, where = f"{env.names[key]}={os.environ[env.names[key]][:60]}", "the environment"
         else:
             line, where = f"{name}: {_in_quotes(value)[:60]}", "Settings" if key in saved else "config.yaml"
-        takes = "true or false, without quotes" if choices is SWITCH else f"{', '.join(choices[:-1])} or {choices[-1]}"
+        takes = ("true or false, without quotes" if choices is SWITCH else "a whole number, and 0 is no limit" if choices is BUDGET
+                 else f"{', '.join(choices[:-1])} or {choices[-1]}")
         said.append(f"{line} in {where} can't be read, so {key} counts as {_as_yaml(careful)}. It takes {takes}.")
     return said
 
