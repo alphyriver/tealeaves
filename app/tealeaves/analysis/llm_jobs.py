@@ -1022,8 +1022,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     # Every job locks these in the same order: a person's topics, the note, the model server.
     if stopped or ctx.group_later:
         gate.note_skipped(ctx.conn)
-    if isinstance(stopped, PlaceUnsaid):  # the gateway is there, only slow (#480)
-        health.gateway_answered(ctx.conn)
+    if isinstance(stopped, PlaceUnsaid):
+        health.only_slow(ctx.conn, ctx.llm.answered)
     elif isinstance(stopped, ModelServerDown):
         health.mark_down(ctx.conn, str(stopped), stopped.gateway, stopped.alias)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}

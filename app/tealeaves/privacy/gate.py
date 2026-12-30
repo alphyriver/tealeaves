@@ -576,7 +576,7 @@ def record_embedding(conn, c) -> str | None:
 
     alias = embed_alias(c)
     try:
-        place = network_place(c, alias, **({"timeout": ROUTES_TIMEOUT} if cfg.get_state(conn, SKIPPED_KEY) else {}))
+        place = network_place(c, alias, ROUTES_TIMEOUT if cfg.get_state(conn, SKIPPED_KEY) else 3)
     except ModelServerDown:
         return None
     _keep(conn, EMBED_KEY, place, _whose(c)[0], alias)

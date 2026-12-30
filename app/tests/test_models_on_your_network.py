@@ -1561,8 +1561,9 @@ def test_text_to_embed_gets_the_time_and_the_tries_of_a_prompt(wire, no_waits, m
     assert SECRET not in wire.bodies()
 
 
-def _a_jobs(client):
+def _a_jobs(client, *answered):
     client.run_id = 1
+    client.answered.update(answered)
     return client
 
 
@@ -1636,12 +1637,14 @@ def test_topics_are_kept_while_the_gateway_is_slow_to_say_where_the_search_model
     monkeypatch.setattr(worker.model_test, "after_change", lambda conn, c: None)
     monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _cfg(analysis__routes={"topics": route})))
     _chat_id, pid = _chat(conn)
-    monkeypatch.setattr(llm_mod, "LLM", lambda *a, _new=llm_mod.LLM: _a_jobs(_new(*a)))
-    health.mark_down(conn, "the model gateway isn't answering", gateway=True)  # before, and it is there again
+    monkeypatch.setattr(llm_mod, "LLM", lambda *a, _new=llm_mod.LLM: _a_jobs(_new(*a), "local-reader"))
+    health.mark_missing(conn, "local-reader", "a-model")  # before, and both are there again
+    health.mark_down(conn, "the model gateway isn't answering", gateway=True)
     wire.info = says
     out, asked = _topics_run(conn, pid, route=route)
     assert "left ungrouped" in out["grouped"] and PLACES in out["grouped"] and asked == ["topics"] and out["topics"] == 4
     assert health.state(conn)["down_since"] is None and SECRET not in wire.bodies() and cfg.get_state(conn, gate.SKIPPED_KEY)
+    assert health.missing(conn, "local-reader") is None  # it answered in this job
     with pytest.raises(llm_mod.PlaceUnsaid):  # the grouping job read nothing yet, so it waits
         _topics_run(conn, pid, route=route, group=True)
     conn.commit()
