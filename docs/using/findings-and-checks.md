@@ -19,6 +19,9 @@ You don't need these pages for everyday use.
 | **Tested**, with a similar or a different ranking | A second model read the same people or conversations, and this is how alike the two came out |
 | **Stable** or **Not stable across halves** | Whether a count ranks people alike in the earlier and the later half of each history |
 
+**Made by** says how each metric is made, and names the model that made its current results or, before the first, the one that will.
+What an outside model made isn't tested. A metric that it made on its own reads **Model, not checked**.
+
 The second model is the reviewing model: an AI client that you connect. To start a check:
 
 1. Go to Settings, Sharing, **Checks by the reviewing model**, and switch on the kinds you want.

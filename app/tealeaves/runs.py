@@ -549,6 +549,18 @@ def _made(conn, sql: str, params: tuple, tz) -> dict | None:
             "prompts": sorted(prompts), "routes": sorted({r[1] for r in rows}), "latest": latest.astimezone(tz) if latest else None, "count": len(rows)}
 
 
+def person_route(conn, job: str, pid: int) -> str | None:
+    """The route the latest finished run of a job about this person took, from the settings recorded with it: for a run that
+    stored nothing which could say. None without such a run."""
+    row = conn.execute("""SELECT config FROM analysis_runs WHERE kind = %s AND status = 'done'
+                            AND result->>'person_id' = %s ORDER BY started_at DESC, id DESC LIMIT 1""",
+                       (job, str(pid))).fetchone()
+    if not row:
+        return None
+    cfg.upgrade_old_names(row[0])  # a run from before #203 names the outside route by its old value
+    return cfg.route(cfg.Config(row[0]), job)
+
+
 def person_provenance(conn, pid: int, session_ids: list[int], tz) -> dict:
     """Which runs made what a person page shows (#55): the counts behind its figures, the ratings, topics,
     open loops and the summaries listed."""

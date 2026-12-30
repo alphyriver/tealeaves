@@ -211,6 +211,98 @@ def test_the_checks_page_table_gives_each_figure():
     assert rows["messages"]["made"] == "Counted exactly from the messages"
 
 
+def test_the_table_names_the_model_that_made_the_results():
+    """#560: each row goes by the route stored with its results, and only the local model's results are compared."""
+    from datetime import date
+    st = _st(openness=("agree", 7), warmth=("disagree", 5))
+    st["openness"]["checked"] = date(2026, 12, 18)
+    st["follow_up_questions"] = {"status": "unchecked", "figure": {"rater": cs.REVIEWER, "checks": [
+        {"n": 0, "rho": None, "agree": None, "unit": "conversations"}]}}
+    both = {"label": ["local", "outside"], "summary": ["outside"], "topic": ["outside"], "open_loop": ["local"]}
+    rows = {r["key"]: r for r in cs.table(st, both)}
+    assert rows["openness"]["made"] == "The local model and the outside model"
+    assert rows["openness"]["status_name"] == "Tested on 7 people: similar ranking"
+    assert rows["openness"]["figure"] == ("the local model's results only: rank agreement 0.70 over 7 people; "
+                                          "last checked on 18 Dec 2026")
+    assert rows["interests"]["made"] == "The local model and the outside model" and rows["interests"]["figure"] is None
+    assert rows["topics"]["made"] == rows["follow_up_questions"]["made"] == "The outside model"
+    assert rows["follow_up_questions"]["figure"] is None  # nothing of the local model's was compared
+    assert rows["open_loops"]["made"] == rows["self_profile"]["made"] == "The local model"
+    assert rows["emotions"]["made"] == "A classifier model"
+    assert rows["messages"]["made"] == "Counted exactly from the messages"
+    # once the outside model made every reading, what the local model's came out at says nothing of the metric as it is now
+    row = next(r for r in cs.table(st, {"label": ["outside"]}) if r["key"] == "openness")
+    assert (row["made"], row["status"], row["status_name"], row["tag"]) == (
+        "The outside model", "unchecked", "Model, not checked", "model")
+    assert row["figure"] == ("the local model's earlier results only: rank agreement 0.70 over 7 people; "
+                             "last checked on 18 Dec 2026")
+
+
+def test_every_metric_a_model_reads_says_which_finding_it_rests_on():
+    assert all((m.rests_on in cs.JOBS) == (m.made == "llm") for m in cs.REGISTRY)
+    from tealeaves import config as cfg
+    assert all(job in cfg.JOB_TYPES_WITH_ROUTE for job in cs.JOBS.values())
+
+
+@needs_db
+def test_which_models_made_the_results_comes_from_what_is_stored(seeded, monkeypatch):  # noqa: F811
+    from tealeaves import config as cfg, db
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        assert cs.made_through(conn, c) == {kind: ["local"] for kind in cs.JOBS}
+        monkeypatch.setattr(cfg, "route", lambda c, job: "outside")
+        assert cs.made_through(conn, c) == {kind: ["local"] for kind in cs.JOBS}  # the setting now says nothing of them
+        one = conn.execute("""UPDATE findings SET route = 'outside' WHERE id = (SELECT max(id) FROM findings
+                              WHERE kind = 'summary' AND superseded_by IS NULL) RETURNING session_id""").fetchone()[0]
+        conn.execute("UPDATE findings SET route = 'outside' WHERE kind = 'topic'")
+        conn.execute("DELETE FROM findings WHERE kind = 'self_profile'")
+        got = cs.made_through(conn, c)
+        assert got["summary"] == ["local", "outside"] and got["topic"] == ["outside"] and got["label"] == ["local"]
+        assert got["self_profile"] == ["outside"]  # none yet: the model that will write it
+        # a chat that is kept out counts for nothing, and neither does a result that was replaced
+        conn.execute("UPDATE chats SET excluded = true WHERE id = (SELECT chat_id FROM sessions WHERE id = %s)", (one,))
+        assert cs.made_through(conn, c)["summary"] == ["local"]
+        newest = conn.execute("SELECT max(id) FROM findings WHERE kind = 'label'").fetchone()[0]
+        conn.execute("UPDATE findings SET route = 'outside', superseded_by = %s WHERE kind = 'label' AND id <> %s",
+                     (newest, newest))
+        assert cs.made_through(conn, c)["label"] == ["local"]
+
+
+@needs_db
+def test_a_summary_an_outside_model_wrote_is_not_compared_as_the_local_models(seeded):  # noqa: F811
+    """And a figure stored before this was so is worked out again when the worker starts."""
+    from tealeaves import checks, db, worker
+    with db.connect() as conn:
+        bid = checks.create_session_batch(conn, n=6, seed=5)
+        items = conn.execute("SELECT id, session_id, person_ids[1] FROM check_items WHERE batch_id = %s ORDER BY position",
+                             (bid,)).fetchall()
+        for n, (iid, sid, pid) in enumerate(items):
+            conn.execute("DELETE FROM findings WHERE kind = 'summary' AND session_id = %s", (sid,))
+            counts = {"follow_up_questions_me": n, "follow_up_questions_them": 5 - n, "self_disclosure_me": n % 3,
+                      "self_disclosure_them": (n + 1) % 3}
+            conn.execute("""INSERT INTO findings (kind, job_key, person_id, session_id, route, model, prompt_version, payload)
+                            VALUES ('summary', %s, %s, %s, 'local', 'local-reader', 'v1', %s)""",
+                         (f"summary|test|{sid}", pid, sid, json.dumps({"counts": counts, "disagreement": n % 2 == 0})))
+            checks.record_reviewer(conn, bid, iid, {**counts, "disagreement": n % 2 == 0}, "example-reviewer-1",
+                                   "check_labels.v2", None)
+        assert cs.latest(conn)["follow_up_questions"]["status"] == "agree"
+        conn.execute("UPDATE findings SET route = 'outside', model = 'outside-reader' WHERE kind = 'summary'")
+        assert cs.latest(conn)["follow_up_questions"]["status"] == "agree"  # as an earlier version left it
+        worker._settle_statuses(conn)
+        now = cs.latest(conn)["follow_up_questions"]
+        assert now["status"] == "unchecked" and {f["n"] for f in now["figure"]["checks"]} == {0}
+        stored = conn.execute("SELECT count(*) FROM metric_status").fetchone()[0]
+        worker._settle_statuses(conn)
+        assert conn.execute("SELECT count(*) FROM metric_status").fetchone()[0] == stored
+
+
+@needs_db
+def test_the_worker_stores_no_status_before_the_first_one(conn):
+    from tealeaves import worker
+    worker._settle_statuses(conn)
+    assert conn.execute("SELECT count(*) FROM metric_status").fetchone()[0] == 0
+
+
 @needs_db
 def test_the_last_check_is_the_day_the_reviewing_model_answered_not_the_day_the_status_changed(conn):
     from datetime import date
@@ -274,6 +366,25 @@ def test_pages_show_the_status_of_what_they_show(seeded):  # noqa: F811
     # politeness is checked by Claude in the demo (#38), so it has a row of its own, not a place in that list
     assert ('<tr data-status="disagree"><td>Politeness in English messages</td><td>Counted with published word lists'
             '</td><td class="status"><span class="tag model">Tested on 8 conversations: different ranking</span></td>') in checks_page
+
+
+@needs_db
+def test_the_checks_page_names_the_outside_model_for_what_it_made(seeded):  # noqa: F811
+    from fastapi.testclient import TestClient
+    from tealeaves import db
+    from tealeaves.api.app import app
+    c = TestClient(app)
+    assert 'data-key="outside-made"' not in c.get("/checks").text and "outside model" not in c.get("/checks").text
+    with db.connect() as conn:
+        conn.execute("UPDATE findings SET route = 'outside' WHERE kind IN ('label', 'topic')")
+        conn.commit()
+    page = c.get("/checks").text
+    assert 'data-key="outside-made">An outside model made some of these metrics' in page
+    assert "<tr data-status=\"unchecked\"><td>Topics</td><td>The outside model</td>" in page
+    assert "<tr data-status=\"unchecked\"><td>Conversation summaries</td><td>The local model</td>" in page
+    openness = page.split("<td>Openness</td>")[1].split("</tr>")[0]
+    assert openness.startswith("<td>The outside model</td>") and "Model, not checked" in openness
+    assert "the local model&#39;s earlier results only: rank agreement" in openness
 
 
 @needs_db

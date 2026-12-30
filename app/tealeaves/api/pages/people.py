@@ -417,9 +417,12 @@ def person(request: Request, pid: int):
               "closeness": [(close.get("local"), close.get("reviewer"))],
               "traits": [(t["score"], t["reviewer"]) for t in traits]}
     with db.connect() as conn:
-        # which model read each part, as its stored results say (#545); before the first reading, the one that will
-        read_by = {s: (made[k] or {}).get("routes") for s, k in (("recent", "summaries"), ("loops", "loops"),
-                                                                 ("topics", "topics"))}
+        # which model read each part, as its stored results say (#545); before the first reading, the one that will. A search
+        # for follow-ups that found none leaves no result, so its run's record says which model searched (#560)
+        read_by = {s: (made[k] or {}).get("routes") or [cfg.route(c, job)] for s, k, job in (
+            ("recent", "summaries", "session_summary"), ("loops", "loops", "open_loops"), ("topics", "topics", "topics"))}
+        if not made["loops"] and (searched := runs.person_route(conn, "open_loops", pid)):
+            read_by["loops"] = [searched]
         label_route = (made["label"] or {}).get("routes") or [cfg.route(c, "person_labels")]
         read_by.update(dict.fromkeys(("five", "closeness", "traits", "leanings"), label_route))
         checked = check_status.person_lines(conn, scores, read_by)
