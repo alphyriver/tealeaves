@@ -3,7 +3,7 @@
 #   zensical build --strict     from this folder: writes site/, and fails on a broken link (CI runs it on every PR)
 #   zensical serve              the site while you write, on http://localhost:8000
 #
-# docs/developer/development.md has the setup. Each release publishes the site (.github/workflows/release.yml).
+# docs/developer/development.md has the setup. .github/workflows/docs-site.yml publishes the site.
 [project]
 site_name = "tealeaves"
 site_url = "https://tealeaves.pages.dev/"   # the address, here only
@@ -83,7 +83,7 @@ link = "https://github.com/kissahq/tealeaves"
 name = "tealeaves on GitHub"
 
 [project.theme]
-custom_dir = "docs-site"          # the logo and the line that names the release
+custom_dir = "docs-site"          # the logo, the version menu and the line above the pages
 favicon = "assets/favicon.svg"
 font = false                      # else every page asks Google for its fonts
 features = [
