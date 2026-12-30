@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from importlib import resources
@@ -39,7 +40,7 @@ DEFAULTS: dict[str, Any] = {
         "edit_recheck_days": 7,
         "platforms": {
             "telegram": {"api_pull": False,
-                         # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
+                         # which chats the API pull fetches (SELECTION_MODES): each chat is
                          # switched on or off on the Chats page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
                          "selection": "ask",
@@ -376,6 +377,29 @@ def read_yaml(source) -> Any:
     return yaml.load(source, Loader=_YamlLoader)  # a SafeLoader
 
 
+@functools.lru_cache(maxsize=1)
+def _more_than_once(text: bytes) -> frozenset[str]:
+    """The settings, and the maps that hold them, that a config.yaml has more than once (#647), also when each is in a map
+    of its own that is there twice."""
+    seen: Counter[tuple[str, ...]] = Counter()  # a name as it is written, as one with dots is another than the setting
+
+    def walk(node, above: tuple[str, ...]) -> None:
+        if isinstance(node, yaml.MappingNode):
+            for k, v in node.value:
+                if isinstance(k, yaml.ScalarNode) and k.tag != "tag:yaml.org,2002:merge":
+                    seen[names := (*above, k.value)] += 1
+                    key = ".".join(names)
+                    if isinstance(get_path(DEFAULTS, _retired_as(key) or key), dict):  # so that an alias of itself ends
+                        walk(v, names)
+
+    walk(yaml.compose(text, Loader=_YamlLoader), ())
+    return frozenset(".".join(names) for names, n in seen.items() if n > 1)
+
+
+def more_than_once() -> frozenset[str]:
+    return _more_than_once(config_path().read_bytes()) if has_yaml() else frozenset()
+
+
 def config_path() -> Path:
     return Path(os.environ.get("TEALEAVES_CONFIG", "/config/config.yaml"))
 
@@ -514,19 +538,16 @@ def _open(dotted: str) -> bool:
 
 def unknown_keys(data: dict) -> list[str]:
     """The keys in a config.yaml (after upgrade_old_names) that tealeaves doesn't read: a misspelling, or a key
-    retired so long ago that it is no longer read as its new name."""
+    retired so long ago that it is no longer read as its new name, or a key written with dots as one name (#647)."""
     known = public_keys()
-    in_open = tuple(f"{o}." for o in known if _open(o))
     out: list[str] = []
 
     def walk(d: dict, prefix: str) -> None:
         for k, v in d.items():
             key = f"{prefix}{k}"
-            if key in known:
+            if key in known and "." not in str(k):
                 continue
-            if key.startswith(in_open):
-                continue
-            if isinstance(v, dict) and v and any(p.startswith(f"{key}.") for p in known):
+            if "." not in str(k) and isinstance(v, dict) and v and any(p.startswith(f"{key}.") for p in known):
                 walk(v, key + ".")
             else:
                 out.append(key)
@@ -573,7 +594,15 @@ def own_yaml() -> dict:
     if unknown and not _warned_unknown:
         _warned_unknown = True
         log.warning("config.yaml has keys tealeaves doesn't read: %s. Check their spelling against "
-                    "config.example.yaml.", ", ".join(unknown))
+                    "config.example.yaml. A name with dots in it sets nothing: write each part on a line of its own, "
+                    "indented under the one before.", ", ".join(unknown))
+    several = more_than_once()
+    names = ", ".join(sorted(key for key in several if not any(_under(key, k) for k in several - {key})
+                             and not isinstance(get_path(data, key), Repeated)))  # which stops imports, and is named there
+    if names and f"several:{names}" not in _warned_env:
+        _warned_env.add(f"several:{names}")
+        log.warning("config.yaml has these names more than once, and only the last of each is read: %s. Put what "
+                    "belongs under one name together, and take the others out.", names)
     return data
 
 
@@ -770,13 +799,32 @@ def _is_start_date(value: Any) -> bool:
     return False
 
 
+# How the Telegram pull picks chats: what each one does is in telegram_account.py.
+SELECTION_MODES = ("all", "only", "all_except", "ask")
+
+
+def _is_selection(value: Any) -> bool:
+    """Whether import.platforms.telegram.selection is one of the choices, or unset or empty, which is read as ask."""
+    return value is None or isinstance(value, str) and value in ("", *SELECTION_MODES)
+
+
+def _is_switch(value: Any) -> bool:
+    """Whether a setting is unset, or true or false as YAML has them: "false" in quotes is text, and counted as yes."""
+    return value is None or isinstance(value, bool)
+
+
 # What keeps chats and messages out: the key -> (whether a value can be read, one that can, what a name that tealeaves
 # doesn't read has in it when it was meant to be this key). Nothing is imported while one can't be read, as going on
-# without it would bring in what is meant to stay out (#639, #640).
+# without it would bring in what is meant to stay out (#639, #640, #647). The last is None for a key whose default lets
+# nothing more in, so that a misspelled name is only logged.
 A_DAY = "2020-01-01"
 KEEPS_OUT = {
     "filters.exclude": (_is_chat_list, {"chats": [1234, 5678]}, re.compile(r"exclu|(^|\.)chats$|^filters$", re.I)),
     "filters.history_from": (_is_start_date, A_DAY, re.compile(r"history.?from|^filters$", re.I)),
+    "filters.include_channels": (_is_switch, False, None),
+    "filters.include_bots": (_is_switch, False, None),
+    "filters.include_saved_messages": (_is_switch, False, None),
+    "import.platforms.telegram.selection": (_is_selection, "ask", None),
 }
 
 
@@ -789,9 +837,29 @@ class Unread:
     short: str
     in_env: bool = False
 
+    @property
+    def under(self) -> str:
+        """The names at the top of config.yaml that the example goes under."""
+        return " and the one ".join(re.findall(r"^\w+:", self.example, re.M))
+
+    @property
+    def choices(self) -> str:
+        """The values to pick from, when the example has only one of them."""
+        return " The choices for new chats are ask, only and all_except." if re.search("selection[:=]", self.example, re.I) else ""
+
     def __str__(self) -> str:
         return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} can't be read, so nothing is "
-                f"imported until it is corrected. It is written like this: {self.short}")
+                f"imported until it is corrected.{self.choices} It is written like this: {self.short}")
+
+
+def _block(tree: dict, indent: str = "") -> str:
+    """Settings as config.yaml has them, each on a line of its own."""
+    return "\n".join(f"{indent}{k}:\n{_block(v, indent + '  ')}" if isinstance(v, dict) else f"{indent}{k}: {_as_yaml(v)}"
+                     for k, v in tree.items())
+
+
+def _in_line(tree: dict) -> str:
+    return ", ".join(f"{k}: {{{_in_line(v)}}}" if isinstance(v, dict) else f"{k}: {_as_yaml(v)}" for k, v in tree.items())
 
 
 def _wrong_values(key: str, file: dict, data: dict, env: EnvSettings) -> dict[str, Any]:
@@ -823,29 +891,33 @@ def _misplaced(key: str, file: dict, env: EnvSettings, unknown: list[str]) -> di
 
 def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unread]:
     """What can't be read of KEEPS_OUT. file is what load_yaml gave, before what is saved and the environment were set in data."""
-    out, in_file, block, line = [], [], ["filters:"], []
-    unknown = unknown_keys(file)
-    for key, (_, example, _) in KEEPS_OUT.items():
+    out: list[Unread] = []
+    in_file: list[str] = []
+    right_file: dict = {}
+    unknown, several = unknown_keys(file), more_than_once()
+    for key, (_, example, meant) in KEEPS_OUT.items():
+        with_value = key != "filters.exclude"
         found = _wrong_values(key, file, data, env)
         if not found and key not in saved and not any(_under(k, key) for k in env.names):
-            found = _misplaced(key, file, env, unknown)
+            if meant:
+                found = _misplaced(key, file, env, unknown)
+            elif key in several and "filters (there more than once)" not in in_file:  # an earlier one could keep more out
+                found = {key: None}
         for name in [n for n in found if n.startswith(ENV_PREFIX)]:
             del found[name]
             chats = name == env_name("filters.exclude.chats")
             right = env_line("filters.exclude.chats", example["chats"]) if chats else env_line(key, example)
-            out.append(Unread(f"{name}={os.environ[name][:60]}" if example == A_DAY else name, right, right, in_env=True))
+            out.append(Unread(f"{name}={os.environ[name][:60]}" if with_value else name, right, right, in_env=True))
         for name, value in found.items():
-            if any(isinstance(v, Repeated) for v in (value, *(value.values() if isinstance(value, dict) else ()))):
+            if name in several or any(isinstance(v, Repeated) for v in (value, *(value.values() if isinstance(value, dict) else ()))):
                 name += " (there more than once)"
-            elif example == A_DAY and name != "filters":
+            elif with_value and name != "filters":
                 name += f": {_as_yaml(value)[:60]}"
             in_file.append(name)
         if found:
-            short = key.removeprefix("filters.")
-            block.append(f"  {short}: {A_DAY}" if example == A_DAY else f"  {short}:\n    chats: {example['chats']}")
-            line.append(f"{short}: {_as_yaml(example)}")
+            set_path(right_file, key, example)
     if in_file:  # one example for all of them, as a second filters: in the file would undo the first
-        out.insert(0, Unread(" and ".join(dict.fromkeys(in_file)), "\n".join(block), f"filters: {{{', '.join(line)}}}"))
+        out.insert(0, Unread(" and ".join(dict.fromkeys(in_file)), _block(right_file), _in_line(right_file)))
     return out
 
 
@@ -938,7 +1010,7 @@ class Config:
     @classmethod
     def load(cls, conn=None) -> "Config":
         data = load_yaml()
-        file = {**data, "filters": copy.deepcopy(data.get("filters"))}  # as it is written there, for _unread
+        file = copy.deepcopy(data)  # as it is written there, for _unread
         saved = {}
         if conn is not None:
             saved = dict(conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall())

@@ -257,6 +257,8 @@ def current(c: cfg.Config, f: Field) -> Any:
     if f.key.removeprefix("analysis.routes.") in cfg.CHECK_JOB_TYPES:
         return "mcp" if c.get(f.key) == "mcp" else "none"  # unset, or anything else, is off
     v = c.get(f.key)
+    if f.kind == "bool" and f.key in cfg.KEEPS_OUT:  # one that can't be read isn't ticked, and saving the page leaves it (#647)
+        return v is True
     if f.key == "anonymiser.dates":
         return "relative" if v == "relative" else "exact"
     return v

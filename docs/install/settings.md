@@ -22,10 +22,16 @@ line in `.env` too:
     file changed. Pulls and the Grafana dashboards keep to the old time zone until then.
 - An older name of a time zone, such as `US/Eastern`, counts as its current name, `America/New_York`. With a name that isn't
     known, everything is in UTC, and the Status page shows the line to correct.
-- Two settings keep chats and messages out: `filters.exclude` takes the ids of chats, as in `{chats: [1234, 5678]}`, and
-    `filters.history_from` a date written as `2020-01-01`. While either can't be read, is in the wrong place or is in
-    `config.yaml` twice, nothing is imported: exports and Telegram pulls wait, and the log and the Status page say what to correct.
-    An id is the number that a Telegram export has for the chat, without the `-100` or the minus sign that some apps put in front.
+- Some settings keep chats and messages out. While one of them can't be read or is in `config.yaml` twice, nothing is imported:
+    exports and Telegram pulls wait, and the log and the Status page say what to correct.
+    - `filters.exclude` takes the ids of chats, as in `{chats: [1234, 5678]}`. An id is the number that a Telegram export has for
+        the chat, without the `-100` or the minus sign that some apps put in front.
+    - `filters.history_from` takes a date written as `2020-01-01`. This and `filters.exclude` also stop imports in the wrong place.
+    - `filters.include_channels`, `filters.include_bots` and `filters.include_saved_messages` take `true` or `false`, without quotes
+        in `config.yaml`.
+    - `import.platforms.telegram.selection` takes `ask`, `only` or `all_except`.
+- In `config.yaml`, each part of a name goes on a line of its own, indented under the one before. `analysis.session_gap_hours: 4` as
+    one name sets nothing, and of a name that is there twice only the last is read. The log names both.
 - For the settings it has a control for, the Settings page shows the line with the value now, under Details. Server lists the
     others.
 - If a name matches no key, is retired, or has a value the key can't take, the log and the Status page say so.
