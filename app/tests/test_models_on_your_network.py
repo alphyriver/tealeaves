@@ -1540,6 +1540,142 @@ def test_a_gateway_that_misses_one_answer_is_asked_again_and_given_time(wire, no
     assert waited == [llm_mod.ROUTES_TIMEOUT] * 2 and no_waits == [5] and len(wire.prompts()) == 1
 
 
+# ---------------------------------------------------------------- a gateway slow to say where the search model runs (#565)
+
+EMBED = "/v1/embeddings"
+PLACES = "the model gateway is too slow, or fails, to say where the model local-embed runs"
+
+
+def test_text_to_embed_gets_the_time_and_the_tries_of_a_prompt(wire, no_waits, monkeypatch):
+    waited, real, says = [], runs.read_routes, [httpx.ReadTimeout("slow"), httpx.Response(429)]
+    monkeypatch.setattr(runs, "read_routes", lambda c, timeout=3: waited.append(timeout) or real(c, timeout=timeout))
+    wire.happens = lambda path: _give(says.pop()) if path == "/model/info" and says else None
+    client = _a_jobs(llm_mod.LLM(_cfg()))
+    assert len(client.embed([SECRET])) == 1 and waited == [llm_mod.ROUTES_TIMEOUT] * 3 and no_waits == [5, 10]
+    # what isn't a job's is waited for by someone, so it is asked once
+    client.run_id, waited[:], no_waits[:], says[:] = None, [], [], [httpx.Response(200), httpx.ReadTimeout("slow")]
+    wire.sent.clear()
+    with pytest.raises(llm_mod.ModelServerDown, match="isn't answering: ReadTimeout") as e:
+        client.embed([SECRET])
+    assert type(e.value) is llm_mod.ModelServerDown and waited == [llm_mod.ROUTES_TIMEOUT] and no_waits == []
+    assert SECRET not in wire.bodies()
+
+
+def _a_jobs(client, *answered):
+    client.run_id = 1
+    client.answered.update(answered)
+    return client
+
+
+def _give(answer):
+    if isinstance(answer, Exception):
+        raise answer
+    return answer
+
+
+@pytest.mark.parametrize("then, error", [({"at": AWAY}, llm_mod.NotOnYourNetwork), ({"at": ""}, llm_mod.NotOnYourNetwork),
+                                         ({"says": httpx.Response(200, json=["odd"])}, llm_mod.NotOnYourNetwork),
+                                         ({"at": "http://embedder.internal:8080/v1"}, llm_mod.PlaceUnknown),
+                                         *(({"says": s}, llm_mod.PlaceUnsaid) for s in SLOW_LIST),
+                                         ({"says": httpx.ConnectError("no")}, llm_mod.ModelServerDown)])
+def test_a_slow_answer_is_never_taken_for_a_model_at_home(wire, no_waits, then, error):
+    """It ran at home a moment ago, and the gateway misses an answer. What it says after that decides, and until it says
+    something, nothing is sent."""
+    client = _a_jobs(llm_mod.LLM(_cfg()))
+    client.embed(["hello"])
+    says = [httpx.ReadTimeout("slow")]
+    wire.happens = lambda path: _give(says.pop()) if path == "/model/info" and says else None
+    wire.at["local-embed"], wire.info = then.get("at", HOME), then.get("says")
+    wire.sent.clear()
+    with pytest.raises(error) as e:
+        client.embed([SECRET])
+    assert type(e.value) is error and wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
+
+
+@needs_db
+@pytest.mark.parametrize("says, down", [*((s, False) for s in SLOW_LIST),
+                                        *((s, True) for s in (httpx.ConnectError("no"), httpx.Response(503)))])
+def test_a_gateway_slow_to_list_its_models_holds_only_the_job_that_embeds(conn, wire, no_waits, monkeypatch, says, down):
+    from tealeaves import health, jobs, worker
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _cfg()))
+    _chat(conn)
+    conn.execute("UPDATE findings SET payload = payload || jsonb_build_object('summary', %s::text)", (SECRET,))
+    held = jobs.enqueue(conn, "embed_sessions", {}, priority=1)
+    other = jobs.enqueue(conn, "topics", {"person_id": 0}, priority=2)
+    conn.commit()
+    wire.info = says
+    row = lambda job: conn.execute(  # noqa: E731
+        "SELECT status, attempts, run_after > now(), last_error FROM jobs WHERE id = %s", (job,)).fetchone()
+
+    def turn():
+        return worker._pass("gpu", conn, True, False, {})
+    assert turn() == "ran"
+    assert row(held)[:3] == ("pending", 0, True)
+    assert ("the model gateway isn't answering" if down else PLACES) in row(held)[3]
+    assert EMBED not in wire.paths() and SECRET not in wire.bodies()
+    assert no_waits == ([] if isinstance(says, httpx.ConnectError) else [5, 10])  # which model it is is asked first
+    assert bool(health.state(conn)["down_since"]) is down and health.waiting(conn) is down
+    assert health.waiting(conn, "local-embed") is down
+    assert (turn(), row(other)[0]) == (("empty", "pending") if down else ("ran", "done"))  # the next job isn't held
+    wire.info = None
+    health.check_now(conn)
+    conn.execute("UPDATE jobs SET run_after = now()")
+    conn.commit()
+    worker.loop("gpu", threading.Event(), once=True)
+    assert row(held)[0] == "done" and SECRET in wire.bodies()
+    assert conn.execute("SELECT count(*) FROM embeddings").fetchone()[0] == 4
+
+
+@needs_db
+@pytest.mark.parametrize("says", SLOW_LIST)
+@pytest.mark.parametrize("route", ["local", "outside"])
+def test_topics_are_kept_while_the_gateway_is_slow_to_say_where_the_search_model_runs(conn, wire, no_waits, monkeypatch,
+                                                                                      route, says):
+    """Nothing is down, so a job that waited would have every summary read again each minute. A gateway that takes longer
+    than the worker's usual look still gets them grouped."""
+    from tealeaves import health, worker
+    monkeypatch.setattr(worker.model_test, "after_change", lambda conn, c: None)
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _cfg(analysis__routes={"topics": route})))
+    _chat_id, pid = _chat(conn)
+    monkeypatch.setattr(llm_mod, "LLM", lambda *a, _new=llm_mod.LLM: _a_jobs(_new(*a), "local-reader"))
+    health.mark_missing(conn, "local-reader", "a-model")  # before, and both are there again
+    health.mark_down(conn, "the model gateway isn't answering", gateway=True)
+    wire.info = says
+    out, asked = _topics_run(conn, pid, route=route)
+    assert "left ungrouped" in out["grouped"] and PLACES in out["grouped"] and asked == ["topics"] and out["topics"] == 4
+    assert health.state(conn)["down_since"] is None and SECRET not in wire.bodies() and cfg.get_state(conn, gate.SKIPPED_KEY)
+    assert health.missing(conn, "local-reader") is None  # it answered in this job
+    with pytest.raises(llm_mod.PlaceUnsaid):  # the grouping job read nothing yet, so it waits
+        _topics_run(conn, pid, route=route, group=True)
+    conn.commit()
+    wire.info, real = None, runs.read_routes
+
+    def takes_five_seconds(c, timeout=3):
+        if timeout < 5:
+            raise httpx.ReadTimeout("slow")
+        return real(c, timeout=timeout)
+    monkeypatch.setattr(runs, "read_routes", takes_five_seconds)
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
+    assert ("topics", {"person_id": pid, "group": True}) in conn.execute("SELECT type, scope FROM jobs").fetchall()
+    assert not cfg.get_state(conn, gate.SKIPPED_KEY)
+    assert _topics_run(conn, pid, route=route, group=True)[0]["grouped"] == "4 topics grouped into 1"
+
+
+@needs_db
+@pytest.mark.parametrize("says", SLOW_LIST)
+def test_a_reading_that_ranks_by_meaning_waits_alone_too(conn, wire, no_waits, says):
+    from tealeaves.analysis import llm_jobs, retrieval
+    retrieval._query_cache.clear()
+    _seed(conn)
+    ctx = _llm_ctx(conn, analysis__retrieval=True, analysis__retrieval_sessions=10)
+    _a_jobs(ctx.llm)
+    many = [(i, None, {}) for i in range(1, 13)]
+    wire.info = says
+    with pytest.raises(llm_mod.PlaceUnsaid, match=PLACES):
+        llm_jobs._pick(ctx, "open_loops", many, None)
+    assert EMBED not in wire.paths()
+
+
 # ---------------------------------------------------------------- the environment
 
 def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):
@@ -1681,7 +1817,7 @@ def test_only_the_present_wait_counts(conn, runs, over):
 
 
 @needs_db
-def test_a_gateway_that_is_back_opens_the_gate_again(conn, wire):
+def test_a_gateway_that_is_back_opens_the_gate_again(conn, wire, no_waits):
     """It was down when a job asked where the model runs, and that job then ended without asking any model."""
     import threading
 
@@ -1692,7 +1828,7 @@ def test_a_gateway_that_is_back_opens_the_gate_again(conn, wire):
         return health.state(conn)["down_since"]
 
     _chat(conn)
-    wire.info = httpx.Response(429)
+    wire.info = httpx.Response(503)
     jobs.enqueue(conn, "embed_sessions", {})
     conn.commit()
     worker.loop("gpu", threading.Event(), once=True)
@@ -1735,10 +1871,10 @@ def _topics_run(conn, pid, meanwhile=None, topics_max=1, route="outside", **scop
         if meanwhile:
             meanwhile()
         if schema == "topic_group":
-            return {"name": "trips"}, "outside", "m"
+            return {"name": "trips"}, route, "m"
         refs = sorted({w.rstrip(":") for w in user.split() if w[:1] == "S" and w[1:].isdigit()})
         return {"topics": [f"{SECRET} {r}" for r in refs],
-                "sessions": [{"ref": r, "topics": [i]} for i, r in enumerate(refs)]}, "outside", "m"
+                "sessions": [{"ref": r, "topics": [i]} for i, r in enumerate(refs)]}, route, "m"
     ctx.run = run
     return llm_jobs.job_topics(ctx, {"person_id": pid, **scope}), asked
 
@@ -1887,10 +2023,10 @@ def test_a_group_name_that_waits_for_your_approval_holds_the_job_as_before(conn,
 
 
 @needs_db
-def test_your_own_model_reads_again_when_the_gateway_is_slow(conn, wire):
+def test_your_own_model_reads_again_when_the_gateway_is_down(conn, wire):
     """That costs nothing, and the job waits with the others until the server is back."""
     _chat_id, pid = _chat(conn)
-    wire.info = SLOW[0]
+    wire.info = httpx.ConnectError("no")
     with pytest.raises(llm_mod.ModelServerDown):
         _topics_run(conn, pid, route="local")
 

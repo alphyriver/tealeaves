@@ -329,6 +329,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         models.record(conn, c)  # which model each name goes to, for the Models page (#391)
         conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own
         model_test.after_change(conn, c)  # a new or changed model is tested once (#392)
+        conn.commit()  # the gateway can take a while to answer the next question
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         conn.commit()  # a job that wrote the note below marks the server up after it, so don't hold the one for the other
@@ -428,7 +429,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-        health.gateway_answered(conn)
+        health.only_slow(conn, llm.answered)
         conn.commit()
         log.warning("[%s] %s job %s waits: %s", queue, job_type, job_id, e)
     except ModelServerDown as e:
