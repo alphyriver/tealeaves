@@ -10,11 +10,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import check_jobs, config as cfg, db
 from ...mcp_server import tokens
-from .shared import render
+from .shared import _paged, render
 
 router = APIRouter()
 
-CALLS_PAGE = 50
 MCP_PORT = 8081   # as docker-compose.yml publishes it, unless MCP_PUBLISH_PORT says another
 MCP_SILENT = timedelta(minutes=11)  # two missed beats (one every 5 minutes, #104) and a minute to spare
 MCP_CHECK_SECONDS = 2.0  # the live check (#17) waits this long for the MCP server's /healthz
@@ -239,13 +238,10 @@ async def apps_scope(request: Request, tid: int):
 
 
 @router.get("/apps/calls", response_class=HTMLResponse)
-def apps_calls(request: Request, page: int = 1):
-    """Every call from a connected app, newest first, 50 to a page."""
+def apps_calls(request: Request):
+    """Every call from a connected app, newest first."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
-        total = conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0]
-        pages = max(1, -(-total // CALLS_PAGE))
-        page = min(max(page, 1), pages)
-        rows = _call_rows(conn, tz, CALLS_PAGE, (page - 1) * CALLS_PAGE)
-    return render(request, "apps_calls.html", calls=rows, total=total, page=page, pages=pages,
-                  first=(page - 1) * CALLS_PAGE + 1, last=(page - 1) * CALLS_PAGE + len(rows))
+        paged = _paged(request, conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0])
+        rows = _call_rows(conn, tz, paged["size"], paged["offset"])
+    return render(request, "apps_calls.html", calls=rows, paged=paged)

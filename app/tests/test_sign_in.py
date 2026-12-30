@@ -4,6 +4,7 @@ off only while an OIDC account is an admin. Against a real Postgres, through the
 import base64
 import hashlib
 import os
+import re
 import time
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -13,6 +14,8 @@ import jwt
 import pytest
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
+
+from test_run_pins import _run
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL")
 
@@ -667,7 +670,18 @@ def test_groups_decide_access_at_every_sign_in(app, conn, provider, deploy):
     assert conn.execute("SELECT count(*) FROM accounts WHERE provider = 'oidc'").fetchone()[0] == 1
 
 
+def _matches(selector: str, form: dict) -> bool:
+    """Whether a selector of the read-only rule is for this form of the page's main part."""
+    where, _, last = selector.rpartition(" ")
+    tag, conditions = re.fullmatch(r"(\w*)((?:\[[^\]]+\]|:not\(\[[^\]]+\]\))*)", last).groups()
+    assert where == "body.read-only main", f"a new kind of selector to read here: {selector}"
+    return tag in ("", "form") and all(
+        (form.get(name) == value if value else name in form) != bool(no)
+        for no, name, value in re.findall(r'(:not\()?\[([\w-]+)(?:="([^"]*)")?\]', conditions))
+
+
 def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
+    from tealeaves.api import signin
     provider.secret, provider.groups = "", ["readers"]
     c, _ = oidc_sign_in(app, provider)
     for path in ("/", "/status", "/people", "/chats", "/requests", "/findings"):
@@ -685,6 +699,26 @@ def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
         assert r.status_code == 403 and b"Only an admin" in r.content, path
     conn.rollback()
     assert conn.execute("SELECT builtin_enabled FROM auth_config").fetchone()[0] in (True, None)
+    # the forms it may not send aren't shown, the choice of rows is: what the stylesheet hides there, against the forms on a page
+    for _ in range(21):
+        _run(conn)
+    conn.commit()
+    css = re.sub(r"/\*.*?\*/", "", c.get("/static/tealeaves.css").text, flags=re.S)
+    hiding = [s.strip() for rule in re.findall(r"([^{}]+)\{[^{}]*display: none[^{}]*\}", css) if "body.read-only" in rule for s in rule.split(",")]
+    main = c.get("/runs").text.split("<main", 1)[1].split("</main>")[0]
+    forms = [dict(re.findall(r'([\w-]+)="([^"]*)"', tag)) for tag in re.findall(r"<form\b[^>]*>", main)]
+    shown = {f.get("action") for f in forms if not any(_matches(s, f) for s in hiding)}
+    posts = {f["action"] for f in forms if f.get("method") == "post"}
+    assert len(posts) > 1 and posts & shown == {"/rows"} == posts & set(signin.USER_POSTS)
+    # and how many rows its own lists show is its to choose (#600), and it stays chosen after signing in again
+    conn.execute("INSERT INTO imports (platform, source, status) SELECT 'telegram', 'api', 'done' FROM generate_series(1, 30)")
+    conn.commit()
+    assert c.get("/import/history").text.count("data-import=") == 20
+    r = c.post("/rows", data={"rows": "50", "back": "/import/history?page=2&rows=20#imports"})
+    assert r.status_code == 303 and r.headers["location"] == "/import/history#imports"
+    c, _ = oidc_sign_in(app, provider)
+    assert c.get("/import/history").text.count("data-import=") == 30
+    assert admin(app).get("/import/history").text.count("data-import=") == 20
     r = c.post("/sign-out")
     assert r.status_code == 303 and r.headers["location"] == "/sign-in?out=1"
 

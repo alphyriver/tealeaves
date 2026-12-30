@@ -13,14 +13,13 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import auth, config as cfg, db, logs, runs, schedules, telegram_account as tg
 from .. import import_report, overview, settings_page
-from .shared import _page_of, render
+from .shared import _page_of, _paged, render
 from .status import _day_and_time, _problems
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
 CHATS_IMPORTS = 6  # rows of the imports table on Chats (#222); the rest are on /import/history
-IMPORTS_PAGE = 50
 IMPORT_SHOWS = {"all": "", "pulls": "WHERE i.source = 'api'", "uploads": "WHERE i.source <> 'api'"}
 
 
@@ -51,19 +50,16 @@ def _pull_waiting(conn) -> bool:
 
 
 @router.get("/import/history", response_class=HTMLResponse)
-def import_history(request: Request, page: int = 1, show: str = "all"):
-    """Every import and Telegram pull, 50 to a page; show narrows it to pulls or uploads."""
+def import_history(request: Request, show: str = "all"):
+    """Every import and Telegram pull; show narrows it to pulls or uploads."""
     if show not in IMPORT_SHOWS:
         show = "all"
     with db.tx() as conn:
-        total = conn.execute(f"SELECT count(*) FROM imports i {IMPORT_SHOWS[show]}").fetchone()[0]
-        pages = max(1, -(-total // IMPORTS_PAGE))
-        page = min(max(page, 1), pages)
-        rows = _imports(conn, IMPORTS_PAGE, (page - 1) * IMPORTS_PAGE, show)
+        paged = _paged(request, conn.execute(f"SELECT count(*) FROM imports i {IMPORT_SHOWS[show]}").fetchone()[0])
+        rows = _imports(conn, paged["size"], paged["offset"], show)
         last_pull = conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0]
         pull_waiting = _pull_waiting(conn)
-    return render(request, "import_history.html", imports=rows, total=total, page=page, pages=pages, show=show,
-                  first=(page - 1) * IMPORTS_PAGE + 1, last=(page - 1) * IMPORTS_PAGE + len(rows),
+    return render(request, "import_history.html", imports=rows, paged=paged, show=show,
                   last_pull=last_pull, pull_waiting=pull_waiting)
 
 
@@ -82,14 +78,14 @@ def one_import(request: Request, iid: int):
 
 
 @router.get("/import/history/{iid}/names", response_class=HTMLResponse)
-def import_names(request: Request, iid: int, page: int = 1):
-    """Everyone an import added who has the name of someone else (#404), 50 names to a page."""
+def import_names(request: Request, iid: int):
+    """Everyone an import added who has the name of someone else (#404)."""
     with db.tx() as conn:
         found = _imports(conn, 1, iid=iid)
         r = import_report.view(conn, found[0]["report"], cfg.tz(cfg.Config.load(conn))) if found else None
     if not r or not r["same_name"]:
         return RedirectResponse(f"/import/history/{found[0]['id']}" if found else "/import/history", status_code=303)
-    return render(request, "import_names.html", i=found[0], p=_page_of(r["same_name"], page))
+    return render(request, "import_names.html", i=found[0], p=_page_of(request, r["same_name"]))
 
 
 @router.get("/import", response_class=HTMLResponse)

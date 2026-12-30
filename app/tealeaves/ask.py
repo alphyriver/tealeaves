@@ -19,7 +19,7 @@ from .runs import short_model
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
-PAGE = 50              # questions to a page in the full list
+MESSAGES = 50          # messages to a page of one conversation
 PRIORITY = 25          # ahead of summaries (40), topics (60) and the other background model jobs: someone is waiting
 
 
@@ -247,28 +247,28 @@ def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
             for sid, started, n, who, kind, pid, payload, read, chat, model, route in rows}
 
 
-def in_chat(conn, chat_id: int, page: int, per_page: int = PAGE) -> dict:
-    """A page of one chat's conversations, newest first (#450), for the pager; none while the chat, or the person a
-    one-to-one chat is with, is left out of analysis (eligible). Only the page's own rows are read."""
-    source = f"""FROM sessions s JOIN chats ch ON ch.id = s.chat_id
-                 LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-                 WHERE s.chat_id = %s AND {eligible.CONVERSATION}"""
-    total = conn.execute("SELECT count(*) " + source, (chat_id,)).fetchone()[0]
-    pages = max(1, -(-total // per_page))
-    page = min(max(page, 1), pages)
+# One chat's conversations; none while the chat, or the person a one-to-one chat is with, is left out of analysis (eligible).
+IN_CHAT = f"""FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+              LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+              WHERE s.chat_id = %s AND {eligible.CONVERSATION}"""
+
+
+def count_in_chat(conn, chat_id: int) -> int:
+    return conn.execute("SELECT count(*) " + IN_CHAT, (chat_id,)).fetchone()[0]
+
+
+def in_chat(conn, chat_id: int, limit: int, offset: int = 0) -> list[dict]:
+    """Some of one chat's conversations, newest first (#450). Only these rows are read."""
     rows = conn.execute(
         f"""SELECT o.id, o.started_at, o.message_count, f.payload->>'summary'
-            FROM (SELECT s.id, s.started_at, s.message_count {source}
+            FROM (SELECT s.id, s.started_at, s.message_count {IN_CHAT}
                   ORDER BY s.started_at DESC, s.id DESC LIMIT %s OFFSET %s) o
             LEFT JOIN findings f ON f.session_id = o.id AND f.kind = 'summary' AND f.superseded_by IS NULL
-            ORDER BY o.started_at DESC, o.id DESC""", (chat_id, per_page, (page - 1) * per_page)).fetchall()
-    return {"rows": [{"id": sid, "started": started, "messages": n, "summary": summary}
-                     for sid, started, n, summary in rows],
-            "total": total, "page": page, "pages": pages, "first": (page - 1) * per_page + 1 if total else 0,
-            "last": min(page * per_page, total)}
+            ORDER BY o.started_at DESC, o.id DESC""", (chat_id, limit, offset)).fetchall()
+    return [{"id": sid, "started": started, "messages": n, "summary": summary} for sid, started, n, summary in rows]
 
 
-def conversation(conn, session_id: int, page: int, per_page: int = PAGE, message: int | None = None) -> dict | None:
+def conversation(conn, session_id: int, page: int, per_page: int = MESSAGES, message: int | None = None) -> dict | None:
     """One conversation with a page of its messages, oldest first, or the page that message is on; None if it no longer
     exists."""
     info = conversations(conn, [session_id]).get(session_id)

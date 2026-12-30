@@ -4,7 +4,8 @@ Every request needs a session except the sign-in pages, the sign-in provider's c
 check. Without one, a page load is sent to /sign-in (and comes back to the same page afterwards); a request made
 by a page that is already open (htmx, or live.js refreshing the page) gets 401, and the page says it was signed
 out instead of showing an error. An account from the sign-in provider that an admin hasn't let in yet reaches only the waiting
-page and Sign out. A user (from its groups, #190) reads every page but the admin ones and changes nothing.
+page and Sign out. A user (from its groups, #190) reads every page but the admin ones and changes nothing, except how many
+rows its own lists show (#600).
 """
 from __future__ import annotations
 
@@ -27,13 +28,13 @@ router = APIRouter()
 
 WAITING_OK = ("/waiting", "/sign-out")
 READ_ONLY = ("GET", "HEAD")
-USER_POSTS = ("/sign-out",)                                       # the only change a user may make (#190)
+USER_POSTS = ("/sign-out", "/rows")                               # the only changes a user may make (#190, #600)
 ADMIN_PAGES = re.compile(r"^/(settings|apps|integrations|status/recovery)(/|$)|^/chats/\d+/delete$|^/people/\d+/merge(/|$)")
 USER_REFUSED = b"Only an admin can change tealeaves. This account can read every page.\n"
 
 
 def user_may(method: str, path: str) -> bool:
-    """A user (#190) reads every page except the admin ones, and changes nothing but its own sign-out."""
+    """A user (#190) reads every page except the admin ones, and changes nothing but its own session and lists."""
     if method in READ_ONLY:
         return not ADMIN_PAGES.match(path)
     return path in USER_POSTS

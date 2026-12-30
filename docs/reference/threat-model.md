@@ -19,7 +19,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 ## Who might try
 
 - **Someone else on your network.** They can reach any port the containers publish. They have no account.
-- **A signed-in user who isn't an admin.** The user role reads pages and changes nothing.
+- **A signed-in user who isn't an admin.** The user role reads pages and changes nothing but how many rows its own lists show.
 - **An AI client with an MCP token.** A token lists and calls only the tools in its scope.
 - **A Grafana user** who can query the tealeaves data source in Explore.
 - **The outside model provider**, if you route a job to it or give a token the reviewing model's check tools.

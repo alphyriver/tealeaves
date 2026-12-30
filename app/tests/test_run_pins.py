@@ -240,13 +240,11 @@ def test_runs_list_filters_and_pages(conn):
     from tealeaves import runs
     ids = [_run(conn, k) for k in ("rollups", "topics", "topics", "self_profile")]
     runs.set_pin(conn, ids[1], True)
-    rows, total = runs.list_runs(conn, TZ)
-    assert total == 4 and [r["id"] for r in rows] == ids[::-1]
-    assert [r["id"] for r in runs.list_runs(conn, TZ, "topics")[0]] == [ids[2], ids[1]]
-    assert [r["id"] for r in runs.list_runs(conn, TZ, "pinned")[0]] == [ids[1]]
-    assert runs.list_runs(conn, TZ, "nonsense")[1] == 4
-    assert [r["id"] for r in runs.list_runs(conn, TZ, limit=2, offset=2)[0]] == [ids[1], ids[0]]
-    assert runs.count_runs(conn, "self_profile") == 1
+    assert [r["id"] for r in runs.list_runs(conn, TZ)] == ids[::-1]
+    assert [r["id"] for r in runs.list_runs(conn, TZ, "topics")] == [ids[2], ids[1]]
+    assert [r["id"] for r in runs.list_runs(conn, TZ, "pinned")] == [ids[1]]
+    assert [r["id"] for r in runs.list_runs(conn, TZ, limit=2, offset=2)] == [ids[1], ids[0]]
+    assert (runs.count_runs(conn), runs.count_runs(conn, "nonsense"), runs.count_runs(conn, "self_profile")) == (4, 4, 1)
     assert runs.get_run(conn, 999999, TZ) is None
 
 

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_finder.html" import finder %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_runs.html" import tagged %}{% from "_people_actions.html" import bar, box, said %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_runs.html" import tagged %}{% from "_people_actions.html" import bar, box, said %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
@@ -49,7 +49,7 @@ Each strip is the last 52 weeks, scaled to that person on a square-root scale so
 </li>{% endfor %}
 </ol>
 </div>
-{{ pager_of('/people', tracked_paged, {'tracked': 'all'}, 'tracked_page', '#tracked') }}
+{{ pager('/people', tracked_paged, {'tracked': 'all'}, '#tracked') }}
 <p><a href="/people">Show everyone again</a></p>
 {% elif all_tracked %}
 <h2 id="tracked">Tracked</h2>
@@ -97,7 +97,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 </tr>{% endfor %}
 </table>
 </div>
-{{ pager('/people', page, pages, first, last, total, held) }}
+{{ pager('/people', paged, held, '#everyone') }}
 {% elif q %}<p class="muted">Nobody {{ 'else ' if found_tracked }}matches "{{ q }}". <a href="/people#everyone">Show everyone</a></p>
 {% else %}<p class="muted">Nobody in this list.</p>{% endif %}
 {% endif %}

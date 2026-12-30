@@ -6,6 +6,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -93,6 +94,47 @@ def test_a_waiting_request_can_be_approved_for_its_kind(conn, key, gate_open):
         assert client.post("/requests/waiting", data=nothing, follow_redirects=False).headers["location"] == "/requests#waiting"
 
 
+def _waiting_of(conn, kind: str, n: int) -> list[int]:
+    return [r[0] for r in conn.execute("""INSERT INTO outbound_pending (job_type, destination, payload, replacements)
+                                          SELECT %s, 'outside', '{"body": {}}', '[]' FROM generate_series(1, %s) RETURNING id""", (kind, n))]
+
+
+def test_approving_a_kind_says_how_many_others_go_with_it(conn, key):
+    """They can be on another page of the list, so the number counts every page (#600)."""
+    from tealeaves.privacy import outbound
+    topics = _waiting_of(conn, "topics", 25)
+    conn.commit()
+    client = _client()
+
+    def said(url):
+        page = client.get(url).text
+        found = re.search(r'<p class="key" id="kind-others">(.*?)</p>', page, re.S)
+        assert ('aria-describedby="kind-others"' in page) == bool(found)
+        return _flat(found[1]) if found else None
+
+    def approve(pid, **data):
+        r = client.post("/requests/waiting", data={"approve": pid, "kind": "1"} | data, follow_redirects=False)
+        return parse_qs(urlsplit(r.headers["location"]).query)["msg"][0]
+
+    ours = "This also approves the 24 others of this kind that are waiting."
+    assert said("/requests") == said("/requests?page=2") == said(f"/requests/waiting/{topics[0]}") == ours
+    # one tick for several kinds: how many of each, and a preview speaks of its own kind only
+    loops, [person] = _waiting_of(conn, "open_loops", 2), _waiting_of(conn, "person_summary", 1)
+    conn.commit()
+    names = [outbound.purpose_label(k) for k in ("topics", "open_loops")]
+    assert said("/requests") == f"This also approves the others of that kind that are waiting: {names[0]} (24 more); {names[1]} (1 more)."
+    assert said(f"/requests/waiting/{topics[0]}") == ours
+    assert said(f"/requests/waiting/{loops[0]}") == "This also approves the other one of this kind that is waiting."
+    assert said(f"/requests/waiting/{person}") is None
+    # and the message afterwards
+    assert approve(topics[0], kind="") == "Approved. It goes out once, exactly as previewed."
+    assert approve(topics[1]) == ("Approved. Topics requests go without asking for 30 days. "
+                                  "The 23 others of this kind that were waiting are approved too.")
+    assert approve(loops[0]).endswith(" for 30 days. The other one of this kind that was waiting is approved too.")
+    assert said("/requests") is None
+    assert approve(person).endswith(" for 30 days.")
+
+
 def test_the_tick_is_left_out_when_every_request_asks(conn, key):
     """The tick shows only where a kind may go without asking; from a page opened before that changed it is ignored."""
     from tealeaves import config as cfg
@@ -157,7 +199,7 @@ def test_the_send_log_shows_eight_then_pages(conn, key):
     assert "Send 00: 3 people Approved by you 10 tokens" in page and "Send 07" in page and "Send 08" not in page
     assert "Showing 8 of 60. Size in tokens. See every sent request" in page and "Connected app" in page
     full = _flat(client.get("/requests/sent?page=2").text)
-    assert "51–60 of 60" in full and "Send 50" in full and "Send 49" not in full
+    assert "Showing 21 to 40 of 60" in full and "Send 20" in full and "Send 19" not in full
 
 
 def test_what_an_outside_model_sees(conn, key, singapore):

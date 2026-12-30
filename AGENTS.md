@@ -89,8 +89,9 @@ comment "Ready for review" again with the new commit. If you're blocked, comment
   something else.
 - UI copy stands on its own: explain behaviour where it happens, never "as on <page>"; links name the action,
   not a page.
-- Long lists: a section shows 6 to 8 rows plus a link; full lists are tables with page numbers (50 a page, page
-  and filters in the URL).
+- Long lists: a section shows 6 to 8 rows plus a link; full lists show 20 rows at first, or the 50 or 100
+  that the account chose, with page numbers (page and filters in the URL). Cut them with `_paged()` or `_page_of()` in
+  `api/pages/shared.py`, which every list shares, and show the footer in `_pager.html`.
 - The design canvas (claude.ai artifact 58k8AhasZoL64RpKZ1SjNV) is a mockup baseline: use it to check layout,
   not as a spec.
 - Research before any UI design or new metric, and cite the sources in the issue or PR.

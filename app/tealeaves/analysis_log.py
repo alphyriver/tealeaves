@@ -72,11 +72,19 @@ def _entry(row, tz) -> dict:
             "created": created.astimezone(tz), "found": found.astimezone(tz) if found else None}
 
 
-def entries(conn, tz, run_id: int | None = None) -> list[dict]:
-    """Newest first; only those about run_id when it is given."""
+def entries(conn, tz, run_id: int | None = None, limit: int | None = None, offset: int = 0) -> list[dict]:
+    """Newest first; only those about run_id when it is given. limit None is all of them."""
     where, params = ("WHERE run_id = %s", (run_id,)) if run_id is not None else ("", ())
     return [_entry(r, tz) for r in conn.execute(
-        f"SELECT {COLUMNS} FROM analysis_log {where} ORDER BY created_at DESC, id DESC", params).fetchall()]
+        f"SELECT {COLUMNS} FROM analysis_log {where} ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+        (*params, limit, offset)).fetchall()]
+
+
+def place(conn, entry_id: int | None) -> int | None:
+    """How many entries come before this one, the newest first; None when there is no such entry."""
+    row = conn.execute("""SELECT (SELECT count(*) FROM analysis_log b WHERE (b.created_at, b.id) > (e.created_at, e.id))
+                          FROM analysis_log e WHERE e.id = %s""", (entry_id,)).fetchone()
+    return row and row[0]
 
 
 def counts(conn) -> dict:
