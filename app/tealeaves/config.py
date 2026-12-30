@@ -11,16 +11,18 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import functools
 import json
 import logging
 import os
 import re
 import uuid
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 import psycopg
 import yaml
@@ -243,9 +245,49 @@ def route(c: "Config", job_type: str) -> str:
     return "outside" if wanted == "outside" and outside_enabled(c) else "local"
 
 
+def _zone_set(c: "Config") -> str:
+    """timezone as it is written, UTC when it is unset or empty."""
+    return str(c.get("timezone") or "").strip() or DEFAULTS["timezone"]
+
+
 def tz_name(c: "Config") -> str:
-    """The time zone every figure is counted in: timezone in config.yaml, UTC when it is unset (#204)."""
-    return c.get("timezone") or DEFAULTS["timezone"]
+    """The time zone every figure is counted in (#204): the one that timezone names, under the name that the database
+    knows (known_zone), and UTC when it is unset or names none."""
+    return _zone_set(c) if c.zone is None else c.zone or DEFAULTS["timezone"]
+
+
+def unknown_zone(c: "Config") -> str:
+    """timezone as it is written when it names no zone that is known, so that UTC is used in its place, or nothing."""
+    return _zone_set(c) if c.zone == "" else ""
+
+
+_zones: dict[str, str] = {}  # each name looked up since this process started, and what known_zone said
+
+
+def known_zone(conn, name: str) -> str:
+    """The name to use for a time zone, one that Postgres and Python both know (#625): the name itself, the current one for
+    an older name (US/Eastern is America/New_York), which Python knows and the Postgres image doesn't, or nothing
+    when it names no zone. Looked up once for each name, as Postgres reads all its zone files for the list."""
+    if name not in _zones:
+        known = {r[0] for r in conn.execute("SELECT name FROM pg_timezone_names")} & available_timezones()
+        found = name
+        while found and found not in known:
+            found = _current_names().get(found, "")
+        _zones[name] = found
+    return _zones[name]
+
+
+# Older names that the IANA database keeps as zones of their own, with the clock of these since 1967
+_US_ZONES = {"EST5EDT": "America/New_York", "CST6CDT": "America/Chicago", "MST7MDT": "America/Denver",
+             "PST8PDT": "America/Los_Angeles"}
+
+
+@functools.cache
+def _current_names() -> dict[str, str]:
+    """{an older name of a time zone: the name it stands for now}: the links in the IANA database, as the tzdata package
+    has it, and _US_ZONES."""
+    lines = (resources.files("tzdata") / "zoneinfo" / "tzdata.zi").read_text().splitlines()
+    return _US_ZONES | {older: now for _, now, older in (line.split() for line in lines if line.startswith("L "))}
 
 
 def tz(c: "Config") -> ZoneInfo:
@@ -668,6 +710,20 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
     return out
 
 
+def _warn_zone(c: "Config") -> None:
+    if (name := unknown_zone(c)) and f"zone:{name}" not in _warned_env:
+        _warned_env.add(f"zone:{name}")
+        logging.getLogger(__name__).warning("timezone is %s, which is no time zone that tealeaves knows, so every date "
+                                            "and time is in UTC. Use a name such as Europe/Berlin.", name)
+
+
+def zone_line(c: "Config") -> str:
+    """The line that sets timezone, as it stands in .env or in config.yaml."""
+    if "timezone" in c.env:
+        return env_line("timezone", c.get("timezone"))
+    return yaml.safe_dump({"timezone": c.get("timezone")}, allow_unicode=True).strip()
+
+
 # Keys whose default can be a choice: UTC, or Status says that no zone is set, and no address for the figures, or an
 # install from before 0.13.0 goes on sending them (#430).
 CHOSEN = ("timezone", "metrics.victoriametrics_url")
@@ -714,12 +770,15 @@ def env_lines(c: "Config") -> list[str]:
 class Config:
     """Effective config: defaults <- config.yaml <- settings rows with source='ui' <- the environment (TEALEAVES__*).
     env holds the keys the environment set, {key: variable name}. kept_local holds the keys of OWN_MODEL_ONLY that ask
-    for another model, {key: where that is set}: the variable, "Settings" or "config.yaml"."""
+    for another model, {key: where that is set}: the variable, "Settings" or "config.yaml". zone is what known_zone said of
+    timezone, None while no database has been asked."""
 
-    def __init__(self, data: dict, env: dict[str, str] | None = None, kept_local: dict[str, str] | None = None):
+    def __init__(self, data: dict, env: dict[str, str] | None = None, kept_local: dict[str, str] | None = None,
+                 zone: str | None = None):
         self.data = data
         self.env = env or {}
         self.kept_local = kept_local or {}
+        self.zone = zone
 
     def get(self, dotted: str, default: Any = None) -> Any:
         return get_path(self.data, dotted, default)
@@ -739,7 +798,11 @@ class Config:
         _warn_env(env)
         for key, value in env.values.items():
             set_path(data, key, value)
-        return cls(data, env.names, _keep_local(data, env.names, saved))
+        c = cls(data, env.names, _keep_local(data, env.names, saved))
+        if conn is not None:
+            c.zone = known_zone(conn, _zone_set(c))
+            _warn_zone(c)
+        return c
 
 
 def sync_yaml_to_settings(conn) -> None:
