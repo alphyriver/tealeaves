@@ -55,7 +55,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 ### Grafana
 
-- **Database role.** Grafana logs in as `grafana_ro`, which reads only the views in schema `grafana` (#210): numbers, counts, dates, labels from fixed lists, and people's display names. It can't read message text, summaries, topic names, follow-ups' text, quotes, notes, error text, settings, pseudonyms, profile pictures or the sign-in tables.
+- **Database role.** Grafana logs in as `grafana_ro`, which reads only the views in schema `grafana` (#210): numbers, counts, dates, labels from fixed lists, people's display names, and the name of the app's time zone. It can't read message text, summaries, topic names, follow-ups' text, quotes, notes, error text, any other setting, pseudonyms, profile pictures or the sign-in tables.
 - **New tables.** A new table stays out of Grafana until a migration adds a view for it, and a test fails on any text column not on a short named list.
 - **Who sees it.** Anyone who can open the dashboards sees people's names. Put Grafana behind your sign-in, or in a Grafana organization only you can open.
 

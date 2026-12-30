@@ -7,6 +7,9 @@ labels and people's names. Neither holds any text from your chats
 
 People appear by name, so decide who can open Grafana.
 
+Days are in your time zone (`timezone`), as on the app's pages. The dashboards read it from the database, so there is nothing
+to set in Grafana. The time axis of a chart is in your browser's time zone.
+
 ## With everything in the stack
 
 Nothing is sent until an address is set, and Status says so. For the stack's own VictoriaMetrics, set this in `.env`:
@@ -55,7 +58,8 @@ The files are in [`app/grafana` on GitHub](https://github.com/kissahq/tealeaves/
     else is built in.
 2. Copy `provisioning/datasources/tealeaves.yaml` and `provisioning/dashboards/tealeaves.yaml` into Grafana's
     provisioning folders, and `dashboards/*.json` into the folder the second file names
-    (`/var/lib/grafana/dashboards/tealeaves`).
+    (`/var/lib/grafana/dashboards/tealeaves`). Copy the dashboards again after an update of tealeaves, for what changed
+    in them.
 3. Give Grafana these environment variables:
     - `TEALEAVES_VM_URL`: your VictoriaMetrics address.
     - `TEALEAVES_PG_HOST`: `127.0.0.1:5433` if Grafana runs on the same host. If it runs in a container or on another

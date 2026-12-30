@@ -70,7 +70,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person, count(*) AS topics, sum(t.sessions) AS sessions, max(t.window_end)::date AS latest\nFROM grafana.topics t JOIN grafana.persons p ON p.id = t.person_id\nGROUP BY p.display_name ORDER BY 3 DESC NULLS LAST LIMIT 50"
+     "rawSql": "SELECT p.display_name AS person, count(*) AS topics, sum(t.sessions) AS sessions, to_char((max(t.window_end) AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date, 'YYYY-MM-DD') AS latest\nFROM grafana.topics t JOIN grafana.persons p ON p.id = t.person_id\nGROUP BY p.display_name ORDER BY 3 DESC NULLS LAST LIMIT 50"
     }
    ],
    "gridPos": {
@@ -107,7 +107,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person,\n       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS your_next_step,\n       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS you_are_waiting_on,\n       count(*) FILTER (WHERE o.status <> 'open') AS closed, max(o.window_end)::date AS latest\nFROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id\nGROUP BY p.display_name ORDER BY 2 DESC, 3 DESC"
+     "rawSql": "SELECT p.display_name AS person,\n       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS your_next_step,\n       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS you_are_waiting_on,\n       count(*) FILTER (WHERE o.status <> 'open') AS closed, to_char((max(o.window_end) AT TIME ZONE (SELECT name FROM grafana.app_timezone))::date, 'YYYY-MM-DD') AS latest\nFROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id\nGROUP BY p.display_name ORDER BY 2 DESC, 3 DESC"
     }
    ],
    "gridPos": {
@@ -144,7 +144,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "time_series",
-     "rawSql": "SELECT date_trunc('day', window_start) AS time,\n       count(*) FILTER (WHERE mood = 'positive') AS positive, count(*) FILTER (WHERE mood = 'neutral') AS neutral,\n       count(*) FILTER (WHERE mood = 'negative') AS negative, count(*) FILTER (WHERE mood = 'mixed') AS mixed\nFROM grafana.summaries WHERE $__timeFilter(window_start)\nGROUP BY 1 ORDER BY 1"
+     "rawSql": "SELECT date_trunc('day', window_start, (SELECT name FROM grafana.app_timezone)) AS time,\n       count(*) FILTER (WHERE mood = 'positive') AS positive, count(*) FILTER (WHERE mood = 'neutral') AS neutral,\n       count(*) FILTER (WHERE mood = 'negative') AS negative, count(*) FILTER (WHERE mood = 'mixed') AS mixed\nFROM grafana.summaries WHERE $__timeFilter(window_start)\nGROUP BY 1 ORDER BY 1"
     }
    ],
    "gridPos": {

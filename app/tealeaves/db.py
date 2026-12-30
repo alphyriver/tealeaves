@@ -86,6 +86,7 @@ def migrate() -> list[str]:
             cfg.sync_yaml_to_settings(conn)
             cfg.archive_id(conn)  # made at the first start, so every backup from then on carries it (#231)
             note_first_start(conn)
+            note_timezone(conn)
             if note_restore(conn):
                 log.info("this database was restored from a copy")
             conn.commit()
@@ -109,6 +110,15 @@ def note_first_start(conn) -> None:
     if cfg.get_state(conn, SETUP_LIST) is None:
         started = conn.execute("SELECT EXISTS (SELECT 1 FROM messages) OR EXISTS (SELECT 1 FROM imports)").fetchone()[0]
         cfg.set_state(conn, SETUP_LIST, "closed" if started else "open")
+
+
+TIMEZONE = "timezone"  # in app state: the zone that the app counts days in
+
+
+def note_timezone(conn) -> None:
+    """Keep the app's time zone where the view grafana.app_timezone reads it, so that the dashboards and the notebooks
+    count days as the pages do (#618). The settings table alone doesn't have it when it is set in the environment."""
+    cfg.set_state(conn, TIMEZONE, cfg.tz_name(cfg.Config.load(conn)))
 
 
 DATABASE = "database"  # in app state: which database this is, by its server's identifier and its own number there

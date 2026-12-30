@@ -19,7 +19,7 @@ line in `.env` too:
 - A key set in the environment wins over the Settings page and over `config.yaml`. The Settings page shows it as
     set in the server's environment and can't change it.
 - After a change of `timezone` in `config.yaml`, run `docker compose restart`, as `up -d` restarts nothing when only that
-    file changed. The importer reads it when it starts, and pulls keep to the old time zone until then.
+    file changed. Pulls and the Grafana dashboards keep to the old time zone until then.
 - For the settings it has a control for, the Settings page shows the line with the value now, under Details. Server lists the
     others.
 - If a name matches no key, is retired, or has a value the key can't take, the log and the Status page say so.

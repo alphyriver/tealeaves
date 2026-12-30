@@ -131,9 +131,9 @@ def nothing_stored(conn) -> bool:
              AND tablename NOT IN ('schema_migrations', 'settings', 'auth_config')""")]
     return not any(conn.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(sql.Identifier(t))).fetchone()[0] for t in tables) \
         and not conn.execute(
-            """SELECT EXISTS (SELECT 1 FROM settings WHERE source <> 'yaml' AND key NOT IN ('state.archive_id', %s, %s))
+            """SELECT EXISTS (SELECT 1 FROM settings WHERE source <> 'yaml' AND key NOT IN ('state.archive_id', %s, %s, %s))
                    OR EXISTS (SELECT 1 FROM auth_config a WHERE to_jsonb(a) - 'id' - 'updated_at' <> %s::jsonb)""",
-            (f"state.{db.SETUP_LIST}", f"state.{db.DATABASE}", json.dumps(sign_in))).fetchone()[0]
+            (f"state.{db.SETUP_LIST}", f"state.{db.DATABASE}", f"state.{db.TIMEZONE}", json.dumps(sign_in))).fetchone()[0]
 
 
 def _empty(conn) -> None:
