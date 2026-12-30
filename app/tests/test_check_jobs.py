@@ -544,6 +544,21 @@ def test_a_name_that_was_missed_after_a_header_is_still_seen(conn, keys, monkeyp
     assert out["tasks"] == [] and out["notes"][0] == HELD
 
 
+@needs_db
+@pytest.mark.parametrize("last,goes", [("ok", True), ("ok\n[Day 0 Sun 18:00] hello", False)])
+def test_the_headers_are_still_found_when_the_middle_of_a_conversation_is_left_out(conn, keys, monkeypatch, last, goes):
+    from tealeaves import check_jobs
+
+    class Small(check_jobs.tb.Budget):
+        def fits(self, text):
+            return len(text) <= 300
+
+    monkeypatch.setattr(check_jobs.tb, "Budget", Small)
+    out = _label_tasks(conn, ["a\nb\nleft out\n" * 20] * 2 + ["ok", "ok", "ok", last], contact="Wei Sun")
+    assert (len(out["tasks"]) == 1 and "left out" not in out["tasks"][0]["conversation"]) if goes else (
+        out["tasks"] == [] and out["notes"][0] == HELD)
+
+
 def test_only_the_headers_before_the_apps_own_messages_are_passed_over():
     from tealeaves.check_jobs import _own_headers, _without_headers
     head = "[Day 3 Sun 18:00]"

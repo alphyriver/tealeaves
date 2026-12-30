@@ -243,8 +243,8 @@ def name_left(text: str, names: list[str]) -> bool:
 
 
 def _own_headers(text: str, messages: list[str]) -> dict[int, str]:
-    """{line number: header} for the headers that the app wrote in text, which is messages, a header before each, joined and
-    perhaps cut at the end. A line inside a message that only looks like a header is none (#562)."""
+    """{line number: header} for the headers that the app wrote in text: messages, each with its header, a line break between
+    them, and perhaps cut at the end. A line inside a message that only looks like a header is none (#562)."""
     lines, at, out = text.split("\n"), 0, {}
     for message in messages:
         header = LINE_HEADER_RE.match(message)
