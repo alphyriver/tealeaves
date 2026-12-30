@@ -844,8 +844,13 @@ class Unread:
 
     @property
     def choices(self) -> str:
-        """The values to pick from, when the example has only one of them."""
-        return " The choices for new chats are ask, only and all_except." if re.search("selection[:=]", self.example, re.I) else ""
+        """The values to pick from, as the example has only one of them."""
+        switches = re.findall(r"include_\w+(?=[:=])", self.example, re.I)
+        said = [f"{' and '.join(switches)} {'take' if len(switches) > 1 else 'takes'} either true or false, without quotes. The "
+                "example has false: write true if you want them imported."] if switches else []
+        if re.search("selection[:=]", self.example, re.I):
+            said.append("The choices for new chats are ask, only and all_except.")
+        return "".join(f" {s}" for s in said)
 
     def __str__(self) -> str:
         return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} can't be read, so nothing is "
@@ -859,6 +864,7 @@ def _block(tree: dict, indent: str = "") -> str:
 
 
 def _in_line(tree: dict) -> str:
+    """Settings between the braces of a map in one line. A single one is a line of config.yaml as it is."""
     return ", ".join(f"{k}: {{{_in_line(v)}}}" if isinstance(v, dict) else f"{k}: {_as_yaml(v)}" for k, v in tree.items())
 
 
@@ -912,12 +918,13 @@ def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unrea
             if name in several or any(isinstance(v, Repeated) for v in (value, *(value.values() if isinstance(value, dict) else ()))):
                 name += " (there more than once)"
             elif with_value and name != "filters":
-                name += f": {_as_yaml(value)[:60]}"
+                name += f": {(_as_yaml(value) if example == A_DAY else _in_quotes(value))[:60]}"
             in_file.append(name)
         if found:
             set_path(right_file, key, example)
     if in_file:  # one example for all of them, as a second filters: in the file would undo the first
-        out.insert(0, Unread(" and ".join(dict.fromkeys(in_file)), _block(right_file), _in_line(right_file)))
+        out.insert(0, Unread(" and ".join(dict.fromkeys(in_file)), _block(right_file),
+                             "\n".join(_in_line({top: tree}) for top, tree in right_file.items())))
     return out
 
 
@@ -931,7 +938,7 @@ def _warn_unread(c: "Config") -> None:
 def may_import(c: "Config") -> None:
     """Raises SettingError while a setting that keeps chats or messages out can't be read."""
     if c.unread:
-        raise SettingError(" ".join(str(u) for u in c.unread))
+        raise SettingError("\n".join(str(u) for u in c.unread))
 
 
 def zone_line(c: "Config") -> str:
@@ -963,6 +970,11 @@ def _as_yaml(value: Any) -> str:
     """A value in one line, text as it is."""
     text = value if isinstance(value, str) else yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).strip()
     return text[:-4].strip() if text.endswith("\n...") else text
+
+
+def _in_quotes(value: Any) -> str:
+    """A value in one line, with quotes around a text that would be another value without them, such as 'false' or an empty one."""
+    return " ".join(yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).removesuffix("\n...\n").split())
 
 
 def env_line(key: str, value: Any) -> str:

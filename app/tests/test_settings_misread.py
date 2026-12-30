@@ -84,12 +84,36 @@ def test_anything_else_cant_be_read(config_yaml, monkeypatch, name, value):
 def test_one_example_has_all_that_is_wrong(config_yaml):
     config_yaml("filters: {exclude: 'chats:[1]', include_bots: 'no'}\n" + _selection("onyl"))
     (u,) = cfg.Config.load().unread
-    assert u.set_as == f"filters.exclude and filters.include_bots: no and {KEY}: onyl"
+    assert u.set_as == f"filters.exclude and filters.include_bots: 'no' and {KEY}: onyl"
     assert yaml.safe_load(u.example) == {"filters": {"exclude": {"chats": [1234, 5678]}, "include_bots": False},
                                          "import": {"platforms": {"telegram": {"selection": "ask"}}}}
     assert u.under == "filters: and the one import:"
     config_yaml(u.example)
     assert _unread() == []
+
+
+@pytest.mark.parametrize("written, shown", [
+    ("'false'", "'false'"), ('"true"', "'true'"), ("''", "''"), ("'0'", "'0'"), ("never", "never"), ("1", "1"), ("[a, b]", "[a, b]")])
+def test_a_text_is_named_with_the_quotes_that_make_it_one(config_yaml, written, shown):
+    config_yaml(f"filters:\n  include_bots: {written}\n")
+    (u,) = cfg.Config.load().unread
+    assert u.set_as == f"filters.include_bots: {shown}"
+    assert ("include_bots takes either true or false, without quotes. The example has false: write true if you want them "
+            "imported.") in str(u)
+
+
+@pytest.mark.parametrize("wrong", [
+    "filters: {include_bots: 'false'}\n", _selection("onyl"), "filters: {include_channels: 'true', include_bots: 1}\n" + _selection("onyl"),
+    "filters: {exclude: 'chats:[1]', history_from: 2020, include_saved_messages: ''}\n" + _selection("onyl")])
+def test_the_example_on_the_page_and_in_the_log_can_be_read(config_yaml, caplog, wrong):
+    config_yaml(wrong)
+    (u,) = cfg.Config.load().unread
+    (said,) = _said(caplog)
+    in_log = said.split("It is written like this: ")[1]
+    assert yaml.safe_load(in_log) == yaml.safe_load(u.example)
+    for example in (u.example, in_log, *in_log.splitlines()):
+        config_yaml(example)
+        assert _unread() == []
 
 
 @needs_db
