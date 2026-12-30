@@ -1008,6 +1008,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-over-budget", "/requests", {"held": (("self_profile", "waiting_budget", 48_000),),
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
+        ("requests-without-asking", "/requests", {"env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",  # (#616)
+                                                          "TEALEAVES__ANALYSIS__OUTSIDE__REQUIRE_PREVIEW": "never"}}),
         ("requests-preview", "/requests/waiting/first", {"requests": True}),
         ("requests-preview-conversation", "/requests/waiting/second", {"requests": True}),
         ("requests-preview-dark", "/requests/waiting/first", {"requests": True, "dark": True}),
@@ -1093,6 +1095,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         # port nothing listens on
         ("apps-live", "/apps", {"mcp_url": "self"}),
         ("apps-live-down", "/apps", {"mcp_url": "http://127.0.0.1:9"}),
+        ("apps-off", "/apps", {"env": {"TEALEAVES__MCP__ENABLED": "false"}}),  # (#616)
         ("apps-calls", "/apps/calls", {}),
         ("apps-calls-dark", "/apps/calls", {"dark": True}),
         ("runs", "/runs", {}),

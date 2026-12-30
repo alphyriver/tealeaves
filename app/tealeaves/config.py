@@ -293,6 +293,11 @@ def config_path() -> Path:
     return Path(os.environ.get("TEALEAVES_CONFIG", "/config/config.yaml"))
 
 
+def has_yaml() -> bool:
+    """Whether this install has a config.yaml. One set up since 0.13.0 has .env alone, so nothing may send its owner there."""
+    return config_path().exists()
+
+
 def older_install() -> bool:
     """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, and the model
     gateway's models are in a file of its own, so that pages can say where one goes. That file names a config.yaml,
