@@ -379,7 +379,7 @@ def test_the_checks_page_names_the_outside_model_for_what_it_made(seeded):  # no
         conn.execute("UPDATE findings SET route = 'outside' WHERE kind IN ('label', 'topic')")
         conn.commit()
     page = c.get("/checks").text
-    assert 'data-key="outside-made">Only the local model\'s results are compared' in page
+    assert 'data-key="outside-made">An outside model made some of these metrics' in page
     assert "<tr data-status=\"unchecked\"><td>Topics</td><td>The outside model</td>" in page
     assert "<tr data-status=\"unchecked\"><td>Conversation summaries</td><td>The local model</td>" in page
     openness = page.split("<td>Openness</td>")[1].split("</tr>")[0]

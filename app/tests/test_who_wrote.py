@@ -62,7 +62,7 @@ def test_before_the_first_reading_a_person_and_your_page_name_the_model_that_wil
 
 @pytest.mark.parametrize(("then", "now", "said"), [
     ("outside", "local", "the outside model"), ("claude", "local", "the outside model"), ("local", "outside", "the local model"),
-    (None, "outside", "the outside model"),  # a run that says nothing of its route: the one the job takes now
+    (None, "outside", "the local model"),  # its settings name no route, and then a job is the local model's
 ])
 def test_a_search_that_found_no_follow_ups_names_the_model_that_searched(conn, monkeypatch, then, now, said):
     """#560: nothing is stored that could say, so it goes by the settings recorded with the run."""
@@ -79,6 +79,23 @@ def test_a_search_that_found_no_follow_ups_names_the_model_that_searched(conn, m
     monkeypatch.setattr(cfg, "route", lambda c, job: now if c.get("timezone") else real(c, job))
     section = _page(f"/people/{pid}").split('id="follow-ups"')[1].split("</section>")[0]
     assert "No follow-ups were found." in section and f"made by {said}, with no second model" in section
+
+
+@pytest.mark.parametrize("found_by", ["you", "model"])
+def test_a_list_of_only_saved_follow_ups_names_no_model(conn, found_by):
+    """#560: a later search that found nothing says nothing of who found the ones you kept."""
+    pid = _person(conn, closeness=4)
+    chat = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id, title)
+                           VALUES ('telegram', 'kept', 'direct', %s, 'x') RETURNING id""", (pid,)).fetchone()[0]
+    conn.execute("""INSERT INTO follow_ups (person_id, chat_id, text, owner, kind, state, found_by, model, checked_to)
+                    VALUES (%s, %s, 'send the photos', 'me', 'promise', 'kept', %s, %s, now())""",
+                 (pid, chat, found_by, "local-reader" if found_by == "model" else None))
+    conn.execute("""INSERT INTO analysis_runs (kind, status, code_version, config_hash, config, result, finished_at)
+                    VALUES ('open_loops', 'done', 'test', 'test', '{"analysis": {"routes": {"open_loops": "outside"}}}',
+                            %s::jsonb, now())""", (json.dumps({"person_id": pid, "loops": 0}),))
+    conn.commit()
+    section = _page(f"/people/{pid}").split('id="follow-ups"')[1].split("</section>")[0]
+    assert "send the photos" in section and "made by" not in section and "How this was made" not in section
 
 
 def test_your_page_names_the_model_that_read_your_profile(conn):

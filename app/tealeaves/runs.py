@@ -555,7 +555,7 @@ def person_route(conn, job: str, pid: int) -> str | None:
     row = conn.execute("""SELECT config FROM analysis_runs WHERE kind = %s AND status = 'done'
                             AND result->>'person_id' = %s ORDER BY started_at DESC, id DESC LIMIT 1""",
                        (job, str(pid))).fetchone()
-    if not row or not cfg.get_path(row[0], f"analysis.routes.{job}"):
+    if not row:
         return None
     cfg.upgrade_old_names(row[0])  # a run from before #203 names the outside route by its old value
     return cfg.route(cfg.Config(row[0]), job)

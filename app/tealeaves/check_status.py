@@ -16,7 +16,7 @@ ratings of the same people, and its conversation labels against the counts in th
 model is the one the MCP client reported, which the app can't verify. Two models agreeing shows they are
 consistent, not that they are right.
 
-Only the local model's results are compared. A job can be routed to an outside model, and then what it made has no check:
+A job of the local model can be routed to an outside model. What that one made isn't compared, only the local model's:
 the table on Checks names the model that made each metric's current results, by the route stored with them (#560), and says
 where a figure is about the local model's alone.
 
@@ -340,7 +340,8 @@ def as_of(conn, run_id: int) -> dict[str, str]:
 
 def refresh(conn, run_id: int | None = None, batch_id: int | None = None) -> int:
     """Work the statuses out and store a row for each metric whose status or figure changed; returns how many.
-    Without a run, the row is kept with the newest finished run, so as_of() still places it."""
+    Without a run (a finished check batch, the worker's start), the row is kept with the newest finished run, so as_of()
+    still places it, and gives the newer status for that run from then on."""
     if run_id is None:
         row = conn.execute("SELECT max(id) FROM analysis_runs WHERE status = 'done'").fetchone()
         run_id = row[0] if row else None
@@ -476,8 +477,8 @@ def person_lines(conn, scores: dict[str, list[tuple]] | None = None,
 
 def table(statuses: dict, routes: dict[str, list[str]] | None = None) -> list[dict]:
     """Every metric with its status, for the checks page. routes says which models made the current results
-    (made_through; the local model where none is given). Only the local model's are compared, so a figure says so once an
-    outside model made some too. Where it made them all, the metric as it is now isn't checked: a figure from before is
+    (made_through; the local model where none is given). An outside model's are never compared, so a figure says that it is
+    about the local model's once an outside model made some too. Where it made them all, the metric as it is now isn't checked: a figure from before is
     given as one about the local model's earlier results."""
     out = []
     for m in REGISTRY:

@@ -87,7 +87,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% endfor %}</div>
 {% else %}<p class="muted">No follow-ups were found.</p>{% endif %}
 {% if partly %}<p class="key" data-key="loops-read">{% if partly.conversations == 1 %}The one conversation searched was{% else %}{{ '{:,}'.format(partly.in_part) }} of the {{ '{:,}'.format(partly.conversations) }} conversations searched {{ 'was' if partly.in_part == 1 else 'were' }}{% endif %} too long to read whole. A follow-up, or what settled one, in the middle of {{ 'it' if partly.in_part == 1 else 'one' }} may be missing.</p>{% endif %}
-{{ how_made('Follow-ups', p.made.loops, p.checked.loops) }}
+{# A list of only what you saved has no result left that says which model found it. #}{% if p.made.loops or not rows %}{{ how_made('Follow-ups', p.made.loops, p.checked.loops) }}{% endif %}
 </section>
 {% endif %}
 

@@ -37,7 +37,7 @@ Every rating of a person in tealeaves is read from chats by a model, and checked
 - **There is no human reference.** Since #39 the app doesn't ask the owner for ratings, so nothing here is checked against how people see themselves or each other.
 - **The samples are small.** The checks compare from 5 people or conversations up. With 5, a rank agreement of 0.5 happens by chance about 22% of the time (13% with 7, 7% with 10). Treat a "similar" over a handful of people as a hint, and look at the number behind it.
 
-The table below names the local model for everything a language model reads, as that is the default. A job can be routed to an outside model instead. The Checks page then names the model that made the results stored now: the local model, the outside model, or both. Only the local model's results are compared with the reviewing model's. So where both made some, a figure says that it is about the local model's results only, and where the outside model made them all, the metric reads **Model, not checked**.
+The table below names the local model for everything a language model reads, as that is the default. A job can be routed to an outside model instead. The Checks page then names the model that made the results stored now: the local model, the outside model, or both. What an outside model made isn't compared with the reviewing model's answers. So where both made some, a figure says that it is about the local model's results only, and where the outside model made them all, the metric reads **Model, not checked**.
 
 <!-- check-status: made from tealeaves.check_status.REGISTRY; keep in step with reference_table() -->
 
