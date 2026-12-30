@@ -66,7 +66,7 @@ def _times(conn, c) -> dict:
     hours, backup = schedules.analysis(c, now), schedules.backup(conn, c, now)
     pull = schedules.next_pull(c, now)
     zone = "the server's environment" if "timezone" in c.env else "config.yaml" if cfg.in_yaml("timezone") else ""
-    return {"now": f"{now:%H:%M}", "zone_from": zone,
+    return {"now": f"{now:%H:%M}", "zone_from": zone, "unknown": cfg.unknown_zone(c),
             "pull": pull and schedules.when(pull, now), "pull_schedule": schedules.pull_schedule(c),
             "hours": hours and {**hours, "next": schedules.when(hours["next"], now)},
             "backup": {**backup, "next": schedules.when(backup["next"], now),

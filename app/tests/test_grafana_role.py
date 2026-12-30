@@ -67,6 +67,14 @@ def test_the_committed_dashboards_are_what_the_builder_writes():
     assert not built
 
 
+def test_no_panel_promises_a_check_against_your_ratings():
+    """The app asks nobody for ratings (#39), so no figure waits for a check against them (#630)."""
+    for uid, dash in _built_dashboards().items():
+        for p in dash["panels"]:
+            text = p.get("description", "").lower()
+            assert "your closeness" not in text and "until checked" not in text, (uid, p["title"])
+
+
 def test_every_dashboard_query_reads_the_views():
     for uid, dash in _built_dashboards().items():
         for where, query in _queries(dash):

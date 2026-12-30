@@ -9,19 +9,22 @@ With docker/docker-compose.yml, .env can hold them: only the one-off keys servic
 """
 from __future__ import annotations
 
+import contextlib
 import copy
-import datetime as _dt
+import functools
 import json
 import logging
 import os
 import re
 import uuid
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
+import psycopg
 import yaml
 
 DEFAULTS: dict[str, Any] = {
@@ -242,9 +245,49 @@ def route(c: "Config", job_type: str) -> str:
     return "outside" if wanted == "outside" and outside_enabled(c) else "local"
 
 
+def _zone_set(c: "Config") -> str:
+    """timezone as it is written, UTC when it is unset or empty."""
+    return str(c.get("timezone") or "").strip() or DEFAULTS["timezone"]
+
+
 def tz_name(c: "Config") -> str:
-    """The time zone every figure is counted in: timezone in config.yaml, UTC when it is unset (#204)."""
-    return c.get("timezone") or DEFAULTS["timezone"]
+    """The time zone every figure is counted in (#204): the one that timezone names, under the name that the database
+    knows (known_zone), and UTC when it is unset or names none."""
+    return _zone_set(c) if c.zone is None else c.zone or DEFAULTS["timezone"]
+
+
+def unknown_zone(c: "Config") -> str:
+    """timezone as it is written when it names no zone that is known, so that UTC is used in its place, or nothing."""
+    return _zone_set(c) if c.zone == "" else ""
+
+
+_zones: dict[str, str] = {}  # each name looked up since this process started, and what known_zone said
+
+
+def known_zone(conn, name: str) -> str:
+    """The name to use for a time zone, one that Postgres and Python both know (#625): the name itself, the current one for
+    an older name (US/Eastern is America/New_York), which Python knows and the Postgres image doesn't, or nothing
+    when it names no zone. Looked up once for each name, as Postgres reads all its zone files for the list."""
+    if name not in _zones:
+        known = {r[0] for r in conn.execute("SELECT name FROM pg_timezone_names")} & available_timezones()
+        found = name
+        while found and found not in known:
+            found = _current_names().get(found, "")
+        _zones[name] = found
+    return _zones[name]
+
+
+# Older names that the IANA database keeps as zones of their own, with the clock of these since 1967
+_US_ZONES = {"EST5EDT": "America/New_York", "CST6CDT": "America/Chicago", "MST7MDT": "America/Denver",
+             "PST8PDT": "America/Los_Angeles"}
+
+
+@functools.cache
+def _current_names() -> dict[str, str]:
+    """{an older name of a time zone: the name it stands for now}: the links in the IANA database, as the tzdata package
+    has it, and _US_ZONES."""
+    lines = (resources.files("tzdata") / "zoneinfo" / "tzdata.zi").read_text().splitlines()
+    return _US_ZONES | {older: now for _, now, older in (line.split() for line in lines if line.startswith("L "))}
 
 
 def tz(c: "Config") -> ZoneInfo:
@@ -287,6 +330,31 @@ def get_path(d: dict, dotted: str, default: Any = None) -> Any:
             return default
         cur = cur[p]
     return cur
+
+
+class _YamlLoader(yaml.SafeLoader):
+    """YAML with each date and time as the text that is written, quotes or not (#635): 2020-01-01 is no date object, which
+    the settings table can't hold, and 13:30 isn't 810."""
+
+
+def _number(read):
+    """A number, or the text that is written when it is a time or no number at all (0x_)."""
+    def construct(loader, node):
+        with contextlib.suppress(ValueError):
+            if ":" not in node.value:
+                return read(loader, node)
+        return loader.construct_yaml_str(node)
+    return construct
+
+
+_YamlLoader.add_constructor("tag:yaml.org,2002:timestamp", yaml.SafeLoader.construct_yaml_str)
+_YamlLoader.add_constructor("tag:yaml.org,2002:int", _number(yaml.SafeLoader.construct_yaml_int))
+_YamlLoader.add_constructor("tag:yaml.org,2002:float", _number(yaml.SafeLoader.construct_yaml_float))
+
+
+def read_yaml(source) -> Any:
+    """The value of a text or an open file. An error names the file and the place in it."""
+    return yaml.load(source, Loader=_YamlLoader)  # a SafeLoader
 
 
 def config_path() -> Path:
@@ -447,25 +515,33 @@ def unknown_keys(data: dict) -> list[str]:
     return sorted(out)
 
 
+def _file() -> dict:
+    """What config.yaml says, as it is written; nothing when there is none."""
+    if not has_yaml():
+        return {}
+    with config_path().open("rb") as f:
+        data = read_yaml(f) or {}
+    if not isinstance(data, dict):
+        raise SettingError("config.yaml has no settings that can be read. Each is a name, a colon, a space and a value, such as "
+                           "timezone: Europe/Berlin.")
+    return data
+
+
 def is_set(c: "Config", dotted: str) -> bool:
     """Whether the environment or config.yaml sets a key, to its default too: what tells a choice from a default."""
-    p = config_path()
-    data = yaml.safe_load(p.read_text()) if p.exists() else None
-    return dotted in c.env or get_path(data or {}, dotted, _ABSENT) is not _ABSENT
+    return dotted in c.env or get_path(_file(), dotted, _ABSENT) is not _ABSENT
 
 
 def in_yaml(key: str) -> bool:
     """Whether config.yaml itself has this top-level key: load_yaml has every default in it too."""
-    p = config_path()
-    return p.exists() and key in (yaml.safe_load(p.read_text()) or {})
+    return key in _file()
 
 
 def own_yaml() -> dict:
     """What config.yaml sets, without the defaults. Retired names are read as the new ones."""
     global _warned_old_names, _warned_unknown
-    p = config_path()
-    data = yaml.safe_load(p.read_text()) if p.exists() else {}
-    found = upgrade_old_names(data or {})
+    data = _file()
+    found = upgrade_old_names(data)
     log = logging.getLogger(__name__)
     if found and not _warned_old_names:
         _warned_old_names = True
@@ -473,12 +549,12 @@ def own_yaml() -> dict:
                     "working in a later release (docs/reference/stability.md).",
                     ", ".join(f"{k} (now {RETIRED_KEYS[k][0]})" if k in RETIRED_KEYS else f"{k} (now outside)"
                               for k in found))
-    unknown = unknown_keys(data or {})
+    unknown = unknown_keys(data)
     if unknown and not _warned_unknown:
         _warned_unknown = True
         log.warning("config.yaml has keys tealeaves doesn't read: %s. Check their spelling against "
                     "config.example.yaml.", ", ".join(unknown))
-    return data or {}
+    return data
 
 
 def no_gpu() -> bool:
@@ -531,11 +607,9 @@ def _env_value(dotted: str, raw: str) -> Any:
     if isinstance(default, str):
         return raw  # text as written: a schedule, a time zone or an address isn't read as YAML
     try:
-        value = yaml.safe_load(raw) if raw.strip() else None
+        value = read_yaml(raw) if raw.strip() else None
     except yaml.YAMLError:
         raise ValueError("isn't valid YAML") from None
-    if isinstance(value, (_dt.date, _dt.datetime)):
-        return raw  # a date such as 2024-01-01 stays the text the settings use
     want = {bool: "true or false", int: "a whole number", float: "a number", list: "a list such as [a, b]",
             dict: "a map such as {a: b}"}
     if default is _ABSENT or default is None or value is None:
@@ -636,6 +710,20 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
     return out
 
 
+def _warn_zone(c: "Config") -> None:
+    if (name := unknown_zone(c)) and f"zone:{name}" not in _warned_env:
+        _warned_env.add(f"zone:{name}")
+        logging.getLogger(__name__).warning("timezone is %s, which is no time zone that tealeaves knows, so every date "
+                                            "and time is in UTC. Use a name such as Europe/Berlin.", name)
+
+
+def zone_line(c: "Config") -> str:
+    """The line that sets timezone, as it stands in .env or in config.yaml."""
+    if "timezone" in c.env:
+        return env_line("timezone", c.get("timezone"))
+    return yaml.safe_dump({"timezone": c.get("timezone")}, allow_unicode=True).strip()
+
+
 # Keys whose default can be a choice: UTC, or Status says that no zone is set, and no address for the figures, or an
 # install from before 0.13.0 goes on sending them (#430).
 CHOSEN = ("timezone", "metrics.victoriametrics_url")
@@ -682,12 +770,15 @@ def env_lines(c: "Config") -> list[str]:
 class Config:
     """Effective config: defaults <- config.yaml <- settings rows with source='ui' <- the environment (TEALEAVES__*).
     env holds the keys the environment set, {key: variable name}. kept_local holds the keys of OWN_MODEL_ONLY that ask
-    for another model, {key: where that is set}: the variable, "Settings" or "config.yaml"."""
+    for another model, {key: where that is set}: the variable, "Settings" or "config.yaml". zone is what known_zone said of
+    timezone, None while no database has been asked."""
 
-    def __init__(self, data: dict, env: dict[str, str] | None = None, kept_local: dict[str, str] | None = None):
+    def __init__(self, data: dict, env: dict[str, str] | None = None, kept_local: dict[str, str] | None = None,
+                 zone: str | None = None):
         self.data = data
         self.env = env or {}
         self.kept_local = kept_local or {}
+        self.zone = zone
 
     def get(self, dotted: str, default: Any = None) -> Any:
         return get_path(self.data, dotted, default)
@@ -707,7 +798,11 @@ class Config:
         _warn_env(env)
         for key, value in env.values.items():
             set_path(data, key, value)
-        return cls(data, env.names, _keep_local(data, env.names, saved))
+        c = cls(data, env.names, _keep_local(data, env.names, saved))
+        if conn is not None:
+            c.zone = known_zone(conn, _zone_set(c))
+            _warn_zone(c)
+        return c
 
 
 def sync_yaml_to_settings(conn) -> None:
@@ -722,14 +817,19 @@ def sync_yaml_to_settings(conn) -> None:
     # record of its own.
     have = dict(conn.execute("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(flat),)).fetchall())
     for key, value in flat.items():
-        if key in have and have[key] == json.loads(json.dumps(value)):
-            continue
-        conn.execute(
-            """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
-               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-               WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""",
-            (key, json.dumps(value)),
-        )
+        try:
+            new = json.dumps(value)
+            if key in have and have[key] == json.loads(new):
+                continue
+            conn.execute(
+                """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
+                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+                   WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""",
+                (key, new),
+            )
+        except (TypeError, ValueError, psycopg.DataError):  # such as !!binary, .nan or "\0", which JSON or Postgres can't hold
+            raise SettingError(f"{key} in config.yaml has a value that can't be kept. A value is text, a number other "
+                               "than .inf and .nan, true, false, a list or a map.") from None
 
 
 def set_ui_setting(conn, key: str, value: Any) -> None:

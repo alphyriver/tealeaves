@@ -635,7 +635,7 @@
      "mode": "multi"
     }
    },
-   "description": "Of all the words you sent in direct chats that month, the share that went to this person. Descriptive until checked against your closeness ratings."
+   "description": "Of all the words you sent in direct chats that month, the share that went to this person. It counts words and doesn't measure how close you are."
   }
  ],
  "links": [

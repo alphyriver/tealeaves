@@ -571,7 +571,7 @@
      "mode": "multi"
     }
    },
-   "description": "The share of the words you sent in direct chats that went to the 5 and 15 people you wrote most to that month, and the share of all your words that went to group chats. Dashed lines: Dunbar 2020 found the closest 5 get about 40% of social effort and the closest 15 about 60%; a reference, not a target. Descriptive until checked against your closeness ratings."
+   "description": "The share of the words you sent in direct chats that went to the 5 and 15 people you wrote most to that month, and the share of all your words that went to group chats. Dashed lines: Dunbar 2020 found the closest 5 get about 40% of social effort and the closest 15 about 60%; a reference, not a target. The shares count words and don't measure how close you are to anyone."
   }
  ],
  "links": [
