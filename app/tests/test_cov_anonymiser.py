@@ -92,8 +92,8 @@ def test_nicknames_and_telegram_usernames(conn, keyring):
     tok = a.person_token(pid)
     out, _ = a.clean_text("bubbles told @priya_n and priya_n and Pri", False)
     assert out == f"{tok} told {tok} and {tok} and {tok}"
-    out, _ = a.clean_text("email priya_nair_x or Prime", False)  # no match inside a longer word
-    assert "priya_nair_x" in out and "Prime" in out
+    out, _ = a.clean_text("email priyax or Prime", False)  # no match inside a longer word
+    assert "priyax" in out and "Prime" in out
 
 
 def test_your_own_handle_becomes_self(conn, keyring):

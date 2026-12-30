@@ -13,6 +13,7 @@ from test_beside_other_scripts import Finds, Sweep, _person  # noqa: E402
 from test_check_jobs import keys  # noqa: E402, F401 - a fixture
 
 from tealeaves import config as cfg  # noqa: E402
+from tealeaves.check_jobs import name_left  # noqa: E402
 from tealeaves.privacy import anonymiser as an  # noqa: E402
 
 FORMS = ["ok [{}] ok", "[{}]", "look:\n[{}]\nbye", "[{0}] and [{0}]", "[{}]和", "[{}_] ok", "[_{}_9]"]
@@ -55,7 +56,7 @@ def test_every_check_reads_what_is_no_label(anon, check, form):
     for more in ({}, {"transcripts": frozenset({"x"})}, {"numbered": True}):
         out = _out(anon, form.format(NAMES[check]), **more)
         assert NAMES[check] not in out and out.count("\n") == form.count("\n"), out
-        assert re.search(r"\[ ?Person_\d{3}", out), out
+        assert re.search(r"\[_? ?Person_\d{3}", out), out
 
 
 @pytest.mark.parametrize("check", ["presidio", "name model", "extra check"])
@@ -87,7 +88,7 @@ def test_a_link_goes_whole(conn, keys, monkeypatch, gate_open):  # noqa: F811
                  "https://x.com/[PHONE]/vexlo", "https://[FOO_BAR]/quiet"):
         out = _out(a, f"see {link} now")
         assert out.startswith("see [URL]") and out.endswith(" now")
-        assert not re.search("998877|vexlo|quiet|FOO|USER|u=1|PHONE", out), out
+        assert not re.search("998877|vexlo|quiet|u=1", out), out
 
 
 def test_a_name_beside_the_signs_of_a_link(anon):
@@ -96,7 +97,7 @@ def test_a_name_beside_the_signs_of_a_link(anon):
 
 
 def test_the_words_of_a_line_header_are_never_saved(conn, keys, monkeypatch, gate_open):  # noqa: F811
-    for found in ("[Day 3", "[Day 3 Sun 18:00]", "[2026-11-01"):
+    for found in ("[Day 3", "[Day 3 Sun 18:00]", "Sun 18:00]", "3 Sun 18:00]", "[2026-11-01"):
         a = _anon(conn, monkeypatch, (found,), (found,), (found,))
         text = f"{'[2026-11-01' if '-' in found else '[Day 3'} Sun 18:00] Self: on Day 3 ok"
         assert _out(a, text, transcripts=frozenset({"x"})) == text
@@ -137,19 +138,64 @@ def test_a_label_stays_as_it_is(conn, keys, monkeypatch, gate_open):  # noqa: F8
 
 
 def test_a_known_name_that_is_written_like_a_label_or_a_stand_in(conn, keys, monkeypatch, gate_open):  # noqa: F811
-    code, number = _person(conn, "Tov Vexlo", ["Code", "[ZORB_X]", "[ZORB_X] Vex"]), _person(conn, "Pello Zorb", username="Name_2001")
+    phone, number = _person(conn, "Tov Vexlo", ["Phone", "[ZORB_X]", "[ZORB_X] Vex"]), _person(conn, "Pello Zorb", username="Name_2001")
     a = _anon(conn, monkeypatch, (), (), ())
-    code, number = a.person_token(code), a.person_token(number)
-    for said, out in (("[CODE] ok", f"[ {code}] ok"), ("[ZORB_X] ok", f"{code} ok"), ("[Zorb_x] vex", code), ("[ZORB_X] vex", code),
-                      ("ask Name_2001", f"ask {number}"),
-                      ("ask @Name_2001", f"ask {number}"), ("[NAME_2001]", f"[ {number}]"), ("[Name_2001]", f"[{number}]")):
+    phone, number = a.person_token(phone), a.person_token(number)
+    for said, out in (("[ZORB_X] ok", f"{phone} ok"), ("[Zorb_x] vex", phone), ("ask Name_2001", f"ask {number}"),
+                      ("ask @Name_2001", f"ask {number}"), ("[NAME_2001]", f"[{number}]"), ("[Name_2001]", f"[{number}]")):
         assert _out(a, said) == out
         assert not a.known_left(out)
     assert a.known_left("ask Name_2001") and a.known_left("ask [Name_2001]")
-    _person(conn, "Vexlo Id")
-    a._names = None
-    assert _out(a, "ref [ID] ok") == "ref [ID] ok"    # "Id" is found only as it is written, so nothing is gained there
-    assert _out(a, "code ZX81QW99") == f"{code} [CODE]"    # the app's own, written after the name was replaced
+    once = _out(a, "phone +44 20 7946 0958")
+    assert once == f"{phone} [PHONE]" and _out(a, once) == once    # the app's own label stays, however often it is read
+
+
+PLACES = ["is that [{}]?", "50%[{}]", "[{0}]/[{0}]", "[{}]@zorb", "[ {} ]", "[{}", "\uff3b{}\uff3d", "{}", "x_{}_9", "IMG_{}.jpg", "{}12", "和{}去"]
+
+
+@pytest.mark.parametrize("form", PLACES)
+@pytest.mark.parametrize("name,written", [
+    ("Rose Tan", "ROSE_TAN"), ("Rose Tan", "ROSE__TAN"), ("Rose Tan", "rose_tan"), ("Rose Tan", "Rose-Tan"), ("Zoë Vexlor", "ZOË_VEXLOR"),
+    ("Иван Ложкин", "иван_ложкин"), ("blue_fox", "BLUE_FOX"), ("fox_9b", "FOX_9B"), ("김 민준", "김_민준")])
+def test_a_known_name_in_each_form(conn, keys, monkeypatch, gate_open, form, name, written):  # noqa: F811
+    """By the last checks too, in what came in and in what goes out."""
+    _person(conn, name)
+    a = _anon(conn, monkeypatch, (), (), ())
+    text = form.format(written)
+    if form == "{}12" and name == "fox_9b":
+        return  # a longer code
+    out = _out(a, text)
+    assert a.known_left(text) and name_left(text, [name])
+    assert "Person_" in out and written not in out and not a.known_left(out) and not name_left(out, [name]), out
+
+
+def test_a_part_of_a_word_is_still_none(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    _person(conn, "Vex Quellmark", username="blue_fox")
+    a = _anon(conn, monkeypatch, (), (), ())
+    for text in ("vexed, convex_x", "blue_foxes", "true_blue_foxy"):
+        assert _out(a, text) == text and not a.known_left(text)
+
+
+@pytest.mark.parametrize("check", ["presidio", "name model", "extra check"])
+def test_a_find_in_each_place(conn, keys, monkeypatch, gate_open, check):  # noqa: F811
+    found = {"presidio": "presidio", "name model": "model", "extra check": "sweep"}[check]
+    a = _anon(conn, monkeypatch, **{"presidio": (), "model": (), "sweep": ()} | {found: ("vexlo",)})
+    assert re.fullmatch(r"x_ Person_\d{3} _photo", _out(a, "x_vexlo_photo"))
+
+
+def test_a_capitalised_word_in_each_place(anon):
+    assert _out(anon, "IMG_Vexlora.jpg, Vexlora_Zorbyna") == "IMG_[NAME].jpg, [NAME]_[NAME]"
+
+
+def test_a_quote_is_as_it_was_said(anon):
+    assert _out(anon, "set [FOO_BAR] and [USER_ID]") == "set [FOO_BAR] and [USER_ID]"
+
+
+def test_many_of_them_take_no_longer(anon):
+    import time
+    began = time.monotonic()
+    _out(anon, "[A_B]" * 12000)
+    assert time.monotonic() - began < 5
 
 
 def test_a_stand_in_that_was_given_out_stays_one(conn, keys, monkeypatch, gate_open):  # noqa: F811

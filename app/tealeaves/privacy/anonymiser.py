@@ -189,13 +189,14 @@ def _short_name_fits(text: str, s: int, e: int) -> bool:
 def name_finder(name: str, any_case: bool = True) -> NameFinder:
     """What finds name, which is as composed() has it, in a text wherever it isn't part of a longer word. A digit beside it
     doesn't make it longer, except where the name has a digit and no more than SHORT letters, or a number that is a word of
-    its own ("Block 12")."""
+    its own ("Block 12"). Nor does a _, and between the words of a name a _ or a - is read as a space (#649)."""
     flags = re.IGNORECASE if any_case else 0
+    written = re.escape(name).replace(r"\ ", "[ _-]+")
     if UNSPACED.search(name):
-        return NameFinder(re.compile(re.escape(name), flags), AS_IT_IS)
+        return NameFinder(re.compile(written, flags), AS_IT_IS)
     short = sum(ch.isalpha() for ch in name) <= SHORT
     has_digit = re.search(r"\d", name) is not None
-    plain = name.lower() if name.isascii() else ""
+    plain = max(name.lower().split(" "), key=len) if name.isascii() else ""
     fits = _short_name_fits if short and not has_digit and _LATIN_CHAR.search(name) else None
     first = has_digit and (short or re.match(r"\d+(?!\w)", name) is not None)  # a digit makes it longer
     last = has_digit and (short or re.search(r"(?<!\w)\d+$", name) is not None)
@@ -204,12 +205,12 @@ def name_finder(name: str, any_case: bool = True) -> NameFinder:
         if _READINGS[f"{reading} with digits"].search(name):
             continue
         if not has_digit:
-            return NameFinder(re.compile(rf"(?<!\w){not_at}{re.escape(name)}(?!\w)", flags), reading, fits, plain)
-        before, after = (r"\w" if longer else r"[^\W\d]" for longer in (first, last))
-        return NameFinder(re.compile(rf"(?<!{before}){not_at}{re.escape(name)}(?!{after})", flags),
+            return NameFinder(re.compile(rf"(?<![^\W_]){not_at}{written}(?![^\W_])", flags), reading, fits, plain)
+        before, after = (r"[^\W_]" if longer else r"[^\W\d_]" for longer in (first, last))
+        return NameFinder(re.compile(rf"(?<!{before}){not_at}{written}(?!{after})", flags),
                           f"{reading} with digits", fits, plain)
     before, after = _longer(name[0], first), _longer(name[-1], last)  # letters of two kinds, such as Latin and Cyrillic
-    return NameFinder(re.compile(f"(?<![{before}])(?<!_){not_at}{re.escape(name)}(?![{after}])(?!_)", flags), AS_IT_IS, fits)
+    return NameFinder(re.compile(f"(?:(?<=_)|(?<![{before}])){not_at}{written}(?:(?=_)|(?![{after}]))", flags), AS_IT_IS, fits)
 
 
 # A two-letter given name in Hangul or kana (#536) is also a piece of many ordinary words, so on its own it counts only at the
@@ -291,8 +292,6 @@ _STAND_IN_WORD = rf"(?:(?:Person|Place|Org|Handle|Name)_[0-9]{{3,}}|Self){WORD_E
 LABELS = ("ADDRESS", "CODE", "DATE", "EMAIL", "ID", "NAME", "PHONE", "POSTCODE", "URL")
 TOKEN_RE = re.compile(WORD_START + _STAND_IN_WORD + rf"|\[(?:{'|'.join(LABELS)}|NAME_[0-9]+)\]")
 _NUMBERED = re.compile(r"(?:person|place|org|handle|name)_[0-9]{3,}", re.IGNORECASE)
-_LIKE_A_LABEL = re.compile(r"\[([A-Z_]+\d*)\]")
-_ADDRESS_SIGN = re.compile(r"[/@=&?%#]|\w\.\w")  # in a run of characters without a space: it may be a link or an email address
 
 SG_TOWNS = {
     "ang mo kio", "bedok", "bishan", "boon lay", "bukit batok", "bukit merah", "bukit panjang", "bukit timah",
@@ -364,7 +363,7 @@ STRUCTURE_RE = re.compile(r"[\n\r\[\]<>]|:\s|:$")
 CODE_RE = re.compile(r"[a-z]{0,3}\d+(?:[.:/-]\d+)*[a-z]{0,2}")
 # A letter or digit of a Latin-script word. Chinese has no spaces between words, so only these count when
 # telling whether a find starts or ends inside a word. Narrower than _LATIN: a find refused here isn't replaced at all.
-_LATIN_WORD = re.compile(r"[A-Za-z0-9_\u00c0-\u024f]")
+_LATIN_WORD = re.compile(r"[A-Za-z0-9\u00c0-\u024f]")
 
 
 def mid_word(text: str, s: int, e: int) -> bool:
@@ -419,7 +418,7 @@ def refused_find(surface: str, loc: "Locale | None" = None) -> bool:
 # to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
 # than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
 # Any letters, accented ones too (Zoë, José); caps_spans keeps those that start upper case and aren't all capitals.
-CAPS_RE = re.compile(rf"(?<![^\W{_UNSPACED}])(?<![@#/])({_LETTER}{{2,}})(?:['’]{_LETTER}{{1,2}})?"
+CAPS_RE = re.compile(rf"(?<![^\W_{_UNSPACED}])(?<![@#/])({_LETTER}{{2,}})(?:['’]{_LETTER}{{1,2}})?"
                      rf"(?!{_LETTER}|['’](?!{_STAND_IN_WORD}){_LETTER})")
 # Letters of any scripts with nothing between them, and the words in them, each in letters of one kind.
 _RUN_RE = re.compile(r"(?<![\w@#/])[^\W\d_]{2,}")
@@ -479,14 +478,14 @@ def no_headers(text: str) -> str:
     return LINE_HEADER_RE.sub(r" \g<0>", text)
 
 
-_HEADER_START = re.compile(r"(?:Day -?\d|\d{4}-\d{2}-\d{2})")
+_OF_A_HEADER = re.compile(r"Day -?\d|\d{4}-\d{2}-\d{2}|(?:.* )?(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:\d{2}\Z")
 
 
 def _in_brackets(text: str, s: int, e: int) -> tuple[int, int]:
     """text[s:e], a find, without the square brackets and spaces at its ends, unless it is of a line header: that is no name,
     and with its bracket it is refused (#130)."""
     m = re.compile(r"[\[\] ]*(.*?)[\[\] ]*\Z", re.DOTALL).match(text, s, e)
-    return (s, e) if _HEADER_START.match(m.group(1)) else m.span(1)
+    return (s, e) if _OF_A_HEADER.match(m.group(1)) else m.span(1)
 
 
 def starts_sentence(text: str, s: int) -> bool:
@@ -950,8 +949,6 @@ class Anonymiser:
         self._surfaces: list[tuple[str, str, str, str]] = []  # what _names was made from
         self._names_apart: list[tuple[NameFinder, str, str, str]] | None = None
         self._like_stand_ins: set[str] = set()  # known names, in lower case, with the form of a stand-in (#649)
-        self._any_case: set[str] = set()  # the known names that are found in any case, in lower case
-        self._with_brackets: re.Pattern | None = None  # those with a square bracket in them
         self._saved: dict[tuple[str, str], str] = {}  # {(kind, a saved find in lower case): its stand-in}
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
         self._presidio_read = False  # whether it read one of this payload's
@@ -1151,42 +1148,18 @@ class Anonymiser:
         like = {bare for f, *_x in entries if _NUMBERED.fullmatch(bare := f.lower().lstrip("@"))}
         self._like_stand_ins = like and like - {t for t, in self.conn.execute(
             "SELECT lower(token) FROM pseudonyms WHERE lower(token) = ANY(%s)", (list(like),))}
-        self._any_case = {f.lower() for f, tok, *_x in self._surfaces if tok != "[NAME]"}
-        bracketed = sorted((f for f in self._any_case if "[" in f), key=len, reverse=True)
-        self._with_brackets = re.compile("|".join(map(re.escape, bracketed)), re.IGNORECASE) if bracketed else None
         self._saved = {(kind, value.lower()): tok for value, tok, _src, kind in saved}
         self._names = out
         return out
 
     def _a_name(self, stand_in: re.Match) -> bool:
         """Whether this is one of the known names instead."""
-        return stand_in.group(0).lower() in self._like_stand_ins
+        return stand_in.group(0).strip("[]").lower() in self._like_stand_ins
 
     def _stand_ins(self, text: str) -> list[re.Match]:
         """The stand-ins in text that the app put there."""
         self._known_names()
         return [m for m in TOKEN_RE.finditer(text) if not self._a_name(m)]
-
-    def _labels_read(self, text: str) -> str:
-        """text as it came, nothing in it replaced yet, laid out so that the checks read what isn't one of LABELS (#649)."""
-        if not _LIKE_A_LABEL.search(text):
-            return text
-        self._known_names()
-        names = [m.span() for m in self._with_brackets.finditer(text)] if self._with_brackets else []
-
-        def read(m: re.Match) -> str:
-            whole, word = m.group(0), m.group(1)
-            if _inside(*m.span(), names):
-                return whole
-            known, label = word.lower() in self._any_case, TOKEN_RE.fullmatch(whole)
-            if known != bool(label):  # a username keeps its _, and a label stays as it is
-                return whole
-            # What is found as far as the next space, such as a link, must still be found whole
-            beside = re.split(r"\s", text[:m.start()])[-1] + re.split(r"\s", text[m.end():], maxsplit=1)[0]
-            apart = "-" if _ADDRESS_SIGN.search(beside) else " "
-            return f"[{apart}{word}]" if label else whole.replace("_", apart)
-
-        return _LIKE_A_LABEL.sub(read, text)
 
     def _known_names_apart(self) -> list[tuple[NameFinder, str, str, str]]:
         """_known_names for a text with its accents apart (ApartView), made when the first one comes."""
@@ -1662,7 +1635,7 @@ class Anonymiser:
         can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
         transcripts: dict keys whose values llm_jobs.transcript() made. Only there are line headers the app's own, which stay
-        as they are; every other string is read whole (no_headers, #638). Its labels are those in LABELS (#649).
+        as they are; every other string is read whole (no_headers, #638).
         leaves: the caller knows that this may leave your network, as your own model wasn't known to be on it when it
         asked (#488, #464). It only ever adds: without it, a text for your own model ("local:") still counts as one that
         leaves when that can't be told by now.
@@ -1684,14 +1657,14 @@ class Anonymiser:
                                     else "anonymiser.llm_sweep"))
         reps: list[Replacement] = []
 
-        def read_whole(v, headed: bool = False):
+        def without_headers(v):
             if isinstance(v, str):
-                return self._labels_read(v if headed else no_headers(v))
+                return no_headers(v)
             if isinstance(v, dict):
-                return {k: x if k in keep else read_whole(x, k in transcripts) for k, x in v.items()}
-            return [read_whole(x) for x in v] if isinstance(v, (list, tuple)) else v
+                return {k: x if k in keep or (k in transcripts and isinstance(x, str)) else without_headers(x) for k, x in v.items()}
+            return [without_headers(x) for x in v] if isinstance(v, (list, tuple)) else v
 
-        payload = read_whole(payload)
+        payload = without_headers(payload)
 
         def strings(v):
             if isinstance(v, str):
