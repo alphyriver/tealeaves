@@ -643,7 +643,7 @@ def spread(conn, today: date, quarters: int = 8) -> dict | None:
     }
 
 
-TIE_AGREEMENT_FROM = 10  # people with both a closeness rating and a score before their rank agreement shows
+TIE_AGREEMENT_FROM = 10  # people with both a closeness reading and a score before their rank agreement shows
 TIE_NAMES = {
     "days_since_last": "Since you last talked",
     "days_known": "Since your first message",
