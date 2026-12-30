@@ -258,12 +258,12 @@ def test_going_back_asks_first_where_it_clears_your_names(conn, url):
     client.post("/settings/account", data={"me.names": "Alex, Lex <3"})
     shown = client.post(url)
     page = _text(shown.text)
-    assert shown.status_code == 200 and "Clear your names?" in page and "Nothing changes until you confirm." in page
-    assert "This clears Alex Lex &lt;3 Your names are used" in page and "can leave as it is written" in page
+    assert shown.status_code == 200 and "Remove your names?" in page and "Nothing changes until you confirm." in page
+    assert "This removes Alex Lex &lt;3 Your names are used" in page and "can leave as it is written" in page
     assert "goes back too" not in page and "config.yaml" not in page and f'action="{url}"' in shown.text
     assert _ui(conn) == {"me.names": ["Alex", "Lex <3"]}
     for sent in ({"confirmed": "1"}, {"cleared": "Alex"}):  # one that the page didn't show is asked about too
-        assert "Clear your names?" in client.post(url, data=sent, follow_redirects=False).text
+        assert "Remove your names?" in client.post(url, data=sent, follow_redirects=False).text
     assert _ui(conn) == {"me.names": ["Alex", "Lex <3"]}
     res = client.post(url, data={"cleared": ["Alex", "Lex <3"]}, follow_redirects=False)
     assert res.status_code == 303 and "the+default+again." in res.headers["location"] and _ui(conn) == {}
@@ -277,9 +277,9 @@ def test_clearing_your_names_says_what_is_known_from_elsewhere_and_what_else_goe
     client = _client()
     client.post("/settings/account", data={"me.names": "Alex", "me.telegram_user_id": "123456"})
     page = _text(client.post("/settings/account/reset").text)
-    assert "Clear your name? " in page and "Alex , which is still replaced: your Telegram account or an export has it too" in page
+    assert "Remove your name? " in page and "Alex , which is still replaced: your Telegram account or an export has it too" in page
     assert "can leave" not in page  # nothing is lost
-    assert "This goes back too Telegram user id: 123456 to not set" in page and "Clear the name and use the default for all" in page
+    assert "This goes back too Telegram user id: 123456 to not set" in page and "Remove the name and use the default for all" in page
     client.post("/settings/account", data={"me.names": "Lex, Al", "me.telegram_user_id": "123456"})
     page = _text(client.post("/settings/account/reset").text)
     assert "Lex , which is still replaced" in page and "Al Your names" in page and "can leave as it is written" in page
@@ -296,7 +296,7 @@ def test_going_back_to_the_names_in_config_yaml_asks_about_those_it_lacks(conn, 
     client = _client()
     client.post("/settings/account", data={"me.names": "alex, Al"})
     page = _text(client.post("/settings/account/reset").text)
-    assert "This clears Al Your names" in page and "Your names will be those in config.yaml: Alex, Lex." in page
+    assert "This removes Al Your names" in page and "Your names will be those in config.yaml: Alex, Lex." in page
     client.post("/settings/account", data={"me.names": "Alex"})  # config.yaml has it too, so none is cleared
     assert client.post("/settings/account/reset", follow_redirects=False).status_code == 303 and _ui(conn) == {}
 
