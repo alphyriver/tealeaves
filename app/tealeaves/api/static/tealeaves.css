@@ -955,8 +955,9 @@ main.door .lede { font-size: 1.15rem; }
 .signed-out-bar a { font-weight: 500; }
 body.signed-out main, body.signed-out .menu ol { filter: grayscale(0.75); }  /* out of date, and still readable: fading it took the text under AA contrast */
 
-/* A user (#190) reads and changes nothing: the server refuses every change, and the controls aren't shown. */
-body.read-only main form[method="post"], body.read-only main [hx-post] { display: none; }
+/* A user (#190) reads and changes nothing but how many rows their own lists show (#600): the server refuses every other change
+   (signin.USER_POSTS), and its controls aren't shown. */
+body.read-only main form[method="post"]:not([action="/rows"]), body.read-only main [hx-post] { display: none; }
 .set .how code { overflow-wrap: anywhere; }
 
 /* Tags: a word saying how a line was made (Overview, #222) or how far a metric is checked (Checks, #228). Outlined,

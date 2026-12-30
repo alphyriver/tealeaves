@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_notice.html" import notice %}{% from "_sent.html" import sent_table %}{% from "_pager.html" import pager, same_rows %}{% block title %}Requests{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import notice %}{% from "_sent.html" import sent_table %}{% from "_pager.html" import pager, same_rows %}{% from "_kind_tick.html" import kind_tick %}{% block title %}Requests{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}
 <p class="lede">What is waiting for your OK, and what was sent to an outside model or a connected app. Anything sent there uses stand-ins such as Person_001 in place of names.</p>
@@ -20,7 +20,7 @@
 <button name="decline" value="{{ w.id }}" aria-label="Decline {{ w.title }}">Decline</button>
 <button class="primary" name="approve" value="{{ w.id }}" aria-label="Approve {{ w.title }}">Approve</button></div></div>
 {% endfor %}
-{% if mode == 'per_job_type' %}<label class="tick"><input type="checkbox" name="kind" value="1"> When I approve, let that kind go without asking for 30 days</label>{% endif %}
+{% if mode == 'per_job_type' %}{{ kind_tick(kinds) }}{% endif %}
 </form>
 {{ pager('/requests', paged, anchor='#waiting') }}
 {% elif mode != 'never' %}<p>Nothing is waiting for your OK.</p>{% endif %}

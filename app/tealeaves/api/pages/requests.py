@@ -64,12 +64,20 @@ def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) 
     for pid, job_type, dest, payload, reps, created in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
         holds = payload.get("holds") if isinstance(payload, dict) else None
-        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
+        out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
                     "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
                     "texts": _texts(body)})
     return out
+
+
+def _waiting_kinds(conn, job_type: str | None = None) -> list[tuple[str, int]]:
+    """Each kind of request and how many of it wait for your OK, or only one kind: approving one for its kind approves them all, also
+    those on another page of the list."""
+    return [(outbound.purpose_label(kind), n) for kind, n in conn.execute(
+        """SELECT job_type, count(*) FROM outbound_pending WHERE status = 'pending' AND (%s::text IS NULL OR job_type = %s)
+           GROUP BY job_type ORDER BY count(*) DESC, job_type""", (job_type, job_type))]
 
 
 def _sample(conn, c, text: str):
@@ -255,7 +263,7 @@ def requests_page(request: Request):
         gate_st = gate.status(conn, c)
         finds = _finds(conn, tz)
         paged = _paged(request, conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0])
-        ctx = {"paged": paged, "waiting": _waiting(conn, tz, limit=paged["size"], offset=paged["offset"]),
+        ctx = {"paged": paged, "kinds": _waiting_kinds(conn), "waiting": _waiting(conn, tz, limit=paged["size"], offset=paged["offset"]),
                "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES,
                              "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
                             for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])],
@@ -274,9 +282,10 @@ def requests_preview(request: Request, pid: int, page: str = "", rows: str = "")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         found = _waiting(conn, cfg.tz(c), pid)
+        kinds = _waiting_kinds(conn, found[0]["kind"]) if found else []
     if not found:
         return _waiting_back(_rows_of(page, rows), "That request is no longer waiting.")
-    return render(request, "requests_preview.html", w=found[0], keep=_rows_of(page, rows),
+    return render(request, "requests_preview.html", w=found[0], kinds=kinds, keep=_rows_of(page, rows),
                   mode=c.get("analysis.outside.require_preview") or "per_job_type")
 
 
@@ -425,7 +434,7 @@ def _decide(pid: int, action: str) -> str:
         if not row:  # decided already, or deleted with what it was made from
             return "That request is no longer waiting."
         job_id, job_type, optional = row
-        label = outbound.purpose_label(job_type)
+        label, too = outbound.purpose_label(job_type), ""
         if action in ("approve", "approve_type"):
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
             if action == "approve_type":
@@ -435,10 +444,12 @@ def _decide(pid: int, action: str) -> str:
                     """UPDATE outbound_pending SET status = 'approved_by_type', decided_at = now()
                        WHERE job_type = %s AND status = 'pending' RETURNING job_id""", (job_type,))]
                 if held:
+                    too = (" The other one of this kind that was waiting is approved too." if len(held) == 1 else
+                           f" The {len(held):,} others of this kind that were waiting are approved too.")
                     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,))
             conn.execute("UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s", (job_id,))
-            return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days."
+            return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days.{too}"
                     if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
         conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
         if optional:  # the rest of its job goes on without it

@@ -1,0 +1,7 @@
+{# The tick that lets a kind of request go without asking, with how many others it approves at once: they can be on another page
+   of the list. kinds is _waiting_kinds() in pages/requests.py. #}
+{% macro kind_tick(kinds) %}{% set more = kinds|selectattr(1, 'gt', 1)|list %}
+<label class="tick"><input type="checkbox" name="kind" value="1"{% if more %} aria-describedby="kind-others"{% endif %}> When I approve, let that kind go without asking for 30 days</label>
+{% if more %}<p class="key" id="kind-others">This also approves the {% if kinds|length > 1 %}others of that kind that are waiting:{% for kind, n in more %} {{ '{:,}'.format(n - 1) }} more for {{ kind }}{{ ',' if not loop.last }}{% endfor %}.
+{%- elif more[0][1] == 2 %}other one of this kind that is waiting.{% else %}{{ '{:,}'.format(more[0][1] - 1) }} others of this kind that are waiting.{% endif %}</p>{% endif %}
+{% endmacro %}
