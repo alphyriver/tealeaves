@@ -129,20 +129,18 @@ def test_a_search_finds_the_people_you_track_too(conn, monkeypatch):
     assert 'Nobody matches "zz"' in client.get("/people?q=zz").text
 
 
-def test_all_tracked_people_page_fifty_at_a_time(conn, monkeypatch):
+def test_all_tracked_people_have_pages(conn):
     """#269: See all pages through the tracked people instead of listing them all at once."""
-    from tealeaves.api.pages import shared
-    monkeypatch.setattr(shared, "LIST_PAGE", 3)
-    _import(conn, [_direct(str(10 + i), f"Person {i}", 20, end=NOW - timedelta(days=i)) for i in range(8)])
+    _import(conn, [_direct(str(10 + i), f"Person {i:02}", 2, end=NOW - timedelta(days=i)) for i in range(43)])
     conn.execute("UPDATE persons SET tracked = true WHERE display_name LIKE 'Person %'")
     conn.commit()
     client = _client()
     tracked = lambda url: client.get(url).text.split('id="tracked"')[1]  # noqa: E731
     first = tracked("/people?tracked=all")
-    assert first.count('class="who"') == 3 and "1–3 of 8" in first and "Person 0" in first
-    assert 'href="/people?tracked=all&amp;tracked_page=2#tracked" rel="next"' in first
+    assert first.count('class="who"') == 20 and "Showing 1 to 20 of 43" in first and "Person 00" in first
+    assert 'href="/people?tracked=all&amp;tracked_page=2&amp;rows=20#tracked" rel="next"' in first
     last = tracked("/people?tracked=all&tracked_page=3")
-    assert last.count('class="who"') == 2 and "7–8 of 8" in last and "Person 7" in last
+    assert last.count('class="who"') == 3 and "Showing 41 to 43 of 43" in last and "Person 42" in last
     assert tracked("/people?tracked=all&tracked_page=40") == last  # a page past the end shows the last
     assert '<a href="/people">Show everyone again</a>' in last
 

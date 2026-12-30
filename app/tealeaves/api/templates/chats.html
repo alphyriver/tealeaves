@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import bar, box, pull_cell %}{% from "_demo.html" import off, why %}{% block title %}Chats{% endblock %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import bar, box, kept, pull_cell %}{% from "_demo.html" import off, why %}{% block title %}Chats{% endblock %}
 {% block actions %}<a class="button-link" href="/import">Import chats</a>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
@@ -40,27 +40,27 @@
 {% if rows %}
 {% set picks = can_edit and show != 'left' %}
 <div class="picking">
-{% if picks %}{{ bar(q, show, paged.page) }}{% endif %}
+{% if picks %}{{ bar(place) }}{% endif %}
 <table class="register chatlist{{ ' picks' if picks }}" aria-label="Chats">
 <tr>{% if picks %}<th><span class="visually-hidden">Select</span></th>{% endif %}<th>Chat</th><th>Kind</th><th class="num">Messages</th><th class="wide">Latest</th><th>{% if show == 'left' %}<span class="visually-hidden">No choice</span>{% else %}Pull{% endif %}</th></tr>
 {% for c in rows %}<tr id="{{ c.key }}">
 {% if picks %}<td class="pick">{% if c.pick %}{{ box(c) }}{% endif %}</td>
 {% endif %}<td class="name">{% if c.forgotten %}A forgotten person's chat{% elif c.deleted %}Deleted chat{% else %}{{ avatar(c.person or c.id or loop.index, c.title, pictures.get(c.person)) }}{% if c.id %}<a href="/chats/{{ c.id }}">{{ c.title or '(no name)' }}</a>{% else %}{{ c.title or '(no name)' }}{% endif %}{% endif %}{% if c.new %} <span class="n">new</span>{% endif %}
 {%- set noted = c.note and c.state not in ('done', 'none') %}<span class="note-line st-{{ c.state }}" id="note-{{ c.key }}"{% if not noted %} hidden{% endif %}>{{ c.note if noted }}</span>
-{%- if c.confirm and c.pull in ('night', 'no') and can_edit %}<form class="size" method="post" action="/chats/{{ c.id }}/confirm-size">
+{%- if c.confirm and c.pull in ('night', 'no') and can_edit %}<form class="size" method="post" action="/chats/{{ c.id }}/confirm-size">{{ kept(**place) }}
 <label for="size-{{ c.id }}">{{ c.members }} people spoke here, close to the limit. How many are in it?</label>
 <input id="size-{{ c.id }}" name="members" type="number" min="1" size="5" required> <button>Save size</button></form>{% endif %}</td>
 <td class="kind">{{ c.kind }}</td>
 <td class="num">{% if c.messages %}{{ "{:,}".format(c.messages) }}<span class="narrow"> message{{ 's' if c.messages != 1 }}{% if c.when %}. {{ c.when }}{% endif %}</span>{% else %}<span class="wide">0</span>{% endif %}</td>
 <td class="wide when">{{ c.when }}</td>
-<td class="acts">{% if c.pick %}{{ pull_cell(c, pulled_when, can_edit, q=q, show=show, page=paged.page) }}
-{%- elif c.deleted and not c.forgotten and can_edit %}<form class="inline" method="post" action="/chats/{{ c.id }}/include-again"><button>Include again</button></form>{% endif %}</td>
+<td class="acts">{% if c.pick %}{{ pull_cell(c, pulled_when, can_edit, **place) }}
+{%- elif c.deleted and not c.forgotten and can_edit %}<form class="inline" method="post" action="/chats/{{ c.id }}/include-again">{{ kept(**place) }}<button>Include again</button></form>{% endif %}</td>
 </tr>{% endfor %}
 </table>
 {# In view at the foot of the window wherever in the list the change was made, so saying it moves no row. #}
 <div id="chats-said" role="status">{% if said %}<p class="said arrived">{{ said }}</p>{% endif %}</div>
 </div>
-{{ pager_of('/chats', paged, {'q': q, 'show': show if show != 'all' else ''}, anchor='#chatlist') }}
+{{ pager('/chats', paged, dict(held, **people_paged.keep), '#chatlist') }}
 {% if show != 'left' %}<p class="key">Listed by messages.{% if can_edit and show != 'out' %} A switch saves as you press it.{% endif %} Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
 {% if creds and connected and can_edit %}<form method="post" action="/import/dialogs/refresh"><button class="link"{{ off('telegram', 'demo-pull') }}>Refresh the list from Telegram</button></form>{% endif %}
 <div id="change-all">{% if can_pull > 1 and can_edit %}
@@ -81,9 +81,9 @@
 <tr><th>Who</th><th>State</th><th><span class="visually-hidden">Include again</span></th></tr>
 {% for k in people %}<tr><td class="name">{% if k.forgotten %}A forgotten person{% else %}<a href="/people/{{ k.id }}">{{ k.name }}</a>{% endif %}</td>
 <td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Kept out of profiles{% endif %}</td>
-<td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/chats/people/{{ k.id }}/include"><button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
+<td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/chats/people/{{ k.id }}/include">{{ kept(**place) }}<button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
 </table>
-{% if people_total > people|length %}<p><a href="/people?who=excluded#everyone">See all {{ people_total }} people kept out</a></p>{% endif %}
+{{ pager('/chats', people_paged, dict(held, **paged.keep), '#people', 'Pages of the people kept out') }}
 {% else %}<p class="key">Nobody. Press Keep out on someone's page, or on People, to leave them out of profiles and anything sent out.</p>{% endif %}
 {% endif %}
 </div>

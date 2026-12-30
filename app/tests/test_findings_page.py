@@ -112,13 +112,13 @@ def test_findings_page_saves_entries_and_findings(conn):
     assert r.headers["location"].startswith("/findings?error=Write+the+question")
     r = c.post("/findings", data={"question": "Q?", "expectation": "E.", "run": str(run)}, follow_redirects=False)
     eid = conn.execute("SELECT max(id) FROM analysis_log").fetchone()[0]
-    assert r.headers["location"] == f"/findings?msg=Saved.+Write+what+you+found+once+you+have+looked.#entry-{eid}"
+    assert r.headers["location"] == f"/findings?msg=Saved.+Write+what+you+found+once+you+have+looked.&entry={eid}#entry-{eid}"
     page = c.get("/findings").text
     assert f'id="entry-{eid}"' in page and "data-open" in page and "Write what you found" in page
     assert f'about <a href="/runs/{run}">run {run}</a>' in page and "1 entry, 1 without a finding yet." in page
 
     r = c.post(f"/findings/{eid}/finding", data={"finding": "F."}, follow_redirects=False)
-    assert r.headers["location"] == f"/findings?msg=Finding+saved.#entry-{eid}"
+    assert r.headers["location"] == f"/findings?msg=Finding+saved.&entry={eid}#entry-{eid}"
     page = c.get("/findings").text
     assert "data-open" not in page and "Change the finding" in page and "<p class=\"prose\">F.</p>" in page
     assert c.post("/findings/999999/finding", data={"finding": "F"}, follow_redirects=False).headers["location"] == \
@@ -129,10 +129,10 @@ def test_findings_page_saves_entries_and_findings(conn):
     for odd in ODD_NUMBERS:  # read as no run
         assert c.get("/findings", params={"run": odd}).status_code == 200
         r = c.post(f"/findings/{eid}/finding", data={"finding": "F.", "run": odd}, follow_redirects=False)
-        assert r.headers["location"] == f"/findings?msg=Finding+saved.#entry-{eid}"
+        assert r.headers["location"] == f"/findings?msg=Finding+saved.&entry={eid}#entry-{eid}"
 
     run_page = c.get(f"/runs/{run}").text
-    assert f'<a href="/findings#entry-{eid}">Q?</a>' in run_page and f'href="/findings?run={run}#new"' in run_page
+    assert f'<a href="/findings?entry={eid}#entry-{eid}">Q?</a>' in run_page and f'href="/findings?run={run}#new"' in run_page
     assert 'href="/findings"' in c.get("/runs").text and 'href="/findings"' in c.get("/").text
 
     assert c.post(f"/findings/{eid}/delete", follow_redirects=False).headers["location"] == "/findings?msg=Entry+deleted."

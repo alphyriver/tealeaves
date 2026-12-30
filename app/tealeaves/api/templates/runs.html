@@ -14,5 +14,5 @@ the model's output after later runs replace them; unpinning lets them go. Before
 
 {{ runs_table(runs, request.url.path ~ ('?' ~ request.url.query if request.url.query else ''),
    empty='No pinned runs yet.' if show == 'pinned' else 'No runs of this kind yet.' if show != 'all' else 'No runs yet.') }}
-{% if total %}{{ pager('/runs', page, pages, first, last, total, {'show': show if show != 'all' else ''}) }}{% endif %}
+{{ pager('/runs', paged, {'show': show if show != 'all' else ''}, '#runs') }}
 {% endblock %}

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 from urllib.parse import quote_plus, urlencode
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, telegram_account as tg
@@ -12,11 +13,9 @@ from ...metrics import push
 from ...privacy import gate
 from .. import chats_page, demo_off
 from .imports import CHATS_IMPORTS, _imports, _last_pull, _pull_waiting
-from .shared import _go, _int_or_none, _page_of, render, templates
+from .shared import _go, _int_or_none, _page_of, _paged, render, RowsOf, templates
 
 router = APIRouter()
-
-KEPT_PEOPLE_FIRST_ROWS = 8
 
 
 def _recent_imports(conn) -> dict:
@@ -35,17 +34,20 @@ def chats_imports(request: Request):
     return templates.TemplateResponse(request, "_chats_imports.html", recent)
 
 
-def _kept_people(conn, tz) -> list[dict]:
-    """The people you kept out or forgot, the forgotten first."""
+KEPT_PEOPLE = "FROM persons WHERE excluded OR forgotten_at IS NOT NULL"
+
+
+def _kept_people(conn, tz, limit: int, offset: int) -> list[dict]:
+    """Some of the people you kept out or forgot, the forgotten first."""
     return [{"id": pid, "name": name, "forgotten": at.astimezone(tz) if at else None} for pid, name, at in conn.execute(
-        """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
-           ORDER BY forgotten_at DESC NULLS LAST, display_name""")]
+        f"""SELECT id, display_name, forgotten_at {KEPT_PEOPLE}
+            ORDER BY forgotten_at DESC NULLS LAST, display_name, id LIMIT %s OFFSET %s""", (limit, offset))]
 
 
 @router.get("/chats", response_class=HTMLResponse)
-def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done: str = "", at: str = "",
+def chats(request: Request, q: str = "", show: str = "all", done: str = "", at: str = "",
           n: int | None = None, out: int = 0, fixed: int = 0, lost: int = 0):
-    """The one list of chats, 50 to a page (#223): how far each is stored and whether it is pulled, with new chats
+    """The one list of chats (#223): how far each is stored and whether it is pulled, with new chats
     asked about first and the latest imports last. ?done=<choice>&at=<row> says what a change to one chat did, and
     ?done=<choice>&n=<how many> what the bar did to the chats selected (#343)."""
     q, show = q.strip(), show if show in chats_page.SHOWS else "all"
@@ -58,9 +60,11 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done:
         rows = chats_page.rows(conn, c, tz)
         waiting = {pid for pid, _ in tg.waiting_new_chats(conn, limit)} if mode == "ask" else set()
         recent = _recent_imports(conn)
-        paged = _page_of(chats_page.narrow(rows, show, q, keep=at if done else ""), page)
+        paged = _page_of(request, chats_page.narrow(rows, show, q, keep=at if done else ""))
         pictures = photos.shown(conn, c, [r["person"] for r in paged["rows"] if r["person"]])
-        people = _kept_people(conn, tz) if show == "out" else []
+        out_total = conn.execute(f"SELECT count(*) {KEPT_PEOPLE}").fetchone()[0] if show == "out" else 0
+        people_paged = _paged(request, out_total, "people_page")
+        people = _kept_people(conn, tz, people_paged["size"], people_paged["offset"]) if out_total else []
         connected = tg.state(tg.DbStore(conn)) == "logged_in"
         last_pull = _last_pull(conn, tz)
     now = datetime.now(tz)
@@ -70,6 +74,7 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done:
             r["note"] = ""  # just said, and another line under the name would move the rows below
     asked = [r for r in rows if r["pid"] in waiting and r["pull"] == "no"]
     return render(request, "chats.html", rows=paged["rows"], paged=paged, q=q, show=show,
+                  place={"q": q, "show": show if show != "all" else "", **paged["keep"], **people_paged["keep"]},
                   shows=chats_page.shows(nightly), pulled_when=chats_page.pulled_when(nightly),
                   counts={k: len(chats_page.narrow(rows, k, "")) for k in chats_page.SHOWS},
                   can_pull=sum(1 for r in chats_page.narrow(rows, show, q) if r["pullable"] and r["pull"] in ("night", "no")),
@@ -78,13 +83,21 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done:
                   said=chats_page.said(next((r for r in rows if r["key"] == at), None), done, nightly),
                   said_many=chats_page.said_many(done, n, nightly, out, fixed, lost)
                   if n is not None and done in chats_page.CHOICES else None,
-                  people=people[:KEPT_PEOPLE_FIRST_ROWS], people_total=len(people), **recent)
+                  people=people, people_paged=people_paged, **recent)
 
 
-def _chats_back(q: str = "", show: str = "", page: str = "", anchor: str = "", **more) -> RedirectResponse:
-    """Back to Chats with the search, filter and page a form came from."""
-    keep = {"q": q.strip(), "show": show if show in chats_page.SHOWS[1:] else "", "page": page if page != "1" else "", **more}
-    keep = {k: v for k, v in keep.items() if v or v == 0}
+def _came_from(rows_of: RowsOf, q: str = Form(""), show: str = Form(""), people_page: str = Form("")) -> dict:
+    """Where on Chats a form was: the search, the filter and the rows, as kept() in _chat_pull.html writes them."""
+    return {"q": q.strip(), "show": show if show in chats_page.SHOWS[1:] else "", **rows_of,
+            "people_page": _int_or_none(people_page)}
+
+
+CameFrom = Annotated[dict, Depends(_came_from)]
+
+
+def _chats_back(place: dict | None = None, anchor: str = "", **more) -> RedirectResponse:
+    """Back to Chats, to the place a form came from."""
+    keep = {k: v for k, v in {**(place or {}), **more}.items() if v or v == 0}
     return RedirectResponse("/chats" + (f"?{urlencode(keep)}" if keep else "") + (f"#{anchor}" if anchor else ""),
                             status_code=303)
 
@@ -144,16 +157,15 @@ def _choose_picked(conn, c, choice: str, keys: list[str]) -> dict:
 
 @router.post("/chats/pulling")
 def chats_pulling(request: Request, pull: str = Form(""), chat: str = Form(""), pid: str = Form(""), which: str = Form(""),
-                  id: list[str] = Form([]), q: str = Form(""), show: str = Form(""), page: str = Form(""),
-                  back: str = Form("")):
+                  id: list[str] = Form([]), back: str = Form(""), *, place: CameFrom):
     """Choose what happens to one chat, to the chats selected, to every chat a filter and a search show, or to the new
     chats asked about."""
     if pull not in chats_page.CHOICES or (which in ("shown", "waiting") and pull not in ("night", "no")):
-        return _chats_back(q, show, page, error="Choose whether to pull the chat or keep it out.")
+        return _chats_back(place, error="Choose whether to pull the chat or keep it out.")
     if pull in ("night", "no") and demo_off.reason("telegram"):  # Keep out and Include again work in the demo
         return demo_off.refusal(request, templates, "telegram")
     if which == "picked" and not 0 < len(id) <= chats_page.MOST:
-        return _chats_back(q, show, page, error=f"Nothing changed: select up to {chats_page.MOST} chats at once." if id
+        return _chats_back(place, error=f"Nothing changed: select up to {chats_page.MOST} chats at once." if id
                            else "No chat was selected, so nothing changed.")
     with db.tx() as conn:
         # One change at a time: switches pressed quickly are saved side by side, and the first can change the mode.
@@ -162,14 +174,14 @@ def chats_pulling(request: Request, pull: str = Form(""), chat: str = Form(""), 
         c = cfg.Config.load(conn)
         if which == "picked":
             res = _choose_picked(conn, c, pull, id)
-            return _chats_back(q, show, page, "done", done=pull, **{k: v for k, v in res.items() if v or k == "n"})
+            return _chats_back(place, "done", done=pull, **{k: v for k, v in res.items() if v or k == "n"})
         nightly = bool(c.get("import.platforms.telegram.api_pull"))
         if which:
             limit = int(c.get("filters.group_size_limit") or 50)
             if which == "waiting":
                 pids = [p for p, _ in tg.waiting_new_chats(conn, limit)]
             else:
-                shown = chats_page.narrow(chats_page.rows(conn, c, cfg.tz(c)), show or "all", q.strip())
+                shown = chats_page.narrow(chats_page.rows(conn, c, cfg.tz(c)), place["show"] or "all", place["q"])
                 pids = [r["pid"] for r in shown if r["pullable"] and r["pull"] in ("night", "no")]
             tg.set_pull(conn, pids, pull == "night", c.get("import.platforms.telegram.selection") or "ask")
         else:
@@ -177,13 +189,13 @@ def chats_pulling(request: Request, pull: str = Form(""), chat: str = Form(""), 
             row = conn.execute("SELECT id FROM chats WHERE id = %s OR (platform = 'telegram' AND platform_chat_id = %s)",
                                (_int_or_none(chat), pid)).fetchone()
     if which:
-        return _chats_back(q, show, msg=chats_page.said_many(pull, len(pids), nightly))
+        return _chats_back({k: place[k] for k in ("q", "show")}, msg=chats_page.said_many(pull, len(pids), nightly))
     if not found:
-        return _chats_back(q, show, page, error="That chat no longer exists.")
+        return _chats_back(place, error="That chat no longer exists.")
     key = f"c{row[0]}" if row else f"t{pid}"
     if back == "chat" and row:
         return _go(f"/chats/{row[0]}?done={pull}", "/chats")
-    return _chats_back(q, show, page, done=pull, at=key)
+    return _chats_back(place, done=pull, at=key)
 
 
 @router.post("/chats/new-chats")
@@ -199,29 +211,29 @@ def chats_new_chats(answer: str = Form(...)):
 
 
 @router.post("/chats/people/{pid}/include")
-def include_person(pid: int):
+def include_person(pid: int, place: CameFrom):
     """Let someone you kept out back in, from the list of people kept out."""
     with db.tx() as conn:
         row = conn.execute("""UPDATE persons SET excluded = false WHERE id = %s AND forgotten_at IS NULL
                               RETURNING display_name""", (pid,)).fetchone()
         if row:
             jobs.enqueue(conn, "rollups", {}, priority=30)
-    return _chats_back(show="out", msg="Included again. " + readiness.figures("The figures count them from the next update.") if row else "That person can't be included again.")
+    return _chats_back(place | {"show": "out"}, msg="Included again. " + readiness.figures("The figures count them from the next update.") if row else "That person can't be included again.")
 
 
 @router.post("/chats/{chat_id}/include-again")
-def include_deleted_chat(chat_id: int):
+def include_deleted_chat(chat_id: int, place: CameFrom):
     """Let a deleted chat back in: the next import that includes it fills it again. A forgotten person's
     chats stay out (their messages are left out of every import anyway)."""
     with db.tx() as conn:
         conn.execute(
             """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
                WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
-    return _chats_back(show="out", msg="Included again. The next import that has this chat brings it back.")
+    return _chats_back(place | {"show": "out"}, msg="Included again. The next import that has this chat brings it back.")
 
 
 @router.get("/chats/{chat_id}", response_class=HTMLResponse)
-def chat_page(request: Request, chat_id: int, done: str = "", page: int = 1):
+def chat_page(request: Request, chat_id: int, done: str = ""):
     """One chat's own page (#223): what is stored from it, its conversations (#450), whether it is pulled, and Delete."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -233,12 +245,13 @@ def chat_page(request: Request, chat_id: int, done: str = "", page: int = 1):
         first, sessions = conn.execute("""SELECT (SELECT min(sent_at) FROM messages WHERE chat_id = %(c)s),
                                                  (SELECT count(*) FROM sessions WHERE chat_id = %(c)s)""",
                                        {"c": chat_id}).fetchone()
-        talks = ask_store.in_chat(conn, chat_id, page)
-        for r in talks["rows"]:
+        paged = _paged(request, ask_store.count_in_chat(conn, chat_id))
+        talks = ask_store.in_chat(conn, chat_id, paged["size"], paged["offset"])
+        for r in talks:
             r["started"] = r["started"].astimezone(tz)
         pictures = photos.shown(conn, c, [row["person"]]) if row["person"] else {}
         nightly = bool(c.get("import.platforms.telegram.api_pull"))
-    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions, talks=talks,
+    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions, talks=talks, paged=paged,
                   pulled_when=chats_page.pulled_when(nightly), pictures=pictures, said=chats_page.said(row, done, nightly))
 
 
@@ -251,7 +264,7 @@ def delete_chat_page(request: Request, chat_id: int):
     if info is None:
         return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
     if gone and gone[0]:  # already deleted: what is left only keeps it out of imports
-        return _chats_back(show="out", error="That chat is already deleted. Allow it again to let imports bring it back.")
+        return _chats_back({"show": "out"}, error="That chat is already deleted. Allow it again to let imports bring it back.")
     return render(request, "chat_delete.html", chat=info, left=left)
 
 
@@ -285,10 +298,10 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
 
 
 @router.post("/chats/{chat_id}/confirm-size")
-def confirm_size(chat_id: int, members: int = Form(...)):
+def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
     """The group's real size: over the limit it is left out; under it, an earlier size skip is lifted (#239)."""
     if members < 1:
-        return RedirectResponse("/chats?error=" + quote_plus("A group has at least one member."), status_code=303)
+        return _chats_back(place, error="A group has at least one member.")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         limit = int(c.get("filters.group_size_limit") or 50)
@@ -299,4 +312,4 @@ def confirm_size(chat_id: int, members: int = Form(...)):
                                             ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
         jobs.enqueue(conn, "rollups", {}, priority=30)
-    return RedirectResponse("/chats", status_code=303)
+    return _chats_back(place)

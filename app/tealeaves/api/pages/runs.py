@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import analysis_log, config as cfg, db, regression, runs
 from .. import guard
-from .shared import _go, _int_or_none, render
+from .shared import _go, _int_or_none, _paged, render, RowsOf
 
 router = APIRouter()
 
@@ -21,19 +21,15 @@ def _run_back(back: str | None, run_id: int, said: str) -> RedirectResponse:
 
 
 @router.get("/runs", response_class=HTMLResponse)
-def runs_page(request: Request, page: int = 1, show: str = "all"):
-    """Every analysis run, newest first, 50 to a page; show narrows it to pinned runs or one kind."""
+def runs_page(request: Request, show: str = "all"):
+    """Every analysis run, newest first; show narrows it to pinned runs or one kind."""
     if show not in runs.RUN_SHOWS:
         show = "all"
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
-        total = runs.count_runs(conn, show)
-        pages = max(1, -(-total // runs.RUNS_PAGE))
-        page = min(max(page, 1), pages)
-        rows, total = runs.list_runs(conn, tz, show, runs.RUNS_PAGE, (page - 1) * runs.RUNS_PAGE)
-    return render(request, "runs.html", runs=rows, total=total, page=page, pages=pages, show=show,
-                  kinds=list(runs.RUN_KINDS.items()), first=(page - 1) * runs.RUNS_PAGE + 1,
-                  last=(page - 1) * runs.RUNS_PAGE + len(rows))
+        paged = _paged(request, runs.count_runs(conn, show))
+        rows = runs.list_runs(conn, tz, show, paged["size"], paged["offset"])
+    return render(request, "runs.html", runs=rows, paged=paged, show=show, kinds=list(runs.RUN_KINDS.items()))
 
 
 @router.get("/runs/{run_id}", response_class=HTMLResponse)
@@ -87,23 +83,28 @@ def run_export_route(run_id: int, back: str | None = Form(None)):
 
 
 @router.get("/findings", response_class=HTMLResponse)
-def findings_page(request: Request, run: str | None = None):
-    """Findings (#9): questions with what you expected, written before looking, and what you found."""
+def findings_page(request: Request, run: str | None = None, entry: str = ""):
+    """Findings (#9): questions with what you expected, written before looking, and what you found. ?entry=<id> opens the
+    page of the list which has that one."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
-        entries = analysis_log.entries(conn, tz)
-        choices = analysis_log.run_choices(conn, tz)
         count = analysis_log.counts(conn)
+        paged = _paged(request, count["entries"], at=analysis_log.place(conn, _int_or_none(entry)))
+        entries = analysis_log.entries(conn, tz, limit=paged["size"], offset=paged["offset"])
+        choices = analysis_log.run_choices(conn, tz)
         recent_runs = runs.status_runs(conn, tz)
         runs_total = conn.execute("SELECT count(*) FROM analysis_runs").fetchone()[0]
-    return render(request, "findings.html", entries=entries, choices=choices, counts=count, chosen=_int_or_none(run),
+    return render(request, "findings.html", entries=entries, paged=paged, choices=choices, counts=count, chosen=_int_or_none(run),
                   runs=recent_runs, runs_total=runs_total,
                   limits={"question": analysis_log.QUESTION_MAX, "expectation": analysis_log.EXPECTATION_MAX,
                           "finding": analysis_log.FINDING_MAX})
 
 
-def _findings_back(said: str, key: str = "msg", entry: int | None = None) -> RedirectResponse:
-    return RedirectResponse(f"/findings?{key}={quote_plus(said)}" + (f"#entry-{entry}" if entry else ""), status_code=303)
+def _findings_back(said: str, key: str = "msg", entry: int | None = None, rows_of: dict | None = None) -> RedirectResponse:
+    """Back to Findings: to the page of the list that has entry, or the one a form came from."""
+    keep = {key: said, "entry": entry, **(rows_of or {})}
+    return RedirectResponse("/findings?" + urlencode({k: v for k, v in keep.items() if v}) + (f"#entry-{entry}" if entry else ""),
+                            status_code=303)
 
 
 @router.post("/findings")
@@ -117,22 +118,22 @@ def findings_add(question: str = Form(""), expectation: str = Form(""), run: str
 
 
 @router.post("/findings/{entry_id}/finding")
-def findings_found(entry_id: int, finding: str = Form(""), run: str | None = Form(None)):
+def findings_found(entry_id: int, rows_of: RowsOf, finding: str = Form(""), run: str | None = Form(None)):
     try:
         with db.tx() as conn:
             found = analysis_log.record_finding(conn, entry_id, finding, _int_or_none(run))
     except analysis_log.LogError as e:
-        return _findings_back(str(e), "error", entry_id)
+        return _findings_back(str(e), "error", entry_id, rows_of)
     if not found:
         return _findings_back("No such entry.", "error")
-    return _findings_back("Finding saved." if finding.strip() else "Finding cleared.", entry=entry_id)
+    return _findings_back("Finding saved." if finding.strip() else "Finding cleared.", entry=entry_id, rows_of=rows_of)
 
 
 @router.post("/findings/{entry_id}/delete")
-def findings_delete(entry_id: int):
+def findings_delete(entry_id: int, rows_of: RowsOf):
     with db.tx() as conn:
         gone = analysis_log.delete(conn, entry_id)
-    return _findings_back("Entry deleted." if gone else "No such entry.", "msg" if gone else "error")
+    return _findings_back("Entry deleted." if gone else "No such entry.", "msg" if gone else "error", rows_of=rows_of)
 
 
 @router.get("/regression/{report_id}", response_class=HTMLResponse)

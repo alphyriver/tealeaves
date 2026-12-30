@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_pager.html" import pager %}{% from "_follow_ups.html" import decided, follow_up, how_found %}
 {% block title %}Your follow-ups{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/you">You</a> / Your follow-ups</p>{% endblock %}
-{% block body %}{% set back = '/you/follow-ups' ~ ('?' ~ {'show': show, 'page': page if page > 1 else ''}|dictsort|selectattr(1)|list|urlencode if show or page > 1) %}
+{% block body %}{% set back = '/you/follow-ups' ~ ('?' ~ dict(paged.keep, show=show)|dictsort|selectattr(1)|list|urlencode if show or paged.keep) %}
 {% set KEYS = {'kept': 'What you kept, the nearest date first. It stays until you close it: a later run never changes it. Where a later message may have settled one, it says so and leaves the choice to you.',
   'snoozed': 'These come back to Kept by you on their day.', 'closed': 'Done, handled elsewhere or dismissed, the latest first. They aren\'t suggested again.'} %}
 {% set EMPTY = {'kept': 'Nothing kept yet. Keep a suggestion, or press Follow up beside a message in a conversation.',
@@ -12,5 +12,5 @@
 <ul class="loops wide" aria-label="{{ lists[show] }}">
 {% for o in rows %}{{ follow_up(o, back, tomorrow) }}
 {% else %}<li class="none muted">{{ EMPTY[show] if show in EMPTY else 'No follow-ups here.' }}</li>{% endfor %}</ul>
-{% if total %}{{ pager('/you/follow-ups', page, pages, first, last, total, {'show': show}) }}{% endif %}
+{{ pager('/you/follow-ups', paged, {'show': show}, '#follow-ups') }}
 {% endblock %}

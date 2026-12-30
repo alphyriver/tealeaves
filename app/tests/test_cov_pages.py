@@ -110,6 +110,21 @@ def test_a_failed_job_names_who_it_was_about_and_try_again_requeues_it(conn):
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (by_chat,)).fetchone()[0] == "failed"
 
 
+def test_needs_a_look_says_how_many_failed_when_it_lists_fewer(conn):
+    """#600: with 25 failed jobs Overview said 25 and Status listed 20, without a word on the others."""
+    for i in range(20):
+        _job(conn, "classify", key=f"k{i}")
+    conn.commit()
+    client = _client()
+    page = client.get("/status").text
+    assert page.count("/retry") == 20 and "The newest" not in page
+    _job(conn, "classify", key="k20")
+    conn.commit()
+    page = client.get("/status").text
+    assert page.count("/retry") == 20 and "The newest 20 of 21 jobs that failed." in page
+    assert "21 jobs failed" in client.get("/").text
+
+
 def test_a_failed_job_drops_off_once_the_same_work_has_finished(conn):
     redone = _job(conn, "topics", scope='{"person_id": 1}', key="topics-p1", error="old failure")
     _job(conn, "topics", status="done", scope='{"person_id": 1}', key="topics-p1")  # the same work, finished since

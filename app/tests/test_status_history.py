@@ -1,5 +1,5 @@
 """Status takes in the Telegram pull history (#37): what started each pull, how far a running one has got,
-the latest few imports with the rest on /import/history (50 to a page), and step notes that say what they wait for.
+the latest few imports with the rest on /import/history (with pages), and step notes that say what they wait for.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
@@ -67,27 +67,28 @@ def test_status_links_to_no_list_when_everything_fits(conn):
     assert 'href="/import/history"' not in _get("/chats").split('data-key="imports"')[1].split("</section>")[0]
 
 
-def test_the_full_list_pages_at_fifty_and_keeps_the_filter_in_the_url(conn):
+def test_the_full_list_has_pages_and_keeps_the_filter_in_the_url(conn):
     _imports(conn, 110)
     _imports(conn, 3, source="desktop_json")
     conn.commit()
     page = _get("/import/history?page=2")
-    assert page.count("data-import=") == 50
-    assert "51–100 of 113" in page
-    assert 'href="/import/history?page=1" rel="prev">Previous</a>' in page and 'href="/import/history?page=3" rel="next">Next</a>' in page
-    assert re.search(r'href="/import/history\?page=2" aria-current="page">2</a>', page)
+    assert page.count("data-import=") == 20
+    assert "Showing 21 to 40 of 113" in page
+    assert ('href="/import/history#imports" rel="prev">Previous</a>' in page
+            and 'href="/import/history?page=3&amp;rows=20#imports" rel="next">Next</a>' in page)
+    assert re.search(r'href="/import/history\?page=2&amp;rows=20#imports" aria-current="page">2</a>', page)
 
     assert '<p class="crumb"><a href="/import">Import</a></p>' in page  # the menu marks Import too, as it's under /import
     assert re.search(r'href="/import" aria-current="page">\s*<span>Import<', page)
 
     uploads = _get("/import/history?show=uploads")
-    assert uploads.count("data-import=") == 3 and "1–3 of 3" in uploads
+    assert uploads.count("data-import=") == 3
     assert 'aria-current="page">Uploaded exports</a>' in uploads
-    assert 'aria-label="Pages"' in uploads and "Next</a>" not in uploads.split('aria-label="Pages"')[1]
+    assert 'aria-label="Pages"' not in uploads
 
     pulls = _get("/import/history?show=pulls&page=99")  # past the end: the last page
-    assert "101–110 of 110" in pulls and 'href="/import/history?show=pulls&amp;page=2" rel="prev"' in pulls
-    assert _get("/import/history?show=nonsense").count("data-import=") == 50  # an unknown filter shows everything
+    assert "Showing 101 to 110 of 110" in pulls and 'show=pulls&amp;page=5&amp;rows=20#imports" rel="prev"' in pulls
+    assert _get("/import/history?show=nonsense").count("data-import=") == 20  # an unknown filter shows everything
 
 
 def test_the_full_list_when_empty(conn):

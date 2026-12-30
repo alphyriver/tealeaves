@@ -22,7 +22,8 @@ Free text, such as a conversation or a summary, goes out only while every privac
 3. In Settings, Sharing, set Sending to an outside model to Yes, then choose which jobs it does under Where each job runs.
     A monthly budget limits the tokens.
 4. The first request of each kind waits on the Requests page. Preview shows exactly what would be sent. Approve sends it,
-    and can let that kind go without asking for 30 days.
+    and can let that kind go without asking for 30 days. That approves the others of that kind that are waiting too, and the
+    page says how many there are.
 
 Answers come back with the stand-ins turned into names again on your server.
 

@@ -60,6 +60,7 @@ main > * { max-width: var(--measure); }
 main > .pg { max-width: var(--page); }  /* page numbers are as wide as their list (#384) */
 main > .transcript + .pg { max-width: var(--measure); }
 main > section.wide:has(.sent) + .pg { max-width: 60rem; }
+main > .logentry + .pg { max-width: 54rem; }
 main > table, main > form:has(table), main > .wide, main > .masthead, main > .withlist { max-width: var(--page); }
 
 /* The masthead: a breadcrumb where there is a way back, the title, and the page's own switches beside it. */
@@ -393,11 +394,17 @@ details[open]::details-content { opacity: 1; transform: none; transition: opacit
 #main:focus { outline: none; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* Page numbers under a long table, and the filter links above it. */
+/* The footer of a long list (#600), and the filter links above it. */
 .pg { display: flex; gap: 0.75rem 1.25rem; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 0.75rem; font: 0.875rem var(--sans); }
 .pg div { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; }
+.pg form { margin: 0; }
+.pg + .key { margin-top: 1rem; }
 .pg a, .pg .gap { display: inline-flex; min-width: 40px; min-height: 40px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 3px; text-decoration: none; }
-.pg a[aria-current] { background: var(--sencha); color: var(--paper); }
+.pg button { min-width: 40px; min-height: 40px; padding: 0 6px; border-color: transparent; color: var(--sencha); }
+.pg button:hover { border-color: var(--sencha); }
+.pg a[aria-current], .pg button[aria-current] { background: var(--sencha); color: var(--paper); }
+.pg form span { margin-right: 0.25rem; }
+.pg .fold { display: none; }
 .pg a[aria-disabled] { color: var(--ink-soft); opacity: 0.6; pointer-events: none; }
 
 .inline-form { display: flex; gap: 0.5rem 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.75rem 0; }
@@ -507,6 +514,7 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .sent .note-line { display: block; font-size: 0.85rem; color: var(--ink-soft); }
 .sent .narrow { display: none; }
 main > section.wide > .pg { max-width: 60rem; }
+main > section.wide > .asks + .pg { max-width: 56rem; }
 .privacy-table .size { text-align: right; white-space: nowrap; }
 .privacy-table td.name + td { overflow-wrap: anywhere; }  /* the name of a setting has no space to break at */
 .sample { display: grid; grid-template-columns: max-content 1fr; gap: 0.6rem 1.25rem; margin: 0 0 0.75rem; max-width: var(--measure); }
@@ -830,7 +838,12 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .showfind .find label { flex: none; }
   .chatlist td.num { text-align: left; }
   .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: calc(36px + 0.7rem); }  /* under the name */
-  .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
+  .pg a, .pg .gap, .pg button { min-width: 44px; min-height: 44px; }
+  nav.pg { gap: 0.25rem; }  /* the count, the pages and the rows, each on a line of its own */
+  nav.pg > * { flex-basis: 100%; }
+  .pg .mid { display: none; }
+  .pg .fold { display: inline-flex; }
+  .pg .gap { min-width: 1.25rem; padding: 0; }
 }
 /* From one page to the next, a cross-fade where the browser has cross-document view transitions; the menu stays
    still. The browser takes no presses during it, so the second of two quick ones does nothing on the new page. Other
@@ -942,8 +955,9 @@ main.door .lede { font-size: 1.15rem; }
 .signed-out-bar a { font-weight: 500; }
 body.signed-out main, body.signed-out .menu ol { filter: grayscale(0.75); }  /* out of date, and still readable: fading it took the text under AA contrast */
 
-/* A user (#190) reads and changes nothing: the server refuses every change, and the controls aren't shown. */
-body.read-only main form[method="post"], body.read-only main [hx-post] { display: none; }
+/* A user (#190) reads and changes nothing but how many rows their own lists show (#600): the server refuses every other change
+   (signin.USER_POSTS), and its controls aren't shown. */
+body.read-only main form[method="post"]:not([action="/rows"]), body.read-only main [hx-post] { display: none; }
 .set .how code { overflow-wrap: anywhere; }
 
 /* Tags: a word saying how a line was made (Overview, #222) or how far a metric is checked (Checks, #228). Outlined,
