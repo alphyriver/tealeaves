@@ -12,6 +12,7 @@ from test_check_jobs import keys  # noqa: E402, F401 - a fixture
 from test_labels import _anon, _out  # noqa: E402
 from test_names_as_written import nfd  # noqa: E402
 
+from tealeaves import config as cfg  # noqa: E402
 from tealeaves.check_jobs import name_left  # noqa: E402
 from tealeaves.privacy import anonymiser as an  # noqa: E402
 
@@ -58,6 +59,27 @@ def test_the_words_of_a_name_that_is_stored_with_a_low_line(conn, nobody):
     a = nobody()
     tok = a.person_token(pid)
     assert a.clean_text("pellix, Quellmark, pellix quellmark, big pell", False)[0] == f"{tok}, {tok}, {tok}, {tok}"
+
+
+def test_a_name_that_is_also_a_saved_find(conn, nobody):
+    ids = [_person(conn, "Pellix", nicknames=["Sunny-Day"]), _person(conn, "Vexmar", username="orvex_quill")]
+    a = nobody()
+    for find in ("Sunny-Day", "orvex_quill"):
+        a.token_for("person", find, "presidio")
+    a._names = None
+    sunny, user = map(a.person_token, ids)
+    assert a.known_left("sunny day") and a.known_left("orvex quill")
+    assert a.clean_text("sunny day, orvex quill", False)[0] == f"{sunny}, {user}"
+
+
+@pytest.mark.parametrize("name,text", [
+    ("zorb_2024", "back in 2024"), ("unknown_user", "an unknown user"), ("In-A Kimmo", "live in a flat"), ("In_A Kimmo", "live in a flat"),
+])
+def test_words_that_say_nothing_about_who_stay(conn, nobody, name, text):
+    pid = _person(conn, name)
+    a = nobody()
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert a.clean_text(f"ok {name}", False)[0] == f"ok {a.person_token(pid)}"
 
 
 def test_what_a_low_line_was_part_of_still_counts(conn, nobody):
@@ -112,6 +134,41 @@ def test_a_name_written_as_one_of_two_people_have_it(conn, nobody):
     for form in (str, nfd):
         assert a.clean_text(form("Ana Hill, ANA-HILL, ana_hill, @ana_hill, ana - hill, é"), False)[0] == \
             f"{spaced}, {joined}, {user}, {user}, {spaced}, é"
+
+
+@pytest.mark.parametrize("names", [("Orvex_Quill", "Orvex Quill"), ("Orvex Quill", "Orvex_Quill")])
+def test_two_people_in_either_order(conn, nobody, names):
+    ids = {n: _person(conn, n) for n in names}
+    a = nobody()
+    toks = {n: a.person_token(pid) for n, pid in ids.items()}
+    assert a.clean_text("Orvex Quill; orvex_quill; Orvex", False)[0] == \
+        f"{toks['Orvex Quill']}; {toks['Orvex_Quill']}; {toks['Orvex Quill']}"
+
+
+def test_a_part_of_a_name_and_a_whole_one(conn, nobody):
+    joined, parts = _person(conn, "Mei-Ling"), _person(conn, "Mei Ling Orvex")
+    a = nobody()
+    assert a.clean_text("Mei Ling, Mei-Ling", False)[0] == f"{a.person_token(parts)}, {a.person_token(joined)}"
+
+
+@pytest.mark.parametrize("kind", ["person", "place", "org"])
+def test_a_known_name_comes_before_a_saved_find(conn, nobody, kind):
+    ids = [_person(conn, "Mei Ling Orvex"), _person(conn, "Rose Hill")]
+    a = nobody()
+    a.c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"me": {"names": ["Zub Quorl"]}}))
+    for find in ("Mei-Ling", "Rose-Hill", "Zub-Quorl", "Rose - Hill"):
+        a.token_for(kind, find, "presidio")
+    a._names = None
+    mei, rose = map(a.person_token, ids)
+    assert a.clean_text("Mei-Ling, Mei Ling; Rose-Hill, rose - hill; Zub-Quorl, zub quorl", False)[0] == \
+        f"{mei}, {mei}; {rose}, {rose}; Self, Self"
+
+
+def test_of_two_saved_finds_the_one_that_is_written_so(conn, nobody):
+    a = nobody()
+    one, two = a.token_for("person", "Orvex Quill", "presidio"), a.token_for("place", "Orvex-Quill", "presidio")
+    a._names = None
+    assert a.clean_text("Orvex-Quill, Orvex Quill", False)[0] == f"{two}, {one}"
 
 
 # ---------- a find with a bracket inside it ----------

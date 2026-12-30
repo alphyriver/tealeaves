@@ -969,6 +969,11 @@ def _name_parts(name: str) -> tuple[set[str], set[str]]:
     return forms, exact
 
 
+def _says_who(form: str) -> bool:
+    """Whether a part of a name holds a word that can say whose it is: not only numbers and words such as "in" and "a"."""
+    return any(not w.isdigit() and w not in STOPWORDS for w in re.split("[ _-]+", form.lower()) if w)
+
+
 CHAT_TITLE = "chat-title:"  # with the chat's id, what the stand-in of someone known only by it is saved for: never the name
 
 
@@ -1123,6 +1128,8 @@ class Anonymiser:
         exact: set[str] = set()  # surnames that are also everyday words: matched only when capitalised
         usernames: set[str] = set()
         names_too: set[str] = set()  # the names in entries that aren't usernames
+        no_words: set[str] = set()   # those of them in which a _ or a - is no space all the same
+        made_up: set[tuple[str, str]] = set()  # (a form that no name is stored with, its stand-in)
         rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
         handles = self.conn.execute(
             "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall()
@@ -1135,9 +1142,19 @@ class Anonymiser:
             if re.fullmatch(r"unknown(?:\s+\S+)?", name.strip(), re.IGNORECASE):
                 return
             forms, surnames = _name_parts(name)
-            if "_" in name:  # its words count too when a _ is all that is between them (#651)
-                stored, name = (_LOW_LINES.sub(" ", n) for n in (stored, name))
-                forms, surnames = (a | b for a, b in zip((forms, surnames), _name_parts(name)))
+            # A part that is only words such as "in" and "a" is read with the signs it has: "In-A" is in no "in a"
+            no_words.update(f for f in forms if f != name.strip() and not _says_who(f))
+            if (spaced := _LOW_LINES.sub(" ", name)) != name:  # its words count too when a _ is all that is between them (#651)
+                if re.fullmatch(r"unknown \S+", spaced.strip(), re.IGNORECASE):  # "unknown_user", in no "unknown user"
+                    entries.append((name.strip(), tok))
+                    no_words.add(name.strip())
+                    return
+                more, surnames_too = _name_parts(spaced)
+                surnames |= surnames_too
+                made = {f for f in more - forms if _says_who(f)}
+                made_up.update((f.lower(), tok) for f in made)
+                forms |= made
+                stored, name = _LOW_LINES.sub(" ", stored), spaced
             exact.update(surnames)
             if stored != name:  # "Lệ" has four characters with its accents apart: enough to be matched in any case
                 longer = {composed(f) for f in _name_parts(stored)[0]} - forms
@@ -1203,9 +1220,10 @@ class Anonymiser:
             log.warning("%d saved finds can't be decrypted with this pseudonym.key, so they can't be replaced",
                         unreadable)
         known = {e[0].lower() for e in entries + saved}
-        # The names in which a _ or a - is no space (name_finder): a username that is nobody's name, and a find such as "pick-up"
-        self._as_one = (usernames - names_too) | {
-            v for v, *_x in saved if all(w in STOPWORDS or ordinary_phrase(w) for w in re.split("[ _-]+", v.lower()))}
+        # The names in which a _ or a - is no space (name_finder): usernames and finds such as "pick-up", unless one is
+        # also a name or a find that is none of that
+        ordinary = {v for v, *_x in saved if all(w in STOPWORDS or ordinary_phrase(w) for w in re.split("[ _-]+", v.lower()))}
+        self._as_one = (usernames | ordinary) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
         entries = [(f, tok, "known", "person") for f, tok in entries] + saved
         entries.sort(key=lambda e: -len(e[0]))
@@ -1215,7 +1233,7 @@ class Anonymiser:
         out += [(given_name_finder(g), tok, "known", "person") for g, tok in given]
         self._surfaces = entries + [(f, tok, "known", "person") for f, tok in in_apart]
         self._names_apart = None
-        self._written = {(f.lower(), tok) for f, tok, *_x in entries}
+        self._written = {(f.lower(), tok) for f, tok, *_x in entries} - made_up
         like = {form for f, *_x in entries if (form := _like_a_stand_in(f.lstrip("@")))}
         self._like_stand_ins = like and like - {t for t, in self.conn.execute(
             "SELECT lower(token) FROM pseudonyms WHERE lower(token) = ANY(%s)", (list(like),))}
@@ -1350,9 +1368,9 @@ class Anonymiser:
         spans = [(m.start(), m.end(), kind, tok, src) for m, tok, src, kind in self._known_matches(text, accents_apart)
                  if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
                  and not (src == "saved" and _inside(m.start(), m.end(), guarded))]
-        # Of two people whose names differ only in the signs between their words, the one whose name is written so (#652):
-        # _apply takes the first of spans in the same place
-        return sorted(spans, key=lambda x: (composed(text[x[0]:x[1]]).lower(), x[3]) not in self._written)
+        # _apply takes the first of spans in the same place: a known name before a saved find, and of two people whose names
+        # differ only in the signs between their words, the one whose name is written so (#652)
+        return sorted(spans, key=lambda x: (x[4] == "saved", (composed(text[x[0]:x[1]]).lower(), x[3]) not in self._written))
 
     def _fixed_spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
         """The part of _spans that is the same for everyone: the towns and the patterns."""
