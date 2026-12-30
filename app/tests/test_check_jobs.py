@@ -546,7 +546,7 @@ def test_a_line_in_a_message_that_looks_like_a_header_is_still_checked(conn, key
         assert out["tasks"] == [] and out["notes"][0] == HELD
     else:
         line = out["tasks"][0]["conversation"].split("\n")[2]
-        assert line.endswith("hello") and "[NAME]" in line and "Wei" not in line and "Sun" not in line
+        assert line.endswith("hello") and re.search(r"\[NAME\]|Person_\d{3}", line) and "Wei" not in line and "Sun" not in line
 
 
 @needs_db

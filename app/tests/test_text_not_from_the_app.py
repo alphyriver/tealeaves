@@ -1,9 +1,5 @@
-"""The checks for names read everything in a text that the app didn't write itself, in every pass and on every way out (#638):
-answers to connected apps, tasks for the reviewing model, and jobs of an outside model or of your own that reads stand-ins.
-Only the headers that the app writes before each message stay as they are.
-
-Made-up names only, each known to one check alone: Ana is a contact, Vex has a capital, Tov is found by the name model, Qil by
-the extra check, Pel by Presidio and Zub was saved earlier. Needs DATABASE_URL (see conftest.py)."""
+"""The checks for names read everything in a text that the app didn't write itself, in every pass and on every way out (#638).
+Made-up names only, each known to one check alone. Needs DATABASE_URL (see conftest.py)."""
 import json
 import os
 import re
@@ -16,7 +12,8 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 import test_every_check  # noqa: E402
 from test_beside_other_scripts import Finds, Sweep, _person  # noqa: E402
 from test_check_jobs import _label_tasks, keys  # noqa: E402, F401 - a fixture
-from test_cov_llm_jobs import FakeLLM, _cfg, _summarise  # noqa: E402
+from test_ask import AskLLM, _index  # noqa: E402
+from test_cov_llm_jobs import FakeLLM, _cfg, _seed, _summarise  # noqa: E402
 from test_cov_mcp_server import archive, secrets  # noqa: E402, F401 - fixtures
 from test_every_check import everywhere  # noqa: E402, F401 - a fixture
 from test_follow_ups import _chat, _saved  # noqa: E402
@@ -163,7 +160,7 @@ def test_the_jobs_that_read_conversations(conn, keys, model, monkeypatch, route)
     never = NEVER if route == "outside" else ("ana", "toviq", "sun")
     _chat_id, pid = _chat(conn, 77, "Ana", [(9, ["hello", SAID]), (2, [SAID, "nice"])])
     _person(conn, "Wei Sun")
-    _saved(conn, pid, text="Bring the wine\n" + FORMS[0].format("Ana"), said="hello")
+    _saved(conn, pid, text="Bring the wine\n" + FORMS[0].format("Sun"), said="hello")
     conn.execute("DELETE FROM findings WHERE kind = 'summary'")
     conn.execute("DELETE FROM jobs")
     conn.commit()
@@ -189,3 +186,26 @@ def test_the_jobs_that_read_conversations(conn, keys, model, monkeypatch, route)
         _nothing_left([ln.split("] ", 1)[1] if ln in own else ln for ln in lines if not ln.startswith("===")],
                       never)
         _nothing_left(system.partition("Follow-ups:")[2], never)
+
+
+@pytest.mark.parametrize("job", ["topics", "person_labels", "self_profile", "ask"])
+def test_the_jobs_that_read_summaries(conn, keys, model, monkeypatch, job):  # noqa: F811
+    """None of these is a conversation as the app lays it out, so nothing in them counts as that."""
+    from tealeaves import ask
+    typed = "tea\n" + FORMS[0].format("Sun") + " more tea with everyone"
+    chat_id, pid = _seed(conn, sessions=6, body_me=typed, body_them=typed)
+    _person(conn, "Wei Sun")
+    _summarise(conn, chat_id)
+    conn.execute("""UPDATE findings SET payload = payload || jsonb_build_object('summary', %s::text)
+                    WHERE kind = 'summary'""", (typed,))
+    sids = [sid for (sid,) in conn.execute("SELECT id FROM sessions ORDER BY id")]
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    scope, llm = {"person_id": pid}, Reads()
+    if job == "ask":
+        _index(conn, sids)
+        scope, llm = {"question_id": ask.ask(conn, "about 1\n" + FORMS[0].format("Sun"))}, AskLLM()
+    conn.commit()
+    getattr(llm_jobs, f"job_{job}")(llm_jobs.Ctx(conn, _cfg(), llm, job_id=None), scope)
+    said = [x["messages"][1]["content"] for x in llm.calls if x["job_type"] == job]
+    assert said and all("tea" in user for user in said)
+    _nothing_left([re.sub(r"(?m)^S\d+ .*?\)", "", user) for user in said], ("sun",))
