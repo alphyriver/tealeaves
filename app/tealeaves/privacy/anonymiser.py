@@ -189,6 +189,7 @@ def _short_name_fits(text: str, s: int, e: int) -> bool:
 
 # What is written between the words of a name: a space, a _ or a -, one or more
 _BETWEEN_WORDS = re.compile(r"(?<=[^ _-])[ _-]+(?=[^ _-])")
+_SIGNS_AROUND = re.compile(r"([ _-]*)(.*?)([ _-]*)", re.DOTALL)
 _LOW_LINES = re.compile("(?<=[^ _-])_+(?=[^ _-])")
 
 
@@ -199,11 +200,16 @@ def name_finder(name: str, any_case: bool = True, spaces: bool = True) -> NameFi
     #651). spaces: False for a username, or a find that is an ordinary phrase, where one written without a space isn't read
     as one with it: "call_me" is in no "call me"."""
     flags = re.IGNORECASE if any_case else 0
-    words = _BETWEEN_WORDS.split(name)
     signs = ["[ _-]+" if spaces or " " in run else "[_-]+" for run in _BETWEEN_WORDS.findall(name)]
-    # Signs at an end of it, as in "- Ana", have a limit, as a long row of them would be read again from each one (#652)
-    escaped = [re.escape(w).replace(r"\ ", "[ _-]{1,9}") for w in words]
-    written = "".join(w + sign for w, sign in zip(escaped, [*signs, ""]))
+    before, name_only, after = _SIGNS_AROUND.fullmatch(name).groups()
+    written = "".join(re.escape(w) + sign for w, sign in zip(_BETWEEN_WORDS.split(name_only), [*signs, ""]))
+    # Signs with a space at an end of it, as in "- Ana", are only looked for: at least as many, of any kind. To take them in,
+    # a long row would be read again from each one (#652).
+    if not name_only:
+        written = f"[ _-]{{{len(before)},}}" if " " in before else re.escape(before)
+    else:
+        written = (f"(?<=[ _-]{{{len(before)}}})" if " " in before else re.escape(before)) + written
+        written += f"(?=[ _-]{{{len(after)}}})" if " " in after else re.escape(after)
     if UNSPACED.search(name):
         return NameFinder(re.compile(written, flags), AS_IT_IS)
     short = sum(ch.isalpha() for ch in name) <= SHORT
@@ -292,6 +298,12 @@ def run_together(name: str) -> str | None:
     return joined if joined != name.strip() and _RUN_TOGETHER.fullmatch(joined) else None
 
 
+def _like_a_stand_in(name: str) -> str | None:
+    """A name with the form of a numbered stand-in, whichever signs it has, as that is written in lower case: "person_002"."""
+    form = _BETWEEN_WORDS.sub("_", name.strip()).lower()
+    return form if _NUMBERED.fullmatch(form) else None
+
+
 def names_in(text: str, names) -> bool:
     """Whether any of names is in text, found as the anonymiser finds a known name. A stand-in holds none: "Person" isn't in
     "Person_002" (#652), unless a name is written like one itself."""
@@ -299,10 +311,12 @@ def names_in(text: str, names) -> bool:
     for form in [composed, apart] if has_loose_accents(text) else [composed]:
         read = readings(form(text))
         stand_ins = [m.span() for m in TOKEN_RE.finditer(read[AS_IT_IS])]
+        starts = [s for s, _e in stand_ins]
         for n in names:
-            passed = [] if _NUMBERED.fullmatch(n.strip()) else stand_ins
-            if any(not _inside(*m.span(), passed) for m in name_finder(form(n)).find(read)):
-                return True
+            for m in name_finder(form(n)).find(read):
+                at = bisect_right(starts, m.start()) - 1  # the last stand-in that starts at or before it
+                if at < 0 or m.end() > stand_ins[at][1] or _like_a_stand_in(n):
+                    return True
     return False
 
 
@@ -508,14 +522,24 @@ def _in_brackets(text: str, s: int, e: int) -> tuple[int, int]:
     return (s, e) if _OF_A_HEADER.match(m.group(1)) else m.span(1)
 
 
+# What parts the words of a find with a square bracket inside it: what STRUCTURE_RE finds, and the words of a line header
+_PARTS_A_FIND = re.compile(r"[\n\r\[\]<>]|:(?=\s|\Z)|\bDay -?\d+\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:\d{2}\b")
+
+
 def _around_brackets(text: str, s: int, e: int) -> list[tuple[int, int]]:
-    """The words on each side of the square brackets inside text[s:e], a find that reaches past one (#651). None for a find
-    without one, nor for a side that is of a line header."""
+    """The words on each side of the square brackets inside text[s:e], a find that reaches past one (#651), without the signs
+    and spaces at their ends. None for a find without a bracket."""
     if not re.search(r"[\[\]]", text[s:e]):
         return []
-    sides = [(s + m.start(), m.group(0)) for m in re.finditer(r"[^\[\]]+", text[s:e])]
-    return [(b + len(side) - len(side.lstrip()), b + len(side.rstrip())) for b, side in sides
-            if side.strip() and not _OF_A_HEADER.match(side.strip())]
+    edges = [s, *(s + at for m in _PARTS_A_FIND.finditer(text[s:e]) for at in m.span()), e]
+    out = []
+    for start, end in zip(edges[::2], edges[1::2]):
+        while start < end and unicodedata.category(text[start])[0] in "PSZ":
+            start += 1
+        while start < end and unicodedata.category(text[end - 1])[0] in "PSZ":
+            end -= 1
+        out += [(start, end)] if start < end else []
+    return out
 
 
 def starts_sentence(text: str, s: int) -> bool:
@@ -1192,7 +1216,7 @@ class Anonymiser:
         self._surfaces = entries + [(f, tok, "known", "person") for f, tok in in_apart]
         self._names_apart = None
         self._written = {(f.lower(), tok) for f, tok, *_x in entries}
-        like = {bare for f, *_x in entries if _NUMBERED.fullmatch(bare := f.lower().lstrip("@"))}
+        like = {form for f, *_x in entries if (form := _like_a_stand_in(f.lstrip("@")))}
         self._like_stand_ins = like and like - {t for t, in self.conn.execute(
             "SELECT lower(token) FROM pseudonyms WHERE lower(token) = ANY(%s)", (list(like),))}
         self._saved = {(kind, value.lower()): tok for value, tok, _src, kind in saved}
@@ -1354,12 +1378,12 @@ class Anonymiser:
                     spans += [*around, (m.start(), m.end(), kind.lower(), f"[{kind}]", "regex")]
         return spans
 
-    def _bracket_sides(self, text: str, s: int, e: int, guarded: list[tuple[int, int]], view: ApartView | None
-                       ) -> list[tuple[int, int]]:
-        """What to replace of text[s:e], a find with a square bracket inside it, which is refused whole: the words on each side
+    def _bracket_sides(self, text: str, s: int, e: int, source: str, guarded: list[tuple[int, int]], view: ApartView | None
+                       ) -> list[tuple]:
+        """The spans for text[s:e], a find with a square bracket inside it, which is refused whole: the words on each side
         that aren't refused themselves. They aren't saved, as whose name each of them is can't be said (#651)."""
-        return [(b, end) for b, end in _around_brackets(text, s, e) if not refused_find(text[b:end], self.loc)
-                and not _inside(b, end, guarded) and not _mid_word(text, b, end, view)]
+        return [(b, end, "name", "[NAME]", source) for b, end in _around_brackets(text, s, e)
+                if not refused_find(text[b:end], self.loc) and not _inside(b, end, guarded) and not _mid_word(text, b, end, view)]
 
     def _spans(self, text: str, view: ApartView | None = None) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved. view: text's, when its
@@ -1393,8 +1417,8 @@ class Anonymiser:
             if named and _one_syllable(surface, view):
                 spans.append((s, e, "person", "[NAME]", "presidio"))
                 continue
-            if named and (sides := self._bracket_sides(text, s, e, guarded, view)):
-                spans += [(*side, "person", "[NAME]", "presidio") for side in sides]
+            if named and (sides := self._bracket_sides(text, s, e, "presidio", guarded, view)):
+                spans += sides
                 continue
             if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                           or _mid_word(text, s, e, view)):
@@ -1422,8 +1446,8 @@ class Anonymiser:
             if _one_syllable(surface, view):
                 spans.append((s, e, "person", "[NAME]", "name_model"))
                 continue
-            if sides := self._bracket_sides(text, s, e, guarded, view):
-                spans += [(*side, "person", "[NAME]", "name_model") for side in sides]
+            if sides := self._bracket_sides(text, s, e, "name_model", guarded, view):
+                spans += sides
                 continue
             if (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                     or _mid_word(text, s, e, view)):
@@ -1451,10 +1475,10 @@ class Anonymiser:
             for start, end in zip(edges[::2], edges[1::2]):
                 for b, e in _left_over(text, start, end):
                     if whose:
-                        chosen.append((b, e, "name", rest(text[b:e]) if rest else "[NAME]", s[4]))
+                        chosen.append((b, e, "name", "[NAME]", s[4]))
                     else:
                         chosen.append((b, e, *s[2:]))
-        chosen.sort(key=lambda s: s[0])
+        chosen = sorted((s, e, kind, rest(text[s:e]) if rest and kind == "name" else rep, src) for s, e, kind, rep, src in chosen)
         out, pos, reps = [], 0, []
         starts = {s[0] for s in chosen}
         for s, e, kind, rep, src in chosen:
@@ -1677,9 +1701,9 @@ class Anonymiser:
                 continue
             surface = surface[slice(*_in_brackets(surface, 0, len(surface)))]
             if _around_brackets(surface, 0, len(surface)):
-                spans += [(*side, "person", "[NAME]", "llm_sweep") for m in re.finditer(re.escape(surface), text)
+                spans += [side for m in re.finditer(re.escape(surface), text)
                           if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
-                          for side in self._bracket_sides(text, *m.span(), inside, view)]
+                          for side in self._bracket_sides(text, *m.span(), "llm_sweep", inside, view)]
                 continue
             if not (one := _one_syllable(surface, view)) and refused_find(surface, self.loc):
                 continue

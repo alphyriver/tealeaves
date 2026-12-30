@@ -84,6 +84,25 @@ def test_a_username_that_is_also_a_name_is_read_as_one(conn, nobody):
     assert a.clean_text("rose hill", False)[0] == a.person_token(pid)
 
 
+@pytest.mark.parametrize("name", ["- Vexo", "-  Vexo", "Vexo -", "_ Vexo -", "Vexo Quill - "])
+def test_signs_at_an_end_of_a_name_may_be_any_number(conn, nobody, name):
+    pid = _person(conn, "Pellix", nicknames=[name])
+    a = nobody()
+    word = name.strip(" _-").lower()
+    for n in (3, 10, 30):
+        for sign in "- _":
+            text = f"ok-{sign * n}{word}{sign * n}- ok"
+            assert a.known_left(text) and name_left(text, [name])
+            cleaned = a.clean_text(text, False)[0].replace(" ", "")  # a stand-in gets a space beside a _
+            assert cleaned == text.replace(word, a.person_token(pid)).replace(" ", ""), text
+
+
+def test_a_name_of_signs_alone(conn, nobody):
+    _person(conn, "- -")
+    a = nobody()
+    assert a.known_left("ok ---- ok") and not a.known_left("ok -- ok, a-b")
+
+
 # ---------- of two people, the one whose name is written so ----------
 
 def test_a_name_written_as_one_of_two_people_have_it(conn, nobody):
@@ -103,6 +122,9 @@ def test_a_name_written_as_one_of_two_people_have_it(conn, nobody):
     ("ok PELLIX [KIPP] ok", "PELLIX [KIPP", "ok [NAME] [[NAME]] ok"),
     ("[the] KIPP", "[the] KIPP", "[the] [NAME]"),
     ("x [Day 3 Sun 18:00] KIPP", "[Day 3 Sun 18:00] KIPP", "x [Day 3 Sun 18:00] [NAME]"),
+    ("[PELLIX]: KIPP\nZUB", "PELLIX]: KIPP\nZUB", "[[NAME]]: [NAME]\n[NAME]"),
+    ("the PELLIX Sun 18:00 [KIPP]", "PELLIX Sun 18:00 [KIPP", "the [NAME] Sun 18:00 [[NAME]]"),
+    ("ok [PELLIX](KIPP, ok", "PELLIX](KIPP,", "ok [[NAME]]([NAME], ok"),
 ])
 def test_a_find_that_reaches_past_a_bracket(conn, keys, monkeypatch, gate_open, check, text, find, out):  # noqa: F811
     a = _anon(conn, monkeypatch, **{"presidio": (), "model": (), "sweep": (), check: (find,)})
@@ -114,6 +136,14 @@ def test_a_header_that_the_app_wrote_is_kept(conn, keys, monkeypatch, gate_open)
     find = "Sun 18:00] KIPP"
     a = _anon(conn, monkeypatch, presidio=(find,), model=(find,), sweep=(find,))
     assert a.clean_text("[Day 3 Sun 18:00] KIPP", True)[0].startswith("[Day 3 Sun 18:00] ")
+
+
+@pytest.mark.parametrize("check", ["presidio", "model", "sweep"])
+def test_the_words_beside_a_bracket_are_put_back(conn, keys, monkeypatch, gate_open, check):  # noqa: F811
+    text = "ok [Pellix][kipp] and [Pellix]"
+    a = _anon(conn, monkeypatch, **{"presidio": (), "model": (), "sweep": (), check: ("Pellix][kipp",)})
+    out = a.pseudonymise(text, "local:test", sweep=True, caps=True, numbered=True)
+    assert out.payload == "ok [[NAME_1]][[NAME_2]] and [[NAME_1]]" and out.put_back(out.payload) == text
 
 
 # ---------- a number that somebody typed ----------
@@ -135,7 +165,14 @@ def test_a_contact_named_like_a_stand_in_holds_nothing_back(name):
 
 
 def test_a_name_that_takes_in_a_stand_in_or_is_written_like_one_still_counts():
-    assert name_left("Self Vexmar came", ["Self Vexmar"]) and name_left("met Person_007", ["Person_007"])
+    assert name_left("Self Vexmar came", ["Self Vexmar"])
+    assert all(name_left("met Person_007", [f"Person{sign}007"]) for sign in SIGNS)
+
+
+def test_a_contact_named_like_a_number_is_replaced(conn, nobody):
+    pid = _person(conn, "Person 907")
+    a = nobody()
+    assert a.known_left("met person_907, Person_907") and a.clean_text("met Person_907", False)[0] == f"met {a.person_token(pid)}"
 
 
 # ---------- how fast ----------
@@ -146,5 +183,6 @@ def test_a_long_row_of_signs_takes_no_longer(name):
     for row in ("-" * 60_000, " " * 60_000, "- " * 30_000, "_-" * 30_000):
         for text in (f"hill, ana{row}x", f"hill ana {row}hil"):
             list(an.name_finder(name).find(an.readings(text)))
+    assert not name_left("Person_002 " * 20_000, ["Person"])
     assert time.perf_counter() - start < 5
     assert name_left("Ana" + "-" * 60_000 + "Hill", ["Ana - Hill"])
