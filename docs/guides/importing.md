@@ -12,8 +12,12 @@ be used together. WhatsApp and Instagram exports are planned.
 
 If an upload breaks off, upload the export again. The half that was saved is deleted by itself within a quarter of an hour.
 
-Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
+Importing the same export again does nothing, and a newer one adds only new and edited messages. A message deleted in
+Telegram since then stays in tealeaves. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
+
+By default, channels, bots and groups of more than 50 members are skipped. To change that, use "Also import" and "Largest group
+to analyse" under Settings, Importing (`filters.include_channels`, `filters.include_bots` and `filters.group_size_limit`).
 
 **An export of one chat** (the chat's menu, Export chat history) doesn't say who you are. **Upload only exports you made
 yourself.** While tealeaves doesn't know you yet, it takes the sender of a one-to-one chat who isn't the chat as you, and
@@ -29,7 +33,9 @@ does nothing, and a one-to-one export alone never joins people.
 
 This happens when the first export uploaded was someone else's. Deleting its chats removes their messages, but the sender
 stays counted as you, also in later imports. Nothing on the pages undoes that yet. On a new install, start again with an
-empty database. **This deletes everything stored in it**, settings and accounts made on the pages included:
+empty database.
+
+> **This deletes everything in the database**, settings and accounts made on the pages included.
 
 ```bash
 docker compose stop api worker importer mcp backup   # and grafana, if it runs

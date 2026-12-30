@@ -277,6 +277,14 @@ def _was_lan(record: dict) -> bool:
     return record.get("rules") == PLACE_RULES and bool(record.get("was_lan") or record.get("place") == "lan")
 
 
+def ever_at_home(conn) -> bool:
+    """Whether your own model or the embedding model was ever seen on your network, by the worker's records. For what the
+    pages say, and never for what is sent."""
+    from .. import config as cfg
+
+    return bool(_homes(cfg.get_state(conn, PLACE_KEY) or {})) or _was_lan(cfg.get_state(conn, EMBED_KEY) or {})
+
+
 def _kept(conn, key: str, base: str, alias: str) -> str | None:
     """The place in a record about this gateway and model, when it is current. For your own model, outside
     holds however old it is, since it says what that model may not read."""
@@ -861,6 +869,12 @@ REASONS = {
 }
 
 
-def reasons(st: dict) -> list[str]:
-    """Why the gate is shut, in words with no names or numbers from the chats."""
-    return [REASONS[(ch["key"], ch["state"])] for ch in st["checks"] if not ch["ok"]]
+NO_MODEL = "no language model is set up, so the extra check can't run"
+
+
+def reasons(st: dict, model: bool = True) -> list[str]:
+    """Why the gate is shut, in words with no names or numbers from the chats. model: False on an install that has none
+    (models.set_up), where it isn't at an outside address either (#587). It changes these words only, and never st."""
+    return list(dict.fromkeys(
+        NO_MODEL if not model and ch["key"] in ("extra_check", "reader") and ch["state"] != "off" else REASONS[(ch["key"], ch["state"])]
+        for ch in st["checks"] if not ch["ok"]))

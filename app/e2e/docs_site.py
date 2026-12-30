@@ -1,18 +1,24 @@
 """The docs website (zensical.toml, #380) in Chromium, at desktop width and at 390px, in light and in dark.
 
-    zensical build --strict                              # from the repository's folder: writes site/
+    python3 app/tools/docs_site.py config v0.13.0        # from the repository's folder, with the version in zensical.toml
+    python3 app/tools/docs_site.py config main
+    for kind in latest release next; do zensical build --strict --clean -f zensical-$kind.toml; done
     python -m e2e.docs_site --site ../site --out screenshots     # from the app folder; needs no database
 
 Opens every page and fails when one asks another site for anything, sets a cookie, logs an error, or is wider than the
-screen. Then it uses the search. Takes a picture of a few pages, and writes docs-site.md.
+screen, or when the search or the sitemap has a page twice or a heading that isn't there. Then it uses the search and the
+header by keyboard. The version menu is opened on the start page of all three kinds of website (#603). Takes a picture of a few pages, and writes docs-site.md.
 """
 from __future__ import annotations
 
 import argparse
 import functools
 import http.server
+import json
+import re
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 
 from e2e.screenshots import WIDTHS
@@ -31,19 +37,85 @@ def serve(folder: Path) -> http.server.ThreadingHTTPServer:
     return server
 
 
+def lists(site: Path) -> list[str]:
+    """What is wrong in the search's list and the sitemap: both come from the pages that were built, so a page left out of
+    the website, or two for one address, shows here and nowhere else."""
+    problems = []
+    found = [item["location"] for item in json.loads((site / "search.json").read_text(encoding="utf-8"))["items"]]
+    mapped = re.findall(r"<loc>(.*?)</loc>", (site / "sitemap.xml").read_text(encoding="utf-8"))
+    for name, places in (("search", found), ("sitemap", mapped)):
+        problems += [f"the {name} has {place or '/'!r} {n} times" for place, n in Counter(places).items() if n > 1]
+        if not places:
+            problems.append(f"the {name} is empty")
+    for place in found:
+        path, _, heading = place.partition("#")
+        page = site / path / "index.html"
+        if not page.is_file() or (heading and f'id="{heading}"' not in page.read_text(encoding="utf-8")):
+            problems.append(f"the search leads to /{place}, which isn't there")
+    return problems
+
+
+# What the version menu says on each kind of website, and the line above its pages.
+KINDS = {"latest": ("Latest", None), "release": (None, "These pages describe tealeaves"), "next": ("Next", "isn't released yet")}
+
+
+def version_menu(page, kind: str, phone: bool, picture: str) -> list[str]:
+    """What is wrong with the version menu on the page that is open: used by keyboard in the header, by touch in a phone's menu."""
+    bad = []
+    current, line = KINDS[kind]
+    banner = page.locator(".md-banner")
+    said = banner.inner_text() if banner.count() else ""
+    if (line not in said) if line else said:
+        bad.append("the line above the page is wrong")
+    if bool(page.locator('meta[name="robots"][content="noindex"]').count()) != (kind != "latest"):
+        bad.append("search engines are told the wrong thing")
+    menu = page.locator(".md-nav__source .versions" if phone else ".to-github-first .versions")
+    summary, links = menu.locator("summary"), menu.locator("a")
+    if phone:
+        page.locator('.md-header [data-md-component="drawer"]').click()
+        page.wait_for_timeout(400)   # the menu slides in
+        summary.click()
+    else:
+        summary.focus()
+        page.keyboard.press("Enter")
+    if not links.first.is_visible():
+        return [*bad, "the version menu doesn't open"]
+    page.screenshot(path=picture)
+    names = [text.split()[0] for text in links.all_inner_texts()]
+    marked = menu.locator('[aria-current="true"]').all_inner_texts()
+    if names[:2] != ["Next", "Latest"] or len(names) < 3 or not all(re.fullmatch(r"\d+\.\d+\.\d+", n) for n in names[2:]):
+        bad.append(f"the version menu lists {names}")
+    if len(marked) != 1 or marked[0].split()[0] != (current or names[2]) or marked[0].split()[0] not in summary.inner_text():
+        bad.append(f"the version menu marks {marked}, and says {summary.inner_text()!r}")
+    screen = page.viewport_size
+    for box in (links.first.bounding_box(), links.last.bounding_box()):
+        if box["x"] < 0 or box["x"] + box["width"] > screen["width"] or box["y"] + box["height"] > screen["height"]:
+            bad.append("the version menu goes off the screen")
+    page.keyboard.press("Escape")
+    if links.first.is_visible() or not summary.is_visible() or not summary.evaluate("(e) => e === document.activeElement"):
+        return [*bad, "Escape doesn't close the version menu alone, and go back to it"]
+    summary.click()
+    page.locator(".md-nav__title:visible" if phone else "article h1").first.click(position={"x": 5, "y": 5})
+    if menu.evaluate("(e) => e.open"):
+        bad.append("a click elsewhere doesn't close the version menu")
+    return bad
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--site", default="../site", help="the folder zensical build wrote")
+    p.add_argument("--site", default="../site", help="the folder with latest/, release/ and next/, as zensical build wrote them")
     p.add_argument("--out", default="screenshots", help="folder for the PNGs and docs-site.md")
     a = p.parse_args(argv)
-    site, out = Path(a.site).resolve(), Path(a.out)
+    sites, out = Path(a.site).resolve(), Path(a.out)
+    site = sites / "latest"   # every page is looked at once: the other two differ in the version menu and the line at the top
     out.mkdir(parents=True, exist_ok=True)
     pages = sorted(str(f.parent.relative_to(site)).strip(".") for f in site.rglob("index.html"))
-    server = serve(site)
-    home = f"http://127.0.0.1:{server.server_port}/"
+    servers = {kind: serve(sites / kind) for kind in KINDS}
+    homes = {kind: f"http://127.0.0.1:{server.server_port}/" for kind, server in servers.items()}
+    home = homes["latest"]
 
     from playwright.sync_api import sync_playwright
-    problems = []
+    problems = lists(site)
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for width_name, (w, h) in WIDTHS.items():
@@ -53,7 +125,7 @@ def main(argv=None) -> int:
                 page = context.new_page()
                 at = [""]
                 where = f"{width_name}, {scheme}"
-                page.on("request", lambda r: None if r.url.startswith((home, "data:", "blob:")) else problems.append(
+                page.on("request", lambda r: None if r.url.startswith((*homes.values(), "data:", "blob:")) else problems.append(
                     f"{at[0]} ({where}): asks for {r.url}"))
                 page.on("pageerror", lambda e: problems.append(f"{at[0]} ({where}): {e}"))
                 page.on("console", lambda m: m.type == "error" and problems.append(f"{at[0]} ({where}): {m.text}"))
@@ -68,6 +140,14 @@ def main(argv=None) -> int:
                     page.screenshot(path=str(out / f"docs-{name}{'-dark' if scheme == 'dark' else ''}-{width_name}.png"))
                 at[0] = "the search"
                 page.goto(home, wait_until="networkidle")
+                if (title := page.locator("article h1").inner_text()) and not title.startswith("Quick start"):
+                    problems.append(f"the front address ({where}) shows {title!r}, not the quick start")
+                if width_name == "desktop":   # Tab goes through the header from left to right
+                    stops = page.evaluate("""[...document.querySelectorAll(".md-header :is(a, button, input, [tabindex])")]
+                        .map((e) => (e.matches("input") ? e.closest("form") : e).getBoundingClientRect())
+                        .filter((box) => box.width).map((box) => Math.round(box.x))""")
+                    if len(set(stops)) < 4 or stops != sorted(stops):
+                        problems.append(f"the header ({where}) isn't in the order that Tab follows: {stops}")
                 page.keyboard.press("/")
                 page.keyboard.type("reverse proxy")
                 try:
@@ -77,11 +157,17 @@ def main(argv=None) -> int:
                 except Exception as e:  # any reason: the page then says what it shows instead
                     problems.append(f"the search ({where}) doesn't find the reverse proxy guide: {type(e).__name__}")
                 page.screenshot(path=str(out / f"docs-search{'-dark' if scheme == 'dark' else ''}-{width_name}.png"))
+                for kind, address in homes.items():
+                    at[0] = f"the start page of {kind}"
+                    page.goto(address, wait_until="networkidle")
+                    picture = out / f"docs-versions-{kind}{'-dark' if scheme == 'dark' else ''}-{width_name}.png"
+                    problems += [f"{at[0]} ({where}): {x}" for x in version_menu(page, kind, width_name != "desktop", str(picture))]
                 if context.cookies():
                     problems.append(f"({where}): cookies {[c['name'] for c in context.cookies()]}")
                 context.close()
         browser.close()
-    server.shutdown()
+    for server in servers.values():
+        server.shutdown()
 
     lines = ["# The docs website", "", f"{len(pages)} pages, at {len(WIDTHS)} widths, in light and dark."]
     lines += [f"- {x}" for x in problems] or ["Nothing asks another site for anything, and every page fits its screen."]

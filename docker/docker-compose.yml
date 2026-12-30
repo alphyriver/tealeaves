@@ -190,7 +190,7 @@ x-no-keys: &no-keys {
 
 x-app: &app
   <<: *hardened
-  image: ghcr.io/kissahq/tealeaves/app:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+  image: ghcr.io/kissahq/tealeaves/app:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   # Every line of .env reaches the app, so TEALEAVES__* settings do. The names below are fixed here, where they win
@@ -205,6 +205,7 @@ x-app: &app
     API_PORT: "8080"
     MCP_PORT: "8081"
     NAMES_PORT: "8082"
+    COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}   # whether the bundled Ollama is one of them: then a model is set up
     TEALEAVES_GPU: ${GPU-nvidia}   # empty: mood comes from a word list, not a model
     READER_API_BASE: ${LLM_READER_API_BASE:-${LLM_API_BASE:-}}   # the server the app asks about the reader model
     READER_MODEL: ${LLM_READER:-}
@@ -218,7 +219,7 @@ services:
   # it writes; it has no capabilities, no network, and gives the files to group 10001, which the other services join.
   keys:
     <<: *hardened
-    image: ghcr.io/kissahq/tealeaves/app:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/kissahq/tealeaves/app:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
     user: "0:0"
     group_add: ["10001"]
     network_mode: none
@@ -253,7 +254,7 @@ services:
 
   postgres:
     # Postgres 19 with pgvector.
-    image: ghcr.io/kissahq/tealeaves/app-postgres:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/kissahq/tealeaves/app-postgres:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
     restart: unless-stopped
     stop_grace_period: 1m
     group_add: ["10001"]
@@ -278,7 +279,7 @@ services:
   backup:
     # An encrypted copy of the database every night into ${BACKUP_DIR}: pg_dump through age to the public key in
     # BACKUP_AGE_RECIPIENT. Until there is one, each night is recorded as failed and Status says so.
-    image: ghcr.io/kissahq/tealeaves/app-postgres:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/kissahq/tealeaves/app-postgres:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
     restart: unless-stopped
     user: "999:999"         # the image's postgres user, writing to ${BACKUP_DIR} through group 10001
     <<: *hardened
@@ -312,7 +313,7 @@ services:
 
   worker:
     <<: *app
-    image: ghcr.io/kissahq/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/kissahq/tealeaves/app-gpu:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "worker"]
     runtime: ${WORKER_RUNTIME:-${GPU-nvidia}}   # empty: the processor. An .env from before 0.13.0 has no GPU line: nvidia
     environment:
@@ -332,7 +333,7 @@ services:
   names:
     <<: *app
     profiles: [names]
-    image: ghcr.io/kissahq/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/kissahq/tealeaves/app-gpu:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "names"]
     environment:
       <<: *appenv
@@ -350,7 +351,7 @@ services:
   names-job:
     <<: *app
     profiles: [train]
-    image: ghcr.io/kissahq/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/kissahq/tealeaves/app-gpu:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
     restart: "no"
     entrypoint: ["python", "-m", "tealeaves"]
     command: ["names-train"]
@@ -375,6 +376,7 @@ services:
       <<: *appenv
       API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
       API_AUTH_HEADER: ${API_AUTH_HEADER:-}
+      MCP_PUBLISH_PORT: ${MCP_PUBLISH_PORT:-8081}   # for the address on the Apps page
     ports: ["${API_BIND:-127.0.0.1}:${API_PUBLISH_PORT:-8080}:8080"]   # the web app: put it behind your HTTPS proxy
     volumes:
       - data:/data
@@ -395,7 +397,7 @@ services:
     command: ["python", "-m", "tealeaves", "mcp"]
     environment:
       <<: *appenv
-      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:8081,127.0.0.1:8081}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:${MCP_PUBLISH_PORT:-8081},127.0.0.1:${MCP_PUBLISH_PORT:-8081}}
       MCP_TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-}
     ports: ["${MCP_BIND:-127.0.0.1}:${MCP_PUBLISH_PORT:-8081}:8081"]
     volumes:   # the service outside apps reach: no session key, Telegram, sign-in or outside model keys
@@ -416,6 +418,7 @@ services:
       OLLAMA_KEEP_ALIVE: 10m
       OLLAMA_NUM_PARALLEL: "${OLLAMA_NUM_PARALLEL:-1}"
       OLLAMA_CONTEXT_LENGTH: "16384"
+      OLLAMA_NO_CLOUD: "${OLLAMA_NO_CLOUD:-1}"   # no list of suggested models from ollama.com, and no cloud models; 0: both
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     # As the worker. Not deploy.resources.reservations.devices: app/docker-compose.yml says why.
@@ -426,6 +429,8 @@ services:
   litellm:
     image: ghcr.io/berriai/litellm:1.115.1
     <<: *hardened
+    environment:
+      LITELLM_OFFLINE_MODE: "true"   # its built-in model prices and other lists, not fresh ones from the internet
     restart: unless-stopped
     group_add: ["10001"]
     configs: [{ source: litellm, target: /app/proxy.yaml }]

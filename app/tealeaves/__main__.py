@@ -132,13 +132,13 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         return out
     pattern = names_train.measured_pattern(names)
     rows = names_train.measured_messages(conn, names, n, seed)
-    anon = an.Anonymiser(conn, c, llm=llm, name_detector=None)
+    anon = an.Anonymiser(conn, c, llm=llm, name_detector=None, saves=False)
     # Neither contacts nor saved finds, as if nobody here were known. The sweep resets the cached list after each
     # find it saves, so the method itself is replaced on this instance rather than the cache emptied once.
     anon._known_names = lambda: []
     with_model = None
     if detector is not None:
-        with_model = an.Anonymiser(conn, c, llm=llm, name_detector=detector)
+        with_model = an.Anonymiser(conn, c, llm=llm, name_detector=detector, saves=False)
         with_model._known_names = lambda: []
 
     def held(f: str) -> bool:
@@ -361,7 +361,7 @@ def cmd_anonymiser_eval(a):
             regions = [regions] if isinstance(regions, str) else list(regions)
             c.data.setdefault("anonymiser", {})["regions"] = sorted({*regions, *BUILTIN_SET_REGIONS})
         llm = None if a.no_sweep else LLM(c, conn)
-        anon = Anonymiser(conn, c, llm=llm)
+        anon = Anonymiser(conn, c, llm=llm, saves=False)
         recall, misses = _recall(anon, rows)
         conn.rollback()  # the test set's pseudonyms are not kept
         with db.tx() as c2:
@@ -534,7 +534,7 @@ def cmd_model_bakeoff(a):
         pairs = []
         for sid, started, pid, name in picked:
             if sid in outputs["a"] and sid in outputs["b"]:
-                pairs.append({"subject": f"a conversation with {name}, {started:%-d %b %Y}", "person_ids": [pid],
+                pairs.append({"subject": checks.conversation_subject(name, started, ctx.tz), "person_ids": [pid],
                               "session_id": sid, "text_a": checks.summary_text(outputs["a"][sid]),
                               "text_b": checks.summary_text(outputs["b"][sid])})
         for key, side in sides.items():
@@ -904,9 +904,14 @@ def cmd_demo(a):
     print("loaded the demo data: everyone in it is invented")
 
 
-def cmd_config_env(a):
-    """Print TEALEAVES__* lines for the settings in effect that differ from their defaults (#271): config.yaml, the
-    Settings page's values (when the database answers) and the environment, to move them into a compose file."""
+def cmd_config(a):
+    """env: print TEALEAVES__* lines for the settings in effect that differ from their defaults (#271): config.yaml, the
+    Settings page's values (when the database answers) and the environment, to move them into a compose file.
+    reference: print docs/reference/settings.md (#395)."""
+    if a.action == "reference":
+        from . import settings_list
+        print(settings_list.reference(), end="")
+        return
     from . import config as cfg
     from . import db
 
@@ -1032,9 +1037,10 @@ def main(argv=None):
     s.set_defaults(fn=lambda a: cmd_keys(argparse.Namespace(**{**vars(a), "dir": a.dir or str(_secrets_dir())})))
     s = sub.add_parser("demo", help="make the keys and fill an empty database with invented chats, for the demo (#369)")
     s.set_defaults(fn=cmd_demo)
-    s = sub.add_parser("config", help="config env: print TEALEAVES__* lines for the settings in effect (#271)")
-    s.add_argument("action", choices=["env"])
-    s.set_defaults(fn=cmd_config_env)
+    s = sub.add_parser("config", help="config env: print TEALEAVES__* lines for the settings in effect (#271); config reference: "
+                                      "the docs' page of every setting (#395)")
+    s.add_argument("action", choices=["env", "reference"])
+    s.set_defaults(fn=cmd_config)
     s = sub.add_parser("synth")
     s.add_argument("--out", required=True)
     s.add_argument("--later", action="store_true")

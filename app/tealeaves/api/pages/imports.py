@@ -119,10 +119,24 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
                   new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 
 
+def _own_name_learned(conn, path: Path, suffix: str) -> bool:
+    """Keep your name from an uploaded export that was imported before, as an import before 0.13.0 didn't (#588). Whether
+    any of it is new. Only the start of its result.json is read."""
+    from ...importers import export_archive, telegram_desktop
+    from ...privacy import own_names
+
+    if suffix == ".zip":
+        info = export_archive.read_json(path, telegram_desktop.account_information)
+    else:
+        with open(path, "rb") as f:
+            info = telegram_desktop.account_information(f)
+    return own_names.keep_from_known_export(conn, info)
+
+
 @router.post("/import")
 async def upload(file: UploadFile):
     """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
-    inbox, after checking that it is a Telegram export that hasn't been imported already."""
+    inbox, after checking that it is a Telegram export that hasn't been imported already. One that has been still says what you are called."""
     from ...importers import inbox as inbox_files, upload_check
 
     with db.tx() as conn:
@@ -138,11 +152,12 @@ async def upload(file: UploadFile):
         inbox_files.written(f)
         with db.tx() as conn:
             verdict, when = upload_check.check(conn, tmp, suffix)
+            learned = verdict == "duplicate" and _own_name_learned(conn, tmp, suffix)
         if verdict == "ok":
             inbox_files.put(inbox, tmp, f, name)
     if verdict == "duplicate":
         day = when.astimezone(cfg.tz(c)).strftime("%-d %b %Y") if when else ""
-        return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)
+        return RedirectResponse(f"/import?duplicate={quote_plus(day)}{'&own_name=1' if learned else ''}#upload", status_code=303)
     if verdict != "ok":
         return RedirectResponse(f"/import?upload_error={verdict}#upload", status_code=303)
     return RedirectResponse("/import?uploaded=1#upload", status_code=303)

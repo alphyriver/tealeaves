@@ -86,11 +86,16 @@ def migrate() -> list[str]:
             cfg.sync_yaml_to_settings(conn)
             cfg.archive_id(conn)  # made at the first start, so every backup from then on carries it (#231)
             note_first_start(conn)
+            if note_restore(conn):
+                log.info("this database was restored from a copy")
             conn.commit()
             for name, recorded, actual in collation_mismatches(conn):
                 log.warning("database %s records collation version %s, but the server's system library has %s: "
                             "rebuild its indexes once (docs/install/postgres.md, Collation versions)",
                             name, recorded, actual)
+        except Exception:  # or the unlock fails too, and its error is the one the log ends with
+            conn.rollback()
+            raise
         finally:
             conn.execute("SELECT pg_advisory_unlock(424242)")
     return applied
@@ -104,6 +109,25 @@ def note_first_start(conn) -> None:
     if cfg.get_state(conn, SETUP_LIST) is None:
         started = conn.execute("SELECT EXISTS (SELECT 1 FROM messages) OR EXISTS (SELECT 1 FROM imports)").fetchone()[0]
         cfg.set_state(conn, SETUP_LIST, "closed" if started else "open")
+
+
+DATABASE = "database"  # in app state: which database this is, by its server's identifier and its own number there
+
+
+def note_restore(conn) -> bool:
+    """Whether this database was restored from a copy since the last start, as it then says that it is another one. A
+    backup holds its own row in backups as it was while it was made, so as still running, which it isn't here (#587). That
+    row goes: a copy made by hand after a backup that was cut off holds the same, so nothing here tells whether there is
+    such a backup. Backups from before 0.14.0 don't say which database they are of."""
+    here = conn.execute("""SELECT system_identifier || '/' || (SELECT oid FROM pg_database WHERE datname = current_database())
+                           FROM pg_control_system()""").fetchone()[0]
+    if (before := cfg.get_state(conn, DATABASE)) == here:
+        return False
+    cfg.set_state(conn, DATABASE, here)
+    if before is None:
+        return False
+    conn.execute("""DELETE FROM backups WHERE status = 'running' AND id = (SELECT id FROM backups ORDER BY started_at DESC, id DESC LIMIT 1)""")
+    return True
 
 
 def grafana_search_path(conn) -> bool:
@@ -140,9 +164,23 @@ def me_person_id(conn) -> int | None:
     return int(v) if v is not None else None
 
 
+NO_NAME = "Me"  # what the owner is called while me.display_name isn't set
+FORGOTTEN = "Forgotten person"  # what forget.forget writes over a forgotten person's display name
+
+
+def unnamed(name: str | None) -> bool:
+    """Whether the owner's display name is only the placeholder: the ordinary word "me", and nobody's name (#548)."""
+    return (name or "").strip().casefold() == NO_NAME.casefold()
+
+
+def name_gone(name: str | None, forgotten_at) -> bool:
+    """Whether a person's display name is only what Forget left in its place: two ordinary words, and nobody's name (#589)."""
+    return forgotten_at is not None and name == FORGOTTEN
+
+
 def ensure_me(conn, c: cfg.Config) -> int:
     pid = me_person_id(conn)
-    name = c.get("me.display_name") or "Me"
+    name = c.get("me.display_name") or NO_NAME
     if pid is None:
         pid = conn.execute(
             "INSERT INTO persons (display_name, tracked) VALUES (%s, true) RETURNING id", (name,)

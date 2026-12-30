@@ -232,17 +232,32 @@ def test_a_model_that_hangs_waits_only_when_its_own_server_is_down(monkeypatch, 
 
 
 def test_settings_name_a_kind_it_does_not_know():
-    from tealeaves.api.settings_page import server_rows
-    rows = {what: now for what, now, _ in server_rows(conf({"model_server": {"kind": "vllm"}}))}
-    assert "must be one of" in rows["Model server"]
+    from tealeaves.api.settings_page import _now
+    assert "must be one of" in _now(conf({"model_server": {"kind": "vllm"}}), "llm.model_server.kind")
 
 
 def test_settings_show_the_readers_address_without_a_password_in_it(monkeypatch):
-    from tealeaves.api.settings_page import server_rows
+    from tealeaves.api.settings_page import _now
     monkeypatch.setenv("READER_API_BASE", "http://me:s3cret@192.168.1.21:8080/v1")
     monkeypatch.setenv("READER_MODEL", "openai/reader")
-    rows = {what: now for what, now, _ in server_rows(conf({}))}
-    assert rows["Model server"] == "openai, http://192.168.1.21:8080/v1"
+    c = conf({})
+    assert _now(c, "llm.model_server.kind") == "openai" and _now(c, "llm.model_server.url") == "http://192.168.1.21:8080/v1"
+
+
+def test_settings_say_where_an_unset_model_server_comes_from(monkeypatch):
+    """#395: not "the default" beside a value that isn't the default."""
+    from tealeaves.api.settings_page import others
+
+    def said(c):
+        rows = {r["key"]: r for r in dict(others(c, set()))["Models"]}
+        return [(rows[f"llm.model_server.{k}"]["now"], rows[f"llm.model_server.{k}"]["source"]) for k in ("kind", "url")]
+
+    monkeypatch.delenv("READER_API_BASE", raising=False)
+    assert said(conf({})) == [("ollama", "the default"), ("http://ollama:11434", "the bundled Ollama")]
+    monkeypatch.setenv("READER_API_BASE", "http://192.168.1.21:8080/v1")
+    monkeypatch.setenv("READER_MODEL", "openai/reader")
+    lines = "the reading model's lines in .env"
+    assert said(conf({})) == [("openai", lines), ("http://192.168.1.21:8080/v1", lines)]
 
 
 def test_none_kind_and_unreachable_server_record_nothing(monkeypatch, secrets):

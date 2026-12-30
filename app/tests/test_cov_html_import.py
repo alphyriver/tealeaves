@@ -154,7 +154,7 @@ def test_export_hash_covers_every_page_and_its_place(tmp_path):
 
 
 def test_same_title_in_any_case_is_the_same_chat():
-    assert th._title_hash("Book Club") == th._title_hash("book club") != th._title_hash("Book Club 2")
+    assert th.title_hash("Book Club") == th.title_hash("book club") != th.title_hash("Book Club 2")
 
 
 # --- importing, with a database ---------------------------------------------------------------------

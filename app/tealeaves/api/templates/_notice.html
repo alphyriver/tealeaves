@@ -17,6 +17,12 @@
 {% macro waits_for(reads, also=false) %}{{ "Summaries, ratings and questions wait for it; everything that is counted goes on." if reads else "Questions and search by meaning wait for it. Summaries don't need it." }}{{ also_waits(also and not reads) }}{% endmacro %}
 {% macro also_waits(also) %}{{ " Follow-ups, ratings and your profile wait too, as they use the search to choose what to read." if also }}{% endmacro %}
 
+{# An install without a language model, a normal way to run it (#586): what that leaves out, and where to add one.
+   flag: also what to do when the bundled Ollama was started by a flag, which the app can't see. #}
+{% macro no_model(flag=false) -%}
+{% call notice("No language model is set up.", "Everything that is counted works without one. Summaries, topics, suggested follow-ups, ratings, search by meaning and Ask need one. What you import now is read once you add one.", 'calm', 'no-model') %}{% if flag %}<p>If you started the bundled Ollama with <code>--profile ollama</code>, it hasn't answered yet. Put <code>COMPOSE_PROFILES=ollama</code> in <code>.env</code> and run <code>docker compose up -d</code>, and this page says what it waits for.</p>{% endif %}<a class="button-link" href="/settings/models">Add a model</a>{% endcall %}
+{%- endmacro %}
+
 {# The problems that pause work, as notices: Telegram signed out, Telegram asking to wait, a model server down
    or without its model, models still downloading, your own model waiting for the name check, the embedding model outside your network. #}
 {% macro problems(list, here='') -%}
@@ -25,6 +31,7 @@
 {% elif p.kind == 'flood' %}{{ notice("Waiting " ~ p.minutes ~ " minute" ~ ('s' if p.minutes != 1 else '') ~ ", as Telegram asked.", "Telegram limits how fast chats can be read. The pull carries on by itself at " ~ p.until ~ ".", '', 'flood') }}
 {% elif p.kind == 'gpu_hold' %}{{ notice("GPU jobs are paused for " ~ p.by ~ ".", "Questions, mood scoring, summaries and other jobs on the GPU wait until it ends, then carry on by themselves. If it stops without saying so, they carry on at " ~ p.until ~ " at the latest.", '', 'gpu-hold') }}
 {% elif p.kind == 'model' %}{% call notice(("Summaries are paused: the model server isn't answering." if not p.model else "Summaries are paused: the language model " ~ p.model ~ " isn't answering." if p.reads else "Questions and search by meaning are paused: the search model " ~ p.model ~ " isn't answering."), "Nothing is lost. " ~ ("Summaries carry on by themselves once the model server answers again. " if not p.model else "They carry on by themselves once its server answers again. " ~ ("Summaries don't need it." ~ also_waits(p.also) ~ " " if not p.reads)) ~ ("Last answer: " ~ p.last_ok ~ "." if p.last_ok else "It hasn't answered since this server started."), '', 'model' if p.reads else 'model-search') %}<form class="inline" method="post" action="/model-server/check"><button>Check again now</button></form>{% endcall %}
+{% elif p.kind == 'no_model' %}{{ no_model(flag=true) }}
 {% elif p.kind == 'missing' %}{% call notice("The model server doesn't have the " ~ ('language' if p.reads else 'search') ~ " model " ~ p.model ~ ".", waits_for(p.reads, p.also) ~ " Nothing is lost, and the work starts by itself once the model is there. " ~ p.fix, 'bad', 'missing' if p.reads else 'missing-search') %}{% if p.command %}<pre>{{ p.command }}</pre>{% endif %}<form class="inline" method="post" action="/model-server/check"><button>Check again now</button></form>{% endcall %}
 {% elif p.kind == 'failed' %}{% call notice(p.text, "Status says why, and lets you try again.", 'bad', 'failed-jobs') %}<a class="button-link" href="/status">See Status</a>{% endcall %}
 {% elif p.kind == 'unchecked' %}{% call notice("Questions and summaries wait for the name check.", p.why[0]|upper ~ p.why[1:] ~ ", so each text is read for names before it is sent there. The name finder or the name-detection model can't do that now. The work carries on by itself once they can.", '', 'unchecked') %}<a class="button-link" href="/requests/checks">See the check</a>{% endcall %}

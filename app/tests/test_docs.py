@@ -11,7 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
-FOLDERS = {"install", "guides", "reference", "developer"}
+FOLDERS = {"using", "install", "guides", "reference", "developer"}
+START = {"index.md", "help.md"}  # for someone new, beside docs/README.md (#603)
 MOVED = DOCS / "postgres.md"  # where the 0.12.0 Postgres image sends its reader: two lines that lead on
 # Written once and never edited, so they keep the paths of their time: the release notes, the migrations already
 # merged, and the first design documents.
@@ -74,8 +75,8 @@ def test_every_relative_link_in_a_page_leads_somewhere(name):
 def test_every_docs_path_the_code_names_is_a_page():
     bad = []
     for name in _tracked():
-        if HISTORY.search(name) or name in ("docs/README.md", "app/tests/test_docs.py"):
-            continue  # docs/README.md also lists the old paths, for whoever finds one in an older version
+        if HISTORY.search(name) or name in ("docs/developer/history/README.md", "app/tests/test_docs.py"):
+            continue  # that page also lists the old paths, for whoever finds one in an older version
         try:
             text = (ROOT / name).read_text(encoding="utf-8")
         except UnicodeDecodeError:
@@ -88,17 +89,17 @@ def test_every_docs_path_the_code_names_is_a_page():
 
 def test_every_page_is_in_a_folder_for_its_reader_and_listed():
     pages = {p.relative_to(DOCS) for p in DOCS.rglob("*.md")} - {Path("README.md"), MOVED.relative_to(DOCS)}
-    assert {p.parts[0] for p in pages} == FOLDERS | {"logo"}
+    assert {p.parts[0] for p in pages} == FOLDERS | START | {"logo"}
     index, history = DOCS / "README.md", DOCS / "developer" / "history" / "README.md"
     listed = {(page.parent / link.partition("#")[0]).resolve() for page in (index, history) for link in _links(_prose(page))}
     assert not {p for p in pages if (DOCS / p).resolve() not in listed}
 
 
 def test_nobody_installing_is_sent_to_the_developer_pages():
-    for folder in ("install", "guides"):
-        for page in (DOCS / folder).glob("*.md"):
-            sent = [link for link in _links(_prose(page)) if "developer/" in link or link.endswith("app/README.md")]
-            assert not sent, f"{page.name}: {sent}"
+    pages = [page for folder in ("using", "install", "guides") for page in (DOCS / folder).glob("*.md")]
+    for page in [*pages, *(DOCS / name for name in START)]:
+        sent = [link for link in _links(_prose(page)) if "developer/" in link or link.endswith("app/README.md")]
+        assert not sent, f"{page.name}: {sent}"
 
 
 def test_the_pages_in_the_history_say_they_are_no_longer_current():
@@ -151,6 +152,22 @@ def test_an_install_without_a_backup_service_is_given_a_command_that_works():
     assert "docker compose exec -T postgres pg_dump -U tealeaves -Fc tealeaves > tealeaves.dump" in text
 
 
+def test_the_readme_is_short_and_shows_the_app():
+    """#291: the name, what it is, what it looks like, then a way to try it. Its install steps aside, under 850 words."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    install = readme[readme.index("## Install"):readme.index("## What it does")]
+    assert len(readme.replace(install, "").split()) < 850
+    order = [readme.index(x) for x in ("img.shields.io", "docs/logo/", "A private journal",
+                                       "docs/assets/overview-light.png", "[!IMPORTANT]",
+                                       "## Try it", "## Install", "## What it does", "## Privacy")]
+    assert order == sorted(order)
+    badges = re.findall(r"\[!\[[^\]]+\]\(https://img\.shields\.io/[^)]+\)\]\([^)]+\)", readme)   # each has a text and a link
+    assert len(badges) == readme.count("img.shields.io") == 3
+    pictures = set(re.findall(r"docs/assets/([\w-]+\.png)", readme))
+    assert pictures == {f"{name}-{mode}.png" for name in ("overview", "conversation", "person", "status") for mode in ("light", "dark")}
+    assert sum((DOCS / "assets" / name).stat().st_size for name in pictures) < 1_200_000   # a phone loads half of them
+
+
 # ------------------------------------------------------------------------------------- the docs website (#380)
 
 REPO_LINK = re.compile(r"https://github\.com/kissahq/tealeaves/(?:blob|tree)/main/([^)#\s\"]+)")
@@ -185,12 +202,6 @@ def test_a_link_to_what_the_website_has_stays_on_the_website(name):
 def test_a_link_that_leaves_for_github_says_so(name):
     links = re.findall(r"\[([^\]]*)\]\((https://github\.com/kissahq/tealeaves[^)]*)\)", _prose(ROOT / name))
     assert not [url for words, url in links if "GitHub" not in words]
-
-
-def test_the_line_above_every_page_says_that_its_link_is_on_github():
-    text = (ROOT / "docs-site/main.html").read_text(encoding="utf-8")
-    links = re.findall(r'<a href="https://github\.com/[^"]*">([^<]*)</a>', text)
-    assert links and all("GitHub" in words for words in links)
 
 
 def _list_problems(text: str) -> list[str]:
@@ -228,15 +239,40 @@ def test_a_list_the_website_would_break_is_found():
 
 def test_the_website_has_every_page_in_a_menu():
     menus = {title: pages for entry in _site()["nav"] for title, pages in entry.items()}
-    assert menus.pop("Home") == "README.md" and set(map(str.lower, menus)) == FOLDERS
-    listed = [page for pages in menus.values() for page in pages]
-    here = {p.relative_to(DOCS).as_posix() for folder in FOLDERS for p in (DOCS / folder).glob("*.md")}
+    listed = [page for pages in menus.values() for page in pages if isinstance(page, str)]
+    here = {p.relative_to(DOCS).as_posix() for folder in FOLDERS for p in (DOCS / folder).glob("*.md")} | START
     assert set(listed) == here and len(listed) == len(here)
+
+
+def test_the_website_opens_on_the_quick_start():
+    """docs/README.md would be built to the same address, and the search and the sitemap would have both."""
+    assert _site()["exclude_docs"] == "/README.md"
+    assert list(_site()["nav"][0].values())[0][0] == "index.md"
+    assert (DOCS / "index.md").read_text(encoding="utf-8").startswith("# Quick start\n")
+    rules = [line.split() for line in (DOCS / "_redirects").read_text().splitlines() if not line.startswith("#")]
+    assert ["/quick-start/", "/", "302"] in rules and ["/quick-start", "/", "302"] in rules
+
+
+def test_a_picture_has_a_light_and_a_dark_one_that_the_website_and_github_choose_between():
+    """GitHub goes by the end of the address, and site.css does the same. One without the other would show both or none."""
+    css = (DOCS / "assets" / "site.css").read_text()
+    assert all(f'img[src$="#gh-{mode}-mode-only"]' in css for mode in ("light", "dark"))
+    shown = 0
+    for name in SITE_PAGES:
+        pictures = re.findall(r"!\[([^\]]*)\]\((\S+?)-(light|dark)\.png(\S*)\)", _prose(ROOT / name))
+        for light, dark in zip(pictures[::2], pictures[1::2], strict=True):
+            assert light[0] and light[:2] == dark[:2], f"{name}: the same text and picture"
+            assert (light[2:], dark[2:]) == (("light", "#gh-light-mode-only"), ("dark", "#gh-dark-mode-only")), name
+            shown += 1
+    assert shown >= 5
 
 
 def test_the_website_asks_no_other_site_for_anything():
     site = _site()
-    assert site["theme"]["font"] is False and "repo_url" not in site and "analytics" not in site["extra"]
+    assert site["theme"]["font"] is False and "analytics" not in site["extra"]
+    # The theme's own link to the repository fetches its stars from GitHub, wherever it finds this attribute.
+    link = (ROOT / "docs-site/partials/source.html").read_text(encoding="utf-8")
+    assert "<a " in link and "data-md-component" not in link
     assert not any(k in site for k in ("extra_javascript", "plugins"))
     css = (DOCS / "assets" / "site.css").read_text()
     assert "//" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S) and "@import" not in css
@@ -251,15 +287,25 @@ def test_the_website_has_the_apps_font_and_logo():
     assert drawn[0] == drawn[1] and len(drawn[0]) == 3
 
 
-def test_only_a_release_publishes_the_website_and_only_one_job_gets_the_token():
+def test_the_website_brings_its_text_font_with_its_licence():
+    assets = DOCS / "assets"
+    css = (assets / "site.css").read_text()
+    files = re.findall(r'url\("([^"]+)"\)', css)
+    assert "fonts/figtree-latin-normal.woff2" in files and all((assets / f).is_file() for f in files)
+    assert (assets / "fonts/figtree-latin-normal.woff2").stat().st_size < 60_000  # each reader downloads it
+    assert "SIL Open Font License" in (assets / "fonts/OFL-figtree.txt").read_text()
+    assert "Figtree" in (ROOT / "THIRD_PARTY.md").read_text()
+
+
+def test_one_workflow_publishes_the_website_and_only_one_job_gets_the_token():
     text = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
-    assert [name for name in text if "CLOUDFLARE" in text[name]] == ["release.yml"]
-    jobs = yaml.safe_load(text["release.yml"])["jobs"]
-    assert [name for name, job in jobs.items() if "CLOUDFLARE_API_TOKEN" in str(job)] == ["publish-docs-site"]
-    job = jobs["publish-docs-site"]
-    assert job["environment"]["name"] == "docs-site" and job["permissions"] == {"contents": "read"}
+    assert [name for name in text if "CLOUDFLARE" in text[name]] == ["docs-site.yml"]
+    jobs = yaml.safe_load(text["docs-site.yml"])["jobs"]
+    assert [name for name, job in jobs.items() if "secrets." in str(job)] == ["publish"]
+    job = jobs["publish"]
+    assert job["environment"]["name"] == "docs-site"
+    assert all(j["permissions"] == {"contents": "read"} for j in jobs.values())
     assert job["environment"]["url"] == _site()["site_url"]
     assert "zensical" not in str(job)   # built in a job of its own, which never sees the token
     assert re.fullmatch(r"wrangler@\d+\.\d+\.\d+", job["env"]["WRANGLER"])
-    assert "refs/heads/main" in jobs["docs-site"]["if"] and "refs/tags/" in str(jobs["docs-site"]["steps"])
-    assert "docs_tag == 'main' && 'preview'" in str(job)   # unreleased pages never replace the site
+    assert "refs/heads/main" in jobs["tags"]["if"] and all("tags" in jobs[name]["needs"] for name in ("build", "publish"))

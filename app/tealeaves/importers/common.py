@@ -16,8 +16,9 @@ from datetime import datetime
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
+from .. import chats as chat_store
 from .. import db, jobs, logs, people_merge
-from ..privacy.forget import forgotten_ids, suppression_key
+from ..privacy.forget import PREFIX, chat_key, forgotten_ids, is_forgotten, suppression_key
 
 log = logging.getLogger(__name__)
 
@@ -159,7 +160,8 @@ class PersonResolver:
         )
         self.cache[platform_user_id] = person_id
 
-    def resolve(self, platform_user_id: str | None, name: str | None) -> int | None:
+    def known(self, platform_user_id: str | None) -> int | None:
+        """The person with this id, if there is one already."""
         if not platform_user_id:
             return None
         if platform_user_id in self.cache:
@@ -178,6 +180,13 @@ class PersonResolver:
         if row:
             self.cache[platform_user_id] = row[0]
             return row[0]
+        return None
+
+    def resolve(self, platform_user_id: str | None, name: str | None) -> int | None:
+        """The person with this id, who is added when there is none: only for a chat that is stored."""
+        found = self.known(platform_user_id)
+        if found is not None or not platform_user_id:
+            return found
         display = (name or "").strip() or f"Unknown {platform_user_id}"
         pid = self.conn.execute(
             "INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (display,)
@@ -185,6 +194,25 @@ class PersonResolver:
         self._link(platform_user_id, pid, None)
         self.added.add(pid)
         return pid
+
+
+def gone(conn, platform: str, pc: ParsedChat) -> str | None:
+    """Why nothing of this chat may be stored, not even its title or its person: "deleted" with "Keep it out of future
+    imports", or "forgotten", a one-to-one chat (a bot's too) with someone you forgot. None for any other chat."""
+    other = pc.counterpart_platform_id or (f"user{pc.platform_chat_id}" if pc.kind == "bot" else None)
+    if other and is_forgotten(conn, platform, other):
+        return "forgotten"
+    # The stub of a forgotten person's chat has a hash in place of the id. Only a one-to-one chat's: Telegram numbers groups
+    # on their own, so a group can have the same number. An HTML export's id is no number, and says "group" of a one-to-one
+    # chat in which only you wrote.
+    ids = [pc.platform_chat_id]
+    if pc.kind in ("direct", "bot") or not pc.platform_chat_id.isdecimal():
+        ids.append(chat_key(platform, pc.platform_chat_id))
+    row = conn.execute(
+        """SELECT coalesce(skipped_reason, 'deleted') FROM chats
+           WHERE platform = %s AND platform_chat_id = ANY(%s) AND deleted_at IS NOT NULL""",
+        (platform, ids)).fetchone()
+    return row[0] if row else None
 
 
 def _skip_reason(pc: ParsedChat, c: cfg.Config, excluded_ids: set[str]) -> str | None:
@@ -214,11 +242,6 @@ _REASON = "CASE WHEN chats.excluded THEN 'excluded' ELSE EXCLUDED.skipped_reason
 
 def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids: set[str],
                 counterpart_id: int | None) -> tuple[int, str | None]:
-    stub = conn.execute(
-        "SELECT id, skipped_reason FROM chats WHERE platform = %s AND platform_chat_id = %s AND deleted_at IS NOT NULL",
-        (platform, pc.platform_chat_id)).fetchone()
-    if stub:  # deleted (or a forgotten person's): leave the stub as it is, title included
-        return stub[0], stub[1]
     known = conn.execute(
         "SELECT member_count FROM chats WHERE platform = %s AND platform_chat_id = %s AND member_count_source = 'confirmed'",
         (platform, pc.platform_chat_id)).fetchone()
@@ -266,27 +289,34 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     """Store what an export or a page of a pull holds, a chat at a time. total: where the counts go, chat by chat as each
     is stored, so that an import that breaks halfway still has those of the chats before it (#404)."""
     total = ImportStats() if total is None else total
+    chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
     me_pid = db.ensure_me(conn, c)
     resolver = PersonResolver(conn, platform, me_platform_id, me_pid)
+    conn.commit()  # it can change many rows, when you were someone else before: none is held while a chat is waited for
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")
     tz = cfg.tz(c)  # history_from is a day in your timezone, as every other date
-    forgotten = forgotten_ids(conn)
 
     for pc in chats:
         stats = ImportStats()
-        counterpart = None
-        if pc.kind == "direct" and pc.counterpart_platform_id:
-            counterpart = resolver.resolve(pc.counterpart_platform_id, pc.counterpart_name or pc.title)
-        if counterpart in forgotten:  # a direct chat with someone you forgot is never stored
-            total.skip(pc.platform_chat_id, "forgotten")
-            log.info("skipping a direct chat with a forgotten person")
-            continue
-        chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
+        chat_store.hold_people(conn)  # each chat is a transaction: someone can be forgotten between two of them
+        forgotten = forgotten_ids(conn)
+        resolver.cache.clear()  # or deleted, or merged into someone else
+        chat_store.hold(conn, platform, pc.platform_chat_id)
+        other = pc.counterpart_platform_id if pc.kind == "direct" else None
+        reason = gone(conn, platform, pc)
+        if reason is None:
+            # Someone new is added only once the chat is to be stored (#583)
+            counterpart = resolver.known(other)
+            chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
         if reason:
             total.skip(pc.platform_chat_id, reason)
-            log.info("skipping chat %s (%s): %s", pc.title, pc.kind, reason)
+            log.info("skipping a chat (%s): %s", pc.kind, reason)
+            conn.commit()
             continue
+        if other and counterpart is None:
+            conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s AND counterpart_person_id IS NULL",
+                         (resolver.resolve(other, pc.counterpart_name or pc.title), chat_id))
         stats.chats[pc.platform_chat_id] = pc.kind
 
         members: dict[int, list[datetime]] = {}
@@ -355,11 +385,14 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
 
 
 def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:
-    """An edited message loses its scores. The session it sits in gets a new content hash when sessions are
-    rebuilt, which makes its summary rerun and the older finding superseded."""
+    """A message whose text was edited loses its scores until it is scored again, for which the database queued it. An edit
+    that left the text as it was, such as one of a link's preview, keeps them: nothing would score it again (#599). The
+    session it sits in gets a new content hash when sessions are rebuilt, which makes its summary rerun and the older
+    finding superseded."""
     conn.execute(
-        """DELETE FROM message_scores WHERE message_id =
-             (SELECT id FROM messages WHERE chat_id = %s AND platform_message_id = %s)""",
+        """DELETE FROM message_scores WHERE message_id = (
+             SELECT id FROM messages m WHERE chat_id = %s AND platform_message_id = %s
+               AND (body IS NULL OR EXISTS (SELECT 1 FROM message_rescore q WHERE q.message_id = m.id)))""",
         (chat_id, platform_message_id),
     )
 
@@ -398,13 +431,14 @@ def recover_interrupted(conn) -> list[dict]:
     added too, for an import interrupted by a version from before import_chats.
     """
     out = []
+    chat_store.hold_people(conn)  # before the rows of the imports, which a Forget changes too
     for (iid,) in conn.execute("SELECT id FROM imports WHERE status = 'running' ORDER BY id").fetchall():
         chat_ids = sorted(r[0] for r in conn.execute(
             """SELECT chat_id FROM import_chats WHERE import_id = %(i)s
                UNION SELECT DISTINCT chat_id FROM messages WHERE import_id = %(i)s""", {"i": iid}))
         stored = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (iid,)).fetchone()[0]
         conn.execute(
-            """UPDATE imports SET status = 'failed', finished_at = now(), messages_new = %s,
+            """UPDATE imports SET status = 'failed', finished_at = now(), messages_new = %s, current_chat = NULL,
                       error = 'interrupted: the importer stopped before this import finished'
                WHERE id = %s""", (stored, iid))
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (now(), 'import', %s)",
@@ -423,11 +457,42 @@ def start_import(conn, platform: str, source: str, file_name: str | None, file_h
     ).fetchone()[0]
 
 
+def _guess_now(conn, import_id: int, guess: dict) -> dict:
+    """owner_guess as it may be stored now. What is stored with the import already goes first, as a Forget or a chat's delete
+    has taken out of that what may not stay. The name goes when its chat was deleted or a person of it was forgotten, as
+    nothing of that chat is kept, and a forgotten person's id is hashed."""
+    cid, kind = guess["chat"], guess["kind"]
+    chat_store.hold_people(conn)  # before the import's row, which both change too
+    chat_store.hold(conn, "telegram", cid)
+    guess = conn.execute("SELECT report->'owner_guess' FROM imports WHERE id = %s", (import_id,)).fetchone()[0] or guess
+    chat = ParsedChat(cid, kind, None, None, "distinct_senders", f"user{cid}" if kind == "direct" else None)
+    why, theirs = gone(conn, "telegram", chat), is_forgotten(conn, "telegram", guess["id"])
+    if why or theirs:
+        guess = {k: v for k, v in guess.items() if k != "name"}
+    if why == "forgotten":
+        guess["chat"] = chat_key("telegram", cid)
+    if theirs and not guess["id"].startswith(PREFIX):
+        guess["id"] = suppression_key("telegram", guess["id"])
+    return guess
+
+
+def keep_guess(conn, import_id: int, guess: dict) -> None:
+    """Store owner_guess before anything of the import, so that one that is killed still says that it was a guess (#586).
+    In a transaction of its own: a Forget changes the same row, and write_chats waits for a Forget."""
+    conn.commit()
+    guess = _guess_now(conn, import_id, guess)
+    conn.execute("UPDATE imports SET report = %s WHERE id = %s", (Jsonb({"owner_guess": guess}), import_id))
+    conn.commit()
+
+
 def finish_import(conn, import_id: int, stats: ImportStats | None, status: str, error: str | None = None) -> None:
     s = stats or ImportStats()
+    chat_store.hold_people(conn)  # before the import's row, which a Forget changes too
+    if s.owner_guess:
+        s = replace(s, owner_guess=_guess_now(conn, import_id, s.owner_guess))
     conn.execute(
         """UPDATE imports SET finished_at = now(), messages_new = %s, messages_seen = %s, messages_updated = %s,
-                  chats_skipped = %s, status = %s, error = %s, report = %s WHERE id = %s""",
+                  chats_skipped = %s, status = %s, error = %s, report = coalesce(%s, report) WHERE id = %s""",
         (s.messages_new, s.messages_seen, s.messages_updated, s.chats_skipped, status, error,
          Jsonb(s.report(conn)) if stats else None, import_id),
     )

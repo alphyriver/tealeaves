@@ -139,6 +139,13 @@ TEALEAVES__MCP__PUBLIC_URL=https://tealeaves-mcp.example.com/mcp
 - If the proxy signs people in, leave the MCP host out of that: an AI client can't fill in a sign-in page. Its token
     is its sign-in.
 
+## What the proxy's log can hold
+
+The part of an address after the question mark can hold what you searched for, such as `/people?q=...`, and the name of a
+person or a chat in what a page says after a change. tealeaves leaves that part out of its own log. Many proxies write the
+whole address to their access log. If others can read that log, or it is sent elsewhere, switch it off for this host name or
+set its format to leave the query out.
+
 ## Check it
 
 1. Open `https://tealeaves.example.com` and sign in.

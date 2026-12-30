@@ -50,6 +50,10 @@ each time. `e2e/clock.py` holds the clock still for that: the app and its databa
 else differs by chance on a page, such as a random value or an order that isn't settled, needs a fixed stand-in in
 `e2e/screenshots.py`. A few pixels that are a shade lighter on another machine don't count (`e2e/unchanged.py`). A page that is listed as changed on pull requests that never touched it is the sign of one.
 
+The four pictures in the README are parts of such pages, from the demo: they are in `docs/assets/`. When one of those pages
+changes, copy the workflow's `readme-<name>-desktop.png` over `<name>-light.png`, and `readme-<name>-dark-desktop.png` over
+`<name>-dark.png`. The names are `overview`, `conversation`, `person` and `status`.
+
 The same workflow then checks every page for contrast, names for tables and controls, use by keyboard alone, and
 nothing wider than the screen from 320px up. It runs the rules of [axe-core](https://github.com/dequelabs/axe-core)
 in the browser, so it needs that package's script:
@@ -78,11 +82,31 @@ with `--profile ollama`, or point LiteLLM at the stand-in).
 
 ## Docs
 
-The docs are sorted by who reads them, and [`docs/README.md`](../README.md) lists every page:
+The docs are sorted by who reads them, and `docs/README.md` lists every page, for people reading on GitHub:
 
-- `install/` and `guides/` are for someone running tealeaves. They never need a page under `developer/`.
+- `index.md`, the quick start, and `help.md` are for someone new, and `using/` has a page for each thing the app does.
+- `install/` and `guides/` are for someone running tealeaves. Nobody using or running it needs a page under `developer/`.
 - `reference/` says exactly what the app does and promises. Tests compare parts of it with the code.
 - `developer/` is for changing the code, and `developer/history/` for what is no longer current.
+
+The menu of the website, and the lists in `docs/README.md`, go by what a reader wants to do, not by folder. So a page can change its
+place in the menu without a new address.
+
+The website opens on the quick start. `exclude_docs` in `zensical.toml` keeps `docs/README.md` out of it, as both would have the front
+address, so the strict build fails on a link to that page. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
+
+Ten rules for a page:
+
+1. It answers one question, and its first sentence says which.
+2. What most people need comes first. Exceptions come last, or on a page of their own.
+3. Steps are numbered, as a list or, on the quick start, as headings. Each says what to do, then what you should see.
+4. It has up to about 1,000 words. Split a longer one, except a reference list.
+5. A page in `using/` has the same parts each time: what it is for, where it is, how to use it, what it needs, how far to trust it.
+6. Features have the names that they have in the app's menu.
+7. It has one picture where that saves words, in light and dark, with alt text, from the demo's invented data.
+8. A note box is only for something that can lose data, let something out or stop a step. At most two a page.
+9. A command can be copied as it is, and example values are plainly examples.
+10. It ends with where to go next.
 
 They are also a website, <https://tealeaves.pages.dev/>, built with [Zensical](https://zensical.org/) from `zensical.toml`, with
 its colours in `docs/assets/site.css` and its templates in `docs-site/`. To see it while you write, from the repository's folder:
@@ -93,9 +117,17 @@ python -m venv .venv-docs && .venv-docs/bin/pip install --require-hashes -r app/
 .venv-docs/bin/zensical build --strict    # what CI runs: fails on a broken link
 ```
 
+That makes the pages of "Next", with only the last release in the version menu. `python3 app/tools/docs_site.py config main` (or a
+release's tag) writes the settings of a website as it is published, for `zensical build -f`. See [Releasing](releasing.md#the-docs-website).
+
+A picture is written twice, one line under the other: the light one with `#gh-light-mode-only` at the end of its address, the dark one with
+`#gh-dark-mode-only`. GitHub and the website then show the one that fits. A `<picture>` can't follow the website's own
+light and dark switch, so use it only for the logo, which the website hides.
+
 Two things look right on GitHub and wrong on the website, so a test looks for them. What belongs to a list item is indented by
 four spaces a level, and a blank line comes before a list. A link out of `docs/` has the file's address on GitHub. A new page goes
-in a menu in `zensical.toml`, and nothing on the website may load from another site.
+in a menu in `zensical.toml`, and nothing on the website may load from another site. A quote, `> **What can go wrong.** ...`, is
+a box there: only for a warning (lost data, something let out, a step that stops) or a note that a page is no longer current.
 
 `tests/test_docs.py` fails when a link or a path to a docs page in the code leads nowhere, when a page isn't listed, and when a
 setting in `docker/docker-compose.yml` is missing from the install guide or `docker/example.env`. Descriptions are generic: name a

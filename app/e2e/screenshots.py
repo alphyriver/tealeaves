@@ -275,6 +275,51 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+_UNREAD: list[int] = []  # the summaries that _summaries_queued put aside
+
+
+def _summaries_queued(on: bool) -> None:
+    """The newest 60 summaries still to be written, with their jobs in the queue (#602), or all of them there."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'screenshots-queued-%'")
+        conn.execute("UPDATE findings SET superseded_by = NULL WHERE id = ANY(%s)", (_UNREAD,))
+        _UNREAD.clear()
+        if on:
+            _UNREAD.extend(i for (i,) in conn.execute("""UPDATE findings SET superseded_by = id WHERE id IN (
+                SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id WHERE f.kind = 'summary' AND f.superseded_by IS NULL
+                ORDER BY s.started_at DESC, f.id LIMIT 60) RETURNING id""").fetchall())
+            for n in range(3):
+                conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', %s)", (f"screenshots-queued-{n}",))
+
+
+def _photos_only(seeded: dict, on: bool) -> None:
+    """Everything read that can be (#599): a summary of each conversation with text, others of photos alone, one every 25 days
+    in the tracked people's chats, and someone tracked who wrote little. Or none of these."""
+    from tealeaves import db
+    people = list(seeded["people"].values())
+    with db.tx() as conn:
+        conn.execute("DELETE FROM findings WHERE job_key LIKE 'photos-only|%'")
+        conn.execute("DELETE FROM sessions WHERE content_hash = 'photos-only'")
+        conn.execute("DELETE FROM messages WHERE platform_message_id LIKE 'photos-only-%'")
+        conn.execute("UPDATE persons SET tracked = %s WHERE display_name = 'Hannah Lee' AND tracked <> %s", (on, on))
+        if on:
+            conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
+                SELECT 'summary', 'photos-only|' || s.id, p.id, s.chat_id, s.id, 'local', 'local-reader', 'v', '{}'
+                FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct'
+                JOIN persons p ON p.id = ch.counterpart_person_id AND p.tracked
+                WHERE NOT EXISTS (SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL)""")
+            conn.execute("""WITH photo AS (
+                    INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, media_type)
+                    SELECT ch.id, 'photos-only-' || n, ch.counterpart_person_id, false,
+                           date_trunc('day', now()) - make_interval(days => 25 * n) + interval '4 hours', 'photo'
+                    FROM chats ch, generate_series(1, 40) n WHERE ch.kind = 'direct' AND ch.counterpart_person_id = ANY(%s)
+                    RETURNING id, chat_id, sent_at, sender_person_id)
+                INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
+                                      initiator_person_id, initiator_is_me, gap_hours, content_hash)
+                SELECT chat_id, sent_at, sent_at, id, id, 1, sender_person_id, false, 3, 'photos-only' FROM photo""", (people,))
+
+
 def _failed_jobs(on: bool) -> None:
     """Two jobs that failed for good, as Overview says at the top (#428) and Status with the reason, or none of these."""
     from tealeaves import db, model_errors
@@ -693,6 +738,31 @@ def _env(values: dict | None) -> None:
     os.environ.update(values or {})
 
 
+def _mcp_port(port: str | None) -> None:
+    """MCP_PUBLISH_PORT, as docker-compose.yml passes it on (#586), or the port as shipped."""
+    os.environ.pop("MCP_PUBLISH_PORT", None)
+    if port:
+        os.environ["MCP_PUBLISH_PORT"] = port
+
+
+def _no_model(on: bool) -> None:
+    """An install that never had a language model (#586), with an export that said who you are: everything a model made is
+    deleted, and the worker's records are those of one that finds no model server. Nothing brings that back, so the pages
+    with it come last."""
+    if not on:
+        return
+    from tealeaves import config as cfg, db, health
+    from tealeaves.privacy import own_names
+    with db.tx() as conn:
+        conn.execute("DELETE FROM questions")
+        conn.execute("DELETE FROM findings")
+        conn.execute("DELETE FROM embeddings")
+        conn.execute("DELETE FROM llm_usage")
+        cfg.set_ui_setting(conn, "me.names", [])
+        own_names.keep(conn, 900001, "Test Owner")
+        health.mark_down(conn, "refused")
+
+
 def _models(state: str | None) -> None:
     """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
@@ -808,6 +878,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("overview-model-missing", "/", {"models": "missing", "failed_jobs": True}),
         ("overview-model-missing-dark", "/", {"models": "missing", "failed_jobs": True, "dark": True}),
         ("status-model-server-down", "/status", {"models": "one-down"}),
+        ("status-summaries-waiting", "/status", {"models": "missing", "summaries_queued": True}),
+        ("status-photos-only", "/status", {"photos_only": True}),
         ("status-jobs-failed", "/status", {"failed_jobs": True}),
         ("settings-models-missing", "/settings/models", {"models": "missing"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
@@ -817,6 +889,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
         ("people-skipped-group", "/people?q=Member+3-1&sort=name", {"skip_group": "Condo residents"}),
+        ("people-search-tracked", "/people?q=priya#everyone", {}),  # someone who isn't among everyone else (#587)
         ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
         ("people-selected-dark", "/people", {"select": 2, "dark": True}),
         ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
@@ -875,6 +948,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True, "reader": "unknown"}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
+        # the parts of pages in the README: docs/assets/<name>-light.png and <name>-dark.png (#291)
+        *((f"readme-{name}{'-dark' if dark else ''}", path, {"part": part, "dark": dark})
+          for name, path, part in (("overview", "/", ("body", 860)),
+                                   ("conversation", f"/conversations/{seeded['conversation']}", ("main", 990)),
+                                   ("person", f"/people/{mei}", ("#patterns", 990)),
+                                   ("status", "/status", ("h2:has-text('What is ready')", 990))) for dark in (False, True)),
         ("conversation-outside-summary", f"/conversations/{seeded['conversation']}", {"outside_summary": True}),
         ("chats", "/chats", {}),
         ("chats-dark", "/chats", {"dark": True}),
@@ -917,6 +996,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-one-key", "/import", {"telegram": "logged_out", "telegram_keys": {
             "TELEGRAM_API_ID": "found", "TELEGRAM_API_HASH": "missing"}}),
         ("import-wrong-file", "/import?upload_error=not_export", {"telegram": "logged_in"}),
+        ("import-known-file", "/import?duplicate=17+Dec+2026&own_name=1", {"telegram": "logged_in"}),
         ("requests", "/requests", {}),
         ("requests-dark", "/requests", {"dark": True}),
         ("requests-waiting", "/requests", {"requests": True}),
@@ -997,8 +1077,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-outside", "/settings/models", {"models": "outside", "reader": "outside", "embedding": "outside"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
+        ("settings-importing-details", "/settings/importing", {"open": "#group_limit .facts > summary"}),
+        ("settings-checks-details", "/settings/sharing", {"open": "#checks .facts > summary"}),
+        ("settings-server-files", "/settings/server", {"open": ".server-yaml:last-of-type > summary"}),
+        ("settings-server-files-dark", "/settings/server", {"open": ".server-yaml:last-of-type > summary", "dark": True}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
-        ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": "#config-yaml > summary"}),
+        ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": ".server-yaml > summary:has-text('Models:')"}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
@@ -1055,6 +1139,18 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("run", f"/runs/{seeded['pinned_run']}", {}),
             ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
             ("sign-in", "/sign-in", {"session": None}))],
+        ("apps-another-port", "/apps", {"mcp_port": "18082"}),
+        # an install without a language model (#586): last, as what a model made is deleted for them
+        *[(f"no-model-{name}", path, {**setup, "no_model": True, "reader": "unknown", "embedding": "unknown"})
+          for name, path, setup in (
+            ("overview", "/", {}),
+            ("overview-setting-up", "/", {"setup_list": True, "backup": "none", "telegram": "none"}),
+            ("status", "/status", {}),
+            ("status-dark", "/status", {"dark": True}),
+            ("ask", "/ask", {}),
+            ("settings-models", "/settings/models", {}),
+            ("settings-sharing", "/settings/sharing", {}),
+            ("checks", "/requests/checks", {}))],
     ]
 
 
@@ -1091,6 +1187,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _download(setup.get("download"), setup.get("demo", False))
     _gpu_hold(setup.get("gpu_hold", False))
     _failed_jobs(setup.get("failed_jobs", False))
+    _summaries_queued(setup.get("summaries_queued", False))
+    _photos_only(seeded, setup.get("photos_only", False))
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     _own_reads(setup.get("own_reads"))
     _maybe_outside(setup.get("maybe_outside", False))
@@ -1114,6 +1212,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _env(setup.get("env"))
     _s3_keys(setup.get("s3_keys", False))
     _models(setup.get("models"))
+    _mcp_port(setup.get("mcp_port"))
+    _no_model(setup.get("no_model", False))
     _reader_switched(setup.get("reader_switched"))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
@@ -1150,16 +1250,25 @@ def arrange(page, setup: dict) -> None:
         page.wait_for_load_state("networkidle")
 
 
-def shoot(page, path: Path) -> None:
+def shoot(page, path: Path, part: tuple[str, int] | None = None) -> None:
     """The whole page in one picture, the same wherever opening a fold or following a link had scrolled it to (#558):
     what stays in view while scrolling (the menu, the "On this page" list and its mark) is drawn at the top, and a bar
-    that stays at the foot of the screen goes where it rests."""
+    that stays at the foot of the screen goes where it rests. part: only so many pixels down from an element, and without
+    the menu unless the element is the whole page."""
     page.evaluate("""() => {
         document.querySelectorAll('.savebar, #chats-said').forEach(b => b.style.position = 'static');
         scrollTo({top: 0, left: 0, behavior: 'instant'});
         return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));  // the mark follows
     }""")
-    page.screenshot(path=str(path), full_page=True)
+    clip = None
+    if part:
+        selector, height = part
+        left, top, width = page.locator(selector).first.evaluate("""e => {
+            const b = document.querySelector(e === document.body ? 'body' : 'main').getBoundingClientRect();
+            return [b.left, Math.max(0, e.getBoundingClientRect().top + scrollY - 32), b.width];
+        }""")
+        clip = {"x": left, "y": top, "width": width, "height": height}
+    page.screenshot(path=str(path), full_page=True, clip=clip)
 
 
 def main(argv=None) -> int:
@@ -1201,7 +1310,7 @@ def main(argv=None) -> int:
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
-                shoot(page, out / file)
+                shoot(page, out / file, setup.get("part"))
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()

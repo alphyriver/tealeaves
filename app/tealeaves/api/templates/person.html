@@ -38,7 +38,7 @@ You've exchanged <b>{{ '{:,}'.format(p.messages) }} message{{ 's' if p.messages 
 {%- set share = p.i_started / p.sessions -%}
 {%- if share >= 0.6 %}, and you usually start things{% elif share <= 0.4 %}, and {{ p.name }} usually starts things{% else %}, and you take turns starting{% endif -%}
 {%- endif -%}.
-{%- if m.reply_now %} {{ p.name }} usually answers within <b>{{ m.reply_now }}</b>{% if m.reply_spark %} {{ fig.spark(m.reply_spark, 'them', 'Their typical reply time per month over the last 12 months') }}{% endif %}{% if m.reply_trend == 'quicker' %}, quicker than a year ago{% elif m.reply_trend == 'slower' %}, slower than a year ago{% endif %}.{% endif %}
+{%- if m.reply_now %} {{ p.name }} usually answers within <b>{{ m.reply_now }}</b>{% if m.reply_spark %} {{ fig.spark(m.reply_spark, 'them', 'Their typical reply time per month over the last 12 months') }}{% endif %}{% if m.reply_trend in ('quicker', 'slower') %}, {{ m.reply_trend }} than in {{ m.reply_since.strftime('%B %Y') }}{% endif %}.{% endif %}
 {%- else -%}
 You haven't chatted with {{ p.name }} one to one; they appear only in group chats.
 {%- endif -%}
@@ -236,7 +236,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <thead><tr><th scope="col">What it weighs</th><th scope="col">{{ p.name }}</th><th scope="col">Middle of everyone</th></tr></thead>
 <tbody>{% for f in t.features %}<tr><th scope="row">{{ f.name }}</th><td>{{ f.shown }}</td><td>{{ f.middle_shown }}</td></tr>{% endfor %}</tbody>
 </table>
-<p class="key">Each cue is set against everyone you talk to one to one, and the cues count equally: more recent, longer known, more words, more personal conversations and more even turns at starting all rank higher. Days since you last talked count to today; the rank counts them to the newest message in your archive, so the same messages give the same rank. Whether something personal was shared comes from the conversation summaries.{% if t.run %} From <a href="/runs/{{ t.run }}">run {{ t.run }}</a>.{% endif %}</p>
+<p class="key">Each cue is set against everyone you talk to one to one, and the cues count equally: more recent, longer known, more words, more personal conversations and more even turns at starting all rank higher. Days since your first message and since you last talked count to today; the rank counts both to the newest message in your archive, so the same messages give the same rank. Whether something personal was shared comes from the conversation summaries.{% if t.run %} From <a href="/runs/{{ t.run }}">run {{ t.run }}</a>.{% endif %}</p>
 {% if t.agreement is not none %}<p class="key">Across the {{ t.rated }} people the local model has read for closeness, the score's rank agreement with that reading is <b>{{ '%.2f'|format(t.agreement) }}</b> (Spearman; 1 is the same order, 0 is no relation).</p>
 {% else %}<p class="key">Once {{ t.agreement_from }} people have the local model's closeness reading, this shows how closely the score's order matches it. {{ t.rated }} so far.</p>{% endif %}
 {{ how_made('Tie strength', none, p.checked.tie) }}

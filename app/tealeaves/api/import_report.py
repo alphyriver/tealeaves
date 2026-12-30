@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from .. import people_actions
+from ..privacy.forget import PREFIX
 
 # Why a chat was skipped: (one, more than one, why, what decides it: its address and the words of the link)
 SKIPPED = {
@@ -64,7 +65,7 @@ def _setting_day(value: str | None) -> str:
 
 def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
     """The report as the page shows it, or None for an import without one. pull: it came from Telegram itself."""
-    if not rep:
+    if not rep or rep.keys() == {"owner_guess"}:  # kept before anything was counted, by one that hasn't ended or was stopped
         return None
     read, skipped, unread = rep.get("read") or {}, rep.get("skipped") or {}, rep.get("unread") or {}
     not_pulled, left_out = rep.get("not_pulled") or {}, rep.get("left_out") or {}
@@ -94,8 +95,9 @@ def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
 
 
 def _guess(conn, guess: dict | None) -> dict | None:
-    """Who was taken as you, with the title the chat that showed it has now: none once that chat is deleted."""
-    if not guess:
+    """Who was taken as you, with the title the chat that showed it has now: none once that chat is deleted.
+    Nothing when that was someone you forgot since."""
+    if not guess or guess["id"].startswith(PREFIX):
         return None
     row = conn.execute("SELECT title FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s "
                        "AND deleted_at IS NULL", (guess["chat"],)).fetchone()

@@ -14,7 +14,7 @@ At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, f
 
 **Settings > Schedules** shows when the next one runs and in which time zone, and says so when that isn't the one the rest of tealeaves uses.
 
-The Status page shows when the last database backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed. When only the weekly copy went wrong, the daily one still counts as a good backup, and the page says which copy is missing.
+The Status page shows when the last database backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed. A restored database doesn't list the backup it came from, because that one was still being made when it was copied. When only the weekly copy went wrong, the daily one still counts as a good backup, and the page says which copy is missing.
 
 The backup holds the database and nothing else. If you lose the server, you also need the backup file itself, the private key that opens it, `pseudonym.key`, `session.key`, your `.env` (and `config/config.yaml` and your own LiteLLM file on an older install), the keys from other services, in `.env` or in `secrets/`, and, where you use them, the pictures in S3 and the name model. **See what else a recovery needs** on Status opens a checklist of what your install needs, with what the backup has and what it doesn't. The app can't see what you keep elsewhere, so the list can't say whether you have a copy. You can record there when you last [tried a restore](#restoring); after six months the page says how long ago that was.
 
@@ -33,7 +33,7 @@ age-keygen -pq=false -o tealeaves-backup-key.txt   # the private key: keep it sa
 age-keygen -y tealeaves-backup-key.txt             # prints the public key, age1...
 ```
 
-The backup service encrypts with the age that Debian 12 packages (1.1.1), which can't use the post-quantum keys that age 1.4 and later make by default (their public keys start `age1pq1`). `-pq=false` makes the kind it can use. age 1.3 also takes the flag; age 1.2 and older don't know it and make only that kind, so leave it out there. With a post-quantum key every backup fails, and the Status page and the service's log say why.
+The backup service encrypts with the age that comes with its Debian image, which can't use the post-quantum keys that age 1.4 and later make by default (their public keys start `age1pq1`). `-pq=false` makes the kind it can use. age 1.3 also takes the flag; age 1.2 and older don't know it and make only that kind, so leave it out there. With a post-quantum key every backup fails, and the Status page and the service's log say why.
 
 On the server, set the public key as `BACKUP_AGE_RECIPIENT` in `.env`. Then take a first backup now rather than tonight:
 
@@ -59,7 +59,16 @@ Three keys are kept apart from the backups, each in its own place: see [Keeping 
 
 ## Restoring
 
-First decrypt the backup on the computer that has the private key. Then copy `tealeaves.dump` to the server's install folder.
+The backups on the server aren't your own account's: the folder belongs to root and the files to the service's user. So opening the folder, or copying a file out of it, says "Permission denied". Let the `backup` container do it, from the folder with your compose file:
+
+```bash
+docker compose exec backup ls -l /backups/daily /backups/weekly
+docker compose exec -T backup cat /backups/daily/tealeaves-2026-12-22-023000.dump.age > tealeaves-2026-12-22-023000.dump.age
+```
+
+The copy is yours, so you can take it to another computer. If the container doesn't run, use `sudo`, such as `sudo cp backups/daily/tealeaves-2026-12-22-023000.dump.age . && sudo chown "$USER" tealeaves-2026-12-22-023000.dump.age`.
+
+Then decrypt the backup on the computer that has the private key. Copy `tealeaves.dump` to the server's install folder.
 
 To restore into a new database next to the live one, for a drill or to look something up:
 
@@ -132,7 +141,9 @@ Try a restore once, into a new database as [above](#restoring), before you need 
 
 Three keys are kept away from the backups. Each one is kept on its own and recovered on its own. Someone who has a backup and the backup key can read the names and messages in it, so guard the backup key most.
 
-**The backup key** is the age private key from [Setting it up](#setting-it-up). It is never on the server, and nothing on the server can make it again. Without it, no backup can be opened. Keep two copies, for example in your password manager and on paper or a USB stick in a drawer. If you lose it, the backups made so far can't be read. Make a new key pair, set the new public key as above, and take a backup now. If someone else may have a copy of it, do the same and delete the old backup files.
+**The backup key** is the age private key from [Setting it up](#setting-it-up). It is never on the server. Keep two copies, for example in your password manager and on paper or a USB stick in a drawer. If you lose it, the backups made so far can't be read. Make a new key pair, set the new public key as above, and take a backup now. If someone else may have a copy of it, do the same and delete the old backup files.
+
+> **Without the backup key, no backup can be opened,** and nobody can make it again for you.
 
 **`pseudonym.key`** encrypts the table that links each pseudonym to the name it stands for. People's names and messages in a restored database read as before without it, but the stand-ins made so far can't be turned back into names, and nothing goes to the reviewing model or a connected app while saved name finds can't be read. tealeaves makes it on the first start and never changes it, so one copy is enough. To make that copy:
 

@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs
+from ... import config as cfg, db, jobs, models
 from ...privacy import gate, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
@@ -114,7 +114,11 @@ def _budget_wait(conn, c, tz) -> dict | None:
             "left": max(budget - outbound.month_tokens(conn), 0)}
 
 
-def _gate_rows(st: dict, tz) -> list[dict]:
+NAMES_UP = "run docker compose --profile names up -d"   # which reads .env again: a restart keeps the settings it had
+USE_GLINER = f"set {cfg.env_name('anonymiser.name_model.kind')}=gliner in .env and {NAMES_UP}"
+
+
+def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
     """The privacy gate's checks (#3) in words: {"ok", "what", "detail"} each, with no names from the chats."""
     rows = []
     for ch in st["checks"]:
@@ -131,8 +135,8 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                 why = ("The name model was trained on another archive, or on this one before its database was wiped"
                        if state == "other_archive" else "It isn't known which archive the name model was trained on")
                 detail = (f"{why}, so how many names it catches on your own chats can't be measured. On the server, "
-                          "train it again with names-train --replace, or set anonymiser.name_model.kind: gliner in "
-                          "config.yaml. Then restart the names service and run anonymiser-eval --archive.")
+                          f"train it again with names-train --replace and restart the names service, or {USE_GLINER}. Then "
+                          "run anonymiser-eval --archive.")
             elif state == "unknown_names":
                 detail = ("It isn't known which names the name model never saw, so how many it catches on your own chats "
                           "can't be measured. If you have just trained it again, restart the names service; if not, "
@@ -167,8 +171,8 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                                "other_settings": " The Presidio or regions setting, or the model that makes the "
                                                  "extra check, has changed since." + again,
                                "too_few": f" The measurement needs at least {ch.get('least', 0):,} names, and your "
-                                          "chats mention fewer. Train it again once there are more, or set "
-                                          "anonymiser.name_model.kind: gliner in config.yaml.",
+                                          "chats mention fewer. Train it again once there are more, or "
+                                          f"{USE_GLINER}.",
                                "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
                 elif state == "other_model":
                     detail += (" The names service runs another model, version, threshold or training now; run "
@@ -193,11 +197,11 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                       "ok": "On: Presidio looks for names, places and organisations."}[state]
         elif key == "name_model":
             what = "Name model"
-            detail = {"off": "Off. Train it, start the names service and turn on anonymiser.name_model in "
-                             "config.yaml.",
+            detail = {"off": f"Off. Train it, set {cfg.env_name('anonymiser.name_model.enabled')}=true in .env and {NAMES_UP}.",
                       "down": "On, but the names service isn't answering.",
                       "outside": "On, but the names service is at an address outside your network, so it is sent "
-                                 "nothing. Set anonymiser.name_model.url in config.yaml to one on your network.",
+                                 f"nothing. Set {models.setting_place('anonymiser.name_model.url')} to one on your network and "
+                                 f"run {models.COMMAND}.",
                       "ok": f"On and answering ({ch.get('model')})."}[state]
             if ch.get("forgotten_since"):
                 n = ch["forgotten_since"]
@@ -208,12 +212,14 @@ def _gate_rows(st: dict, tz) -> list[dict]:
             what = "Extra check"
             detail = {"off": "Off in Settings, under Privacy checks.",
                       "outside": "Off: your own model is at an outside address, or its address isn't known, so it "
-                                 "never reads what the other passes missed.",
+                                 "never reads what the other passes missed." if model else
+                                 "Off: it needs a language model, and none is set up.",
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
         else:
             what = "Your own model"
-            detail = {"lan": "On this network.",
+            detail = "None is set up." if not model and state != "lan" else {
+                      "lan": "On this network.",
                       "outside": "At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is "
                                  "treated as outside: it reads stand-ins only and the extra check doesn't run.",
                       "unknown": "The app can't tell where it runs: the model gateway didn't answer, refused to say or "
@@ -283,11 +289,11 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         gate_st = gate.status(conn, c)
-        example = _sample(conn, c, text) if asked else None
+        example, model = _sample(conn, c, text) if asked else None, models.set_up(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-    return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
+    return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   sample=example, asked=asked, has_messages=has_messages, text=text,
-                  own_reads=c.get("analysis.own_model_reads") or "names", place=gate.reader_place(c))
+                  own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c))
 
 
 @router.get("/requests/names", response_class=HTMLResponse)

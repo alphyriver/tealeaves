@@ -115,6 +115,60 @@ def _seed(conn):
     return pid
 
 
+def _reply_times(conn, seconds):
+    """A person whose typical reply time in the months before TODAY is as given, {months ago: seconds}."""
+    from tealeaves import db
+    db.migrate()
+    pid = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Ben', true) RETURNING id").fetchone()[0]
+    months = figures.months_back(TODAY, 16)
+    for ago, value in seconds.items():
+        conn.execute("""INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value)
+                        VALUES ('person', %s, 'month', %s, 'reply_latency_median.received', %s)""", (pid, months[-1 - ago], value))
+    return pid, months[::-1]
+
+
+@needs_db
+@pytest.mark.parametrize("seconds, trend, since", [
+    ({n: 60 * (12 - n) for n in range(12)}, "slower", 11),       # twelve months: with the first of them
+    ({n: 60 * (4 + 3 * n) for n in range(16)}, "quicker", 11),    # more than a year: the months before don't count
+    ({3: 600, 2: 900, 1: 900, 0: 1200}, "slower", 3),            # four months
+    ({15: 60, 14: 60, 7: 1200, 4: 900, 0: 300}, "quicker", 7),   # a gap at the start: the first month with a figure
+    ({9: 600, 5: 1200}, "slower", 9),                            # nothing lately: the latest month with a figure
+    ({5: 600, 0: 660}, "about the same", 5),
+    ({2: 60, 1: 600, 0: 6000}, None, None),                      # too close to say anything
+    ({1: 60, 0: 6000}, None, None),
+    ({0: 6000}, None, None),                                     # one month
+    ({}, None, None),
+    ({6: 0, 0: 60}, None, None)])
+def test_the_reply_time_is_compared_with_a_month_that_has_one(conn, seconds, trend, since):
+    """#601: any earlier month, even the last one, was called a year ago."""
+    pid, ago = _reply_times(conn, seconds)
+    got = figures.person_monthly(conn, pid, TODAY)
+    assert (got["reply_trend"], got["reply_since"]) == (trend, None if since is None else ago[since])
+
+
+@needs_db
+def test_the_page_names_the_month_the_reply_time_is_compared_with(conn):
+    pid = _seed(conn)
+
+    def said(values):
+        conn.execute("DELETE FROM metric_rollups WHERE person_id = %s AND metric = 'reply_latency_median.received'", (pid,))
+        for ago, value in values.items():
+            conn.execute("""INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value)
+                            VALUES ('person', %s, 'month', %s, 'reply_latency_median.received', %s)""", (pid, months[-1 - ago], value))
+        conn.commit()
+        page = " ".join(TestClient(app).get(f"/people/{pid}").text.split())
+        assert "a year ago" not in page
+        return page.split("Ana usually answers within <b>")[1].split("</p>")[0]
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    months = figures.months_back(TODAY)
+    assert said({4: 300, 0: 1200}) == f"20 min</b>, slower than in {months[-5]:%B %Y}."
+    assert said({11: 1200, 0: 300}) == f"5 min</b>, quicker than in {months[0]:%B %Y}."
+    assert said({4: 300, 0: 330}) == "6 min</b>."
+    assert said({1: 300, 0: 1200}) == "20 min</b>."
+
+
 @needs_db
 def test_person_figures_from_the_rollups(conn):
     pid = _seed(conn)
@@ -123,7 +177,7 @@ def test_person_figures_from_the_rollups(conn):
     together = figures.years_together(conn, pid)
     assert together["unit"] == "week" and len(together["cols"]) >= 58
     assert max(c["up"] for c in together["cols"]) <= 100
-    events = figures.life_events(conn, pid, together["first"], together["span"])
+    events = figures.life_events(conn, pid, together["first"], together["span"], timezone.utc)
     assert [e["text"] for e in events] == ["Ana moves house"] and 0 < events[0]["left"] < 100
     rows = {r["label"]: r for r in figures.give_and_take(conn, pid, TODAY)}
     assert {"Messages", "Questions asked", "Conversations started", "Typical reply time"} <= set(rows)

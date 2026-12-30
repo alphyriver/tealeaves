@@ -653,41 +653,6 @@ def test_only_a_token_given_the_check_tools_can_use_them(conn, keys):
 
 
 @needs_db
-def test_the_retired_work_names_answer_as_the_check_tools_until_0_13(conn, keys, caplog):
-    import anyio
-    from mcp.server.mcpserver.exceptions import ToolError
-    from tealeaves.mcp_server import server, tokens
-    server._WARNED.clear()
-
-    async def go(caller, name, args):
-        mark = tokens.CURRENT.set(caller)
-        try:
-            return await server.server.call_tool(name, args)
-        finally:
-            tokens.CURRENT.reset(mark)
-
-    async def listed(caller):
-        mark = tokens.CURRENT.set(caller)
-        try:
-            return {t.name for t in await server.server.list_tools()}
-        finally:
-            tokens.CURRENT.reset(mark)
-
-    checker = _caller(conn)  # given the check tools
-    for _ in range(2):
-        assert not anyio.run(go, checker, "work_list", {}).is_error
-    assert caplog.text.count("retired in 0.12.0") == 1  # warned once
-    assert set(tokens.RETIRED_TOOLS) | set(tokens.CHECK_TOOLS) <= anyio.run(listed, checker)
-    # a token whose stored scope still has the work names may call the check tools too
-    old = tokens.Caller(checker.id, "old", tuple(tokens.current_names(["work_list", "work_next", "work_submit"])))
-    assert not anyio.run(go, old, "check_list", {}).is_error
-    reader = _caller(conn, scope=tuple(tokens.PRESETS["all"][1]))
-    with pytest.raises(ToolError, match="may not use"):
-        anyio.run(go, reader, "work_list", {})
-    assert not {"work_list", "check_list"} & anyio.run(listed, reader)
-
-
-@needs_db
 def test_the_figures_say_whose_labels_they_are(conn, keys):
     from tealeaves import agreement, check_jobs
     _archive(conn)

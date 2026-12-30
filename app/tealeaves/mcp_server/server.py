@@ -20,6 +20,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import time
 from collections import deque
 from collections.abc import Callable
@@ -59,18 +60,7 @@ _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_m
 
 def _allowed(name: str) -> bool:
     caller = tokens.CURRENT.get()
-    return caller is not None and tokens.RETIRED_TOOLS.get(name, name) in caller.scope
-
-
-_WARNED: set[str] = set()
-
-
-def _warn_retired(name: str) -> None:
-    """Once per process for each retired tool name a client still calls (docs/reference/stability.md)."""
-    if name in tokens.RETIRED_TOOLS and name not in _WARNED:
-        _WARNED.add(name)
-        log.warning("an MCP client called %s, retired in 0.12.0: it answers as %s until 0.13.0", name,
-                    tokens.RETIRED_TOOLS[name])
+    return caller is not None and tokens.REMOVED_TOOLS.get(name, name) in caller.scope
 
 
 class ScopedServer(MCPServer):
@@ -83,10 +73,13 @@ class ScopedServer(MCPServer):
         caller = tokens.CURRENT.get()
         args = dict(arguments or {})
         if not _allowed(name):
-            if caller is not None and (name in tokens.TOOLS or name in tokens.RETIRED_TOOLS):
+            if caller is not None and (name in tokens.TOOLS or name in tokens.REMOVED_TOOLS):
                 await anyio.to_thread.run_sync(_record, caller, name, args, "refused", tokens.NOT_IN_SCOPE)
             raise ToolError(f"This token may not use {name}. Its scope is set on the Apps page.")
-        _warn_retired(name)
+        if name in tokens.REMOVED_TOOLS:
+            why = f"{name} was removed in 0.13.0. Use {tokens.REMOVED_TOOLS[name]} instead."
+            await anyio.to_thread.run_sync(_record, caller, name, args, "refused", why)
+            raise ToolError(why)
         state: dict = {}
         mark = _CALL.set(state)
         try:
@@ -228,6 +221,7 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         llm = _sweep_llm(c, conn, text)
         anon = Anonymiser(conn, c, llm=llm)
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
+        payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
             clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
         except ExtraCheckNotRun as e:  # so that the app and its calls on the Apps page say why (#464)
@@ -251,6 +245,8 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
     return clean.payload
 
 
+# The parts of an answer that a model wrote, which may call you Me
+BY_A_MODEL = frozenset({"labels", "topics", "open_loops", "owes", "loops", "summaries", "matches"})
 MAX_REPLY_CHARS = 60_000  # one answer, as JSON after stand-ins; large replies were the trouble in archived issue 34
 PAGE = 20                 # items a page in the tools that list (#1); next_cursor asks for the next page
 
@@ -721,7 +717,7 @@ def import_status() -> dict:
         "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
                  "error isn't given: it can hold text from the chats.",
     }
-    return _respond("import_status", payload, keep=frozenset({"notes"}), text=False)
+    return _respond("import_status", payload, keep=frozenset({"notes", "how"}), text=False)
 
 
 # ---- free text with stand-ins (#1): summaries, topics, life events, search ----
@@ -733,11 +729,12 @@ QUERY_CHARS = 300
 
 def _gate(conn, c) -> None:
     """The free-text tools answer only while every check before free text leaves passes (#3)."""
+    from .. import models
     from ..privacy import gate
     st = gate.status(conn, c)
     if not st["open"]:
         raise Refused("This tool answers only once every privacy check before free text leaves passes, and now "
-                      + "; ".join(gate.reasons(st)) + ". The Requests page in tealeaves shows the checks.")
+                      + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in tealeaves shows the checks.")
 
 
 _WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no stand-ins needed
@@ -746,12 +743,13 @@ _WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no 
 def _withheld(conn, c) -> str | None:
     """None while every privacy check before free text leaves passes; else what the structured tools leave out of
     their answers, and why (#234). They still answer with scores, counts and dates, which carry no words."""
+    from .. import models
     from ..privacy import gate
     st = gate.status(conn, c)
     if st["open"]:
         return None
     return ("Quotes, summaries, topic names and the words of open loops are left out until every privacy check "
-            "before free text leaves passes, and now " + "; ".join(gate.reasons(st)) + ". The Requests page in "
+            "before free text leaves passes, and now " + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in "
             "tealeaves shows the checks.")
 
 
@@ -981,12 +979,6 @@ def check_submit(task: str, answer: dict, model: str = "") -> dict:
     return _respond("check_submit", out, keep=frozenset({"saved"}), text=False)
 
 
-# The work tools' names, retired in 0.12.0 (#162): each answers as the check tool that replaced it until 0.13.0.
-for _old, _new in tokens.RETIRED_TOOLS.items():
-    server.tool(name=_old, description=f"Retired: use {_new}, which this answers as. It is removed in 0.13.0.")(
-        globals()[_new])
-
-
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)
 FAILED_WINDOW = 15 * 60    # seconds, as for password tries
 TURNED_OFF = "turned off"  # a token that worked once and no longer does
@@ -1132,6 +1124,8 @@ def build_app():
     gate.PROCESS = "mcp"
     c = cfg.Config.load()
     allowed = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    # Port 80 is http's own, so clients leave it out of the Host header (#586)
+    allowed += [m[1] for h in allowed if (m := re.fullmatch(r"([^:\[\]]+|\[[^\[\]]+\]):80", h))]
     security = TransportSecuritySettings(enable_dns_rebinding_protection=bool(allowed),
                                          allowed_hosts=allowed, allowed_origins=[])
     mcp_app = server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,

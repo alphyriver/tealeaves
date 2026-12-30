@@ -63,6 +63,16 @@ def _strip_root(chosen: list[tuple[zipfile.ZipInfo, tuple[str, ...]]]) -> list[t
     return [(m, p[len(common):]) for m, p in chosen]
 
 
+def read_json(zip_path: Path, read):
+    """read(the export's result.json, as a binary file) without taking it out of the zip; None for an HTML export."""
+    with zipfile.ZipFile(zip_path) as zf:
+        kind, chosen = _choose(zf.infolist())
+        if kind != "json":
+            return None
+        with zf.open(chosen[0][0]) as f:
+            return read(f)
+
+
 def extract_export(zip_path: Path, dest: Path, max_bytes: int) -> tuple[str, Path]:
     """Extract the chat files of the export in zip_path into the new folder dest.
 

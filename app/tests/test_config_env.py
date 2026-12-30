@@ -4,10 +4,13 @@ TEALEAVES_SECRET_<NAME>_FILE; and the keys step that makes the secrets tealeaves
 
 The database tests need DATABASE_URL (see conftest.py) and are skipped without it."""
 import html
+import json
 import logging
 import os
 import re
+import shutil
 import stat
+import subprocess
 
 import pytest
 import yaml
@@ -157,6 +160,33 @@ def test_env_lines_print_what_differs_from_the_defaults_and_read_back_the_same(n
     assert env.values["llm.model_server.ids"] == {"local-reader": "tl-reader"}
 
 
+HARD_VALUES = ["a$b", "$HOME ${HOME} $$", "a #b", "#a", "it's", "'a'", '"a"', 'say "hi"', "back\\slash", "ends\\", "\\n", "it's $5 \\ \"q\" #1",
+               " padded ", "two\nlines", "0 3 * * *", "[a, b]"]
+
+
+def test_a_line_is_quoted_only_where_compose_would_change_it():
+    lines = [cfg.env_line("me.display_name", v).split("=", 1)[1] for v in ("0 3 * * *", "a$b", "it's", "it's $5", "ends\\", "")]
+    assert lines == ["0 3 * * *", "'a$b'", '"it\'s"', '"it\'s \\$5"', '"ends\\\\"', '""']
+    assert cfg.env_line("me.names", ["Alex", "Al"]) == "TEALEAVES__ME__NAMES=[Alex, Al]"
+
+
+@pytest.mark.skipif(not shutil.which("docker"), reason="needs docker compose, which only reads the file here")
+def test_compose_reads_each_line_back_as_it_was(tmp_path):
+    """#395: the line on the Settings page can be pasted into .env, whatever is in the value."""
+    lines = [cfg.env_line("me.display_name", v).replace("TEALEAVES__ME__DISPLAY_NAME", f"V{i}") for i, v in enumerate(HARD_VALUES)]
+    names = cfg.env_line("me.names", HARD_VALUES)
+    (tmp_path / ".env").write_text("\n".join([*lines, names]) + "\n", encoding="utf-8")
+    (tmp_path / "compose.yaml").write_text("services: {app: {image: none, env_file: [.env]}}\n")
+    done = subprocess.run(["docker", "compose", "--project-directory", str(tmp_path), "config", "--format", "json"], cwd=tmp_path,
+                          capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)})
+    if "is not a docker command" in done.stderr:
+        pytest.skip("docker without compose")
+    assert done.returncode == 0, done.stderr
+    read = {k: v.replace("$$", "$") for k, v in json.loads(done.stdout)["services"]["app"]["environment"].items()}  # it prints $ as $$
+    assert [read[f"V{i}"] for i in range(len(HARD_VALUES))] == HARD_VALUES
+    assert cfg.from_env({"TEALEAVES__ME__NAMES": read["TEALEAVES__ME__NAMES"]}).values["me.names"] == HARD_VALUES
+
+
 def test_config_env_prints_the_lines_without_a_database(no_yaml, monkeypatch, capsys):
     from tealeaves import __main__ as cli
     from tealeaves import db
@@ -197,8 +227,8 @@ def test_the_environment_wins_over_the_settings_page_which_shows_it_and_cant_cha
     assert re.search(r'name="analysis\.tracked_only_llm"[^>]*disabled', raw)
     monkeypatch.setenv("TEALEAVES__LLM__MODEL_SERVER__URL", "http://192.168.1.20:8080")
     server = _text(client.get("/settings/server").text)
-    assert server.count("Set in the server's environment") == 1  # on the Model server row only
-    assert re.search(r"Model server \S+, http://192\.168\.1\.20:8080 llm\.model_server Set in the server's environment", server)
+    assert server.count("From the server's environment") == 1  # on the Model server row only
+    assert "TEALEAVES__LLM__MODEL_SERVER__URL http://192.168.1.20:8080 From the server's environment" in server
 
     # A disabled checkbox sends nothing, which must not read as false; the env-set keys are skipped, the rest saved.
     form = {"analysis.label_window_days": "120", "analysis.label_min_words": "2000",

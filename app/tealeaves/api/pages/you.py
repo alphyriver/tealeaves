@@ -31,7 +31,7 @@ def you(request: Request):
                WHERE kind = 'self_profile' AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1""").fetchone()
         made = runs._made(conn, """WHERE f.id = (SELECT id FROM findings WHERE kind = 'self_profile'
                                     AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1)""", (), tz)
-        summary = figures.self_summary(conn, me, today) if me else None
+        summary = figures.self_summary(conn, me, today, tz) if me else None
         style, style_total = figures.self_style(conn)
         counts = figures.follow_up_counts(conn)
         groups = [{"key": key, "name": name, "total": counts[key],
@@ -74,17 +74,17 @@ def you_style(request: Request, page: int = 1):
 
 @router.get("/you/follow-ups", response_class=HTMLResponse)
 def you_follow_ups(request: Request, show: str = "", page: int = 1):
-    """Every suggested follow-up, or those of one kind, and those you decided about (#289), 50 to a page."""
-    show = show if show in {**figures.FOLLOW_UPS, **follow_ups.SHOWS} else ""
+    """Every suggested follow-up, those of one group or the plans, and those you decided about (#289), 50 to a page."""
+    show = show if show in {**figures.FOLLOW_UP_LISTS, **follow_ups.SHOWS} else ""
     with db.tx() as conn:
         counts = figures.follow_up_counts(conn)
         today = _today(conn)
         saved = follow_ups.counts(conn, today)
-        at = _paged({**counts, **saved}[show] if show else sum(counts.values()), page)
+        at = _paged({**counts, **saved}[show], page)
         rows = (follow_ups.listed(conn, show, today, limit=figures.YOU_PAGE, offset=at["first"] - 1) if show in saved
                 else figures.follow_ups(conn, show, figures.YOU_PAGE, at["first"] - 1))
         local_days(rows, cfg.tz(cfg.Config.load(conn)))
         decision = decision_note(conn, request)
     return render(request, "you_follow_ups.html", rows=rows, show=show,
-                  lists={"": "All suggestions", **figures.FOLLOW_UPS, **follow_ups.SHOWS},
-                  tallies={"": sum(counts.values()), **counts, **saved}, decision=decision, tomorrow=today + timedelta(days=1), **at)
+                  lists={"": "All suggestions", **figures.FOLLOW_UP_LISTS, **follow_ups.SHOWS},
+                  tallies={**counts, **saved}, decision=decision, tomorrow=today + timedelta(days=1), **at)

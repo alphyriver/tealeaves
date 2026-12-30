@@ -48,7 +48,7 @@ Fixes are made for [the newest release only, as the policy on GitHub says](https
 
 ## Config keys
 
-Every key below is read from `config.yaml` (see `app/config/config.example.yaml` for what each one does), and those
+Every key below is read from `config.yaml` ([what each one does](settings.md)), and those
 on the Settings page can also be set there. On start, the log warns about a retired key (read as its new name) and
 about a key tealeaves doesn't read, such as a misspelling.
 
@@ -102,6 +102,7 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 | `037_drop_human_input.sql` | The mood check-in and own-rating tables, self-labelled Checks batches and the labeller columns, all unused since human input was removed |
 | `044_outbound_pending_sources.sql` | Approval previews of the reviewing model's check tasks whose check item is already gone (deleted, by Forget perhaps), which nothing can serve and which may show a forgotten person; and outside model requests about someone already forgotten or a chat already deleted |
 | `048_readings_of_deleted_chats.sql` | Labels and topics of someone with no one-to-one chat left. For someone with another one left: those made before you deleted a chat with them that cite a conversation that no longer exists. Your own profile, old copies included, if it was made before you deleted a one-to-one chat or forgot someone and cites such a conversation. They can hold quotes from what was deleted. A conversation also goes missing when a chat is grouped again, so this can delete a reading made only from a chat you still have. What still has something to read is made again, also where a reading stayed but cites a conversation that no longer exists: after a chat deleted without keeping it out, or a deleted HTML copy |
+| `061_forgotten_ids.sql` | Of people forgotten before 0.13.0: the chat's row in Telegram's chat list, a second empty stub of the same chat, and the names left in a chat you kept out and in an import's report, and in its file name where a title still gave the name. Names in older errors stay. Their ids become hashes. No messages |
 
 ## MCP tools
 
@@ -126,13 +127,12 @@ a test compares the tools with it.
 | `check_next` | `kind`?, `batch`?, `limit`? |
 | `check_submit` | `task`, `answer`, `model`? |
 
-### Retired MCP tools
+### Removed MCP tools
 
-Each answers as the tool that replaced it, with a warning in the MCP server's log, until it is removed. Tokens given
-a retired tool were moved to its new name by the migration that retired it. The `work_*` names go before 1.0.0, so 1.x
-never has them.
+No tool is retired at the moment. The names below are gone, so 1.x never has them. A call to one is refused, with an
+error that says which tool to use instead. A token that was given one keeps its access under the new name.
 
-| Retired tool | Answers as | Retired in | Removed in |
+| Removed tool | Use instead | Retired in | Removed in |
 | --- | --- | --- | --- |
 | `work_list` | `check_list` | 0.12.0 | 0.13.0 |
 | `work_next` | `check_next` | 0.12.0 | 0.13.0 |

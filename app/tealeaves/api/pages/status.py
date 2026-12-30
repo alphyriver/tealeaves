@@ -23,7 +23,7 @@ router = APIRouter()
 def _problems(conn, tz) -> list[dict]:
     """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
     holding the GPU (#78), a model that its server doesn't have or whose server isn't answering (#428, #533), your own model waiting for the names service (#467), an
-    embedding model that isn't on your network (#408)."""
+    embedding model that isn't on your network (#408). Or that there is no model, which pauses nothing."""
     out = []
     now = datetime.now(tz)
     if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
@@ -50,6 +50,8 @@ def _problems(conn, tz) -> list[dict]:
         if download["model"]:
             out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]), "also": retrieval.on(c),
                         "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
+    if not models.set_up(conn, c):  # nothing is wrong with a model that was never there (#586)
+        return [*out, {"kind": "no_model"}]
     out += [{**s, **({"last_ok": _since_day(s["last_ok"].astimezone(tz), now)} if s.get("last_ok") else {})}
             for s in models.stops(conn, c)]
     if gate.unchecked(conn):
@@ -143,7 +145,7 @@ def home(request: Request):
         view = overview.build(conn, c, tz, since, now, _backup(conn, tz))
         for group in view["follow_ups"].values():
             local_days(group["rows"], tz)
-        paused = _problems(conn, tz)
+        paused = [p for p in _problems(conn, tz) if p["kind"] != "no_model"]  # the setup list says it, and Status
         if (n := overview.failed_jobs(conn)) and not readiness.demo():  # it stands with what stops the work (#428)
             paused.append({"kind": "failed", "text": overview.failed_words(n)})
         decision = decision_note(conn, request)
@@ -191,11 +193,12 @@ def status_page(request: Request):
         reading, search = model_switch.reading(conn, c), model_switch.search(conn, c)
         ready = readiness.parts(conn, c, backup)
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
+        model = models.set_up(conn, c)
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": logs.clean_addresses(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, tests=failing, reading=reading, search=search, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures, ready=ready, demo=readiness.demo(),
+                  pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures, ready=ready, model=model, demo=readiness.demo(),
                   zone_set=bool(cfg.is_set(c, "timezone") and c.get("timezone")),
                   asked_outside=c.kept_local.get("analysis.routes.ask"))
 

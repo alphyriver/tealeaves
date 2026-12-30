@@ -33,9 +33,11 @@ from . import config as cfg
 from . import db, logs, photos, schedules
 from .importers import export_archive, inbox as inbox_files, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
+from .privacy import own_names
 
 log = logging.getLogger(__name__)
 _stopping = False
+OWN_NAMES_READ = "own_names_read"  # in app state: the exports in done/ were looked at
 
 
 def _find_export(folder: Path) -> tuple[str, Path] | None:
@@ -94,8 +96,17 @@ def _candidates(inbox: Path) -> list[Path]:
             if p.is_file() and p.suffix.lower() in (".json", ".zip") or p.is_dir() and _find_export(p) is not None:
                 out.append((_arrived(p), p.stem, p.suffix, p))
         except OSError as e:  # gone just now, or not to be looked at: the others are read all the same
-            log.warning("%s in the inbox can't be looked at: %s", p.name, logs.what(e))
+            log.warning("%s in the inbox can't be looked at: %s", _called(p), logs.what(e))
     return [p for *_, p in sorted(out)]
+
+
+def _called(path: Path) -> str:
+    """An export as the log names it, by what it is and when it arrived: its own name can be a chat's (#585)."""
+    try:
+        what = "folder" if path.is_dir() else "zip" if path.suffix.lower() == ".zip" else "JSON file"
+        return f"the {what} that arrived {datetime.fromtimestamp(path.lstat().st_ctime):%Y-%m-%d %H:%M:%S}"
+    except OSError:
+        return "an export that is gone or can't be looked at"
 
 
 def _arrived(path: Path) -> int:
@@ -120,7 +131,7 @@ def _record_refused(path: Path, e: Exception) -> None:
             iid = start_import(conn, "telegram", source, path.name, None)
             finish_import(conn, iid, None, "failed", why)
     except Exception as e:
-        log.error("could not record the refused import of %s: %s", path.name, logs.what(e))
+        log.error("could not record the refused import of %s: %s", _called(path), logs.what(e))
 
 
 @dataclass
@@ -151,7 +162,7 @@ def _write_note(dest: Path, note: str | None) -> None:
     try:
         Path(str(dest) + inbox_files.NOTE).write_text(note)
     except OSError as e:  # the list of imports says why too
-        log.warning("the note beside %s can't be written: %s", dest.name, logs.what(e))
+        log.warning("the note beside %s can't be written: %s", _called(dest), logs.what(e))
 
 
 def _move_on(path: Path, inbox: Path, w: _Waiting) -> None:
@@ -160,11 +171,11 @@ def _move_on(path: Path, inbox: Path, w: _Waiting) -> None:
         dest = inbox_files.set_aside(path, inbox / w.sub, w.name, lambda: _signature(path) == w.seen)
         _write_note(dest, w.note)
     except inbox_files.Changed:
-        log.info("%s changed while it was read, so it is read again", path.name)
+        log.info("%s changed while it was read, so it is read again", _called(path))
     except inbox_files.NotRemoved as e:
         _write_note(e.dest, w.note)
         log.error("%s is in %s/ now but can't be removed from the inbox (%s): delete it there yourself. It isn't read "
-                  "again unless it changes", path.name, w.sub, logs.what(e.__cause__))
+                  "again unless it changes", _called(path), w.sub, logs.what(e.__cause__))
         w.copied = True
         if path.is_dir():  # part of it may be gone
             w.seen = _signature(path)
@@ -173,7 +184,7 @@ def _move_on(path: Path, inbox: Path, w: _Waiting) -> None:
     except Exception as e:  # whatever it is: an entry that was read and is still here must not be read every round
         if path not in _stuck:
             log.error("%s was read but can't be moved to %s/: %s. It isn't read again unless it changes; the move is "
-                      "tried again each round", path.name, w.sub, getattr(e, "strerror", None) or logs.what(e))
+                      "tried again each round", _called(path), w.sub, getattr(e, "strerror", None) or logs.what(e))
         _stuck[path] = w
         return
     _stuck.pop(path, None)
@@ -191,20 +202,54 @@ def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
     if _size(path) != size:
         return None
     _stuck.pop(path, None)  # changed since it couldn't be moved: it is read afresh
-    log.info("importing %s", path)
+    log.info("importing %s", _called(path))
     w = _Waiting("done", f"{datetime.now():%Y%m%d-%H%M%S}-{path.name}", seen=_signature(path))  # before it is read
     res = None
     try:
         res = import_path(path, c, inbox / ".extract")
         log.info("import result: %s", res)
     except Exception as e:
-        log.error("import of %s failed: %s\n%s", path.name, logs.what(e), logs.where(e))
+        log.error("import of %s failed: %s\n%s", _called(path), logs.what(e), logs.where(e))
         if isinstance(e, export_archive.ExportArchiveError):
             _record_refused(path, e)
         # As in the log: a database error quotes the row it refused, and the note stays when the export is deleted
         w.sub, w.note = "failed", logs.what(e)
     _move_on(path, inbox, w)
     return res
+
+
+def names_in_read_exports(conn, inbox: Path) -> None:
+    """Once: your name from the exports that were read before it was kept (#548), as far as they are still in done/. Only
+    the start of each is read. When the folder or a file couldn't be opened, all are looked at again at the next start; one
+    that is no export, or is damaged, won't get better."""
+    if cfg.get_state(conn, OWN_NAMES_READ):
+        return
+    try:
+        paths = sorted((inbox / "done").iterdir())
+    except OSError as e:
+        if not (isinstance(e, FileNotFoundError) and inbox.is_dir()):   # a new inbox has no done/ yet, and nothing in it
+            log.warning("the exports in done/ can't be looked at for your name: %s", logs.what(e))
+        return
+    all_opened = True
+    for path in paths:
+        try:
+            if path.is_dir():
+                os.listdir(path)  # an error here; looking for the export in it would find none
+            if path.suffix.lower() == ".zip":
+                info = export_archive.read_json(path, telegram_desktop.account_information)
+            else:
+                found = _find_export(path) if path.is_dir() else ("json", path) if path.suffix.lower() == ".json" else None
+                if found is None or found[0] != "json":
+                    continue
+                with open(found[1], "rb") as f:
+                    info = telegram_desktop.account_information(f)
+        except Exception as e:  # one that can't be read is no reason not to start
+            log.warning("an export in done/ can't be looked at for your name: %s", logs.what(e))
+            all_opened = all_opened and not isinstance(e, OSError)
+            continue
+        own_names.keep_from_export(conn, info)
+    if all_opened:
+        cfg.set_state(conn, OWN_NAMES_READ, True)
 
 
 def scan_inbox(c: cfg.Config) -> list[dict]:
@@ -220,7 +265,7 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
             if (res := _take(path, inbox, c)) is not None:
                 results.append(res)
         except Exception as e:  # one entry never stops the ones after it
-            log.error("%s in the inbox couldn't be handled: %s\n%s", path.name, logs.what(e), logs.where(e))
+            log.error("%s in the inbox couldn't be handled: %s\n%s", _called(path), logs.what(e), logs.where(e))
     return results
 
 
@@ -280,6 +325,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _on_sigterm)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        names_in_read_exports(conn, Path(c.get("import.inbox_dir") or "/data/inbox"))
     inbox_files.clear_extracted(Path(c.get("import.inbox_dir") or "/data/inbox"))
     tz = cfg.tz(c)
     schedule, next_pull = schedules.pull_schedule(c), _next_pull(c, tz)

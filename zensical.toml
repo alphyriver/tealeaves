@@ -3,13 +3,15 @@
 #   zensical build --strict     from this folder: writes site/, and fails on a broken link (CI runs it on every PR)
 #   zensical serve              the site while you write, on http://localhost:8000
 #
-# docs/developer/development.md has the setup. Each release publishes the site (.github/workflows/release.yml).
+# docs/developer/development.md has the setup. .github/workflows/docs-site.yml publishes the site.
 [project]
 site_name = "tealeaves"
 site_url = "https://tealeaves.pages.dev/"   # the address, here only
 site_description = "Set up and use tealeaves, a self-hosted app for studying your own chat history."
 docs_dir = "docs"
+exclude_docs = "/README.md"   # the list of pages for readers on GitHub: here it would share the front address with index.md
 extra_css = ["assets/site.css"]
+repo_url = "https://github.com/kissahq/tealeaves"   # the link in the header: docs-site/partials/source.html, which asks GitHub for nothing
 # Pages that are built and found by the search, but aren't in a menu.
 not_in_nav = """
 /postgres.md
@@ -17,13 +19,28 @@ not_in_nav = """
 /developer/history/*
 """
 nav = [
-  { "Home" = "README.md" },
+  { "Start" = [
+    "index.md",   # the quick start: what the front address shows
+    "install/demo.md",
+    "install/first-steps.md",
+    "help.md",
+  ] },
+  { "Using tealeaves" = [
+    "using/overview-and-follow-ups.md",
+    "using/conversations.md",
+    "using/person.md",
+    "using/you.md",
+    "using/search.md",
+    "using/ask.md",
+    "using/findings-and-checks.md",
+    "guides/importing.md",
+    "guides/outside-models-and-mcp.md",
+    "guides/run-exports-and-notebooks.md",
+  ] },
   { "Install" = [
     "install/requirements.md",
-    "install/demo.md",
     "install/setups.md",
     "install/install.md",
-    "install/first-steps.md",
     "install/settings.md",
     "install/local-models.md",
     "install/switching-models.md",
@@ -31,22 +48,23 @@ nav = [
     "install/older-installs.md",
     "install/postgres.md",
   ] },
-  { "Guides" = [
-    "guides/importing.md",
+  { "Running it" = [
+    "guides/backups.md",
     "guides/signing-in.md",
     "guides/reverse-proxy.md",
-    "guides/backups.md",
     "guides/dashboards.md",
     "guides/name-model.md",
-    "guides/outside-models-and-mcp.md",
-    "guides/run-exports-and-notebooks.md",
     "guides/troubleshooting.md",
   ] },
-  { "Reference" = [
+  { "Privacy" = [
     "reference/privacy.md",
     "reference/threat-model.md",
+  ] },
+  { "Reference" = [
+    "reference/settings.md",
     "reference/metrics-reference.md",
     "reference/stability.md",
+    { "Release notes on GitHub" = "https://github.com/kissahq/tealeaves/releases" },
   ] },
   { "Developer" = [
     "developer/architecture.md",
@@ -57,7 +75,7 @@ nav = [
 ]
 
 [project.extra]
-release = "0.12.0"   # x-release-please-version
+release = "0.13.0"   # x-release-please-version
 
 [[project.extra.social]]
 icon = "simple/github"
@@ -65,13 +83,13 @@ link = "https://github.com/kissahq/tealeaves"
 name = "tealeaves on GitHub"
 
 [project.theme]
-custom_dir = "docs-site"          # the logo and the line that names the release
+custom_dir = "docs-site"          # the logo, the version menu and the line above the pages
 favicon = "assets/favicon.svg"
 font = false                      # else every page asks Google for its fonts
 features = [
   "content.code.copy",
   "navigation.footer",
-  "navigation.tabs",
+  "navigation.path",
   "navigation.top",
   "search.highlight",
   "toc.follow",

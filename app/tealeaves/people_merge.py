@@ -19,7 +19,8 @@ import json
 import logging
 import re
 
-from . import config as cfg, db, follow_ups, jobs, photos
+from . import chats, config as cfg, db, follow_ups, jobs, photos
+from .privacy import own_names
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ def merge_all(conn, pids, keep: int, name: str | None = None) -> dict:
     Raises LookupError when someone is missing or forgotten, or when keep is no longer the one who stays (an import
     since the confirmation page); ValueError as merge() does."""
     ids = sorted(set(pids))
+    chats.hold_people(conn)  # a Forget of one of them would miss what is moved meanwhile
     # Locked in one order, so a second press waits here and then finds them gone, instead of merging twice.
     found = conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL ORDER BY id FOR UPDATE",
                          (ids,)).fetchall()
@@ -248,6 +250,8 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dic
     mine = conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
     names = [n for n in (g[1], *(g[2] or [])) if n and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.I)]
     conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (list(dict.fromkeys([*mine, *names])), me))
+    if platform == "telegram":  # the name of your account, so its parts count too; a nickname is matched whole (#548)
+        own_names.keep(conn, platform_user_id.removeprefix("user"), g[1])
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
     if chat_ids:

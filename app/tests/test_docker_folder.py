@@ -12,6 +12,7 @@ from test_compose_secrets import EXPECTED, NEVER_FOR_MCP
 
 from tealeaves import auth, keys, models
 from tealeaves import config as cfg
+from tealeaves import settings_list
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
@@ -27,6 +28,7 @@ MODEL_KEYS = {"llm_reader_api_key", "llm_reader_alt_api_key", "llm_embed_api_key
 SECRETS = {name: secrets | ({"llm_reader_api_key"} if "model_server_api_key" in secrets else set())
            for name, secrets in EXPECTED.items()} | {"litellm": EXPECTED["litellm"] | MODEL_KEYS}
 PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES",
+             "MCP_PUBLISH_PORT", "COMPOSE_PROFILES",   # the address on the Apps page, and whether the bundled Ollama runs (#586)
              "LLM_READER"}  # the Models page shows the gateway's own lines, with the same meaning (#391)
 
 
@@ -164,7 +166,7 @@ def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
     assert "`GPU=nvidia`" in guide
     # The word list is only chosen by an empty GPU, so the worker alone on the processor needs the line that names it
     line = "TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon"
-    settings = (ROOT / "docs" / "install" / "settings.md").read_text()
+    settings = (ROOT / "docs" / "reference" / "settings.md").read_text()
     assert line in guide and line in ENV.read_text() and line in re.search(r"^\| `WORKER_RUNTIME`.*$", settings, re.M)[0]
 
 
@@ -301,21 +303,45 @@ def test_the_example_env_sets_only_settings_tealeaves_reads():
     assert not env.unknown and not env.problems and not env.retired
 
 
-def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
-    """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
-    example.env."""
+def test_every_setting_of_the_stack_is_in_the_list_and_the_example_env():
+    """#323, #395: each ${NAME:-default} in the compose file is in the list of settings, with that default, and has a line
+    in example.env."""
     knobs = {}
     for name, default in re.findall(r"(?=\$\{([A-Z][A-Z0-9_]*):-((?:\$\{[^}]*\}|[^}$])*)\})", COMPOSE.read_text()):
+        default = default.replace("${MCP_PUBLISH_PORT:-8081}", "8081")   # the hosts have that port in them (#586)
         knobs[name] = "LLM_API_BASE" if "${LLM_API_BASE" in default else default or knobs.get(name, "")
     knobs = {k: "as GPU" if v == "${GPU-nvidia}" else v for k, v in knobs.items() if k not in KEYS}
     knobs |= {"GPU": "", "COMPOSE_PROFILES": ""}   # in example.env, GPU is empty; the second is Compose's own
-    guide = (ROOT / "docs" / "install" / "settings.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
-    rows = {name: default.strip("`") for name, default in re.findall(r"^\| `([A-Z0-9_]+)` \| ([^|]+) \|", guide, re.M)}
-    assert set(rows) == set(knobs)
+    assert set(settings_list.STACK) == set(knobs)
     for name, default in knobs.items():
         if name != "TEALEAVES_TAG":  # its default is each release's own
-            assert rows[name] == (default or "empty"), name
-    assert not set(knobs) - set(re.findall(r"^(?:# )?([A-Z0-9_]+)=", ENV.read_text(), re.M))
+            assert settings_list.STACK[name] == (default or "empty"), name
+    lines = dict(re.findall(r"^(?:# )?([A-Z0-9_]+)=([^ \n]*)", ENV.read_text(), re.M))
+    assert not set(knobs) - set(lines)
+    # In "The stack", each line shows the default, but for the two that turn the graphics card off and the one that
+    # turns Ollama's cloud models on.
+    stack = re.findall(r"^# ([A-Z0-9_]+)=", ENV.read_text().split("# --- The stack")[1].split("\n# --- ")[0], re.M)
+    for name in [n for n in stack if n in knobs]:   # a note beside one of them can name a setting of the app
+        if knobs[name] not in ("", "as GPU", "localhost:8081,127.0.0.1:8081") and name not in ("TEALEAVES_TAG", "OLLAMA_NO_CLOUD"):
+            assert lines[name] == knobs[name], name
+
+
+def test_another_port_for_the_mcp_server_is_all_it_takes():
+    """#586: with only MCP_PUBLISH_PORT set, the Apps page showed 8081 and the MCP server refused the new address."""
+    def filled(value: str, env: dict) -> str:   # as Compose does it, the inner ones first
+        while (new := re.sub(r"\$\{([A-Z_]+):-([^${}]*)\}", lambda m: env.get(m[1]) or m[2], value)) != value:
+            value = new
+        return value
+
+    services = _services()
+    hosts, port = services["mcp"]["environment"]["MCP_ALLOWED_HOSTS"], services["mcp"]["ports"][0]
+    shown = services["api"]["environment"]["MCP_PUBLISH_PORT"]
+    for env, number in (({}, "8081"), ({"MCP_PUBLISH_PORT": ""}, "8081"), ({"MCP_PUBLISH_PORT": "18082"}, "18082")):
+        assert filled(hosts, env) == f"localhost:{number},127.0.0.1:{number}"   # this machine, and nothing else
+        assert filled(port, env) == f"127.0.0.1:{number}:8081" and filled(shown, env) == number
+    assert filled(hosts, {"MCP_PUBLISH_PORT": "18082", "MCP_ALLOWED_HOSTS": "mcp.example.com"}) == "mcp.example.com"
+    own = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]["mcp"]   # it has no such line to change
+    assert own["ports"] == ["${MCP_BIND:-127.0.0.1}:8081:8081"] and "localhost:8081," in own["environment"]["MCP_ALLOWED_HOSTS"]
 
 
 def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
@@ -445,3 +471,26 @@ def test_each_way_to_set_up_is_all_in_one_place():
             assert part in text, (name, part)
         for line in re.findall(r"^([A-Z_]+)=", text, re.M):  # every line it asks for is one example.env explains
             assert re.search(rf"^(# )?{line}=", example, re.M), (name, line)
+
+
+def test_the_bundled_programs_fetch_nothing_the_app_doesnt_use():
+    """#529: LiteLLM, Ollama and Grafana each contact the internet by themselves unless told not to."""
+    grafana = {"GF_ANALYTICS_REPORTING_ENABLED": "false", "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
+               "GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES": "false", "GF_PLUGINS_PREINSTALL_AUTO_UPDATE": "false",
+               "GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED": "true",
+               "GF_SECURITY_DISABLE_GRAVATAR": "true", "GF_NEWS_NEWS_FEED_ENABLED": "false"}
+    want = {"berriai/litellm": {"LITELLM_OFFLINE_MODE": "true"},
+            "ollama/ollama": {"OLLAMA_NO_CLOUD": "${OLLAMA_NO_CLOUD:-1}"},
+            "grafana/grafana": grafana}
+    seen = []
+    for path in (COMPOSE, DOCKER / "docker-compose.build.yml", APP / "docker-compose.yml"):
+        for name, service in yaml.safe_load(path.read_text())["services"].items():
+            for image, settings in want.items():
+                if image in service.get("image", ""):
+                    env = service.get("environment") or {}
+                    assert settings.items() <= env.items(), (path.name, name)
+                    if image == "grafana/grafana":   # the apps it would download at its first start
+                        apps = set(env["GF_PLUGINS_DISABLE_PLUGINS"].split(","))
+                        assert {"grafana-lokiexplore-app", "grafana-metricsdrilldown-app"} <= apps, path.name
+                    seen.append(image)
+    assert sorted(set(seen)) == sorted(want) and len(seen) == 6

@@ -15,6 +15,29 @@ repository, follow [its own steps](older-installs.md#updating-it) instead, which
     docker compose exec backup tealeaves-backup.sh once
     ```
 
+    The folder on the server belongs to root. To copy a file out of it without `sudo`, see its name and take it through the
+    service, with that name in place of `NAME`:
+
+    ```bash
+    docker compose exec backup ls -t /backups/daily
+    docker compose cp backup:/backups/daily/NAME .
+    ```
+
+    Two faults in 0.12.0 can stop this. 0.13.0 fixes both, and neither harms your data:
+
+    - **It says "another backup is running", and none is.** Run `docker compose restart backup`, then the command above again.
+    - **The backup fails because Postgres doesn't start again after a restart.** `docker compose logs postgres` then says
+        `postgres_password: Permission denied`. Do step 3 now, then make the backup with the new version, before you start the
+        rest of it:
+
+        ```bash
+        docker compose pull
+        docker compose up -d postgres backup
+        docker compose exec backup tealeaves-backup.sh once
+        ```
+
+        Copy the newest file to another place as above, and go on with step 4.
+
 3. **Keep your compose file and get the new one.** You need the old one if you ever [go back](#going-back). `.env` stays as it
     is, so don't download that again:
 
@@ -42,8 +65,8 @@ repository, follow [its own steps](older-installs.md#updating-it) instead, which
     docker compose up -d
     ```
 
-    If `.env` has no `COMPOSE_PROFILES` line, add the profiles you use to both, such as `docker compose --profile ollama up -d`,
-    or add the line.
+    If `.env` has no `COMPOSE_PROFILES` line, add it before these two, with the profiles you use, such as
+    `COMPOSE_PROFILES=ollama` for the bundled Ollama. Without it, they leave those services out.
 
 5. **Open Status.** It says when a setting needs a look and shows the worker carrying on.
 6. **Remove the old images** once all is well. `docker image ls` lists them; `docker image rm` with the old tag removes
@@ -82,9 +105,30 @@ going back to the backup from step 2, and losing what was imported and analysed 
     With a compose file of your own, undo the changes you made for the new version, the image address included, and set
     `TEALEAVES_TAG` to the older version.
 
-2. **[Restore the backup](../guides/backups.md#restoring)** from step 2 in place of the live database. Its last commands start the
-    older version on it.
-3. **Redo what the backup doesn't know about,** such as access you withdrew: [after a restore](../guides/backups.md#after-a-restore)
+2. **To 0.12.0 only, keep the newer Postgres.** 0.12.0's own doesn't start on a database that is there already, so starting the
+    older version after the restore would fail, with `postgres_password: Permission denied` in the log of `postgres`. Save this as
+    `docker-compose.override.yml`, beside the compose file, with the version you are leaving in place of `X.Y.Z`. If you
+    have that file already, add the `postgres` part to it:
+
+    ```yaml
+    services:
+      postgres:
+        image: ghcr.io/kissahq/tealeaves/app-postgres:X.Y.Z
+    ```
+
+    Then start Postgres. The second command should say `healthy`:
+
+    ```bash
+    docker compose up -d --wait postgres
+    docker compose ps postgres
+    ```
+
+    With your next update to 0.13.0 or later, take the `postgres` part out again before you start the new version, or
+    delete the file if nothing else is in it.
+
+3. **[Restore the backup](../guides/backups.md#restoring)** you made before the update in place of the live database. Its last
+    commands start the older version on it.
+4. **Redo what the backup doesn't know about,** such as access you withdrew: [after a restore](../guides/backups.md#after-a-restore)
     has the list.
 
 With `app/docker-compose.yml`, [going back](older-installs.md#going-back) has its own steps.

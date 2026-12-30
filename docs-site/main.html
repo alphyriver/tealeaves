@@ -1,6 +1,60 @@
 {% extends "base.html" %}
 
+{# Three kinds of website come from these templates (app/tools/docs_site.py, #603): "latest", the website; "release", the pages
+   of one release at an address of their own; and "next", main, which a plain build makes too. #}
+{% block site_meta %}
+  {{ super() }}
+  {% if config.extra.kind != "latest" %}<meta name="robots" content="noindex">{% endif %}
+{% endblock %}
+
+{# Nothing for "latest", not even a space, or the theme shows an empty line. #}
 {% block announce %}
-  These pages describe tealeaves {{ config.extra.release }}.
-  <a href="https://github.com/kissahq/tealeaves/releases/tag/v{{ config.extra.release }}">What changed in it, on GitHub</a>
+{%- set latest = config.extra.website | d(config.site_url) -%}
+{%- if config.extra.kind == "release" -%}
+  These pages describe tealeaves {{ config.extra.release }}. <a href="{{ latest }}">Go to the latest release's pages</a>
+{%- elif config.extra.kind != "latest" -%}
+  These pages describe what isn't released yet. <a href="{{ latest }}">Go to the latest release's pages</a>
+{%- endif -%}
+{% endblock %}
+
+{# The version menu and the link to GitHub go before the light and dark switch, in the page and not only to the eye, so that Tab follows what is
+   seen. The theme has a place for it after the search, which docs/assets/site.css hides. #}
+{% block header %}
+  {% set link %}<div class="to-github-first">{% include "partials/source.html" %}</div>{% endset %}
+  {% set switch = '<form class="md-header__option"' %}
+  {{ super() | replace(switch, link ~ switch) | safe }}
+{% endblock %}
+
+{# The open search is in a shadow root, where docs/assets/site.css can't reach: Zensical sets its letters small and tight.
+   By element, not by class, because the class names there change with each Zensical release. #}
+{% block scripts %}
+  {{ super() }}
+  <script>
+    // The version menu opens and closes without this. It also closes with Escape, and on a click elsewhere.
+    const close = (menu) => { menu.open = false; };
+    const open = () => document.querySelectorAll("details.versions[open]");
+    document.addEventListener("click", (event) => open().forEach((menu) => menu.contains(event.target) || close(menu)));
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !open().length) return;
+      event.stopImmediatePropagation();   // else a phone's side menu, which this one is in, closes with it
+      open().forEach((menu) => {
+        if (menu.contains(document.activeElement)) menu.querySelector("summary").focus();
+        close(menu);
+      });
+    }, true);
+    // Zensical adds the search to the page a moment after it has loaded.
+    new MutationObserver((_, observer) => {
+      const root = [...document.body.children].find((element) => element.shadowRoot)?.shadowRoot;
+      if (!root) return;
+      observer.disconnect();
+      const style = document.createElement("style");
+      style.textContent = `
+        dialog[open], dialog[open] input { letter-spacing: normal; }
+        dialog[open] h2 { font-size: 0.8rem; }
+        dialog[open] h2 ~ div { font-size: 0.75rem; }
+        dialog[open] menu, dialog[open] [role="status"] { font-size: 0.68rem; }
+        dialog[open] code { font-size: 0.9em; }`;
+      root.append(style);
+    }).observe(document.body, { childList: true });
+  </script>
 {% endblock %}

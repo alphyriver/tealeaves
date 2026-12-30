@@ -5,7 +5,6 @@ Needs DATABASE_URL (see conftest.py); skipped without it, except the helpers at 
 import os
 import re
 from html import unescape
-from pathlib import Path
 
 import pytest
 
@@ -63,7 +62,7 @@ def test_six_sections_and_the_first_opens_on_a_computer(conn):
         "Account", "Importing", "Schedules", "Analysis", "Sharing", "Models", "Server"]
     assert re.findall(r'<span class="sum">([^<]+)</span>', nav) == [  # what each is set to now
         "No names, Telegram not connected", "Pulled when you ask", "UTC time", "Tracked people", "Outside model off",
-        "qwen2.5:14b writes summaries", "Mostly in config.yaml"]
+        "qwen2.5:14b writes summaries", "Mostly set in .env"]
     assert 'class="settings wide index"' in page and "Your names" in page and "in seven sections" in page
     page = _text(client.get("/settings/sharing").text)
     for words in ["Sending to an outside model", "No, only my own model", "Asking before a send",
@@ -277,34 +276,67 @@ def test_the_daily_pull_is_a_time(conn):
 
 
 @needs_db
-def test_server_settings_are_listed_with_their_keys(conn):
-    page = _text(_client().get("/settings/server").text)
-    assert "Settings read from config.yaml" in page and "Time zone for every figure UTC timezone" in page
-    assert "Model timeout" in page
-    assert ("How the model answers temperature 0.2, ratings 0; JSON schema off, prompt cache off, thinking as the "
-            "model does llm.temperature") in page
+def test_a_row_says_its_default_where_its_value_comes_from_and_what_a_change_does(conn, tmp_path, monkeypatch):
+    """#395. Folded, so the page stays short."""
+    client = _client()
+    (tmp_path / "config.yaml").write_text("filters: {group_size_limit: 80}\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    monkeypatch.setenv("TEALEAVES__IMPORT__EDIT_RECHECK_DAYS", "30")
+    client.post("/settings/importing", data={"filters.include_bots": "on", "filters.group_size_limit": "80"})
+    page = client.get("/settings/importing").text
+
+    def details(row, page=page):
+        block = page.split(f'id="{row}"')[1].split('<div class="how">')[0]
+        assert '<details class="facts"><summary' in block  # closed until opened
+        return unescape(_text(block.split("<dl>")[1]))
+
+    assert details("group_limit") == (
+        "Default 50 members Now from config.yaml Change A change is used with the next import. The figures are worked out "
+        "again. In .env TEALEAVES__FILTERS__GROUP_SIZE_LIMIT=80")
+    also = details("also")
+    assert "Channels Default: off. Now from the default. Bots Default: off. Now from a change here." in also
+    assert "TEALEAVES__FILTERS__INCLUDE_BOTS=true" in also and also.count("A change is used") == 1
+    assert ("Default 7 days Now from the server's environment Change Change the line below, then run docker compose up -d . "
+            "A change is used with the next pull. In .env TEALEAVES__IMPORT__EDIT_RECHECK_DAYS=30") == details("edits")
+    assert "Change Used right away. In .env" in details("pull_time", client.get("/settings/schedules").text)
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__SESSION_GAP_HOURS", "5")  # set in a file, so nothing starts on a save
+    gap = details("gap", client.get("/settings/analysis").text)
+    assert "Each chat is grouped again with its next import" in gap and "The figures follow with the next import." in gap
+    assert "Default No, only my own model, unless a job is set to the outside model Now from the default" in details(
+        "outside", client.get("/settings/sharing").text)
+    assert 'class="facts"' not in page.split('id="tg_chats"')[1].split('<div class="how">')[0]  # no setting, no details
 
 
 @needs_db
-def test_server_settings_keep_names_and_keys_whole(conn):
-    # #86: names broke mid-word ("embeddin g") and a key list split inside a key, leaving a comma on its own line.
+def test_server_lists_what_is_set_in_files_with_the_line_for_each(conn, monkeypatch):
+    monkeypatch.setenv("TEALEAVES__TIMEZONE", "Europe/Berlin")
     html = _client().get("/settings/server").text
-    assert ('<td><span class="cfgkey"><code>mcp.enabled</code>,</span> <span class="cfgkey"><code>mcp.rate_limit_per_minute'
-            '</code>,</span> <span class="cfgkey"><code>mcp.public_url</code>,</span> '
-            '<span class="cfgkey"><code>mcp.internal_url</code></span></td>') in html
-    assert "<code>analysis.models.outside, " not in html
-    css = (Path(__file__).resolve().parents[1] / "tealeaves" / "api" / "static" / "tealeaves.css").read_text()
-    assert ".server-table tbody th { font: 1rem var(--serif); width: 10rem; overflow-wrap: normal; }" in css
-    assert ".server-table .cfgkey { white-space: nowrap; }" in css
-    assert ".server-table td:last-child { width: 14.5rem; }" in css
+    page = unescape(_text(html))
+    assert re.findall(r'<details class="server-yaml"><summary>([^<:]+): \d+</summary>', html) == [
+        "Everyday settings", "Models", "Privacy and sharing", "Deployment"]
+    assert re.search(r"Time zone The time zone that .*?TEALEAVES__TIMEZONE Europe/Berlin From the server's environment "
+                     r"Default: UTC", page)
+    assert "Temperature for ratings The same for ratings. TEALEAVES__LLM__RATING_TEMPERATURE 0.0 From the default" in page
+    assert '<a href="/apps">Turn it on or off</a>' in html and "Model timeout" in page
+    assert "TEALEAVES__FILTERS__GROUP_SIZE_LIMIT" not in page.split("Set in files")[1]  # it has a control
 
 
-def test_model_answer_settings_in_words():
+@needs_db
+def test_server_shows_where_the_figures_go_after_an_update(conn, monkeypatch):
+    """#430: without a line, an install from before 0.13.0 goes on sending them to the bundled VictoriaMetrics."""
     from tealeaves import config as cfg
-    from tealeaves.api.settings_page import _sampling
-    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"llm": {"json_schema": True, "cache_prompt": True,
-                                                          "thinking": "off", "temperature": 0}}))
-    assert _sampling(c) == "temperature 0, ratings 0; JSON schema on, prompt cache on, thinking off"
+    from tealeaves.metrics import push
+
+    def figures():
+        page = unescape(_text(_client().get("/settings/server").text))
+        return re.search(r"TEALEAVES__METRICS__VICTORIAMETRICS_URL (.*?) Default: empty", page)[1]
+
+    assert figures() == "empty From the default"
+    cfg.set_state(conn, push.USES_BUNDLED, True)
+    conn.commit()
+    assert figures() == f"{push.BUNDLED} From before 0.13.0, when it was the default"
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://me:s3cret@192.168.1.10:8428")
+    assert figures() == "http://192.168.1.10:8428 From the server's environment"
 
 
 @needs_db

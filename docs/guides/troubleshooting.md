@@ -8,8 +8,9 @@
 3. **The log of the service that has the problem:** `docker compose logs --tail 100 worker`. The others are `api` (the web
     app), `importer`, `mcp`, `litellm`, `ollama`, `postgres` and `backup`.
 
-Before you share a log, read it through. tealeaves leaves names and messages out of its own logs, but other programs' logs
-can hold addresses and host names. Never attach a chat export to a bug report.
+Before you share a log, read it through. tealeaves leaves names, chat titles, searches and messages out of its own logs, but
+other programs' logs can hold addresses and host names, and a reverse proxy's log can hold
+[names and searches](reverse-proxy.md#what-the-proxys-log-can-hold). Never attach a chat export to a bug report.
 
 ## Starting
 
@@ -79,6 +80,12 @@ address line, answers, but has no model of that name. On an Ollama, run the comm
 name in `LLM_READER` or `LLM_EMBED` with what it lists at `/v1/models`. Only the jobs that need that model wait. One of them
 tries every minute, and they carry on by themselves once it is there. A server that refuses a request in words the app
 can't be sure about makes the job fail after three tries instead, and Status shows its answer.
+
+**"No language model is set up."** That is right for an install with [counts only](../install/setups.md#counts-only). If you did
+set one up, its lines don't reach the app: they go in the `.env` next to your compose file, without a `#` in front, and take
+effect with `docker compose up -d`. If you started the bundled Ollama with `--profile ollama`, it hasn't answered yet, and the
+app can't see that flag. Put `COMPOSE_PROFILES=ollama` in `.env` and run `docker compose up -d`: Status then says what it
+waits for.
 
 **"Summaries are paused: the model server isn't answering."** Nothing is lost, and they carry on by themselves once it
 answers. Check that Ollama runs (it starts only with `ollama` in `COMPOSE_PROFILES`), or that the server in `LLM_API_BASE`, or in the model's

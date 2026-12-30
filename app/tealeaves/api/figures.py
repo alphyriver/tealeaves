@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
-from .. import eligible
+from .. import eligible, readiness
 from .. import follow_ups as decided
 from .. import words as vocab
 from ..analysis import tiny
@@ -77,21 +77,27 @@ def spark_points(values: list[float | None], width: int = 64, height: int = 16) 
     return {"points": " ".join(f"{x},{y}" for x, y in pts), "end": pts[-1], "width": width, "height": height}
 
 
+REPLY_MONTHS_APART = 3  # two months closer than this aren't compared: from one month to the next, reply times vary anyway
+
+
 def person_monthly(conn, pid: int, today: date) -> dict:
-    """The last 12 months: messages both ways, their typical reply time, and the sparklines for both."""
+    """The last 12 months: messages both ways, their typical reply time, and the sparklines for both. The latest reply
+    time is compared with the earliest of these months that has one (reply_since), which the page names, as their
+    messages may begin later than a year ago (#601)."""
     months = months_back(today)
     data = _rollups(conn, pid, "month",
                     ["messages.sent", "messages.received", "reply_latency_median.received"], months[0])
     msgs = [(data.get(m, {}).get("messages.sent", 0) + data.get(m, {}).get("messages.received", 0)) for m in months]
     reply = [data.get(m, {}).get("reply_latency_median.received") for m in months]
-    recent_reply = next((r for r in reversed(reply) if r is not None), None)
-    year_ago = next((r for r in reply if r is not None), None)
+    known = [i for i, r in enumerate(reply) if r is not None]
+    recent_reply = reply[known[-1]] if known else None
     trend = None
-    if recent_reply is not None and year_ago is not None and year_ago > 0:
-        ratio = recent_reply / year_ago
+    if known and known[-1] - known[0] >= REPLY_MONTHS_APART and reply[known[0]] > 0:
+        ratio = recent_reply / reply[known[0]]
         trend = "quicker" if ratio < 0.8 else "slower" if ratio > 1.25 else "about the same"
     return {"msgs_spark": spark_points(msgs) if any(msgs) else None,
-            "reply_spark": spark_points(reply), "reply_now": duration(recent_reply), "reply_trend": trend}
+            "reply_spark": spark_points(reply), "reply_now": duration(recent_reply), "reply_trend": trend,
+            "reply_since": months[known[0]] if trend else None}
 
 
 def bar_height(value: float, peak: float) -> float:
@@ -137,13 +143,14 @@ def _on_the_left(left: float, text: str) -> bool:
     return left > 70 or left > 50 and len(text) * EVENT_CHAR_PX + EVENT_PAD_PX > room
 
 
-def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
-    """Life events about this person or about you, placed along the years strip."""
+def life_events(conn, pid: int, first: date, span_days: int, tz: ZoneInfo) -> list[dict]:
+    """Life events about this person or about you, placed along the years strip by their day in your time zone."""
     rows = conn.execute(
         """SELECT at, text FROM annotations
            WHERE kind = 'life_event' AND (person_id = %s OR person_id IS NULL) ORDER BY at""", (pid,)).fetchall()
     out = []
     for at, text in rows:
+        at = at.astimezone(tz)
         left = (at.date() - first).days / span_days * 100
         if 0 <= left <= 100:
             out.append({"left": round(left, 1), "text": text, "at": at, "flip": _on_the_left(left, text)})
@@ -344,8 +351,8 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
     for day, n in conn.execute(
             f"""SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-               WHERE m.sent_at >= %s AND {eligible.CONVERSATION} GROUP BY 1""",
-            (tz, starts[0])).fetchall():
+               WHERE m.sent_at >= %s::date::timestamp AT TIME ZONE %s AND {eligible.CONVERSATION} GROUP BY 1""",
+            (tz, starts[0], tz)).fetchall():
         per[week_start(day)] += n
     q = _quiet([per.get(s, 0) for s in starts])
     if q is None:
@@ -401,6 +408,9 @@ def _pace(conn, models: list[str]) -> float:
     return n * 3600 / max(seconds, 0.001)
 
 
+PROFILES = ("open_loops", "topics", "person_labels")  # the jobs of the last step
+
+
 def pipeline(conn) -> dict:
     """The steps every import goes through, with how far each has got."""
     msgs, sess = conn.execute("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM sessions)").fetchone()
@@ -412,29 +422,30 @@ def pipeline(conn) -> dict:
            LEFT JOIN (SELECT DISTINCT message_id FROM message_scores) s ON s.message_id = m.id
            WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     from ..analysis.llm_jobs import current_models
+    from ..models import set_up
 
     c = cfg.Config.load(conn)
-    skipped_sql, models = tiny.skipped_sql(c), current_models(c, "session_summary")
+    model = set_up(conn, c)
+    models = current_models(c, "session_summary")
     # done: conversations whose summary is by the model in use now. older: those still showing a summary by an
-    # earlier model (after a model change), which stays on the page until it is written again.
-    want, done, older, tiny_n = conn.execute(
-        f"""SELECT count(*) FILTER (WHERE NOT {skipped_sql}), count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (
-                      SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
+    # earlier model (after a model change), which stays on the page until it is written again. Those without text or too
+    # short get none, so they aren't wanted (#89, #599).
+    want, done, older, short, no_text = conn.execute(
+        f"""WITH t AS MATERIALIZED (  -- each looked at once, however often it is counted
+                SELECT s.id, {tiny.has_text_sql(c)} AS has_text, {tiny.skipped_sql(c)} AS skipped
+                FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
+                WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL AND p.tracked AND NOT p.excluded)
+           SELECT count(*) FILTER (WHERE has_text AND NOT skipped), count(*) FILTER (WHERE has_text AND NOT skipped AND EXISTS (
+                      SELECT 1 FROM findings f WHERE f.session_id = t.id AND f.kind = 'summary'
                         AND f.superseded_by IS NULL AND f.model = ANY(%(models)s))),
-                  count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (
-                      SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
+                  count(*) FILTER (WHERE has_text AND NOT skipped AND EXISTS (
+                      SELECT 1 FROM findings f WHERE f.session_id = t.id AND f.kind = 'summary'
                         AND f.superseded_by IS NULL) AND NOT EXISTS (
-                      SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
+                      SELECT 1 FROM findings f WHERE f.session_id = t.id AND f.kind = 'summary'
                         AND f.superseded_by IS NULL AND f.model = ANY(%(models)s))),
-                  count(*) FILTER (WHERE {skipped_sql})
-           FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL
-             AND p.tracked AND NOT p.excluded""", {"models": models}).fetchone()
-    tracked, profiled = conn.execute(
-        """SELECT count(DISTINCT p.id), count(DISTINCT f.person_id) FROM persons p
-           JOIN chats ch ON ch.counterpart_person_id = p.id AND ch.kind = 'direct'
-           LEFT JOIN findings f ON f.person_id = p.id AND f.kind = 'label' AND f.superseded_by IS NULL
-           WHERE p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL""").fetchone()
+                  count(*) FILTER (WHERE has_text AND skipped), count(*) FILTER (WHERE NOT has_text)
+           FROM t""", {"models": models}).fetchone()
+    tracked, profiled, few_words = _profiles(conn, c)
     pending = dict(conn.execute(
         """SELECT type, count(*) FROM jobs WHERE status IN ('pending', 'running') GROUP BY type""").fetchall())
     running = [t for (t,) in conn.execute("SELECT type FROM jobs WHERE status = 'running'").fetchall()]
@@ -448,6 +459,24 @@ def pipeline(conn) -> dict:
         importing = {"id": row[0], "what": "Telegram pull" if row[1] == "api" else (row[2] or "upload"),
                      "new": arrived, "chats_total": row[3], "chats_done": row[4]}
     per_hour = _pace(conn, models)
+    left = want - done
+    summaries = bool(pending.get("session_summary"))
+    profiles = tuple(t for t in PROFILES if pending.get(t))
+    # What holds the jobs of a step up, while they are (#602): then the step isn't running.
+    summaries_held = readiness.readings_wait(conn, c, ("session_summary",)) if model and summaries else ""
+    profiles_held = readiness.readings_wait(conn, c, profiles) if model and profiles else ""
+    # Those for the outside model can be set aside meanwhile, for your OK, the budget or the privacy checks.
+    aside = {t: status for t, status in conn.execute("SELECT type, status FROM jobs WHERE status = ANY(%s) ORDER BY id DESC",
+                                                     (list(readiness.HELD),))}
+    if model and not summaries and (why := aside.get("session_summary")):
+        summaries_held = f"for {readiness.HELD[why]}"
+    if model and not profiles and (why := next((aside[t] for t in PROFILES if t in aside), None)):
+        profiles_held = f"for {readiness.HELD[why]}"
+    waits = ""
+    if summaries_held and left > 0:
+        waits = f"Summaries wait {summaries_held}: {done:,} of {want:,} done."
+    elif profiles_held:
+        waits = f"Profiles wait {profiles_held}."
 
     def pct(a, b):
         return 100 if not b else min(100, round(a / b * 100))
@@ -464,26 +493,43 @@ def pipeline(conn) -> dict:
          "note": ("Every message with text" if scored >= texts else f"{scored:,} of {texts:,} messages with text"
                   + ("; the rest once the import ends" if importing else "")),
          "busy": bool(pending.get("classify"))},
-        {"name": "Summarised", "pct": pct(done, want),
-         "note": ((f"{done:,} of {want:,}" if want else "Track someone to start")
+        {"name": "Summarised", "pct": pct(done, want) if model else 0,
+         "note": "Needs a language model" if not model else ((f"{done:,} of {want:,}" if want else "Track someone to start")
                   + (f" by the current model; {older:,} by an earlier model show{'s' if older == 1 else ''} until each is written again"
                      if older else "")
-                  + (f"; {tiny_n:,} short one{'s' if tiny_n != 1 else ''} need{'s' if tiny_n == 1 else ''} none"
-                     if tiny_n else "")),
-         "busy": bool(pending.get("session_summary"))},
-        {"name": "Profiles", "pct": pct(profiled, tracked),
-         "note": ("Waits for summaries" if tracked and pending.get("session_summary")
-                  else f"{profiled} of {tracked} people" if tracked else "Nobody tracked yet"),
-         "busy": any(pending.get(t) for t in ("open_loops", "topics", "person_labels"))},
+                  + (f"; {none}" if (none := tiny.need_none(short, no_text)) else "")),
+         "busy": model and not summaries_held and summaries},
+        # Someone with too few words so far gets no profile, as is meant, so the step doesn't wait for theirs once it is
+        # its turn.
+        {"name": "Profiles", "pct": pct(profiled, tracked if summaries else tracked - few_words) if model else 0,
+         "note": "Needs a language model" if not model else ("Waits for summaries" if tracked and summaries
+                  else f"{profiled} of {tracked} people" + (f"; {few_words} ha{'s' if few_words == 1 else 've'} too few words so far"
+                                                            if few_words else "") if tracked else "Nobody tracked yet"),
+         "busy": model and not profiles_held and bool(profiles)},
     ]
-    left = want - done
     eta = None
     if pending.get("session_summary") and left > 0 and per_hour > 0:
         hours = left / per_hour
         eta = "under an hour" if hours < 1 else f"about {round(hours)} hour{'s' if round(hours) != 1 else ''}" \
             if hours < 48 else f"about {round(hours / 24)} days"
     return {"steps": steps, "running": running, "importing": importing, "summaries_left": left, "summaries_done": done,
-            "summaries_older": older, "summaries_want": want, "eta": eta, "per_hour": per_hour}
+            "summaries_older": older, "summaries_want": want, "eta": eta, "per_hour": per_hour, "waits": waits,
+            "profiles_wait": f"Profiles wait {profiles_held}." if profiles_held else ""}
+
+
+def _profiles(conn, c) -> tuple[int, int, int]:
+    """How many people you track with a chat you analyse, how many of them have a profile, and how many of the others wrote
+    too little for one: fewer words lately than llm_jobs.job_person_labels asks for."""
+    return conn.execute(
+        f"""SELECT count(*), count(*) FILTER (WHERE profiled), count(*) FILTER (WHERE NOT profiled AND words < %s) FROM (
+                SELECT EXISTS (SELECT 1 FROM findings f WHERE f.person_id = p.id AND f.kind = 'label'
+                                 AND f.superseded_by IS NULL) AS profiled,
+                       (SELECT coalesce(sum(m.word_count), 0) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+                        WHERE m.sender_person_id = p.id AND ch.kind = 'direct' AND {eligible.CHAT}
+                          AND m.sent_at >= now() - make_interval(days => %s)) AS words
+                FROM persons p WHERE p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL AND EXISTS (
+                    SELECT 1 FROM chats ch WHERE ch.counterpart_person_id = p.id AND ch.kind = 'direct' AND {eligible.CHAT})) t""",
+        (cfg.whole(c, "analysis.label_min_words"), cfg.whole(c, "analysis.label_window_days"))).fetchone()
 
 
 def coverage(conn, today: date, months: int = 48, chats: int = 6) -> dict:
@@ -498,26 +544,28 @@ def coverage(conn, today: date, months: int = 48, chats: int = 6) -> dict:
     if not top:
         return {"rows": [], "starts": starts}
     conf = cfg.Config.load(conn)
-    skipped_sql, tz = tiny.skipped_sql(conf), cfg.tz_name(conf)  # months in your timezone (#240)
+    tz = cfg.tz_name(conf)  # months in your timezone (#240)
     rows = conn.execute(
-        f"""SELECT s.chat_id, date_trunc('month', s.started_at AT TIME ZONE %s)::date, count(*), count(*) FILTER (WHERE NOT {skipped_sql}),
-                  count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (SELECT 1 FROM findings f
-                      WHERE f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL))
-           FROM sessions s WHERE s.chat_id = ANY(%s) AND s.started_at >= %s::date::timestamp AT TIME ZONE %s
-           GROUP BY 1, 2""",
+        f"""WITH t AS MATERIALIZED (
+                SELECT s.id, s.chat_id, date_trunc('month', s.started_at AT TIME ZONE %s)::date AS month,
+                       {tiny.has_text_sql(conf)} AS has_text, {tiny.skipped_sql(conf)} AS skipped
+                FROM sessions s WHERE s.chat_id = ANY(%s) AND s.started_at >= %s::date::timestamp AT TIME ZONE %s)
+           SELECT chat_id, month, count(*) FILTER (WHERE has_text AND NOT skipped),
+                  count(*) FILTER (WHERE has_text AND NOT skipped AND EXISTS (SELECT 1 FROM findings f
+                      WHERE f.session_id = t.id AND f.kind = 'summary' AND f.superseded_by IS NULL)),
+                  count(*) FILTER (WHERE has_text AND skipped), count(*) FILTER (WHERE NOT has_text)
+           FROM t GROUP BY 1, 2""",
         (tz, [c for c, _ in top], starts[0], tz)).fetchall()
-    cells = {(c, m): (a, n, d) for c, m, a, n, d in rows}
+    cells = {(c, m): counted for c, m, *counted in rows}
     out = []
     for chat_id, name in top:
         squares = []
         for m in starts:
-            every, n, d = cells.get((chat_id, m), (0, 0, 0))
-            short = every - n  # too short for a summary (#89): counted as done
-            words = (f"{d} of {n} conversations summarised" if n else "no messages" if not every else "")
-            if short:
-                words += ("; " if n else "") + f"{short} short one{'s' if short != 1 else ''} need{'s' if short == 1 else ''} none"
-            squares.append({"state": "none" if not every else "done" if d >= n else "part" if d else "waiting",
-                            "title": f"{m.strftime('%b %Y')}: " + words})
+            n, d, short, no_text = cells.get((chat_id, m), (0, 0, 0, 0))
+            none = tiny.need_none(short, no_text)  # counted as done (#89, #599)
+            words = "; ".join(([f"{d} of {n} conversations summarised"] if n else []) + ([none] if none else []))
+            squares.append({"state": "none" if not words else "done" if d >= n else "part" if d else "waiting",
+                            "title": f"{m.strftime('%b %Y')}: {words or 'no messages'}"})
         out.append({"name": name, "squares": squares})
     labels = [{"label": m.strftime("%b %Y"), "left": round(i / (months - 1) * 100, 1)}
               for i, m in enumerate(starts) if m.month == 1]
@@ -626,23 +674,23 @@ def tie_shown(feature: str, v: float | None) -> str:
     return f"{round(100 * v)}%"
 
 
-def last_talked(conn) -> dict[int, datetime]:
-    """{person: when the newest message of your one-to-one chats with them was sent}, of the messages tie strength
-    reads. The one answer for every line of the person page that says how long ago that was (#433)."""
-    return dict(conn.execute(
-        f"""SELECT ch.counterpart_person_id, max(m.sent_at)
+def talked(conn) -> dict[int, tuple[datetime, datetime]]:
+    """{person: when the first and the newest message of your one-to-one chats with them were sent}, of the messages tie
+    strength reads. The one answer for every line of the person page that says how long ago those were (#433, #555)."""
+    return {pid: (first, last) for pid, first, last in conn.execute(
+        f"""SELECT ch.counterpart_person_id, min(m.sent_at), max(m.sent_at)
            FROM chats ch JOIN messages m ON m.chat_id = ch.id JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND coalesce(m.media_type, '') <> 'service'
-           GROUP BY ch.counterpart_person_id""").fetchall())
+           GROUP BY ch.counterpart_person_id""").fetchall()}
 
 
-def tie_strength(conn, pid: int, last: dict[int, datetime], now: datetime) -> dict | None:
+def tie_strength(conn, pid: int, spans: dict[int, tuple[datetime, datetime]], now: datetime) -> dict | None:
     """The tie strength the person page shows beside the models' closeness (#92, #39): where pid ranks among
     everyone you talk to one to one, their cues against the middle of everyone's, the run that wrote it, and, once
     TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and the local model's
     closeness reading of each. None before the score has been computed for pid. The score counts days to the newest
-    message in the archive (analysis.stats.tie_features); "Since you last talked" is shown as counted to now, from
-    last (last_talked), as the top of the page counts it."""
+    message in the archive (analysis.stats.tie_features); "Since you last talked" and "Since your first message" are
+    shown as counted to now, from spans (talked), as the top of the page counts them."""
     from ..analysis.stats import TIE_FEATURES
     from ..traits import rank as _rank
     rows = conn.execute(
@@ -660,8 +708,8 @@ def tie_strength(conn, pid: int, last: dict[int, datetime], now: datetime) -> di
     if pid not in scores:
         return None
     for person in scores:
-        if person in last:
-            cues[person]["days_since_last"] = max((now - last[person]).days, 0)
+        for feat, at in zip(("days_known", "days_since_last"), spans.get(person, ())):
+            cues[person][feat] = max((now - at).days, 0)
     features = []
     for feat in TIE_FEATURES:
         everyone = [c[feat] for p, c in cues.items() if feat in c and p in scores]
@@ -887,30 +935,35 @@ def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[d
     return out if any(g["rows"] for g in out) else []
 
 
-# Suggested follow-ups, by what the model says each one is (#288): something you said you would do or were asked,
-# something you wait for, or a plan neither of you has settled. An older one without a kind counts as a promise.
-FOLLOW_UPS = {"offered": vocab.NEXT_STEP, "waiting": vocab.WAITING_ON, "plans": "Possible plans"}
-FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
-                          ELSE 'waiting' END"""
-FOLLOW_UP_ROWS = 4  # of each kind on the You page
+# Suggested follow-ups, by who would act next, as Overview and a person's page group them (#559). A plan neither of you has
+# settled is in one of the two like any other, and its row says that it is only a possible plan (#288).
+FOLLOW_UPS = {"offered": vocab.NEXT_STEP, "waiting": vocab.WAITING_ON}
+# The lists of Your follow-ups: the two groups, and the plans in both on their own.
+FOLLOW_UP_LISTS = {**FOLLOW_UPS, "plans": "Possible plans"}
+_IN_LIST = {"offered": "coalesce(f.payload->>'owner' = 'me', false)", "waiting": "NOT coalesce(f.payload->>'owner' = 'me', false)",
+            "plans": "coalesce(f.payload->>'kind' = 'plan', false)"}
+FOLLOW_UP_ROWS = 4  # of each group on the You page
 
 
 def follow_up_counts(conn) -> dict[str, int]:
-    """{kind: how many are open}, every kind of FOLLOW_UPS in its order."""
-    found = dict(conn.execute(f"SELECT {FOLLOW_UP_GROUP}, count(*) {OPEN_LOOPS} GROUP BY 1").fetchall())
-    return {key: found.get(key, 0) for key in FOLLOW_UPS}
+    """{list: how many are open}, every list of FOLLOW_UP_LISTS in its order, and all of them under "". A plan counts in its
+    group and among the plans."""
+    row = conn.execute("SELECT count(*), " + ", ".join(f"count(*) FILTER (WHERE {_IN_LIST[k]})" for k in FOLLOW_UP_LISTS)
+                       + f" {OPEN_LOOPS}").fetchone()
+    return dict(zip(("", *FOLLOW_UP_LISTS), row))
 
 
 def follow_ups(conn, show: str = "", limit: int = YOU_PAGE, offset: int = 0) -> list[dict]:
-    """What is open between you and others, newest conversation first: the text, the person, whose step is next, and the
-    conversation it is from (sid, None when it is gone). show narrows it to one kind of FOLLOW_UPS. What is kept out or
-    forgotten is left out."""
+    """What is open between you and others, newest conversation first: the text, the person, whose step is next, whether
+    it is a plan, and the conversation it is from (sid, None when it is gone). show narrows it to one of FOLLOW_UP_LISTS.
+    What is kept out or forgotten is left out."""
     rows = conn.execute(
         f"""SELECT f.payload->>'text', p.id, p.display_name, f.payload->>'owner' = 'me', s.started_at,
-                   f.input_ref->'read', s.id, f.id, (f.payload->'messages'->>0)::bigint {OPEN_LOOPS} AND (%s = '' OR {FOLLOW_UP_GROUP} = %s)
-            ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (show, show, limit, offset)).fetchall()
+                   f.input_ref->'read', s.id, f.id, (f.payload->'messages'->>0)::bigint, {_IN_LIST["plans"]}
+            {OPEN_LOOPS} AND {_IN_LIST.get(show, "true")}
+            ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
     return [{"finding": fid, "text": t, "pid": pid, "name": name, "mine": bool(mine), "at": at, "read": read, "sid": sid,
-             "mid": mid} for t, pid, name, mine, at, read, sid, fid, mid in rows]
+             "mid": mid, "plan": plan} for t, pid, name, mine, at, read, sid, fid, mid, plan in rows]
 
 
 def loops_read(conn, pid: int) -> dict | None:
@@ -923,8 +976,8 @@ def loops_read(conn, pid: int) -> dict | None:
     return row[0] if row else None
 
 
-def self_summary(conn, me: int, today: date) -> dict:
-    """The You page's opening line: what you sent one to one and in groups, to how many people, since when,
+def self_summary(conn, me: int, today: date, tz: ZoneInfo) -> dict:
+    """The You page's opening line: what you sent one to one and in groups, to how many people, since when (in tz),
     and a sparkline of the words you sent per month over the last 12 months."""
     sent, people, first = conn.execute(
         f"""SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
@@ -936,5 +989,5 @@ def self_summary(conn, me: int, today: date) -> dict:
     monthly = dict(conn.execute(
         """SELECT period_start, value FROM metric_rollups WHERE scope = 'self' AND period = 'month'
              AND metric = 'words.sent' AND period_start >= %s""", (months[0],)).fetchall())
-    return {"sent": sent, "people": people, "first": first,
+    return {"sent": sent, "people": people, "first": first and first.astimezone(tz),
             "spark": spark_points([monthly.get(m) for m in months]) if monthly else None}

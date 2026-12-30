@@ -65,6 +65,7 @@ class FakeTelegram:
         self.dialogs, self.histories, self.hang = dialogs, histories, hang
         self.authorised, self.flood_on, self.fail = authorised, flood_on, fail
         self.flooded = False
+        self.me = SimpleNamespace(id=1)
         self.min_ids: list[tuple[int, int]] = []
         self.client_args = None
 
@@ -85,7 +86,7 @@ class FakeTelegram:
                 return t.authorised
 
             async def get_me(self):
-                return SimpleNamespace(id=1)
+                return t.me
 
             async def iter_dialogs(self):
                 if t.fail:
@@ -175,6 +176,17 @@ def test_the_session_file_is_encrypted_and_read_back(secrets):
 # --- pulls, with a database -------------------------------------------------------------------------
 
 @needs_db
+def test_a_pull_keeps_what_your_account_is_called(conn, telegram):
+    """#548, also a name it had before."""
+    from tealeaves.privacy import own_names
+    fake = telegram(FakeTelegram([], {}))
+    for last, names in (("Quillfeather", None), ("Marl", [SimpleNamespace(username="zmarl")])):
+        fake.me = SimpleNamespace(id=1, first_name="Zephyrine", last_name=last, username="zquill", usernames=names)
+        assert _run(conn)["status"] == "done"
+    assert own_names.known(conn) == (["Zephyrine Quillfeather", "Zephyrine Marl"], ["zquill", "zmarl"])
+
+
+@needs_db
 def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     from tealeaves.privacy.forget import suppression_key
     e = _entities()
@@ -197,7 +209,7 @@ def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     fake = telegram(FakeTelegram(list(e.values()), histories))
     res = _run(conn, started_by="pull_now")
     assert res["status"] == "done" and res["messages_new"] == 120 + 3 + 1 + 1
-    assert fake.client_args == (12345, "abcdef", {"flood_sleep_threshold": 0})
+    assert fake.client_args == (12345, "abcdef", {"flood_sleep_threshold": 0, "receive_updates": False})
 
     iid = res["import_id"]
     row = conn.execute("SELECT status, source, started_by, chats_total, chats_done, current_chat, chats_skipped "
@@ -206,9 +218,9 @@ def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     assert row == ("done", "api", "pull_now", 8, 8, None, 4)
     fetched = {cid for cid, _ in fake.min_ids}
     assert fetched == {42, 100, 200, 201}  # saved, bot, channel and the 80-person group are never fetched
-    # every chat seen is listed on the Chats page; a deleted chat without its title
+    # every chat seen is listed on the Chats page, a deleted chat without its title, but not a forgotten person's (#584)
     dialogs = dict(conn.execute("SELECT platform_chat_id, title FROM telegram_dialogs").fetchall())
-    assert set(dialogs) == {"42", "1", "7", "100", "200", "201", "300", "400", "43", "44", "45"}
+    assert set(dialogs) == {"42", "1", "7", "100", "200", "201", "300", "400", "43", "44"}
     assert dialogs["42"] == "Ana Lee" and dialogs["44"] is None
     counts = dict(conn.execute("SELECT platform_chat_id, member_count FROM telegram_dialogs").fetchall())
     assert counts["200"] == 3 and counts["201"] is None and counts["400"] == 80

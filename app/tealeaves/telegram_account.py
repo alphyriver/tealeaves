@@ -12,13 +12,15 @@ the same reason: the test environment doesn't install Telethon.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import config as cfg
+from . import chats, config as cfg
+from .privacy.forget import is_forgotten
 
 # How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Chats page;
 # a chat with neither is undecided, and the mode says what happens to it: all_except pulls it, only and ask
@@ -113,6 +115,9 @@ class DbStore:
         return dict(zip(self.COLUMNS, row)) if row else {c: None for c in self.COLUMNS}
 
     def save(self, **fields: Any) -> None:
+        if "display_name" in fields:  # a login, or the end of one: your messages still have the name it had (#548)
+            from .privacy import own_names
+            own_names.keep_connected(self.conn)
         cols = list(fields)
         self.conn.execute(
             f"INSERT INTO telegram_account (id, {', '.join(cols)}) VALUES (1, {', '.join(['%s'] * len(cols))}) "
@@ -137,7 +142,7 @@ def telethon_client(session: str):
         lacking = " and ".join(f"{name} {'is not a number' if is_ == 'wrong' else 'is missing'}"
                                for name, is_ in api_keys().items() if is_ != "found")
         raise LoginError(f"Telegram API access isn't set up on the server: {lacking}.")
-    return TelegramClient(StringSession(session), creds[0], creds[1])
+    return TelegramClient(StringSession(session), creds[0], creds[1], receive_updates=False)  # nothing here reads them
 
 
 def _name(err: BaseException) -> str:
@@ -276,7 +281,11 @@ def logged_in_session(conn) -> str | None:
 
 def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: int | None,
                   last_message_at: datetime | None) -> None:
-    # A chat you deleted (or one with a forgotten person) is listed without its title.
+    # A chat you deleted is listed without its title, and one with a forgotten person isn't listed: its id is theirs.
+    chats.hold_people(conn)
+    if kind in ("direct", "bot") and is_forgotten(conn, "telegram", f"user{pid}"):
+        conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = %s AND kind IN ('direct', 'bot')", (pid,))
+        return
     conn.execute(
         """INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at)
            VALUES (%(pid)s, %(kind)s,
@@ -369,8 +378,11 @@ async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
             ent = dialog.entity
             title = getattr(ent, "title", None) or " ".join(
                 x for x in (getattr(ent, "first_name", None), getattr(ent, "last_name", None)) if x) or None
-            record_dialog(conn, telegram_api._peer_id(ent), telegram_api._kind(ent), title,
-                          getattr(ent, "participants_count", None), getattr(dialog, "date", None))
+            # In a thread, as it can wait for a Forget, and the page's other requests go on. Committed one by one, so that
+            # a Forget never waits for the rest of the list.
+            await asyncio.to_thread(record_dialog, conn, telegram_api._peer_id(ent), telegram_api._kind(ent), title,
+                                    getattr(ent, "participants_count", None), getattr(dialog, "date", None))
+            conn.commit()
             n += 1
     finally:
         await client.disconnect()

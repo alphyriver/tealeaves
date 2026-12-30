@@ -79,5 +79,5 @@ def test_ordinary_english_passes(sentence):
 def test_the_pages_use_the_one_set():
     from tealeaves import check_status, traits
     from tealeaves.api import figures
-    assert figures.FOLLOW_UPS["offered"] == words.NEXT_STEP and figures.FOLLOW_UPS["waiting"] == words.WAITING_ON
+    assert figures.FOLLOW_UPS == {"offered": words.NEXT_STEP, "waiting": words.WAITING_ON}
     assert traits.TRAITS == tuple(words.TRAITS) == tuple(check_status.BIG_FIVE)

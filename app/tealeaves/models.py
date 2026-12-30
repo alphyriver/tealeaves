@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import config as cfg, health, model_download, model_errors, runs
+from . import config as cfg, health, jobs, model_download, model_errors, rebuild, runs
 from .analysis import retrieval
 from .privacy import gate
 
@@ -241,6 +241,56 @@ def by_name(records: list[dict]) -> dict[str, dict]:
     return out
 
 
+# ---------------------------------------------------------------- whether there is a model at all (#586)
+
+NO_MODEL = "No language model is set up."
+CHOSEN = ("llm.base_url", "llm.model_server.kind", "llm.model_server.url", "llm.model_server.ids", "analysis.models.local",
+          "analysis.models.embed", "analysis.models.outside")   # one that isn't the default points at a model
+SERVER_LINES = ("LLM_API_BASE", "LLM_BASE_URL", *(f"{line}_API_BASE" for line, _model in LINES.values()))
+
+
+def set_up(conn, c) -> bool:
+    """Whether this install has, or ever had, a language model. Without one, only what is counted works, which is a normal
+    way to run it (docs/install/setups.md), so the pages say that instead of what is wrong. Anything that was set for a
+    model or seen of one counts: one that is down has to say so. For what the pages say, and so that the worker doesn't ask a
+    model that isn't there. What may be sent never goes by it."""
+    if os.environ.get("TEALEAVES_DEMO") == "1" or cfg.older_install():  # the second starts its Ollama by a flag, unseen here
+        return True
+    if any((os.environ.get(name) or "").strip() for name in (*SERVER_LINES, *(line for line, _model in LINES.values()))):
+        return True
+    if {"ollama", "*"} & _profiles() or cfg.outside_enabled(c):
+        return True
+    if any(c.get(key) not in (cfg.get_path(cfg.DEFAULTS, key), None, "") for key in CHOSEN):
+        return True
+    routes = recorded(conn)
+    if any(r and (not r.get("bundled") or r.get("model") != _shipped(a)) for a in _local(c) if (r := routes.get(a))):
+        return True   # a configuration of the gateway of one's own
+    return gate.ever_at_home(conn) or model_download.state(conn) is not None or health.ever_answered(conn) or conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM llm_usage) OR EXISTS (SELECT 1 FROM findings)
+               OR EXISTS (SELECT 1 FROM embeddings)""").fetchone()[0]
+
+
+def _profiles() -> set[str]:
+    return {p.strip() for p in os.environ.get("COMPOSE_PROFILES", "").split(",") if p.strip()}
+
+
+def _not_set_up(role: Role) -> Role:
+    """A row of the page on an install without a model: the reading model's says what sets one up, for all of them."""
+    role.state = "unset"
+    if role.id == "embeddings":
+        role.note = "Optional. The lines for the reading model set this one up too."
+    if role.id != "reader":
+        return role
+    role.note = "Optional. Everything that is counted works without one."
+    role.file, role.commands = ".env", [COMMAND]
+    role.line = f"COMPOSE_PROFILES={','.join([*sorted(_profiles()), 'ollama'])}"
+    role.more = ("That runs the bundled Ollama, which downloads its models by itself. For a model server of your own, put these "
+                 "in its place, with your server's address and models:",
+                 "LLM_API_BASE=http://192.168.1.20:8080/v1\nLLM_READER=openai/qwen2.5-14b-instruct\nLLM_EMBED=openai/bge-m3")
+    role.effect = "What was imported before is read then too, for the people you track. docs/install/setups.md says what each way needs."
+    return role
+
+
 # ---------------------------------------------------------------- where a model is set
 
 def _gateway_line(alias: str, model: str) -> dict:
@@ -357,15 +407,34 @@ def _needed(c) -> list[tuple[str, str]]:
     return list(zip(_local(c), ("reading", "search")))
 
 
+def _uses(c, job_type: str) -> set[str]:
+    """Which of your own models a type of job can't do without, as in _needed(). A job for the outside model needs the
+    reading model too: that makes the extra check of what it sends."""
+    also = {"search"} if _also_search(c) and job_type in retrieval.QUERIES else set()
+    return {use for use, types in model_download.NEEDED_BY.items() if job_type in types} | also
+
+
 def held(conn, c) -> set[str]:
     """The types of job that wait now, because a model they need isn't there or its server isn't answering."""
-    out = model_download.held(conn)
-    for alias, use in _needed(c):
-        if health.waiting(conn, alias):
-            out |= model_download.NEEDED_BY[use]
-    if _also_search(c) and "embed_sessions" in out:
-        out |= retrieval.QUERIES.keys()
-    return out
+    if not set_up(conn, c):
+        return set(jobs.MODEL_TYPES)
+    away = {use for uses in (model_download.state(conn) or {"for": {}})["for"].values() for use in uses}
+    away |= {use for alias, use in _needed(c) if health.waiting(conn, alias)}
+    return {t for t in jobs.CHAT_TYPES | model_download.NEEDED_BY["search"] if _uses(c, t) & away}
+
+
+def left(conn, c) -> dict[str, set[str]]:
+    """The types of job that the worker leaves alone now, by what they wait for. Status goes by the same (readiness)."""
+    return {"model": held(conn, c),
+            # They would only be refused, one after another (#467)
+            "names": {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"} if gate.unchecked(conn) else set(),
+            "hours": set() if rebuild.in_llm_hours(c) else set(jobs.MODEL_TYPES)}
+
+
+def downloading(conn, c, job_type: str) -> dict[str, str | None]:
+    """The missing models that a type of job waits for, each with why its download failed, or None."""
+    now = model_download.state(conn) or {"for": {}, "failed": {}}
+    return {name: now["failed"].get(name) for name, uses in now["for"].items() if _uses(c, job_type) & set(uses)}
 
 
 def _also_search(c) -> bool:
@@ -431,8 +500,9 @@ def stops(conn, c) -> list[dict]:
 
 def stopped(conn, c, job_type: str) -> str:
     """What this type of job waits for while a model it needs isn't there, in words for the parts list, or ""."""
+    uses = _uses(c, job_type)
     for alias, use in _needed(c):
-        if job_type not in model_download.NEEDED_BY[use]:
+        if use not in uses:
             continue
         if gone := lacking(conn, c, alias):
             return f"For the {'language' if use == 'reading' else 'search'} model {gone['model']}, which the model server " \
@@ -559,6 +629,8 @@ def _reader(conn, c, routes, server, fresh) -> Role:
                 "can also check a request for names before it leaves.",
                 effect="Everything written from then on uses the new model. What is already written stays, and this page "
                        "then offers to make the summaries again and says how long that takes.")
+    if not set_up(conn, c):
+        return _not_set_up(role)
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type IS DISTINCT FROM 'embed'", alias)
     _through_gateway(role, conn, c, alias, routes, server, fresh)
     down = health.state(conn, alias)["down_since"]
@@ -609,6 +681,8 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
     role = Role("embeddings", "Search model", "Finds the conversations closest to a question, from their summaries. It "
                 "has to be an embedding model with 1,024 dimensions.",
                 effect="The search index is made again in the background with the new model.")
+    if c.get("analysis.embeddings", True) and not set_up(conn, c):
+        return _not_set_up(role)
     if not c.get("analysis.embeddings", True):
         role.state, role.note = "off", f"{cfg.env_name('analysis.embeddings')} is false, so questions find no conversations."
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type = 'embed'", alias)
@@ -627,6 +701,8 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
 def _comparison(conn, c, routes, server, fresh) -> Role:
     role = Role("comparison", "Second reading model", "Used only while you compare two models.",
                 never="Not used yet: no comparison has run", effect="Only the next comparison uses it.")
+    if not set_up(conn, c):
+        return _not_set_up(role)
     role.last = conn.execute(  # model-bakeoff keeps no usage: its comparison is a batch on the Checks page
         """SELECT max(created_at) FROM check_batches WHERE purpose = 'model'
              AND EXISTS (SELECT 1 FROM jsonb_each(sides) s WHERE s.value->>'label' = %s)""", (COMPARISON,)).fetchone()[0]
@@ -790,6 +866,8 @@ def needs_a_look(roles: list[Role]) -> str:
 
 def reader_words(conn, c) -> str:
     """The reader's model in a few words, for the list of sections."""
+    if not set_up(conn, c):
+        return "No model set up"
     alias = c.get("analysis.models.local") or "local-reader"
     routes, _server, _fresh = _routes(conn)
     model = (routes.get(alias) or {}).get("model") or (

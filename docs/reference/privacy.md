@@ -20,9 +20,8 @@ What tealeaves connects to outside your server, and what goes there. The web pag
 |---|---|---|
 | `ghcr.io` and Docker Hub | You install or update | Nothing of yours: Docker downloads the images |
 | PyPI, `download.pytorch.org`, GitHub, and the package servers of Debian and Postgres | You [build from source](../developer/build-from-source.md) | Nothing of yours: the build downloads what goes into the images |
-| GitHub (`raw.githubusercontent.com`) | The model gateway, LiteLLM, starts | Nothing of yours: it fetches a public list of models and their prices, and with some outside models one of request headers. It uses the copies it comes with when it can't |
 | Hugging Face (`huggingface.co`) | The worker starts to score moods with the mood model: with `GPU=nvidia`, with an `.env` from before 0.13.0 that has no `GPU` line, or with `app/docker-compose.yml`. Also when you train a name model or use GLiNER | The name of the model it downloads. The mood model is about 2 GB, once, as its library fetches it in two formats; after that it only asks whether there is a newer one |
-| Ollama (`registry.ollama.ai`, `ollama.com`) | With the bundled Ollama: a model is missing. Every few hours it also fetches a public list of suggested models | The name of the model it downloads |
+| Ollama (`registry.ollama.ai`, `ollama.com`) | With the bundled Ollama: a model is missing. With `OLLAMA_NO_CLOUD=0`, it also fetches a public list of suggested models every few hours, and runs the cloud models you choose | The name of the model it downloads. A cloud model also gets what it is asked to read |
 | Telegram | You connect your account to pull chats | Your login, and which chats to fetch. Nothing that tealeaves made |
 | Your model server | You set `LLM_API_BASE` | What your own model reads: real names at an address known to be on your network, stand-ins at any other |
 | The outside model's provider | You switch it on for a job | Requests with stand-ins |
@@ -30,7 +29,9 @@ What tealeaves connects to outside your server, and what goes there. The web pag
 | Your S3 server | You keep profile pictures there | The pictures, encrypted |
 | Your VictoriaMetrics | You set its address for the dashboards | Figures, with a number in place of each name |
 
-An AI client isn't in the list because it connects to tealeaves, and not the other way round. The Grafana that comes with an install [built from source](../developer/build-from-source.md) or with `app/docker-compose.yml` is a program of its own that also downloads a plugin, checks for updates, and sends its maker anonymous usage statistics. `GF_ANALYTICS_REPORTING_ENABLED=false` in its environment stops the statistics.
+An AI client isn't in the list because it connects to tealeaves, and not the other way round. The Grafana that comes with an install [built from source](../developer/build-from-source.md) or with `app/docker-compose.yml` downloads the plugin that draws some of the dashboards' panels from `grafana.com` and its storage, the first time it starts.
+
+The compose files switch off what else the model gateway (LiteLLM), the bundled Ollama and that Grafana would fetch or send by themselves: lists of models and prices, suggested models, usage statistics, update checks, other plugins, plugin signing keys, profile pictures and news. If you run one of these programs from your own files, it does as you set it up.
 
 ## What can leave the server
 
@@ -49,7 +50,7 @@ What each path carries from your chats, and whether it is on.
 
 Every payload bound for an outside model passes `privacy/anonymiser.py` in three passes:
 
-1. **Known names**: each person's display name and its parts, Telegram usernames, the nicknames you add on the People page, and your own names from Settings, Account, which become Self.
+1. **Known names**: each person's display name and its parts, Telegram usernames, the nicknames you add on the People page, and your own names, which become Self. Those are the names and usernames of your Telegram account and in an export's account information ([kept](#your-own-names) since 0.13.0), and what you add under Settings, Account.
 2. **Patterns and NER**: emails, URLs, international phone numbers, street addresses, booking-style codes and dates; the [patterns of each country](#patterns-for-a-country) you list in `anonymiser.regions` (none by default); then Presidio with spaCy for names, places and organisations; then, once you turn it on (`anonymiser.name_model.enabled`), the name-detection model, which finds names written in lower case too (below).
 3. **Local LLM sweep**: the local model lists anything still identifying, and its finds are saved so pass 1 catches them next time. Saved finds from Presidio, the name model and the sweep are counted by source on the Requests page, under Review the names found. If a batch of them starts replacing ordinary words, retire the finds from one check saved on or after a day there: they are no longer replaced in every text, a check that finds one again still replaces it, and nothing is deleted, so you can restore them. The same section counts the finds replaced everywhere that are only ordinary English words (from the same word list, leaving out words that are also names, such as Grace or Mark), lists them in a fold on that page only, and retires or restores just those. A long text is read in overlapping pieces of 6,000 characters, so nothing past the first piece goes unread.
 4. **Capitalised words**, for all text from your conversations that leaves, and what was written from them: any capitalised word, accented ones included, that isn't an ordinary English word (about 10,600, from SCOWL, without the words that are common names), a country on that list, the app's own wording, a day, a month, a family word such as Mum, a title, a chat word or a stand-in becomes `[NAME]`, in case it is the name of someone who isn't a contact. That word is replaced in lower case too, wherever it comes up in the same request, except in the app's own instructions. An everyday word that is a surname too (Little, Good) is left in lower case when its only capitals are at the start of a line or sentence. Words that are also common names (Grace, Will, Tan, Jun) are replaced even so. `[NAME]` is never saved. The notes of a label task say how many words were replaced. For an outside model each word gets a number (`[NAME_1]`), so that its answer can be shown to you with the word in place.
@@ -57,6 +58,10 @@ Every payload bound for an outside model passes `privacy/anonymiser.py` in three
 When the finds of two checks overlap, every word of both is replaced (#455). A known first name inside a full name that a model found keeps that person's stand-in, and the rest of the name becomes `[NAME]`, as it could be someone else's. The full name is saved, so it has a stand-in of its own from then on.
 
 A name in Latin letters is found with or without a space between it and Chinese, Japanese, Korean or Thai (#489). The same goes for towns, phone numbers and the other patterns. A name inside a longer word in the same letters isn't: "Zoe" doesn't match in "Zoey". A name in letters of a script without spaces is found wherever they stand. Only a two-letter given name in Hangul or kana, taken from a longer name (민준 from 김민준), has to stand at the start of a word, with the word's end, a particle or a form of address after it, as two such letters are also a piece of many ordinary words (#536).
+
+Your name is treated as a contact's: its parts count too, and a part that is also an everyday word or a common surname (Will, Tan) becomes `[NAME]`, and only with a capital. A contact who shares a name with you keeps their stand-in for it. While you have set no display name, the app calls you "Me". That is no name, so "me" stays as written (#548).
+
+Every stand-in has its own number, which no one else gets later, also when its person is forgotten (#487). A new one is saved at once, so it stays when the text it was made for isn't sent in the end.
 
 A known name is found with a digit right beside it too: "zoe3" and "3zoe" (#534). When "zoe3" is itself a name the app knows, such as someone's username, it is that one. A name of up to three letters counts there only with a capital, so that "min" doesn't match in "10min", and a single letter never does.
 
@@ -91,8 +96,8 @@ The figure counts only for the weights made in the same run, on the same archive
 
 **After a wiped database.** Which names a trained model never saw is recorded in the database it was trained on. A wiped database no longer knows, so a model trained before the wipe can't be measured on the new one. Each database therefore has a random id of its own, made once and never changed, and training writes it next to the weights. While the names service runs weights trained on another archive, the gate stays shut however many names were read, the privacy checks say so instead of showing a figure, and `anonymiser-eval --archive` keeps no held-out figure. Weights trained before the id was recorded are treated the same way, as it isn't known which archive they were trained on. The model goes on replacing the names it finds meanwhile. To measure it again:
 
-1. Train the model again on the new archive with `names-train --replace`, or switch to GLiNER, which wasn't trained on any archive, with `anonymiser.name_model.kind: gliner` in `config.yaml`.
-2. Restart the names service, so it loads the new model.
+1. Train the model again on the new archive with `names-train --replace`, or switch to GLiNER, which wasn't trained on any archive, with `TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner` in `.env`.
+2. After training, restart the names service, so it loads the new model: `docker compose restart names`. After a change in `.env`, run `docker compose --profile names up -d` instead, as a restart keeps the old settings.
 3. Run `anonymiser-eval --archive` with the extra check and the names service on.
 
 The gate then opens only if that measurement passes. On a small archive it can stay shut, as too few names may belong to held-out people, or GLiNER may catch too few. In that case train with `names-train --replace --groups` (above), which makes step 3 unnecessary.
@@ -208,6 +213,19 @@ The server keeps what you import (messages, chat titles, people's names, usernam
 
 Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym table and the Telegram login can't be read.
 
+### Your own names
+
+The names and usernames of your own accounts are kept as they are written, in a table of their own (`own_names`) that the dashboards' role can't read, so that they can be replaced with Self (#548). They come from the account information in a full JSON export and from the Telegram account you connect. Nothing new is asked of Telegram for it.
+
+- An earlier name stays when you change it or disconnect the account, as your older messages still have it. Deleting a chat doesn't remove it either. No page removes one.
+- An export that was imported before 0.13.0 counts too, as long as it is still in the inbox's `done` folder. Otherwise upload the same export again: nothing is imported twice, and the Import page says when it learned your name from it.
+- An HTML export and an export of one chat have no account information. There the sender who was taken to be you counts. From an export of one chat, that name goes when you delete the chat.
+- An account of yours that you forgot as a person isn't kept.
+- Parts of these names count too, as for a contact. A nickname of yours is matched whole only.
+- Someone else can have one of your names. Once a check finds their whole name, it is replaced whole in the other texts of the same request too, also in lower case. In the text where it was found, the part you share can read Self, as a part shared with a contact reads as that contact's stand-in.
+- While you have set no name, the app calls you Me, and your own model can write that in a summary. Where a summary, a reading or a follow-up goes out with stand-ins, it says Self instead.
+- When you train the name model, your names are marked as names in the messages it learns from, as your contacts' are.
+
 ## Forgetting someone
 
 The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone. The page lists what it removes and what can stay, such as earlier backups, before you confirm, and afterwards says what is left for you to do.
@@ -220,6 +238,20 @@ The People page's Forget action deletes everything about a person and keeps them
 - Error text that model servers sent before 0.13.0 is replaced by the kind of error, in every run and job, whoever it was about. Such text can quote what the model was asked. Since 0.13.0 only the kind of error and its HTTP status are stored. The upgrade itself changes no stored error, so the older ones stay until you first forget someone or delete a chat. That also takes the harmless reasons of older failed runs, such as a model that was too slow, as nothing tells them apart from the others.
 
 What remains is a tombstone ("Forgotten person", hidden from the People page) and their platform ids, stored only as SHA-256 hashes. An import that meets one of those ids recognises it without knowing who it was: it stores none of their messages and never brings back a direct chat with them. The Telegram pull doesn't even fetch those chats.
+
+The id of a one-to-one chat is the person's own id, so the stub of that chat has only a hash of it, and the chat is no longer in the list of your Telegram chats. The id is also taken out of the settings kept in the database and the records of earlier imports, runs and jobs, and so is the name where an error or an upload's file name has it (#584). The name goes only where it can't be anyone else's: one that is part of someone else's name here stays, and one of a single word goes only from a file called just that, as such a word can be part of an ordinary one. If you listed a chat in `filters.exclude.chats` in `config.yaml`, its id stays in that file until you take it out. Where a group has the same number, an entry in that setting that could mean either stays.
+
+These hashes hide an id from someone who looks at a page or a row. They don't protect it from someone who has the database or a backup: Telegram's ids are numbers, so all of them can be tried until one fits. They have no key on purpose: if the key were lost, nobody you forgot would be recognised any more, and the next import would bring them back.
+
+The upgrade to 0.13.0 does the same once for everyone you forgot earlier: their ids become hashes in these places, and the names left over are deleted (the title and size of a chat you kept out before anything of it was stored, the chat's row in Telegram's list, and the name in an import's report). The name of an uploaded file loses it only where such a title was still there to say what to look for, as Forget had deleted the name itself. Names in older errors stay, for the same reason: those of runs and jobs that are from before 0.13.0 go the next time you forget someone or delete a chat, as said above, and an import's own error stays. This can't be undone. It deletes no messages and leaves a chat that still holds any as it is. That can be the chat with a bot you forgot, which stayed until 0.13.0; delete it on its own page. A file name that also fits someone you haven't forgotten stays. People forgotten with 0.3.0 stay as they are, as nothing says which rows were theirs.
+
+What was forgotten is recognised by what the export or the pull knew the person by:
+
+- An HTML export has names only, and a JSON export and the pull have ids. If someone you forgot was here from one of them only, an export in the other format can bring them back. Forget them again then, or leave that chat out of the export.
+- A chat you had deleted before you forgot its person stays out too, and can't be included again any more.
+- If you forget someone while an import runs, Forget waits until the chat being stored is done, and the import leaves them out from there on. When that chat is very long, the page says after 20 seconds that nothing was deleted, and you can try again. Deleting a chat waits in the same way.
+
+A backup made before you forgot them still holds everything. The nightly backups drop it after about four weeks, the age of the oldest of the four weekly copies kept, or later if you keep more of them. Old copies are deleted only after a new backup succeeds, so while backups fail or are off, it stays. So does a copy you keep elsewhere, until you delete it. After restoring such a backup, [forget them again](../guides/backups.md#after-a-restore). Export files you uploaded, results you exported and what was already sent stay too, as [after deleting a chat](#deleting-a-chat).
 
 Their name forms (the name, its parts, nicknames and usernames) are also kept as keyed hashes, with a key derived from `pseudonym.key`, in a table that holds nothing else: no link to the tombstone or to anyone, and no date. Other people's messages that mention them stay, and without these hashes a later training run of the name model would read those mentions as ordinary words and learn to miss exactly the names that should never leave. Training hashes the words of each message, and the runs of letters in scripts written without spaces, and leaves any match out of what it learns. Two-letter names in Hangul, kana, Thai and the like are kept since 0.13.0 only (#537): those of someone forgotten before that are gone, so they can't be left out. Nothing else reads the table, and the dashboards' role can't. Without `pseudonym.key` nothing is kept, and Forget still completes. The names each of the last five training runs held out are kept as keyed hashes in the same way, a forgotten person's among them, with no link to anyone.
 
@@ -245,10 +277,10 @@ Delete, on a chat's own page, removes its messages and everything made from them
 
 Neither reaches a copy made earlier: a backup (restoring one brings the data back), an export file you uploaded (it stays in the inbox's `done` folder, or in `failed` if its import stopped), results you exported to files, what was already sent to an outside model or read by a connected AI client, and what your own models read at an outside address, which can include names. Both confirmations list the ones that apply to your install. While the gateway doesn't show your own model's address, or doesn't list it, they say that it may have read them there. They say so too when the app can't tell where that model runs and it wrote something from real names, as versions before 0.13.0 gave it names then (#552). That line stays, also when what it wrote is gone, until that model, by the name the app asks the gateway for, is found on your network. If the app couldn't tell only before the update to 0.13.0, nothing recorded it, so they don't say it.
 
-By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Chats page lists it without its title too, under Kept out, where "Include again" lets it back in. Untick "Keep it out of future imports" to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
+By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Chats page lists it without its title too, under Kept out, where "Include again" lets it back in. Untick "Keep it out of future imports" to drop the chat completely, so that the next import that includes it brings it back. An import adds nobody for a chat that it leaves out, whether you deleted it, keep it out, or its kind or size isn't read: only someone you already have from another chat is linked to it (#583). While you keep a one-to-one chat out, its title still counts as a known name, so that it is replaced where others mention it. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 
 ## Other people's messages
 
 - The archive is for your own reflection. What it finds about a contact is not shared, not used to confront anyone, and not used to make decisions about a person.
 - Data protection laws often exempt an individual acting in a personal or domestic capacity, for example the EU GDPR (Article 2(2)(c)) and Singapore's PDPA (section 4(1)(a)). Check the law where you live. Publishing results about identifiable people, or using them for anything else, steps outside that.
-- Ratings never cover health, sexuality, religion or politics, and nothing diagnostic. MBTI, dark-triad and attachment labels are left out on purpose.
+- For summaries and ratings, the model is told never to guess at anyone's health, sexuality, religion or politics. Nothing checks its answer for that. The word counts on a person's page do include words about health and religion. Ratings are not diagnoses: MBTI, dark-triad and attachment labels are left out on purpose.

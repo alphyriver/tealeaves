@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import check_status, config as cfg, db, eligible, leftovers, model_errors, people_actions, people_merge, photos, readiness, runs
+from ... import chats as chat_store, check_status, config as cfg, db, eligible, leftovers, model_errors, people_actions, people_merge, photos, readiness, runs
 from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
@@ -24,6 +24,7 @@ router = APIRouter()
 
 PEOPLE_PAGE = 50
 TRACKED_FIRST_ROWS = 4
+TRACKED_FOUND_ROWS = 8   # people you track that a search names, above the list of everyone else
 RECENT_ROWS = 8          # conversations on a person's page, after the one where you left off
 PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Kept out"}
 PEOPLE_SORTS = {"messages": "Most messages", "circle": "Closest circle first", "recent": "Talked most recently",
@@ -148,9 +149,15 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
               "excluded": sum(1 for r in rows if r["excluded"])}
     pool = [r for r in rows if r["excluded"]] if who == "excluded" else [
         r for r in others if who == "all" or (who == "direct") == r["direct"]]
+    found_tracked = []   # those you track aren't in this list, so a search says where they are (#587)
     if q:
         ql = q.casefold()
-        pool = [r for r in pool if ql in r["name"].casefold() or any(ql in n.casefold() for n in r["nicknames"])]
+        def found(among):
+            return [r for r in among if ql in r["name"].casefold() or any(ql in n.casefold() for n in r["nicknames"])]
+        pool = found(pool)
+        if who != "excluded":
+            found_tracked = sorted(found(r for r in followed if who == "all" or (who == "direct") == r["direct"]),
+                                   key=lambda r: r["name"].casefold())
     if sort == "recent":
         pool.sort(key=lambda r: (r["last"] is None, -(r["last"].timestamp() if r["last"] else 0), r["name"].casefold()))
     elif sort == "circle":
@@ -177,6 +184,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
                   since=since and since.astimezone(tz), can_edit=not (account and account.get("access") == "user"),
                   tracked_rows=tracked_paged["rows"] if tracked_paged else most,
                   tracked_total=len(followed), all_tracked=tracked == "all", tracked_paged=tracked_paged, everyone=everyone, spread=spread,
+                  found_tracked=found_tracked[:TRACKED_FOUND_ROWS], found_more=len(found_tracked[TRACKED_FOUND_ROWS:]),
                   with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
                   pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
                   pictures=pictures, q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
@@ -379,13 +387,15 @@ def person(request: Request, pid: int):
         left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
         recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
         lists = [(cid, title, at.astimezone(tz)) for cid, title, at in lists]
+        total, theirs, first, last = stats
+        first = first and first.astimezone(tz)
         for g in follow_ups:
             local_days(g["rows"], tz)
         picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)
         together = figures.years_together(conn, pid)
-        events = figures.life_events(conn, pid, together["first"], together["span"]) if together else []
+        events = figures.life_events(conn, pid, together["first"], together["span"], tz) if together else []
         when = figures.clock(conn, pid, tz)
         give = figures.give_and_take(conn, pid, today)
         topics = figures.topic_months(conn, topics, today)
@@ -394,7 +404,7 @@ def person(request: Request, pid: int):
         made = runs.person_provenance(conn, pid, shown, tz)
         finding = label[4] if label else None  # the reading shown: only a rating of it is set beside it (#431)
         readings = figures.model_readings(conn, label[0] if label else None, finding)
-        talked = figures.last_talked(conn)
+        talked = figures.talked(conn)
         now = datetime.now(tz)
         tie = figures.tie_strength(conn, pid, talked, now)
         words = figures.wording(conn, pid)
@@ -419,10 +429,9 @@ def person(request: Request, pid: int):
         checked = check_status.person_lines(conn, scores, read_by)
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
-    total, theirs, first, last = stats
     profile = {
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
-        "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(talked.get(pid, last), now),
+        "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(talked[pid][1] if pid in talked else last, now),
         "sessions": sess[0], "i_started": sess[1],
         "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
         "left_off": left_off, "recent": recent, "lists": lists,
@@ -477,17 +486,21 @@ def set_nicknames(pid: int, nicknames: str = Form("")):
 def forget(pid: int, confirm: str = Form("")):
     if confirm.strip().lower() != "forget":
         return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
-    model_errors.clear_stored()
-    with db.tx() as conn:
-        c = cfg.Config.load(conn)
-        left = leftovers.can_stay(conn, c, person=True)
-        gate.before_a_delete(conn, c)
-        try:
-            res = forget_store.forget(conn, pid)
-        except ValueError:
-            return _go(f"/people/{pid}?error=You+can%27t+forget+yourself.", "/people")
-        except LookupError:
-            return RedirectResponse("/people?error=No+such+person.", status_code=303)
+    try:
+        with db.tx() as conn:
+            c = cfg.Config.load(conn)
+            chat_store.hold_people(conn, alone=True, wait_s=chat_store.PAGE_WAITS_S)  # nothing is changed if this can't be had
+            model_errors.clear_stored()
+            left = leftovers.can_stay(conn, c, person=True)
+            gate.before_a_delete(conn, c)
+            try:
+                res = forget_store.forget(conn, pid)
+            except ValueError:
+                return _go(f"/people/{pid}?error=You+can%27t+forget+yourself.", "/people")
+            except LookupError:
+                return RedirectResponse("/people?error=No+such+person.", status_code=303)
+    except chat_store.Busy as e:
+        return _go(f"/people/{pid}?error=" + quote_plus(str(e)), "/people")
     still_there = push.forget_people(c, [pid])
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
            "and later imports leave this person out." + still_there + leftovers.words(left))

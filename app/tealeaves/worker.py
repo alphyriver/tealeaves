@@ -91,6 +91,12 @@ def _queue_indexing(conn, c) -> None:
         jobs.enqueue(conn, "embed_sessions", {}, priority=95)
 
 
+def _queue_scoring(conn) -> None:
+    """Score what was left without a mood, so that its step on Status reaches its total without an import (#599)."""
+    if classifier.queue_unscored(conn):
+        jobs.enqueue(conn, "classify", {}, priority=20)
+
+
 def _settle_figures(conn, c) -> None:
     """Where the figures go now (#430), and a push for an address set since, so it doesn't wait for the next import."""
     push.settle_address(conn, c)
@@ -250,14 +256,22 @@ def _queue_ungrouped(conn, c) -> None:
 
 
 def _leave(conn, c, models_only: bool) -> tuple[str, ...]:
-    """The types of job that this thread doesn't take now. Model jobs wait outside analysis.llm_hours, and for a minute at
-    a time while the model they need isn't there."""
-    leave = (set() if rebuild.in_llm_hours(c) else jobs.MODEL_TYPES) | models.held(conn, c)
-    if gate.unchecked(conn):  # they would only be refused, one after another (#467)
-        leave = leave | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"}
+    """The types of job that this thread doesn't take now. Model jobs wait outside analysis.llm_hours, for a minute at
+    a time while the model they need isn't there, and until there is one on an install without a model (#587)."""
+    leave = set().union(*models.left(conn, c).values())
     if models_only:
         leave = leave | (jobs.GPU_TYPES - jobs.CHAT_TYPES)
     return tuple(leave)
+
+
+def _between(conn, llm, job_id: int, models_only: bool) -> str | None:
+    """Between two conversations of a long job: a reading model that answered is up from now on, not only once the job ends,
+    so that Status doesn't say meanwhile that summaries wait for it (#602). Then whether the job is to stop for another."""
+    reader = llm.local_alias
+    if reader in llm.answered and (health.state(conn, reader)["down_since"] or health.missing(conn, reader)):
+        health.mark_ok(conn, reader)
+        conn.commit()
+    return _goes_first(conn, job_id, models_only)
 
 
 def _goes_first(conn, job_id: int, models_only: bool) -> str | None:
@@ -345,12 +359,11 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         run_id = start_run(conn, c, job_id, job_type)
         llm.run_id = run_id
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id,
-                      goes_first=lambda: _goes_first(conn, job_id, models_only))
+                      goes_first=lambda: _between(conn, llm, job_id, models_only))
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        # One that stopped early, or had nothing to index, may have asked no model, or none that answered
-        if job_type in jobs.MODEL_TYPES and not {"skipped", "model_server"} & {*(res or {})} \
-                and (res or {}).get("embedded") != 0:
+        # One that stopped early, or had nothing to read or index, may have asked no model, or none that answered
+        if llm.answered and job_type in jobs.MODEL_TYPES and not {"skipped", "model_server"} & {*(res or {})}:
             health.mark_ok(conn, *llm.answered)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
@@ -469,6 +482,7 @@ def main(once: bool = False) -> None:
         slots = model_slots(c)
         _settle_figures(conn, c)
         _drop_pushes(conn, c)
+        _queue_scoring(conn)
         _queue_indexing(conn, c)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,

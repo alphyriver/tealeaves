@@ -7,10 +7,11 @@ while the embedding model, which reads it, isn't on your network (#408).
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 
 from . import config as cfg
-from . import eligible, embedding, jobs, logs
+from . import eligible, embedding, jobs, logs, models
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
 from .llm import embed_alias
 from .privacy import gate
@@ -42,6 +43,8 @@ def ask(conn, question: str, person_id: str | int | None = None, date_from: str 
     """Store a question and queue its job. Returns the question's id. Raises QuestionError for a question that is
     empty or too long, a person who can't be asked about, dates out of order, or an embedding model that isn't on your
     network."""
+    if not models.set_up(conn, cfg.Config.load(conn)):
+        raise QuestionError("Questions need a language model, and none is set up, so this one wasn't saved.")
     if gate.embedding_refused(conn, cfg.Config.load(conn)):
         raise QuestionError("Questions can't be answered now, so this one wasn't saved. The notice below says why.")
     text = " ".join((question or "").split())
@@ -203,6 +206,25 @@ def _delete(conn, where: str, params: tuple) -> int:
 
 
 # ---------------------------------------------------------------- the conversations an answer cites
+
+def without_references(answer: str, days: dict[str, date], said: str) -> str:
+    """The answer with a day in place of each reference that only the model was given (#587): days has each one, such as S3,
+    with the day of its conversation. The day is in brackets, which reads well wherever the reference stood and in any
+    language. One that is also in said, the question and what the model read, stays: there it is something else, such as a
+    phone."""
+    def alone(ref: str) -> str:
+        return rf"(?<![A-Za-z0-9]){ref}(?![A-Za-z0-9])"
+
+    days = {ref: day for ref, day in days.items() if not re.search(alone(ref), said, re.IGNORECASE)}
+    if not days:
+        return answer
+
+    def day(m: re.Match) -> str:
+        before = answer[:m.start()]
+        inside = any(before.count(a) > before.count(b) for a, b in ("()", "[]"))   # of brackets the model wrote itself
+        return f"{days[m[0].upper()]:%-d %B %Y}" if inside else f"({days[m[0].upper()]:%-d %B %Y})"
+    return re.sub(alone(f"(?:{'|'.join(days)})"), day, answer, flags=re.IGNORECASE)
+
 
 def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
     """What a page shows of each conversation: when it started, who it was with, its message count and current
