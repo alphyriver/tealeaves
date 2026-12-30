@@ -146,6 +146,14 @@ def _own_reads(what: str | None) -> None:
             cfg.sync_yaml_to_settings(conn)
 
 
+def _your_names(names: list[str] | None) -> None:
+    """Your names, as saved in Settings; None: as the seed has them."""
+    from tealeaves import config as cfg
+    from tealeaves import db, synth
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, "me.names", names or [synth.ME_NAME])
+
+
 def _embedding(place: str | None) -> None:
     """Where the embedding model runs (#408), as the worker records it every minute: at an address outside your
     network, or no record."""
@@ -1029,6 +1037,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-dark", "/settings", {"dark": True}),
         ("settings-account", "/settings/account", {}),
         ("settings-account-dark", "/settings/account", {"dark": True}),
+        ("settings-account-remove-names", "/settings/account",  # it asks first (#623)
+         {"your_names": ["Test Owner", "Testy", "T. O."], "press": ".yaml-note p button"}),
         ("settings-importing", "/settings/importing", {}),
         ("settings-importing-dark", "/settings/importing", {"dark": True}),
         ("settings-schedules", "/settings/schedules", {}),
@@ -1197,6 +1207,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _photos_only(seeded, setup.get("photos_only", False))
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     _own_reads(setup.get("own_reads"))
+    _your_names(setup.get("your_names"))
     _maybe_outside(setup.get("maybe_outside", False))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))

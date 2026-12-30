@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% set s = 's' if names|length != 1 %}{% block title %}Remove your name{{ s }}?{% endblock %}{% block body %}
+<article class="confirm">
+<p class="lede">Nothing changes until you confirm.</p>
+<h2>This removes</h2>
+<ul>
+{% for name, known in names.items() %}<li><b>{{ name }}</b>{% if known %}, which is still replaced: your Telegram account or an export has it too{% endif %}</li>
+{% endfor %}</ul>
+<p>Your names are used to find your messages and to replace your name with Self in anything that leaves.
+{%- if not names.values()|min %} A name that isn't replaced any more can leave as it is written in your messages.{% endif %}</p>
+{% if stay %}<p>Your names will be those in config.yaml: {{ stay }}.</p>{% endif %}
+{% if others %}<h2>This goes back too</h2>
+<ul>{% for line in others %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+<form method="post" action="{{ action }}" data-once>
+{% for name in names %}<input type="hidden" name="cleared" value="{{ name }}">{% endfor %}
+<p class="controls"><button class="danger">Remove the name{{ s }}{% if others %} and use {{ 'config.yaml' if has_yaml() else 'the default' }} for all{% endif %}</button>
+<a href="/settings/{{ sec.id }}">Cancel</a></p>
+</form>
+</article>
+{% endblock %}
