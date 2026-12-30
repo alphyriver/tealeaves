@@ -17,8 +17,6 @@ from .shared import _go, _int_or_none, _page_of, _paged, render, RowsOf, templat
 
 router = APIRouter()
 
-KEPT_PEOPLE_FIRST_ROWS = 8
-
 
 def _recent_imports(conn) -> dict:
     """The latest imports and pulls for the section on Chats, and whether a pull is waiting to start."""
@@ -36,11 +34,14 @@ def chats_imports(request: Request):
     return templates.TemplateResponse(request, "_chats_imports.html", recent)
 
 
-def _kept_people(conn, tz) -> list[dict]:
-    """The people you kept out or forgot, the forgotten first."""
+KEPT_PEOPLE = "FROM persons WHERE excluded OR forgotten_at IS NOT NULL"
+
+
+def _kept_people(conn, tz, limit: int, offset: int) -> list[dict]:
+    """Some of the people you kept out or forgot, the forgotten first."""
     return [{"id": pid, "name": name, "forgotten": at.astimezone(tz) if at else None} for pid, name, at in conn.execute(
-        """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
-           ORDER BY forgotten_at DESC NULLS LAST, display_name""")]
+        f"""SELECT id, display_name, forgotten_at {KEPT_PEOPLE}
+            ORDER BY forgotten_at DESC NULLS LAST, display_name, id LIMIT %s OFFSET %s""", (limit, offset))]
 
 
 @router.get("/chats", response_class=HTMLResponse)
@@ -61,7 +62,9 @@ def chats(request: Request, q: str = "", show: str = "all", done: str = "", at: 
         recent = _recent_imports(conn)
         paged = _page_of(request, chats_page.narrow(rows, show, q, keep=at if done else ""))
         pictures = photos.shown(conn, c, [r["person"] for r in paged["rows"] if r["person"]])
-        people = _kept_people(conn, tz) if show == "out" else []
+        out_total = conn.execute(f"SELECT count(*) {KEPT_PEOPLE}").fetchone()[0] if show == "out" else 0
+        people_paged = _paged(request, out_total, "people_page")
+        people = _kept_people(conn, tz, people_paged["size"], people_paged["offset"]) if out_total else []
         connected = tg.state(tg.DbStore(conn)) == "logged_in"
         last_pull = _last_pull(conn, tz)
     now = datetime.now(tz)
@@ -71,7 +74,7 @@ def chats(request: Request, q: str = "", show: str = "all", done: str = "", at: 
             r["note"] = ""  # just said, and another line under the name would move the rows below
     asked = [r for r in rows if r["pid"] in waiting and r["pull"] == "no"]
     return render(request, "chats.html", rows=paged["rows"], paged=paged, q=q, show=show,
-                  place={"q": q, "show": show if show != "all" else "", **paged["keep"]},
+                  place={"q": q, "show": show if show != "all" else "", **paged["keep"], **people_paged["keep"]},
                   shows=chats_page.shows(nightly), pulled_when=chats_page.pulled_when(nightly),
                   counts={k: len(chats_page.narrow(rows, k, "")) for k in chats_page.SHOWS},
                   can_pull=sum(1 for r in chats_page.narrow(rows, show, q) if r["pullable"] and r["pull"] in ("night", "no")),
@@ -80,12 +83,13 @@ def chats(request: Request, q: str = "", show: str = "all", done: str = "", at: 
                   said=chats_page.said(next((r for r in rows if r["key"] == at), None), done, nightly),
                   said_many=chats_page.said_many(done, n, nightly, out, fixed, lost)
                   if n is not None and done in chats_page.CHOICES else None,
-                  people=people[:KEPT_PEOPLE_FIRST_ROWS], people_total=len(people), **recent)
+                  people=people, people_paged=people_paged, **recent)
 
 
-def _came_from(rows_of: RowsOf, q: str = Form(""), show: str = Form("")) -> dict:
+def _came_from(rows_of: RowsOf, q: str = Form(""), show: str = Form(""), people_page: str = Form("")) -> dict:
     """Where on Chats a form was: the search, the filter and the rows, as kept() in _chat_pull.html writes them."""
-    return {"q": q.strip(), "show": show if show in chats_page.SHOWS[1:] else "", **rows_of}
+    return {"q": q.strip(), "show": show if show in chats_page.SHOWS[1:] else "", **rows_of,
+            "people_page": _int_or_none(people_page)}
 
 
 CameFrom = Annotated[dict, Depends(_came_from)]

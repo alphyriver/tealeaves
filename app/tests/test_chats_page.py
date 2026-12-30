@@ -544,13 +544,45 @@ def test_people_kept_out_are_listed_with_the_chats_kept_out(conn):
     assert "can%27t+be+included" in _client().post("/chats/people/999999/include", follow_redirects=False).headers["location"]
 
 
-def test_the_list_of_people_kept_out_shows_eight_then_links_to_all(conn):
+def test_everyone_kept_out_or_forgotten_can_be_reached(conn):
+    """#600: with more than 8 people the list led to the Kept out filter on People, which has nobody you forgot."""
     _seed(conn)
-    for i in range(10):
+    for i in range(41):
+        conn.execute("INSERT INTO persons (display_name, excluded) VALUES (%s, true)", (f"Person {i:02}",))
+    for i in range(12):
+        conn.execute("INSERT INTO persons (display_name, forgotten_at) VALUES ('Forgotten person', now() - %s * interval '1 day')", (i,))
+    conn.commit()
+    pages = [_body(f"/chats?show=out&people_page={p}").split('id="people"')[1] for p in (1, 2, 3)]
+    assert "Showing 1 to 20 of 53" in pages[0] and "who=excluded" not in "".join(pages)
+    assert sum(p.count("A forgotten person") for p in pages) == 12
+    assert [n for p in pages for n in re.findall(r">(Person \d\d)</a>", p)] == [f"Person {i:02}" for i in range(41)]
+    assert 'aria-label="Pages of the people kept out"' in pages[0]
+    # Include again comes back to the same rows, and the list of chats above keeps its own page
+    row = pages[2].split("<form")[1]
+    sent = dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', row))
+    assert sent == {"show": "out", "people_page": "3", "rows": "20"}
+    res = _client().post(re.search(r'action="([^"]+)"', row)[1], data=sent, follow_redirects=False)
+    assert res.headers["location"].startswith("/chats?show=out&rows=20&people_page=3&msg=Included+again")
+
+
+def test_the_two_lists_of_what_is_kept_out_keep_each_others_page(conn):
+    for i in range(45):
+        _dialog(conn, f"d{i}", title=f"Chat {i:02}", exclude=False)
         conn.execute("INSERT INTO persons (display_name, excluded) VALUES (%s, true)", (f"Person {i:02}",))
     conn.commit()
-    people = _body("/chats?show=out").split('id="people"')[1]
-    assert people.count("/include") == 8 and 'href="/people?who=excluded#everyone">See all 10 people kept out</a>' in people
+    _client().post("/chats/pulling", data={"pull": "out", "which": "picked", "id": [f"td{i}" for i in range(45)]})
+    page = _body("/chats?show=out&page=2&people_page=3&rows=20")
+    chats, people = page.split('id="people"')
+    assert "Showing 21 to 40 of 45" in chats and "Showing 41 to 45 of 45" in people
+    assert 'href="/chats?people_page=3&amp;show=out&amp;page=3&amp;rows=20#chatlist" rel="next"' in chats
+    assert 'href="/chats?page=2&amp;show=out&amp;people_page=2&amp;rows=20#people" rel="prev"' in people
+    # a longer page starts both lists where they were
+    back = re.search(r'action="/rows".*?name="back" value="([^"]+)"', people)[1].replace("&amp;", "&")
+    res = _client().post("/rows", data={"back": back, "rows": "50"}, follow_redirects=False)
+    assert res.headers["location"] == "/chats?show=out#people"
+    back = back.replace("rows=20", "rows=50").replace("people_page=3", "people_page=1")
+    res = _client().post("/rows", data={"back": back, "rows": "20"}, follow_redirects=False)
+    assert res.headers["location"] == "/chats?show=out&page=3&rows=20#people"
 
 
 def test_an_account_that_only_reads_sees_the_choice_as_words(conn, monkeypatch):

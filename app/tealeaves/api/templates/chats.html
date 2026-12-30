@@ -60,7 +60,7 @@
 {# In view at the foot of the window wherever in the list the change was made, so saying it moves no row. #}
 <div id="chats-said" role="status">{% if said %}<p class="said arrived">{{ said }}</p>{% endif %}</div>
 </div>
-{{ pager('/chats', paged, held, '#chatlist') }}
+{{ pager('/chats', paged, dict(held, **people_paged.keep), '#chatlist') }}
 {% if show != 'left' %}<p class="key">Listed by messages.{% if can_edit and show != 'out' %} A switch saves as you press it.{% endif %} Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
 {% if creds and connected and can_edit %}<form method="post" action="/import/dialogs/refresh"><button class="link"{{ off('telegram', 'demo-pull') }}>Refresh the list from Telegram</button></form>{% endif %}
 <div id="change-all">{% if can_pull > 1 and can_edit %}
@@ -81,9 +81,9 @@
 <tr><th>Who</th><th>State</th><th><span class="visually-hidden">Include again</span></th></tr>
 {% for k in people %}<tr><td class="name">{% if k.forgotten %}A forgotten person{% else %}<a href="/people/{{ k.id }}">{{ k.name }}</a>{% endif %}</td>
 <td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Kept out of profiles{% endif %}</td>
-<td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/chats/people/{{ k.id }}/include"><button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
+<td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/chats/people/{{ k.id }}/include">{{ kept(**place) }}<button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
 </table>
-{% if people_total > people|length %}<p><a href="/people?who=excluded#everyone">See all {{ people_total }} people kept out</a></p>{% endif %}
+{{ pager('/chats', people_paged, dict(held, **paged.keep), '#people', 'Pages of the people kept out') }}
 {% else %}<p class="key">Nobody. Press Keep out on someone's page, or on People, to leave them out of profiles and anything sent out.</p>{% endif %}
 {% endif %}
 </div>
