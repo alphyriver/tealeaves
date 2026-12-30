@@ -328,6 +328,11 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .topicrow .months i { flex: 1; background: var(--sencha); min-height: 1px; }
 .topicrow .months i.none { background: var(--vein); }
 .topicrow .count { font-size: 0.8rem; color: var(--ink-soft); text-align: right; }
+.topicrows { container-type: inline-size; }
+@container (max-width: 16rem) {  /* large text on a phone: the name on a line of its own (#646) */
+  .topicrow { grid-template-columns: minmax(0, 1fr) 2.25rem; row-gap: 0.25rem; }
+  .topicrow .name { grid-column: 1 / -1; }
+}
 .scale { position: relative; height: 0.75rem; margin: 0.35rem 0 0.5rem; }
 .scale::before { content: ""; position: absolute; left: 0; right: 0; top: 0.33rem; height: 1px; background: var(--vein); }
 .scale i { position: absolute; top: 0; width: 0.75rem; height: 0.75rem; margin-left: -0.375rem; border-radius: 50%; background: var(--hojicha); }
@@ -523,7 +528,7 @@ main > section.wide > .asks + .pg { max-width: 56rem; }
 #try-text { width: 100%; max-width: var(--measure); }
 
 /* Apps (#44, #226): the tokens first, then a new one with what each choice gives beside it. */
-.appfield { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+.appfield { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 .appfield input, .appfield select { color: var(--ink); }
 .copyrow { display: flex; gap: 0.5rem; max-width: 40rem; margin: 0.25rem 0 0.5rem; }
 .copyrow input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
@@ -538,7 +543,7 @@ details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .token-table .scope form, .newtoken .pick { display: grid; gap: 0.2rem; margin-top: 0.4rem; }
 .token-table .scope form button { justify-self: start; margin-top: 0.3rem; }
 .newapp { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); gap: 1.5rem 3rem; align-items: start; max-width: 60rem; margin-top: 0.75rem; }
-.newtoken { display: grid; gap: 0.9rem; }
+.newtoken { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
 .newtoken > button { justify-self: start; }
 .newtoken .pick { font-size: 0.9rem; }
 .presets { margin: 0; padding-left: 1.25rem; border-left: 1px solid var(--vein); }
@@ -567,7 +572,7 @@ a.button-link.primary-link { background: var(--sencha); border-color: var(--senc
 a.button-link.primary-link:hover { filter: brightness(1.08); color: var(--paper); }
 
 /* Life events */
-.eventform { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem 1rem; align-items: end; max-width: 54rem; margin: 0 0 0.6rem; }
+.eventform { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: 0.75rem 1rem; align-items: end; max-width: 54rem; margin: 0 0 0.6rem; }
 .eventform .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 .eventform .field input, .eventform .field select { color: var(--ink); }
 .eventform .span2 { grid-column: span 2; }
@@ -616,7 +621,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .tag { margin-left: 0.3rem; vertical-align: 2px; }
 .settings .set .what p { margin: 0.2rem 0 0; font-size: 0.93rem; color: var(--ink-soft); }
 .settings .set code { font-size: 0.78rem; overflow-wrap: anywhere; }
-.settings .set .how { display: grid; gap: 0.5rem; align-content: start; }
+.settings .set .how { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; align-content: start; }
 .settings .set .how input[type=text], .settings .set .how input[type=date], .settings .set .how input[type=time], .settings .set .how select { width: 100%; }
 .settings .set .how p { margin: 0; font-size: 0.93rem; }
 .settings .set .how p.note { font-size: 0.85rem; color: var(--ink-soft); }
@@ -924,8 +929,8 @@ body.bare { display: block; }
 main.door { border-left: 0; max-width: 30rem; margin: 0 auto; padding: 3.5rem 1.5rem 4rem; }
 main.door h1 { margin: 3rem 0 0.75rem; }
 main.door .lede { font-size: 1.15rem; }
-.door-form { display: grid; gap: 0.5rem; }
-.door-form form { display: grid; gap: 0.35rem; }
+.door-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+.door-form form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; }
 .door-form label { font-weight: 500; font-size: 0.9rem; margin-top: 0.6rem; }
 .door-form input { min-height: 2.75rem; width: 100%; }
 .door-form button, .door-form a.button-link { min-height: 2.75rem; width: 100%; justify-content: center; margin-top: 0.9rem; }
@@ -951,7 +956,7 @@ main.door .lede { font-size: 1.15rem; }
 /* the session ended while this page was open (session.js) */
 .signed-out-bar { position: sticky; top: 0; z-index: 5; grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem;
   align-items: center; padding: 0.75rem 1.25rem; background: var(--paper-deep); border-bottom: 1px solid var(--ink-soft); }
-.signed-out-bar span { flex: 1; min-width: 14rem; }
+.signed-out-bar span { flex: 1; min-width: min(14rem, 100%); }
 .signed-out-bar a { font-weight: 500; }
 body.signed-out main, body.signed-out .menu ol { filter: grayscale(0.75); }  /* out of date, and still readable: fading it took the text under AA contrast */
 
@@ -964,6 +969,7 @@ body.read-only main form[method="post"]:not([action="/rows"]), body.read-only ma
    so they read as labels, not buttons. The word always says it: colour is never the only cue. */
 .tag { display: inline-flex; align-items: center; font: 500 0.75rem/1 var(--sans); padding: 0.3rem 0.6rem;
   border-radius: 999px; border: 1px solid var(--ink-soft); color: var(--ink-soft); white-space: nowrap; }
+p > .tag { white-space: normal; }  /* one longer than the line wraps (#646) */
 /* The tag of a line, with the sample and the day behind it where two models were compared (#290). */
 .tagline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }

@@ -133,11 +133,13 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if p.topics %}
 <section class="wide" id="topics">
 {{ titled('h2', 'What you talk about', p.checked.topics) }}
+<div class="topicrows">
 {% for t in p.topics %}<div class="topicrow" title="{{ t.count }} conversation{{ 's' if t.count != 1 }}{% if t.last_seen %}, last in {{ t.last_seen[:7] }}{% endif %}">
 <span class="name">{{ t.name }}</span>
 <span class="months" aria-hidden="true">{% for mo in t.months %}<i class="{{ 'none' if not mo.n }}" style="height:{{ mo.h if mo.n else 6 }}%"></i>{% endfor %}</span>
 <span class="count">{{ t.count }}</span>
 </div>{% endfor %}
+</div>
 <p class="key" style="margin-top: 0.5rem">Bars are the last 12 months; the number is how many conversations touched on it.</p>
 {{ how_made('What you talk about', p.made.topics, p.checked.topics) }}
 </section>
