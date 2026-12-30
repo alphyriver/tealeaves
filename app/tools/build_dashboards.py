@@ -191,7 +191,7 @@ HAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet""", 12, 2
              desc="The share of the words you sent in direct chats that went to the 5 and 15 people you wrote most "
                   "to that month, and the share of all your words that went to group chats. Dashed lines: Dunbar "
                   "2020 found the closest 5 get about 40% of social effort and the closest 15 about 60%; a "
-                  "reference, not a target. Descriptive until checked against your closeness ratings."),
+                  "reference, not a target. The shares count words and don't measure how close you are to anyone."),
     ]
     return dashboard("tealeaves-overview", "tealeaves: Overview", p,
                      desc="Volume, mood and who you talk to, across every analysed chat.")
@@ -243,7 +243,7 @@ FROM grafana.topics WHERE person_id = {PID}""", 12, 49, w=12, h=10,
              [('tealeaves_share_of_my_words{person="$person",period="month"}', "Share of your words")], 0, 59, w=24,
              h=7, unit="percentunit", minv=0, points="auto",
              desc="Of all the words you sent in direct chats that month, the share that went to this person. "
-                  "Descriptive until checked against your closeness ratings."),
+                  "It counts words and doesn't measure how close you are."),
     ]
     return dashboard("tealeaves-person", "tealeaves: Person", p, [PERSON_VAR],
                      desc="One person: volume, balance, reply times, mood, style and what is still open.")

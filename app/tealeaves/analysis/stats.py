@@ -186,7 +186,7 @@ EMOTION_PERIODS = ("quarter", "all")
 
 # Tie strength (#92): the cues Gilbert and Karahalios 2009 found mattered most, standardised across everyone you
 # talk to one to one and averaged with equal weights (Dawes 1979). The score is descriptive: it ranks people, and
-# its agreement with your closeness ratings is shown beside it once enough people are rated.
+# its rank agreement with the local model's closeness reading is shown beside it once enough people are read.
 TIE_FEATURES = ("days_since_last", "days_known", "words_90d", "words_all", "disclosure_share", "started_by_me")
 TIE_WINDOW_DAYS = 90
 TIE_MIN_PEOPLE = 3        # fewer and a standardised score says nothing

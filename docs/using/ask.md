@@ -28,8 +28,8 @@ fast you write, [a person's page](person.md) has exact counts.
 
 - A language model and a search model: [three ways to set up](../install/setups.md) has both. The search model has to be on your
     own network.
-- Conversation summaries. By default, only one-to-one conversations with people you track have them. The page says how many can be
-    searched so far.
+- Conversation summaries. Only one-to-one conversations have them: those with people you track, unless you have everyone
+    summarised. The page says how many can be searched so far.
 
 Chats and people you keep out are never read.
 
