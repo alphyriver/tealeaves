@@ -287,7 +287,11 @@ def names_in(text: str, names) -> bool:
 
 
 _STAND_IN_WORD = rf"(?:(?:Person|Place|Org|Handle|Name)_[0-9]{{3,}}|Self){WORD_END}"
-TOKEN_RE = re.compile(WORD_START + _STAND_IN_WORD + r"|\[[A-Z_]+\d*\]")
+# The labels that the app writes for what gets no stand-in of its own, [NAME] also with a number: one list for every check (#649)
+LABELS = ("ADDRESS", "CODE", "DATE", "EMAIL", "ID", "NAME", "PHONE", "POSTCODE", "URL")
+TOKEN_RE = re.compile(WORD_START + _STAND_IN_WORD + rf"|\[(?:{'|'.join(LABELS)}|NAME_[0-9]+)\]")
+_NUMBERED = re.compile(r"(?:person|place|org|handle|name)_[0-9]{3,}", re.IGNORECASE)
+_LIKE_A_LABEL = re.compile(r"\[([A-Z_]+\d*)\]")
 
 SG_TOWNS = {
     "ang mo kio", "bedok", "bishan", "boon lay", "bukit batok", "bukit merah", "bukit panjang", "bukit timah",
@@ -472,6 +476,15 @@ def no_headers(text: str) -> str:
     """text that the app wrote no line headers in, such as a message, so that no check takes any of it for one: a space goes
     before what would match (#638)."""
     return LINE_HEADER_RE.sub(r" \g<0>", text)
+
+
+def _in_brackets(text: str, s: int, e: int) -> tuple[int, int]:
+    """text[s:e], a find, without the square brackets and spaces at its ends."""
+    while s < e and text[s] in "[] ":
+        s += 1
+    while s < e and text[e - 1] in "[] ":
+        e -= 1
+    return s, e
 
 
 def starts_sentence(text: str, s: int) -> bool:
@@ -934,6 +947,7 @@ class Anonymiser:
         self._names: list[tuple[NameFinder, str, str, str]] | None = None
         self._surfaces: list[tuple[str, str, str, str]] = []  # what _names was made from
         self._names_apart: list[tuple[NameFinder, str, str, str]] | None = None
+        self._like_stand_ins: set[str] = set()  # known names, in lower case, with the form of a stand-in (#649)
         self._saved: dict[tuple[str, str], str] = {}  # {(kind, a saved find in lower case): its stand-in}
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
         self._presidio_read = False  # whether it read one of this payload's
@@ -1130,9 +1144,38 @@ class Anonymiser:
         out += [(given_name_finder(g), tok, "known", "person") for g, tok in given]
         self._surfaces = entries + [(f, tok, "known", "person") for f, tok in in_apart]
         self._names_apart = None
+        like = {bare for f, *_x in entries if _NUMBERED.fullmatch(bare := f.lower().lstrip("@"))}
+        self._like_stand_ins = like and like - {t for t, in self.conn.execute(
+            "SELECT lower(token) FROM pseudonyms WHERE lower(token) = ANY(%s)", (list(like),))}
         self._saved = {(kind, value.lower()): tok for value, tok, _src, kind in saved}
         self._names = out
         return out
+
+    def _a_name(self, stand_in: re.Match) -> bool:
+        """Whether this is one of the known names instead."""
+        return stand_in.group(0).lower() in self._like_stand_ins
+
+    def _stand_ins(self, text: str) -> list[re.Match]:
+        """The stand-ins in text that the app put there."""
+        self._known_names()
+        return [m for m in TOKEN_RE.finditer(text) if not self._a_name(m)]
+
+    def _labels_read(self, text: str) -> str:
+        """text as it came, nothing in it replaced yet, laid out so that the checks read what isn't one of LABELS (#649)."""
+        if not _LIKE_A_LABEL.search(text):
+            return text
+        self._known_names()
+        known = {f.lower() for f, *_x in self._surfaces}
+
+        def read(m: re.Match) -> str:
+            whole, word = m.group(0), m.group(1)
+            if whole.lower() in known:
+                return whole
+            if TOKEN_RE.fullmatch(whole):
+                return f"[ {word}]" if word.lower() in known else whole
+            return whole if word.lower() in known else whole.replace("_", " ")  # a username keeps its _
+
+        return _LIKE_A_LABEL.sub(read, text)
 
     def _known_names_apart(self) -> list[tuple[NameFinder, str, str, str]]:
         """_known_names for a text with its accents apart (ApartView), made when the first one comes."""
@@ -1232,8 +1275,8 @@ class Anonymiser:
         """(match, stand-in, source, kind) wherever a name that the app knows is in text, which is composed or, with
         accents_apart, an ApartView's."""
         # A stand-in is no part of the word beside it, also not one that ends with a letter: "Self@zorb"
-        read = readings(TOKEN_RE.sub(lambda m: "\0" * len(m.group(0)), text))
         names = self._known_names_apart() if accents_apart else self._known_names()
+        read = readings(TOKEN_RE.sub(lambda m: m.group(0) if self._a_name(m) else "\0" * len(m.group(0)), text))
         for finder, tok, src, kind in names:
             for m in finder.find(read):
                 yield m, tok, src, kind
@@ -1244,7 +1287,7 @@ class Anonymiser:
         return self._known_in(text) + (view.composed_spans(self._known_in(view.text, True)) if view else [])
 
     def _known_in(self, text: str, accents_apart: bool = False) -> list[tuple[int, int, str, str, str]]:
-        protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
+        protected = [m.span() for m in [*self._stand_ins(text), *LINE_HEADER_RE.finditer(text)]]
         guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         return [(m.start(), m.end(), kind, tok, src) for m, tok, src, kind in self._known_matches(text, accents_apart)
                 if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
@@ -1293,9 +1336,9 @@ class Anonymiser:
             return not any(s < pe and e > ps for ps, pe in protected)
 
         for r in self._presidio_finds(text):
-            s, e = r.start, r.end
-            surface = text[s:e]
             named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
+            s, e = _in_brackets(text, r.start, r.end) if named else (r.start, r.end)
+            surface = text[s:e]
             if not free(s, e) and not named:
                 if not (around := _around_stand_ins(text, s, e, stand_ins, headers)):
                     continue
@@ -1324,6 +1367,7 @@ class Anonymiser:
         # Every name the model finds is replaced and saved like a Presidio find, written in lower case too; the same
         # words are refused (a stopword, a common English word, a town, the app's own wording).
         for s, e, _score in self._name_model_spans(text):
+            s, e = _in_brackets(text, s, e)
             surface = text[s:e]
             if not free(s, e):
                 spans += _words_beside_stand_ins(text, s, e, "name_model", stand_ins, headers)
@@ -1578,6 +1622,7 @@ class Anonymiser:
                 for m in re.finditer(_any_stand_in(surface), text):
                     spans += _words_beside_stand_ins(text, *m.span(), "llm_sweep", stand_ins, headers)
                 continue
+            surface = surface.strip("[] ")
             if not (one := _one_syllable(surface, view)) and refused_find(surface, self.loc):
                 continue
             hits = [m for m in re.finditer(re.escape(surface), text)
@@ -1606,7 +1651,7 @@ class Anonymiser:
         can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
         transcripts: dict keys whose values llm_jobs.transcript() made. Only there are line headers the app's own, which stay
-        as they are; every other string is read whole (no_headers, #638).
+        as they are; every other string is read whole (no_headers, #638). Its labels are those in LABELS (#649).
         leaves: the caller knows that this may leave your network, as your own model wasn't known to be on it when it
         asked (#488, #464). It only ever adds: without it, a text for your own model ("local:") still counts as one that
         leaves when that can't be told by now.
@@ -1628,14 +1673,14 @@ class Anonymiser:
                                     else "anonymiser.llm_sweep"))
         reps: list[Replacement] = []
 
-        def without_headers(v):
+        def read_whole(v, headed: bool = False):
             if isinstance(v, str):
-                return no_headers(v)
+                return self._labels_read(v if headed else no_headers(v))
             if isinstance(v, dict):
-                return {k: x if k in keep or (k in transcripts and isinstance(x, str)) else without_headers(x) for k, x in v.items()}
-            return [without_headers(x) for x in v] if isinstance(v, (list, tuple)) else v
+                return {k: x if k in keep else read_whole(x, k in transcripts) for k, x in v.items()}
+            return [read_whole(x) for x in v] if isinstance(v, (list, tuple)) else v
 
-        payload = without_headers(payload)
+        payload = read_whole(payload)
 
         def strings(v):
             if isinstance(v, str):
@@ -1734,7 +1779,7 @@ class Anonymiser:
         if not accents_apart and has_loose_accents(text) and self.known_left(apart(text), True):
             return True
         text = text if accents_apart else composed(text)
-        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        protected = [m.span() for m in self._stand_ins(text)]
         guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         for m, _tok, src, _kind in self._known_matches(text, accents_apart):
             if not any(m.start() < pe and m.end() > ps for ps, pe in protected) \

@@ -99,6 +99,7 @@ def test_every_header_the_app_writes_is_known(conn, keys):  # noqa: F811
 # ---------- on every way out ----------
 
 SAID = "tea\n" + "\n".join(f.format(n) for f in FORMS[::2] for n in ("Ana", "Vex", "toviq", "quellmark", "Sun"))
+SAID += "\n[ANA] ok\n[ANA_ANA] ok"
 NEVER = ("ana", "vex", "toviq", "quellmark", "sun")
 
 

@@ -177,7 +177,7 @@ def test_a_capitalised_name_in_single_quotes(conn, text, out):
 @needs_db
 @pytest.mark.parametrize("before", ["看", "看 ", ""])
 @pytest.mark.parametrize("link,out", [
-    ("https://qzx.com[OK]", "[URL] [OK]"), ("www.qzx.com，很好玩[OK]", "[URL] [OK]"), ("https://qzx.dev/a，Self", "[URL]，Self"),
+    ("https://qzx.com[DATE]", "[URL] [DATE]"), ("www.qzx.com，很好玩[DATE]", "[URL] [DATE]"), ("https://qzx.dev/a，Self", "[URL]，Self"),
     ("https://qzx.dev/Person_001/b", "[URL]/Person_001/[URL]"),
 ])
 def test_a_link_that_runs_into_a_stand_in(conn, before, link, out):
@@ -188,7 +188,7 @@ def test_a_link_that_runs_into_a_stand_in(conn, before, link, out):
 def test_what_a_pattern_finds_inside_a_stand_in_or_a_line_header_stays(conn):
     a = _anon(conn)
     a.c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, "dates": "relative"}}))
-    text = "[2026-11-01 Sun 18:00] Self: [ABCDEFGH1]"
+    text = "[2026-11-01 Sun 18:00] Self: [NAME_12345678]"
     assert a.clean_text(text, False)[0] == text
 
 
@@ -272,7 +272,7 @@ def test_the_rest_of_a_find_that_takes_in_a_stand_in_is_still_replaced(conn, whi
 
 @needs_db
 def test_what_presidio_finds_around_a_stand_in(conn, monkeypatch):
-    finds = {"李伟Person_001": "PERSON", "Person_002/x@zorb": "URL", "[OK]": "URL"}
+    finds = {"李伟Person_001": "PERSON", "Person_002/x@zorb": "URL", "[DATE]": "URL"}
 
     def presidio(_engine, text, _entities):
         return [SimpleNamespace(start=text.index(w), end=text.index(w) + len(w), entity_type=kind, score=0.9)
@@ -280,7 +280,7 @@ def test_what_presidio_finds_around_a_stand_in(conn, monkeypatch):
 
     monkeypatch.setattr(an, "presidio_finds", presidio)
     a = _anon(conn)
-    assert a.clean_text("和李伟Person_001吃, Person_002/x@zorb [OK]", False)[0] == "和[NAME] Person_001吃, Person_002/[URL] [OK]"
+    assert a.clean_text("和李伟Person_001吃, Person_002/x@zorb [DATE]", False)[0] == "和[NAME] Person_001吃, Person_002/[URL] [DATE]"
 
 
 @needs_db
@@ -313,7 +313,7 @@ def test_links_beside_chinese_characters(conn):
 # ---------- nothing that was found before is missed now ----------
 
 BEFORE = [  # as they were: (now, then)
-    (an.TOKEN_RE, re.compile(r"\b(?:Person|Place|Org|Handle|Name)_\d{3,}\b|\bSelf\b|\[[A-Z_]+\d*\]")),
+    (an.TOKEN_RE, re.compile(r"\b(?:Person|Place|Org|Handle|Name)_\d{3,}\b|\bSelf\b|\[(?:[A-Z]+|NAME_\d+)\]")),
     *((re.compile(an.whole_words([w]), re.I), re.compile(r"(?<![\w@])" + re.escape(w) + r"(?!\w)", re.I))
       for w in ("zorb", "zoë", "Иван", "@zorb", "zo.", "zorb_9")),
     (re.compile(an.whole_words(["zorb"], not_after="@#/", digits=False), re.I), re.compile(r"(?<![\w@#/])zorb(?![^\W\d_])", re.I)),
