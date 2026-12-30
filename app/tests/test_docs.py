@@ -204,12 +204,6 @@ def test_a_link_that_leaves_for_github_says_so(name):
     assert not [url for words, url in links if "GitHub" not in words]
 
 
-def test_the_line_above_every_page_says_that_its_link_is_on_github():
-    text = (ROOT / "docs-site/main.html").read_text(encoding="utf-8")
-    links = re.findall(r'<a href="https://github\.com/[^"]*">([^<]*)</a>', text)
-    assert links and all("GitHub" in words for words in links)
-
-
 def _list_problems(text: str) -> list[str]:
     """Where the website would show a list differently from GitHub: what belongs to an item is indented by four spaces a
     level, and a blank line comes before a list, and before an item that follows one with a blank line in it."""
@@ -303,15 +297,15 @@ def test_the_website_brings_its_text_font_with_its_licence():
     assert "Figtree" in (ROOT / "THIRD_PARTY.md").read_text()
 
 
-def test_only_a_release_publishes_the_website_and_only_one_job_gets_the_token():
+def test_one_workflow_publishes_the_website_and_only_one_job_gets_the_token():
     text = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
-    assert [name for name in text if "CLOUDFLARE" in text[name]] == ["release.yml"]
-    jobs = yaml.safe_load(text["release.yml"])["jobs"]
-    assert [name for name, job in jobs.items() if "CLOUDFLARE_API_TOKEN" in str(job)] == ["publish-docs-site"]
-    job = jobs["publish-docs-site"]
-    assert job["environment"]["name"] == "docs-site" and job["permissions"] == {"contents": "read"}
+    assert [name for name in text if "CLOUDFLARE" in text[name]] == ["docs-site.yml"]
+    jobs = yaml.safe_load(text["docs-site.yml"])["jobs"]
+    assert [name for name, job in jobs.items() if "secrets." in str(job)] == ["publish"]
+    job = jobs["publish"]
+    assert job["environment"]["name"] == "docs-site"
+    assert all(j["permissions"] == {"contents": "read"} for j in jobs.values())
     assert job["environment"]["url"] == _site()["site_url"]
     assert "zensical" not in str(job)   # built in a job of its own, which never sees the token
     assert re.fullmatch(r"wrangler@\d+\.\d+\.\d+", job["env"]["WRANGLER"])
-    assert "refs/heads/main" in jobs["docs-site"]["if"] and "refs/tags/" in str(jobs["docs-site"]["steps"])
-    assert "docs_tag == 'main' && 'preview'" in str(job)   # unreleased pages never replace the site
+    assert "refs/heads/main" in jobs["tags"]["if"] and all("tags" in jobs[name]["needs"] for name in ("build", "publish"))

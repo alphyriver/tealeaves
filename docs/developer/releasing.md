@@ -21,7 +21,7 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
     - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
     - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
     - adds the image digests to the notes, and `docker-compose.yml`, `docker-compose.demo.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release,
-    - builds the [docs website](https://tealeaves.pages.dev/) from the tag and publishes it.
+    - starts the **Docs website** workflow, which builds the [docs website](https://tealeaves.pages.dev/) from the tag and publishes it.
 
 If people have to do something before or after updating, or the release deletes data, write it at the top of the GitHub
 release's notes, under "Before you upgrade" and "After you upgrade", as 0.12.0 does. The [updating](../install/updating.md) page
@@ -33,9 +33,25 @@ The version check (`python3 app/tools/release.py check`) runs in CI and fails if
 
 ## The docs website
 
-The Release workflow publishes it to Cloudflare Pages after each release, from the release's tag, so it describes the version people run and not `main`. The job uses the `docs-site` environment, which only `main` can use and which holds `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (a token that can only edit Pages). Without the token, the job says so and publishes nothing, and the release is out all the same.
+The **Docs website** workflow (`.github/workflows/docs-site.yml`) publishes it to Cloudflare Pages. `app/tools/docs_site.py` decides what goes where:
 
-To publish it again, run the Release workflow by hand with the release's tag in `docs_tag`; nothing else runs then. With `main` there, it makes a preview at an address of its own, which the job's log shows, and the website stays as it is. The version of wrangler, Cloudflare's tool, is in the workflow; Dependabot doesn't update it.
+| What | When | Address |
+|---|---|---|
+| Latest | after each release, from its tag | <https://tealeaves.pages.dev/> |
+| Each release from 0.13.0 on | after the release, and twice a month | its own, such as `https://v0-13-0.tealeaves.pages.dev/` |
+| Next | when a change to the docs reaches `main`, and twice a month | `https://preview.tealeaves.pages.dev/` |
+
+The menu in the header lists them. The releases in it come from `CHANGELOG.md`, so nobody keeps a list, and a release's pages keep the list of their time. Only the website is for search engines.
+
+The runs twice a month are there because Cloudflare deletes what is older than 30 days and not among the project's 100 newest, and each change to Next counts.
+
+To publish one again, run the workflow by hand:
+
+```bash
+gh workflow run docs-site.yml -f docs_tag=v0.13.0
+```
+
+A release that isn't the newest goes to its own address only, and `main` there means Next. The publishing job uses the `docs-site` environment, which only `main` can use and which holds `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (a token that can only edit Pages). Without the token, the job says so and publishes nothing. The version of wrangler, Cloudflare's tool, is in the workflow; Dependabot doesn't update it.
 
 ## Security checks
 
@@ -65,7 +81,7 @@ release-please reads the messages of the commits on main. Squash merging uses th
 types keep. From 1.0.0 on, these never go out in a patch release, so each is a `feat:` even when it comes with a fix: a migration,
 a new setting or MCP tool, retiring one, and needing a newer Docker, Compose or graphics driver.
 
-Use **feat** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server, and **fix** or **docs** for changes that leave results and setup as they were. A scope is optional (`feat(import): ...`). A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately.
+Use **feat** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server, and **fix** or **docs** for changes that leave results and setup as they were. A scope is optional (`feat(import): ...`). A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately. The worker sees the new version at its next start and counts every figure again, once.
 
 Until 1.0.0 there are minor releases only, one for each milestone. release-please works out the number, so don't use its `Release-As` footer to choose another, and leave its files alone in other pull requests. 1.0.0 is the exception, because release-please stays below it whatever the commits are: when the owner decides to release it, `Release-As: 1.0.0` goes in the body of a commit on main. A milestone with one `feat` in it is a minor release; if the release pull request shows a patch number, nothing merged since the last release was a feature, and the owner decides whether to wait for one.
 
