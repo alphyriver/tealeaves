@@ -25,8 +25,8 @@
 {% macro pager(base, p, params={}, anchor='', label='Pages') %}{% if p.total > ROWS[0] %}
 <nav class="pg" aria-label="{{ label }}"><span class="muted">Showing {{ "{:,}".format(p.first) }} to {{ "{:,}".format(p.last) }} of {{ "{:,}".format(p.total) }}</span>
 {{ _numbers(base, p, params, anchor) }}
-<form method="post" action="/rows" role="group" aria-label="Rows on a page"><input type="hidden" name="back" value="{{ _to(base, p, params, p.page, anchor) }}">
-<span class="muted" aria-hidden="true">Rows</span>{% for n in ROWS %} <button name="rows" value="{{ n }}"{% if n == p.size %} aria-current="true"{% endif %}>{{ n }}</button>{% endfor %}</form></nav>
+<form method="post" action="/rows"><input type="hidden" name="back" value="{{ _to(base, p, params, p.page, anchor) }}">
+<div role="group" aria-label="Rows on a page"><span class="muted" aria-hidden="true">Rows</span>{% for n in ROWS %} <button name="rows" value="{{ n }}"{% if n == p.size %} aria-current="true"{% endif %}>{{ n }}</button>{% endfor %}</div></form></nav>
 {% endif %}{% endmacro %}
 
 {# The messages of a conversation are read rather than looked through, so they have pages of one length and no choice. #}

@@ -472,7 +472,8 @@ def test_the_numbers_that_show_and_a_gap_where_some_dont(page, pages, wide, phon
 def test_the_footer_works_by_keyboard_and_says_what_each_part_is():
     footer = _footer(2, 3)
     assert re.findall(r"<(?:a|button)[^>]*>([^<]+)</", footer) == ["Previous", "1", "2", "3", "Next", "20", "50", "100"]
-    assert 'role="group" aria-label="Rows on a page"' in footer and footer.count('aria-current="true"') == 1
+    assert '<form method="post" action="/rows">' in footer and '<div role="group" aria-label="Rows on a page">' in footer  # a form can't be a group
+    assert footer.count('aria-current="true"') == 1
     assert '<a aria-disabled="true">Next</a>' in _footer(3, 3)
     css = (API / "static" / "tealeaves.css").read_text()
     phone = css[css.index("@media (max-width: 640px) {\n"):]

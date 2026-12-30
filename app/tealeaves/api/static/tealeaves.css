@@ -396,12 +396,14 @@ details[open]::details-content { opacity: 1; transform: none; transition: opacit
 
 /* The footer of a long list (#600), and the filter links above it. */
 .pg { display: flex; gap: 0.75rem 1.25rem; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 0.75rem; font: 0.875rem var(--sans); }
-.pg div, .pg form { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; margin: 0; }
+.pg div { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; }
+.pg form { margin: 0; }
+.pg + .key { margin-top: 1rem; }
 .pg a, .pg .gap { display: inline-flex; min-width: 40px; min-height: 40px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 3px; text-decoration: none; }
 .pg button { min-width: 40px; min-height: 40px; padding: 0 6px; border-color: transparent; color: var(--sencha); }
 .pg button:hover { border-color: var(--sencha); }
 .pg a[aria-current], .pg button[aria-current] { background: var(--sencha); color: var(--paper); }
-.pg form > span { margin-right: 0.25rem; }
+.pg form span { margin-right: 0.25rem; }
 .pg .fold { display: none; }
 .pg a[aria-disabled] { color: var(--ink-soft); opacity: 0.6; pointer-events: none; }
 
