@@ -311,7 +311,7 @@ _YamlLoader.add_constructor("tag:yaml.org,2002:float", _number(yaml.SafeLoader.c
 
 
 def read_yaml(source) -> Any:
-    """The value of a text or an open file. An error names the file and the line."""
+    """The value of a text or an open file. An error names the file and the place in it."""
     return yaml.load(source, Loader=_YamlLoader)  # a SafeLoader
 
 
@@ -477,7 +477,7 @@ def _file() -> dict:
     """What config.yaml says, as it is written; nothing when there is none."""
     if not has_yaml():
         return {}
-    with config_path().open() as f:
+    with config_path().open("rb") as f:
         data = read_yaml(f) or {}
     if not isinstance(data, dict):
         raise SettingError("config.yaml has no settings that can be read. Each is a name, a colon, a space and a value, such as "
@@ -765,8 +765,8 @@ def sync_yaml_to_settings(conn) -> None:
                 (key, new),
             )
         except (TypeError, ValueError, psycopg.DataError):  # such as !!binary, .nan or "\0", which JSON or Postgres can't hold
-            raise SettingError(f"{key} in config.yaml has a value that can't be used. It takes text, a number, true or "
-                               "false, a list or a map.") from None
+            raise SettingError(f"{key} in config.yaml has a value that can't be kept. A value is text, a number other "
+                               "than .inf and .nan, true, false, a list or a map.") from None
 
 
 def set_ui_setting(conn, key: str, value: Any) -> None:

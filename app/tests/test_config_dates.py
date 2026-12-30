@@ -71,8 +71,8 @@ def test_a_value_that_cant_be_kept_stops_the_start_and_is_named(conn, config_yam
     config_yaml(f"analysis:\n  session_gap_hours: 4\n  values_dictionary: {value}\n")
     with pytest.raises(cfg.SettingError) as e, _app():
         pass
-    assert str(e.value) == ("analysis.values_dictionary in config.yaml has a value that can't be used. It takes text, a number, "
-                            "true or false, a list or a map.")
+    assert str(e.value) == ("analysis.values_dictionary in config.yaml has a value that can't be kept. A value is text, a "
+                            "number other than .inf and .nan, true, false, a list or a map.")
     assert e.value.__suppress_context__  # the log doesn't add the value itself
     config_yaml("analysis:\n  session_gap_hours: 4\n")  # and nothing stays locked for the next start
     with _app():
@@ -91,6 +91,14 @@ def test_a_line_that_isnt_yaml_is_named_with_the_file(conn, config_yaml):
     with pytest.raises(yaml.YAMLError, match=r'config\.yaml", line 3') as e, _app():
         pass
     assert "Robin" not in str(e.value)
+
+
+def test_a_file_that_isnt_utf_8_is_named(conn, config_yaml, tmp_path):
+    (tmp_path / "config.yaml").write_bytes("me:\n  display_name: Zoë\n".encode("latin-1"))
+    with pytest.raises(yaml.YAMLError, match=r'in ".*config\.yaml"'), _app():
+        pass
+    (tmp_path / "config.yaml").write_bytes("me:\n  display_name: Zoë\n".encode())
+    assert cfg.Config.load().get("me.display_name") == "Zoë"
 
 
 @pytest.mark.parametrize("text", ["", "# nothing set yet\n", "null\n"])
