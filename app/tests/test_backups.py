@@ -189,7 +189,10 @@ def test_a_backup_by_hand_works_after_the_nightly_one(tmp_path, key):
     with subprocess.Popen(**start, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as service:
         try:
             assert service.stdout.readline() == "waiting\n"
-            by_hand = _backup_once(tmp_path)
+            (tmp_path / "key").write_text("age1synthetic\n")
+            # with the same stand-ins: written anew, one could be busy, as the service may still be running it
+            once = {**start, "args": [*start["args"][:-1], "once"]}
+            by_hand = subprocess.run(**once, capture_output=True, stdin=subprocess.DEVNULL)
         finally:
             service.kill()
             service.stdin.close()
