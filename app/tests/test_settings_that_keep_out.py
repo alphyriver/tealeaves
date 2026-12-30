@@ -272,6 +272,8 @@ def test_saving_the_section_doesnt_clear_a_date_that_cant_be_read(conn, config_y
     client = _client()
     assert ("It is set to 01.01.2020 , which is no date that tealeaves can read, so nothing is imported. Pick a date here, or "
             "correct it in config.yaml.") in _text(client.get("/settings/importing").text)
+    # the browser would empty the control, and the page would then count an unsaved change
+    assert re.search(r'name="filters.history_from" value=""', client.get("/settings/importing").text)
     client.post("/settings/importing", data={"filters.history_from": "", "filters.group_size_limit": "60"})  # a browser shows it empty
     conn.rollback()
     c = cfg.Config.load(conn)

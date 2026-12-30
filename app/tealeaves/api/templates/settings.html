@@ -43,7 +43,7 @@
 {%- elif f.kind == 'int' -%}
 <input type="text" inputmode="numeric" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ ('{:,}'.format(v) ~ ' ' ~ f.unit)|trim if v is not none }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'date' -%}
-<input type="date" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}"{{ off }}>
+<input type="date" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ '' if sp.misread(v) else v or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'time' -%}
 <input type="time" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'hours' -%}
