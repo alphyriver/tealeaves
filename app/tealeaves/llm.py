@@ -68,7 +68,7 @@ class PlaceUnknown(ModelServerDown):
 
 
 class PlaceUnsaid(ModelServerDown):
-    """A prompt with names in it was not sent, because the model gateway answers too slowly, or with an error, when it is
+    """Text with names in it was not sent, because the model gateway answers too slowly, or with an error, when it is
     asked where the model runs (#480). It is there, so only this job waits, and nothing is shown as down. Only for the
     calls of a job: a command, or a connected app's call, has nothing that could wait."""
 
@@ -480,17 +480,25 @@ class LLM:
                                "(request_timeout in its config)", server_up=True)
 
     def _may_read_names(self, alias: str) -> None:
-        """Return only while the model runs on your network, asked now (gate.require_on_network, #480). A gateway that
-        misses an answer is asked twice more, which takes none of the request's own tries."""
+        """_on_your_network, for a prompt (#480)."""
         from .privacy import gate
-        for attempt in range(3):
+        try:
+            self._on_your_network(alias)
+        except (NotOnYourNetwork, PlaceUnknown):
+            gate._forget_place()  # what was remembered said otherwise
+            raise
+
+    def _on_your_network(self, alias: str, tries: int = 3) -> None:
+        """Return only while the model runs on your network, asked now (gate.require_on_network). A gateway that misses an
+        answer is asked again, which takes none of the request's own tries. PlaceUnsaid when it stays too slow for a job."""
+        from .privacy import gate
+        for attempt in range(tries):
             try:
                 return gate.require_on_network(self.c, alias, timeout=ROUTES_TIMEOUT)
             except (NotOnYourNetwork, PlaceUnknown):
-                gate._forget_place()  # what was remembered said otherwise
                 raise
             except ModelServerDown as e:
-                if attempt == 2:
+                if attempt == tries - 1:
                     if self.run_id is None or not _only_slow(e):
                         raise
                     raise PlaceUnsaid("nothing was sent, because the model gateway is too slow, or fails, to say where "
@@ -643,9 +651,9 @@ class LLM:
         return runs.model_behind(routes, served, self.embed_alias, runs.server_id(self.c, self.embed_alias))
 
     def embed_on_your_network(self) -> None:
-        """Return only while the embedding model runs on your network, asked now (gate.require_on_network, #408)."""
-        from .privacy import gate
-        gate.require_on_network(self.c, self.embed_alias)
+        """Return only while the embedding model runs on your network, asked now (#408), as for a prompt (#565). Asked
+        once outside a job, such as for a connected app's search: someone waits for that, and it can't be put off."""
+        self._on_your_network(self.embed_alias, tries=1 if self.run_id is None else 3)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         """A vector for each text. The texts are summaries, questions and topic names, with names in them, so they go

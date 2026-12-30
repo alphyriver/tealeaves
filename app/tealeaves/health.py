@@ -135,6 +135,15 @@ def gateway_answered(conn) -> None:
         _up(conn, KEY)
 
 
+def only_slow(conn, answered: Iterable[str]) -> None:
+    """The gateway is there, only too slow to say where a model runs (#480). answered: the models that did answer in the
+    same job, which are up."""
+    if answered:
+        mark_ok(conn, *answered)
+    else:
+        gateway_answered(conn)
+
+
 def gateway_down(conn) -> bool:
     """Whether the model gateway itself isn't answering, as far as is known: then no model does, an outside one neither."""
     s = _read(conn, KEY)
