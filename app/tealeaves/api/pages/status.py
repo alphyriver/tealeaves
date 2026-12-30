@@ -21,10 +21,11 @@ router = APIRouter()
 
 
 def _problems(conn, tz) -> list[dict]:
-    """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
+    """What has paused work and needs saying (#56): a setting that keeps chats out but can't be read (#639, #640), Telegram signed out, Telegram asking to wait, a one-off job
     holding the GPU (#78), a model that its server doesn't have or whose server isn't answering (#428, #533), your own model waiting for the names service (#467), an
     embedding model that isn't on your network (#408). Or that there is no model, which pauses nothing."""
-    out = []
+    c = cfg.Config.load(conn)
+    out = [{"kind": "unread", "setting": u} for u in c.unread]
     now = datetime.now(tz)
     if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
         out.append({"kind": "signed_out"})
@@ -40,7 +41,6 @@ def _problems(conn, tz) -> list[dict]:
     hold = _gpu_paused(conn, tz)
     if hold:
         out.append(hold)
-    c = cfg.Config.load(conn)
     download = model_download.state(conn)
     if download:
         def reads(name):

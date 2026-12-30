@@ -738,6 +738,7 @@ READER_AT = {"READER_API_BASE": "http://192.168.1.21:8080/v1", "READER_MODEL": "
 ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 NO_SUCH_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berln"}  # (#625)
+CANT_BE_READ = {"TEALEAVES__FILTERS__EXCLUDE": "chats:[1234]", "TEALEAVES__FILTERS__HISTORY_FROM": "01.01.2020"}  # (#639, #640)
 
 S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT": "https://s3.example.com",
          "TEALEAVES__STORAGE__S3__BUCKET": "tealeaves-pictures", "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true"}
@@ -1110,6 +1111,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": ".server-yaml > summary:has-text('Models:')"}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("status-zone-unknown", "/status", {"env": NO_SUCH_ZONE}),
+        ("status-nothing-imported", "/status", {"env": CANT_BE_READ}),
+        ("import-nothing-imported", "/import", {"env": CANT_BE_READ}),
+        ("settings-importing-date-unread", "/settings/importing", {"env": CANT_BE_READ}),
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
         ("apps-revoke", "/apps", {"open": ".revoke > summary"}),

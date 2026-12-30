@@ -105,13 +105,14 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
                                  int(c.get("filters.group_size_limit") or 50))
         new_chats = overview.new_chats(conn, c)
         listed = conn.execute("SELECT EXISTS (SELECT 1 FROM telegram_dialogs)").fetchone()[0]
-        paused = [p for p in _problems(conn, tz) if p["kind"] in ("signed_out", "flood")]
+        found = _problems(conn, tz)
+        paused, unread = [p for p in found if p["kind"] in ("signed_out", "flood")], [p for p in found if p["kind"] == "unread"]
         pull_waiting = _pull_waiting(conn)
     nightly, next_pull = bool(c.get("import.platforms.telegram.api_pull")), schedules.next_pull(c, now)
     return render(request, "import.html", creds=tg.api_credentials() is not None, keys=tg.api_keys(), step=step,
                   account=account,
                   running=running, pulled=pulled, nightly=nightly, daily=settings_page.daily_time(schedules.pull_schedule(c)),
-                  schedule=schedules.pull_schedule(c), next_pull=next_pull and schedules.when(next_pull, now), picked=picked, listed=listed, paused=paused,
+                  schedule=schedules.pull_schedule(c), next_pull=next_pull and schedules.when(next_pull, now), picked=picked, listed=listed, paused=paused, unread=unread,
                   new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 
 
@@ -259,7 +260,9 @@ def telegram_pull():
             return _telegram_redirect(error="Log in to Telegram first.")
         from ...importer_service import request_pull
         request_pull(conn, "pull_now")
-    return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
+        waits = cfg.Config.load(conn).unread
+    return _telegram_redirect(msg="Pull queued: the importer starts it " + (
+        "once the setting below is corrected." if waits else "within a minute."))
 
 
 @router.post("/import/resume")

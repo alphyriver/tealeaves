@@ -21,8 +21,8 @@ import:
 filters:
   group_size_limit: 50
   exclude:
-    chats: []                   # chat ids never to import (exclude people on their page instead)
-  history_from: null            # e.g. 2020-01-01 to analyse a slice; null = whole history
+    chats: []                   # chat ids never to import, such as [1234, 5678] (exclude people on their page instead)
+  history_from: null            # e.g. 2020-01-01, in that form, to analyse a slice; null = whole history
 
 analysis:
   rollup_history_runs: 10       # earlier metric rollups kept for comparison (only what changed); pinned runs are always kept; 0 = off
