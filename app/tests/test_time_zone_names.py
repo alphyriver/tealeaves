@@ -95,7 +95,7 @@ def test_a_name_that_is_no_zone_is_utc_and_status_shows_the_line(conn, monkeypat
         "timezone is Europe/Berln, which is no time zone that tealeaves knows, so every date and time is in UTC. Use a "
         "name such as Europe/Berlin."]
     page = client.get("/status").text
-    assert ("The time zone Europe/Berln isn't known. Every date and time is in UTC until it is. In .env, correct this line to a "
+    assert ("The time zone Europe/Berln isn't known, so every date and time is in UTC. In .env, correct this line to a "
             "name such as Europe/Berlin or America/New_York, then run docker compose up -d: TEALEAVES__TIMEZONE=Europe/Berln"
             ) in _text(page)
     assert 'data-key="zone"' not in page  # one is set, so not also that none is
