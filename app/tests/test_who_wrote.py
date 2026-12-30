@@ -60,6 +60,27 @@ def test_before_the_first_reading_a_person_and_your_page_name_the_model_that_wil
     assert "The outside model hasn't described Ana Lim yet." in _page(f"/people/{pid}").replace("&#39;", "'")
 
 
+@pytest.mark.parametrize(("then", "now", "said"), [
+    ("outside", "local", "the outside model"), ("claude", "local", "the outside model"), ("local", "outside", "the local model"),
+    (None, "outside", "the outside model"),  # a run that says nothing of its route: the one the job takes now
+])
+def test_a_search_that_found_no_follow_ups_names_the_model_that_searched(conn, monkeypatch, then, now, said):
+    """#560: nothing is stored that could say, so it goes by the settings recorded with the run."""
+    from tealeaves import config as cfg
+    pid = _person(conn, closeness=4)
+    conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
+    conn.execute("""INSERT INTO analysis_runs (kind, status, code_version, config_hash, config, result, finished_at)
+                    VALUES ('open_loops', 'done', 'test', 'test', %s::jsonb, %s::jsonb, now())""",
+                 (json.dumps({"analysis": {"routes": {"open_loops": then} if then else {}}}),
+                  json.dumps({"person_id": pid, "read": {"conversations": 8, "in_part": 1}})))
+    conn.commit()
+    real = cfg.route
+    # the settings of now, and not those of the run, are the ones with a timezone
+    monkeypatch.setattr(cfg, "route", lambda c, job: now if c.get("timezone") else real(c, job))
+    section = _page(f"/people/{pid}").split('id="follow-ups"')[1].split("</section>")[0]
+    assert "No follow-ups were found." in section and f"made by {said}, with no second model" in section
+
+
 def test_your_page_names_the_model_that_read_your_profile(conn):
     from tealeaves import config as cfg, db
     me = db.ensure_me(conn, cfg.Config.load(conn)) or db.me_person_id(conn)

@@ -25,7 +25,7 @@ The status belongs to the metric over that sample, not to any one person or conv
 
 A page about a person compares that person only. Beside a score both models gave, the person page shows **Both models: 3 of 5** or **Models differ: 5 and 4**, the local model's score first. A heading there says who read the section: **Counted**, **Read by two models**, or **Model, not checked**.
 
-The status is worked out again after each conversation-summary or person-label run, and each time a batch the reviewing model answers finishes. A row is stored only when a metric's status or figure changes, with the run (and check batch) it came from. The checks page lists every metric, and the regression check reports the statuses that changed between two runs.
+The status is worked out again after each conversation-summary or person-label run, each time a batch the reviewing model answers finishes, and when the worker starts. A row is stored only when a metric's status or figure changes, with the run (and check batch) it came from. The checks page lists every metric, and the regression check reports the statuses that changed between two runs.
 
 ## Where reading people from chats is weak evidence
 
@@ -36,6 +36,8 @@ Every rating of a person in tealeaves is read from chats by a model, and checked
 - **Two models agreeing doesn't make them right.** Models can share errors (Peters and Matz 2024). How well a model labels also varies a lot from task to task, so each task needs its own check against a reference (Pangakis et al. 2023). That is why every metric below has its own status, and why a status says "similar", never "correct".
 - **There is no human reference.** Since #39 the app doesn't ask the owner for ratings, so nothing here is checked against how people see themselves or each other.
 - **The samples are small.** The checks compare from 5 people or conversations up. With 5, a rank agreement of 0.5 happens by chance about 22% of the time (13% with 7, 7% with 10). Treat a "similar" over a handful of people as a hint, and look at the number behind it.
+
+The table below names the local model for everything a language model reads, as that is the default. A job can be routed to an outside model instead. The Checks page then names the model that made the results stored now: the local model, the outside model, or both. Only the local model's results are compared with the reviewing model's. So where both made some, a figure says that it is about the local model's results only, and where the outside model made them all, the metric reads **Model, not checked**.
 
 <!-- check-status: made from tealeaves.check_status.REGISTRY; keep in step with reference_table() -->
 
