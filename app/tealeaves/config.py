@@ -214,7 +214,7 @@ def outside_enabled(c: "Config") -> bool:
     on = c.get("analysis.outside.enabled")
     if on is None:
         return any(c.get(f"analysis.routes.{j}") == "outside" for j in JOB_TYPES_WITH_ROUTE)
-    return bool(on)
+    return on is True  # as Config.load leaves it (CAREFUL)
 
 
 # The kinds of check the reviewing model does through the tealeaves MCP server's check tools (#41), with the reviewing model as the MCP client:
@@ -653,16 +653,16 @@ class EnvSettings:
 def _env_value(dotted: str, raw: str) -> Any:
     """A variable's text as the key's value, or ValueError saying what is wrong with it."""
     default = get_path(DEFAULTS, dotted, _ABSENT)
-    keeps_out = any(_under(dotted, key) for key in KEEPS_OUT)
+    as_it_is = dotted in CAREFUL or any(_under(dotted, key) for key in KEEPS_OUT)
     if isinstance(default, str):
         return raw  # text as written: a schedule, a time zone or an address isn't read as YAML
     try:
         value = read_yaml(raw) if raw.strip() else None
     except yaml.YAMLError:
-        if keeps_out:
+        if as_it_is:
             return raw
         raise ValueError("isn't valid YAML") from None
-    if keeps_out:  # used as it is, since the value that it would keep otherwise can let more in: _unread says what is wrong
+    if as_it_is:  # _unread or _take_care says what is wrong with it
         return value
     want = {bool: "true or false", int: "a whole number", float: "a number", list: "a list such as [a, b]",
             dict: "a map such as {a: b}"}
@@ -828,6 +828,57 @@ KEEPS_OUT = {
 }
 
 
+# Settings of what leaves the server, or of what a model may read: the key -> (its choices, the one that is used in place
+# of a value that is none of them). Only true and false themselves are switches: in quotes they are text.
+SWITCH = (True, False)
+CAREFUL = {
+    "analysis.outside.enabled": (SWITCH, False),
+    "analysis.outside.require_preview": (("always", "per_job_type", "never"), "always"),
+    "analysis.own_model_reads": (("names", "stand_ins"), "stand_ins"),
+    "import.platforms.telegram.api_pull": (SWITCH, False),
+    "anonymiser.presidio": (SWITCH, True),
+    "anonymiser.llm_sweep_mcp": (SWITCH, True),
+    "anonymiser.name_model.enabled": (SWITCH, True),
+    "anonymiser.dates": (("relative", "exact"), "relative"),
+    "mcp.enabled": (SWITCH, False),
+    "mcp.server_token": (SWITCH, False),
+}
+
+
+def _set_in(key: str, file: dict, data: dict) -> tuple[str, Any]:
+    """The name that gives key its value, and that value: key itself, or a name above it that holds no map in config.yaml,
+    such as outside: false."""
+    if (value := get_path(data, key, _ABSENT)) is not _ABSENT:
+        return key, value
+    parts = key.split(".")
+    for above in (".".join(parts[:n]) for n in range(1, len(parts))):
+        if (value := get_path(file, above)) is not None and not isinstance(value, dict):
+            return above, value
+    return key, None
+
+
+def _take_care(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[str]:
+    """Set each key of CAREFUL that can't be read to its careful choice, and say which line to correct. An empty one is
+    unset, which no line is said for. file is as for _unread."""
+    said = []
+    for key, (choices, careful) in CAREFUL.items():
+        name, value = _set_in(key, file, data)
+        if value is None or value == "":
+            if get_path(DEFAULTS, key) == careful:
+                set_path(data, key, careful)
+            continue
+        if name == key and any(type(value) is type(v) and value == v for v in choices):  # 1 == True
+            continue
+        set_path(data, key, careful)
+        if key in env.names:
+            line, where = f"{env.names[key]}={os.environ[env.names[key]][:60]}", "the environment"
+        else:
+            line, where = f"{name}: {_in_quotes(value)[:60]}", "Settings" if key in saved else "config.yaml"
+        takes = "true or false, without quotes" if choices is SWITCH else f"{', '.join(choices[:-1])} or {choices[-1]}"
+        said.append(f"{line} in {where} can't be read, so {key} counts as {_as_yaml(careful)}. It takes {takes}.")
+    return said
+
+
 @dataclass(frozen=True)
 class Unread:
     """What config.yaml or a variable has of KEEPS_OUT that can't be read. set_as is how it stands there, without the value
@@ -935,6 +986,13 @@ def _warn_unread(c: "Config") -> None:
             logging.getLogger(__name__).error("%s", u)
 
 
+def _warn_careful(c: "Config") -> None:
+    for line in c.careful:
+        if f"careful:{line}" not in _warned_env:
+            _warned_env.add(f"careful:{line}")
+            logging.getLogger(__name__).warning("%s", line)
+
+
 def may_import(c: "Config") -> None:
     """Raises SettingError while a setting that keeps chats or messages out can't be read."""
     if c.unread:
@@ -1003,15 +1061,18 @@ class Config:
     """Effective config: defaults <- config.yaml <- settings rows with source='ui' <- the environment (TEALEAVES__*).
     env holds the keys the environment set, {key: variable name}. kept_local holds the keys of OWN_MODEL_ONLY that ask
     for another model, {key: where that is set}: the variable, "Settings" or "config.yaml". zone is what known_zone said of
-    timezone, None while no database has been asked. unread is what stops every import (KEEPS_OUT)."""
+    timezone, None while no database has been asked. unread is what stops every import (KEEPS_OUT). careful says which
+    lines can't be read and count as the careful choice (CAREFUL)."""
 
     def __init__(self, data: dict, env: dict[str, str] | None = None, kept_local: dict[str, str] | None = None,
-                 zone: str | None = None, unread: list[Unread] | None = None):
+                 zone: str | None = None, unread: list[Unread] | None = None,
+                 careful: list[str] | None = None):
         self.data = data
         self.env = env or {}
         self.kept_local = kept_local or {}
         self.zone = zone
         self.unread = unread or []
+        self.careful = careful or []
 
     def get(self, dotted: str, default: Any = None) -> Any:
         return get_path(self.data, dotted, default)
@@ -1032,8 +1093,10 @@ class Config:
         _warn_env(env)
         for key, value in env.values.items():
             set_path(data, key, value)
-        c = cls(data, env.names, _keep_local(data, env.names, saved), unread=_unread(file, data, env, saved))
+        c = cls(data, env.names, _keep_local(data, env.names, saved), unread=_unread(file, data, env, saved),
+                careful=_take_care(file, data, env, saved))
         _warn_unread(c)
+        _warn_careful(c)
         if conn is not None:
             c.zone = known_zone(conn, _zone_set(c))
             _warn_zone(c)
