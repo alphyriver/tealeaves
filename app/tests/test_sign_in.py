@@ -685,6 +685,15 @@ def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
         assert r.status_code == 403 and b"Only an admin" in r.content, path
     conn.rollback()
     assert conn.execute("SELECT builtin_enabled FROM auth_config").fetchone()[0] in (True, None)
+    # but how many rows its own lists show is its to choose (#600), and it stays chosen after signing in again
+    conn.execute("INSERT INTO imports (platform, source, status) SELECT 'telegram', 'api', 'done' FROM generate_series(1, 30)")
+    conn.commit()
+    assert c.get("/import/history").text.count("data-import=") == 20
+    r = c.post("/rows", data={"rows": "50", "back": "/import/history?page=2&rows=20#imports"})
+    assert r.status_code == 303 and r.headers["location"] == "/import/history#imports"
+    c, _ = oidc_sign_in(app, provider)
+    assert c.get("/import/history").text.count("data-import=") == 30
+    assert admin(app).get("/import/history").text.count("data-import=") == 20
     r = c.post("/sign-out")
     assert r.status_code == 303 and r.headers["location"] == "/sign-in?out=1"
 
