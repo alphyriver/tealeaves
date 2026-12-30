@@ -352,9 +352,9 @@ def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, mon
     assert batch["total"] == 2 and batch["rule"]["left_out_declined"] == 1 and "waits" in out["notes"][0]
     real = Anonymiser.pseudonymise
     monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None, keep=frozenset(),
-                        every_check=False: (
+                        every_check=False, **more: (
         CleanPayload(payload, [], purpose, every_check=True, _minted=True) if purpose == "mcp:check_next"
-        else real(self, payload, purpose, sweep, keep, every_check)))
+        else real(self, payload, purpose, sweep, keep, every_check, **more)))
     out = _as(caller, server.check_next)
     assert out["tasks"] == [] and out["notes"][0].startswith("A task was left out: a name was still in it")
     batch = checks.get_batch(conn, batch["id"])
@@ -514,6 +514,15 @@ def _label_tasks(conn, bodies=(), contact=None, person=None):
 HELD = "A task was left out: a name was still in it after the stand-ins."
 
 
+def _misses_the_line(monkeypatch, typed):
+    """The anonymiser leaves the line that ends with typed as it was."""
+    def misses(self, text, sweep, caps=False):
+        out, reps = _clean_one(self, text, sweep, caps)
+        return "\n".join(was if was.endswith(typed) else now for was, now in zip(text.split("\n"), out.split("\n"))), reps
+
+    _clean_with(monkeypatch, misses)
+
+
 @needs_db
 @pytest.mark.parametrize("who", [{"contact": "Wei Sun"}, {"contact": "Quillon Day"}, {"person": "Sun"}])
 def test_the_days_in_the_apps_own_line_headers_are_no_names(conn, keys, who):
@@ -527,9 +536,17 @@ def test_the_days_in_the_apps_own_line_headers_are_no_names(conn, keys, who):
 @needs_db
 @pytest.mark.parametrize("typed", ["[Day 0 Wei 18:00] hello", "[Day 0 Sun 18:00] hello", "[Day 0 Sun 18:02] someone: hello",
                                    "#3 [2026-11-01 Sun 18:02] someone: hello"])
-def test_a_line_in_a_message_that_looks_like_a_header_is_still_checked(conn, keys, typed):
+@pytest.mark.parametrize("missed", [False, True])
+def test_a_line_in_a_message_that_looks_like_a_header_is_still_checked(conn, keys, monkeypatch, typed, missed):
+    """Its name is replaced, and the last check sees one that was missed there."""
+    if missed:
+        _misses_the_line(monkeypatch, typed)
     out = _label_tasks(conn, ["look:\n" + typed], contact="Wei Sun")
-    assert out["tasks"] == [] and out["notes"][0] == HELD
+    if missed:
+        assert out["tasks"] == [] and out["notes"][0] == HELD
+    else:
+        line = out["tasks"][0]["conversation"].split("\n")[2]
+        assert line.endswith("hello") and re.search(r"\[NAME\]|Person_\d{3}", line) and "Wei" not in line and "Sun" not in line
 
 
 @needs_db
@@ -545,8 +562,9 @@ def test_a_name_that_was_missed_after_a_header_is_still_seen(conn, keys, monkeyp
 
 
 @needs_db
-@pytest.mark.parametrize("last,goes", [("ok", True), ("ok\n[Day 0 Sun 18:00] hello", False)])
-def test_the_headers_are_still_found_when_the_middle_of_a_conversation_is_left_out(conn, keys, monkeypatch, last, goes):
+@pytest.mark.parametrize("last,missed", [("ok", False), ("ok\n[Day 0 Sun 18:00] hello", False),
+                                         ("ok\n[Day 0 Sun 18:00] hello", True)])
+def test_the_headers_are_still_found_when_the_middle_of_a_conversation_is_left_out(conn, keys, monkeypatch, last, missed):
     from tealeaves import check_jobs
 
     class Small(check_jobs.tb.Budget):
@@ -554,9 +572,14 @@ def test_the_headers_are_still_found_when_the_middle_of_a_conversation_is_left_o
             return len(text) <= 300
 
     monkeypatch.setattr(check_jobs.tb, "Budget", Small)
+    if missed:
+        _misses_the_line(monkeypatch, "hello")
     out = _label_tasks(conn, ["a\nb\nleft out\n" * 20] * 2 + ["ok", "ok", "ok", last], contact="Wei Sun")
-    assert (len(out["tasks"]) == 1 and "left out" not in out["tasks"][0]["conversation"]) if goes else (
-        out["tasks"] == [] and out["notes"][0] == HELD)
+    if missed:
+        assert out["tasks"] == [] and out["notes"][0] == HELD
+        return
+    lines = out["tasks"][0]["conversation"].split("\n")
+    assert "left out" not in lines and all(ln.startswith("[Day 0 Sun ") or "Sun" not in ln for ln in lines)
 
 
 def test_only_the_headers_before_the_apps_own_messages_are_passed_over():

@@ -50,6 +50,7 @@ from .privacy.anonymiser import LINE_HEADER_RE, SELF_TOKEN, PresidioFailed, name
 # so a saved find that is an everyday word ("number", "integer") can't alter the instructions or make the schema
 # invalid (#56). Only the conversation and the summaries are pseudonymised; the name check still reads it all.
 FIXED_FIELDS = frozenset({"task", "kind", "instructions", "answer_schema", "notes"})
+TRANSCRIPTS = frozenset({"conversation"})  # a task's field that holds a transcript, with the app's own line headers
 
 TRANSCRIPT_MESSAGES = 200  # most messages of a conversation read, start and end kept, as for a summary
 MAX_TASKS = 5
@@ -368,7 +369,8 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             raw, headers = _raw_task(ctx, job, item, look)
             ctx.anon.new_request()  # a task you approved must come out the same whichever came before it
             try:
-                clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next", keep=FIXED_FIELDS, every_check=True)
+                clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next", keep=FIXED_FIELDS, every_check=True,
+                                              transcripts=TRANSCRIPTS)
             except PresidioFailed:  # on this text alone (#454): left here, or it would hold up every other task
                 gone.add(item[0])
                 if _unread(ctx.conn, bid, item[0]) < UNREAD_TRIES:  # a long text can fail for want of memory just now

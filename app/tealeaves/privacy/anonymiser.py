@@ -459,12 +459,19 @@ weeks wise
 """.split())
 TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
 # The app's own line headers in conversation text ("[Day 3 Sun 18:00]", with "#12 " before it where a job numbers the
-# messages), whose day stays as written.
-LINE_HEADER_RE = re.compile(r"^(?:#\d+ )?\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
+# messages), whose day stays as written: the seven that strftime's %a gives.
+LINE_HEADER_RE = re.compile(r"^(?:#\d+ )?\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:\d{2}\]",
+                            re.MULTILINE)
 # What comes before the first word of a line or a sentence: nothing but signs, a reference ("[S3]", "S3 (with Self):"), or the app's
 # header and speaker; or the end of the sentence before, which the dot of a title isn't.
 _STARTS_RE = re.compile(r"(?:^(?:\W*S\d+\b(?: \([^)]*\):)?)?|" + LINE_HEADER_RE.pattern + r" [^:]+:|(?<!\bmr)(?<!\bms)(?<!\bdr)(?<!\bst)(?<!\bmrs)"
                         r"(?<!\bprof)[.!?\u2026\u3002\uff01\uff1f])\W*$", re.IGNORECASE)
+
+
+def no_headers(text: str) -> str:
+    """text that the app wrote no line headers in, such as a message, so that no check takes any of it for one: a space goes
+    before what would match (#638)."""
+    return LINE_HEADER_RE.sub(r" \g<0>", text)
 
 
 def starts_sentence(text: str, s: int) -> bool:
@@ -1587,7 +1594,7 @@ class Anonymiser:
     def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
                      keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
                      own: dict[str, frozenset[str]] | None = None, numbered: bool = False,
-                     leaves: bool = False) -> CleanPayload:
+                     leaves: bool = False, transcripts: frozenset[str] = frozenset()) -> CleanPayload:
         """Every string in payload with stand-ins, its accented letters each as one character (composed). keep: dict keys,
         at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
@@ -1598,6 +1605,8 @@ class Anonymiser:
         the extra check, and capitalised words that aren't known ordinary words become [NAME] (#60). When one of them
         can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
+        transcripts: dict keys whose values llm_jobs.transcript() made. Only there are line headers the app's own, which stay
+        as they are; every other string is read whole (no_headers, #638).
         leaves: the caller knows that this may leave your network, as your own model wasn't known to be on it when it
         asked (#488, #464). It only ever adds: without it, a text for your own model ("local:") still counts as one that
         leaves when that can't be told by now.
@@ -1618,6 +1627,15 @@ class Anonymiser:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
         reps: list[Replacement] = []
+
+        def without_headers(v):
+            if isinstance(v, str):
+                return no_headers(v)
+            if isinstance(v, dict):
+                return {k: x if k in keep or (k in transcripts and isinstance(x, str)) else without_headers(x) for k, x in v.items()}
+            return [without_headers(x) for x in v] if isinstance(v, (list, tuple)) else v
+
+        payload = without_headers(payload)
 
         def strings(v):
             if isinstance(v, str):
