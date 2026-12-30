@@ -9,8 +9,8 @@ With docker/docker-compose.yml, .env can hold them: only the one-off keys servic
 """
 from __future__ import annotations
 
+import contextlib
 import copy
-import datetime as _dt
 import json
 import logging
 import os
@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+import psycopg
 import yaml
 
 DEFAULTS: dict[str, Any] = {
@@ -289,6 +290,31 @@ def get_path(d: dict, dotted: str, default: Any = None) -> Any:
     return cur
 
 
+class _YamlLoader(yaml.SafeLoader):
+    """YAML with each date and time as the text that is written, quotes or not (#635): 2020-01-01 is no date object, which
+    the settings table can't hold, and 13:30 isn't 810."""
+
+
+def _number(read):
+    """A number, or the text that is written when it is a time or no number at all (0x_)."""
+    def construct(loader, node):
+        with contextlib.suppress(ValueError):
+            if ":" not in node.value:
+                return read(loader, node)
+        return loader.construct_yaml_str(node)
+    return construct
+
+
+_YamlLoader.add_constructor("tag:yaml.org,2002:timestamp", yaml.SafeLoader.construct_yaml_str)
+_YamlLoader.add_constructor("tag:yaml.org,2002:int", _number(yaml.SafeLoader.construct_yaml_int))
+_YamlLoader.add_constructor("tag:yaml.org,2002:float", _number(yaml.SafeLoader.construct_yaml_float))
+
+
+def read_yaml(source) -> Any:
+    """The value of a text or an open file. An error names the file and the line."""
+    return yaml.load(source, Loader=_YamlLoader)  # a SafeLoader
+
+
 def config_path() -> Path:
     return Path(os.environ.get("TEALEAVES_CONFIG", "/config/config.yaml"))
 
@@ -447,25 +473,33 @@ def unknown_keys(data: dict) -> list[str]:
     return sorted(out)
 
 
+def _file() -> dict:
+    """What config.yaml says, as it is written; nothing when there is none."""
+    if not has_yaml():
+        return {}
+    with config_path().open() as f:
+        data = read_yaml(f) or {}
+    if not isinstance(data, dict):
+        raise SettingError("config.yaml has no settings that can be read. Each is a name, a colon, a space and a value, such as "
+                           "timezone: Europe/Berlin.")
+    return data
+
+
 def is_set(c: "Config", dotted: str) -> bool:
     """Whether the environment or config.yaml sets a key, to its default too: what tells a choice from a default."""
-    p = config_path()
-    data = yaml.safe_load(p.read_text()) if p.exists() else None
-    return dotted in c.env or get_path(data or {}, dotted, _ABSENT) is not _ABSENT
+    return dotted in c.env or get_path(_file(), dotted, _ABSENT) is not _ABSENT
 
 
 def in_yaml(key: str) -> bool:
     """Whether config.yaml itself has this top-level key: load_yaml has every default in it too."""
-    p = config_path()
-    return p.exists() and key in (yaml.safe_load(p.read_text()) or {})
+    return key in _file()
 
 
 def own_yaml() -> dict:
     """What config.yaml sets, without the defaults. Retired names are read as the new ones."""
     global _warned_old_names, _warned_unknown
-    p = config_path()
-    data = yaml.safe_load(p.read_text()) if p.exists() else {}
-    found = upgrade_old_names(data or {})
+    data = _file()
+    found = upgrade_old_names(data)
     log = logging.getLogger(__name__)
     if found and not _warned_old_names:
         _warned_old_names = True
@@ -473,12 +507,12 @@ def own_yaml() -> dict:
                     "working in a later release (docs/reference/stability.md).",
                     ", ".join(f"{k} (now {RETIRED_KEYS[k][0]})" if k in RETIRED_KEYS else f"{k} (now outside)"
                               for k in found))
-    unknown = unknown_keys(data or {})
+    unknown = unknown_keys(data)
     if unknown and not _warned_unknown:
         _warned_unknown = True
         log.warning("config.yaml has keys tealeaves doesn't read: %s. Check their spelling against "
                     "config.example.yaml.", ", ".join(unknown))
-    return data or {}
+    return data
 
 
 def no_gpu() -> bool:
@@ -531,11 +565,9 @@ def _env_value(dotted: str, raw: str) -> Any:
     if isinstance(default, str):
         return raw  # text as written: a schedule, a time zone or an address isn't read as YAML
     try:
-        value = yaml.safe_load(raw) if raw.strip() else None
+        value = read_yaml(raw) if raw.strip() else None
     except yaml.YAMLError:
         raise ValueError("isn't valid YAML") from None
-    if isinstance(value, (_dt.date, _dt.datetime)):
-        return raw  # a date such as 2024-01-01 stays the text the settings use
     want = {bool: "true or false", int: "a whole number", float: "a number", list: "a list such as [a, b]",
             dict: "a map such as {a: b}"}
     if default is _ABSENT or default is None or value is None:
@@ -722,14 +754,19 @@ def sync_yaml_to_settings(conn) -> None:
     # record of its own.
     have = dict(conn.execute("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(flat),)).fetchall())
     for key, value in flat.items():
-        if key in have and have[key] == json.loads(json.dumps(value)):
-            continue
-        conn.execute(
-            """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
-               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-               WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""",
-            (key, json.dumps(value)),
-        )
+        try:
+            new = json.dumps(value)
+            if key in have and have[key] == json.loads(new):
+                continue
+            conn.execute(
+                """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
+                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+                   WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""",
+                (key, new),
+            )
+        except (TypeError, ValueError, psycopg.DataError):  # such as !!binary, .nan or "\0", which JSON or Postgres can't hold
+            raise SettingError(f"{key} in config.yaml has a value that can't be used. It takes text, a number, true or "
+                               "false, a list or a map.") from None
 
 
 def set_ui_setting(conn, key: str, value: Any) -> None:
