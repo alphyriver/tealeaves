@@ -630,6 +630,17 @@ def _outside_summary(seeded: dict, on: bool) -> None:
                      ("outside" if on else "local", seeded["conversation"]))
 
 
+def _outside_made(on: bool) -> None:
+    """Every topic and reading of a person as an outside model made them, and one summary (#560), or all by your own."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE findings SET route = %s WHERE kind IN ('topic', 'label')", ("outside" if on else "local",))
+        if on:
+            conn.execute("UPDATE findings SET route = 'outside' WHERE id = (SELECT max(id) FROM findings WHERE kind = 'summary')")
+        else:
+            conn.execute("UPDATE findings SET route = 'local' WHERE kind = 'summary' AND route = 'outside'")
+
+
 def _merged(seeded: dict, on: bool) -> None:
     """The record of a merge of two entries into Mei (#406), or none."""
     from tealeaves import db
@@ -1124,6 +1135,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("findings-dark", "/findings", {"dark": True}),
         ("checks", "/checks", {}),
         ("checks-dark", "/checks", {"dark": True}),
+        ("checks-outside", "/checks", {"outside_made": True}),
         ("checks-result", f"/checks/{seeded['checks']['events']}", {}),
         ("checks-short", f"/checks/{seeded['checks']['short']}", {}),
         ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
@@ -1219,6 +1231,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _indexing_again(setup.get("indexing_again", False))
     _nothing_read(setup.get("nothing_read", False))
     _held_run(setup.get("held_run", False))
+    _outside_made(setup.get("outside_made", False))
     _outside_summary(seeded, setup.get("outside_summary", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _setup_list(setup.get("setup_list", False))

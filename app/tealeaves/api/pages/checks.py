@@ -14,6 +14,7 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
     from ... import check_jobs
     every = check_store.batches(conn)
     c = cfg.Config.load(conn)
+    made = check_status.made_through(conn, c)
     result = None
     # a pairs result shows once every pair is judged (The reviewing model judges blind, so only its progress shows meanwhile)
     if batch and batch["kind"] == "pairs" and batch["finished"]:
@@ -35,7 +36,8 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   if batch else [],
                   reviewer_on=check_jobs.on(c),
                   reviewer_waiting=check_jobs.waiting(conn, c), reviewer_prompt=check_jobs.PASTE_PROMPT,
-                  status_table=check_status.table(check_status.latest(conn, cfg.tz(c))))
+                  status_table=check_status.table(check_status.latest(conn, cfg.tz(c)), made),
+                  outside_made=any("outside" in routes for routes in made.values()))
 
 
 @router.get("/checks", response_class=HTMLResponse)
