@@ -89,7 +89,7 @@ def test_a_name_with_a_digit_beside_it(conn, before, after):
         out = a.clean_text(text, False)[0]
         assert out.replace(" ", "") == (before + tok + after).replace(" ", ""), text
         assert tok in an.TOKEN_RE.findall(out) and not a.known_left(out)
-    for text in ("vexmars3", "3vexmar_x", "a@vexmar3"):
+    for text in ("vexmars3", "3vexmarx", "a@vexmar3"):
         assert not a.known_left(text) and a.clean_text(text, False)[0] == text
 
 
