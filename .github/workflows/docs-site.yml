@@ -1,0 +1,159 @@
+# The docs website, https://tealeaves.pages.dev/ (#380), and the ones beside it that its version menu lists (#603).
+#
+#   a release         started by release.yml with the release's tag: the website, and an address of the release's own
+#   docs on main      "Next": https://preview.tealeaves.pages.dev/
+#   by hand           docs_tag: a release's tag, or main for Next. An older release goes to its own address only
+#   twice a month     every address but the website's again. Cloudflare deletes what is older than 30 days and not among
+#                     the project's 100 newest, and each change to Next counts
+#
+# app/tools/docs_site.py decides what goes where. A workflow of its own, so that it never waits in the `release` group, where
+# GitHub would drop a waiting release for it.
+name: Docs website
+
+on:
+  push:
+    branches: [main]
+    paths: [docs/**, docs-site/**, zensical.toml, app/requirements/docs.txt]
+  workflow_dispatch:
+    inputs:
+      docs_tag:
+        description: The release's tag, such as v0.13.0, or main for the docs that aren't released yet
+        type: string
+        required: true
+  schedule:
+    - cron: "23 4 1,15 * *"
+
+permissions: {}
+
+concurrency:   # one group for each tag: a change to Next never replaces a release that waits
+  group: docs-site-${{ github.event_name == 'schedule' && 'all' || inputs.docs_tag || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  tags:
+    name: Choose what to build
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tags: ${{ steps.tags.outputs.tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - name: The tag is main or a release's
+        id: tags
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ inputs.docs_tag || 'main' }}
+        run: |
+          if [ "$EVENT" = schedule ]; then tags=$(python3 app/tools/docs_site.py tags)
+          else tags=$(python3 app/tools/docs_site.py tags "$TAG"); fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+  # Built apart from the job that publishes, so nothing that runs in the build can see the token.
+  build:
+    name: Build the docs website
+    needs: tags
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.tags.outputs.tags) }}
+    env:
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.tag == 'main' && 'refs/heads/main' || format('refs/tags/{0}', matrix.tag) }}
+          path: pages   # apart from the script, which an older tag doesn't have
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build the site
+        run: |
+          python -m pip install --require-hashes -r pages/app/requirements/docs.txt
+          kinds=$(python app/tools/docs_site.py config "$TAG" --pages pages)
+          cd pages
+          for kind in $kinds; do zensical build --strict --clean -f "zensical-$kind.toml"; done
+          git rev-parse HEAD > site/commit
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site-${{ matrix.tag }}
+          path: pages/site
+          include-hidden-files: false
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the docs website
+    needs: [tags, build]
+    if: ${{ !cancelled() && needs.tags.result == 'success' }}   # one release that doesn't build keeps no other back
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.tags.outputs.tags) }}
+    environment:   # holds the two secrets, and lets only main use them
+      name: docs-site
+      url: https://tealeaves.pages.dev/
+    env:
+      TAG: ${{ matrix.tag }}
+      WRANGLER: wrangler@4.177.0   # needs Node 22, which the runner has; Dependabot doesn't update it
+      HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - name: Say so when there is no token
+        if: ${{ env.HAS_TOKEN != 'true' }}
+        run: echo "::notice::The docs website isn't published, because the docs-site environment has no CLOUDFLARE_API_TOKEN."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        with:
+          ref: refs/heads/main   # as it is now, also when this job is run again later
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        with:
+          name: docs-site-${{ matrix.tag }}
+          path: site
+
+      - name: Choose where it goes
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        env:
+          AGAIN: ${{ github.event_name == 'schedule' && '--again' || '' }}
+        run: |
+          python3 app/tools/docs_site.py where "$TAG" --built "$(cat site/commit)" ${AGAIN:+"$AGAIN"} | tee places
+          [ -s places ] || echo "::notice::Not published: main has newer docs than these, and a run of their own publishes them."
+
+      - name: Publish it to Cloudflare Pages
+        if: ${{ env.HAS_TOKEN == 'true' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: "false"
+        # Cloudflare serves its branch main at the website's address, and any other at an address of its own.
+        run: |
+          while read -r kind branch; do
+            npx --yes "$WRANGLER" pages deploy "site/$kind" --project-name tealeaves --branch "$branch" < /dev/null
+          done < places
