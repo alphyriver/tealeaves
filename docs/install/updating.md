@@ -68,7 +68,8 @@ repository, follow [its own steps](older-installs.md#updating-it) instead, which
     If `.env` has no `COMPOSE_PROFILES` line, add it before these two, with the profiles you use, such as
     `COMPOSE_PROFILES=ollama` for the bundled Ollama. Without it, they leave those services out.
 
-5. **Open Status.** It says when a setting needs a look and shows the worker carrying on.
+5. **Open Status.** It says when a setting needs a look and shows the worker carrying on. When a release counts some figures
+    differently, the worker counts them all again by itself, once, and the pages show the new ones when it is done.
 6. **Remove the old images** once all is well. `docker image ls` lists them; `docker image rm` with the old tag removes
     one. `docker image prune -a` is quicker, but deletes every image on the machine that no container uses.
 

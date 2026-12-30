@@ -97,6 +97,16 @@ def _queue_scoring(conn) -> None:
         jobs.enqueue(conn, "classify", {}, priority=20)
 
 
+def _queue_count(conn) -> None:
+    """Count the figures again after an update that counts them differently, without waiting for an import (#614). The newest
+    count says which version it was, also one that failed or was cut short: that job had its tries, or is still waiting for
+    one, and another at each start would be more of the same. With no count yet there are no figures to replace."""
+    newest = conn.execute("""SELECT versions->>'stats' FROM analysis_runs WHERE kind = 'rollups'
+                             ORDER BY id DESC LIMIT 1""").fetchone()
+    if newest and newest[0] != stats.STATS_VERSION:
+        jobs.enqueue(conn, "rollups", {}, priority=30)
+
+
 def _settle_figures(conn, c) -> None:
     """Where the figures go now (#430), and a push for an address set since, so it doesn't wait for the next import."""
     push.settle_address(conn, c)
@@ -482,6 +492,7 @@ def main(once: bool = False) -> None:
         slots = model_slots(c)
         _settle_figures(conn, c)
         _drop_pushes(conn, c)
+        _queue_count(conn)
         _queue_scoring(conn)
         _queue_indexing(conn, c)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
