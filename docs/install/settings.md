@@ -23,8 +23,8 @@ line in `.env` too:
 - An older name of a time zone, such as `US/Eastern`, counts as its current name, `America/New_York`. With a name that isn't
     known, everything is in UTC, and the Status page shows the line to correct.
 - Two settings keep chats and messages out: `filters.exclude` takes the ids of chats, as in `{chats: [1234, 5678]}`, and
-    `filters.history_from` a date written as `2020-01-01`. While either can't be read, or stands in the wrong place of
-    `config.yaml`, nothing is imported: exports and Telegram pulls wait, and the log and the Status page say what to correct.
+    `filters.history_from` a date written as `2020-01-01`. While either can't be read, is in the wrong place or is in
+    `config.yaml` twice, nothing is imported: exports and Telegram pulls wait, and the log and the Status page say what to correct.
     An id is the number that a Telegram export has for the chat, without the `-100` or the minus sign that some apps put in front.
 - For the settings it has a control for, the Settings page shows the line with the value now, under Details. Server lists the
     others.

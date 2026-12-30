@@ -52,7 +52,8 @@ def _unread(conn=None):
 @pytest.mark.parametrize("written, ids", [
     ("{chats: [1234, 5678]}", [1234, 5678]), ("{chats: ['1234']}", ["1234"]), ("{chats:[1234]}", [1234]),
     ("{chats: [html-0123456789abcdef]}", ["html-0123456789abcdef"]),
-    ("{chats: []}", []), ("{chats: }", None), ("{}", None), ("null", None), ("", None)])
+    ("{chats: []}", []), ("{chats: }", None), ("{}", None), ("null", None), ("", None), ("[]", None),
+    ("{people: [], chats: [1234]}", [1234]), ("{people: , chats: []}", [])])  # people: was in the example before 0.6.0
 def test_a_list_of_chats_that_can_be_read(config_yaml, monkeypatch, written, ids):
     config_yaml(f"filters:\n  exclude: {written}\n")
     assert _unread() == [] and (cfg.Config.load().get("filters.exclude.chats") or None) == (ids or None)
@@ -83,7 +84,8 @@ def test_a_list_of_chats_that_cant_be_read(config_yaml, monkeypatch, written):
 def test_a_variable_for_the_chats_alone(monkeypatch, name, value):
     monkeypatch.setenv(f"{EXCLUDE}__{name}", value)
     (u,) = cfg.Config.load().unread
-    assert (u.set_as, u.example) == (f"{EXCLUDE}__{name}", f"{EXCLUDE}__CHATS=[1234, 5678]")
+    assert (u.set_as, u.example) == (
+        f"{EXCLUDE}__{name}", f"{EXCLUDE}__CHATS=[1234, 5678]" if name == "CHATS" else EXCLUDE + "={chats: [1234, 5678]}")
     monkeypatch.delenv(f"{EXCLUDE}__{name}")
     monkeypatch.setenv(f"{EXCLUDE}__CHATS", "[1234]")
     assert _unread() == []
@@ -115,6 +117,7 @@ def test_a_start_date_that_isnt_yaml_in_the_environment(monkeypatch):
     monkeypatch.setenv(SINCE, "@2020")
     assert _unread() == [f"{SINCE}=@2020"]
     assert not cfg.from_env().problems  # which says that another value is used in its place
+    assert cfg.Config.load().env == {"filters.history_from": SINCE}  # so Settings can't change it
 
 
 @pytest.mark.parametrize("text, named", [
@@ -123,16 +126,81 @@ def test_a_start_date_that_isnt_yaml_in_the_environment(monkeypatch):
     ("filters.exclude.chats: [1234]\n", "filters.exclude.chats"), ("filters:\n  exclude:{chats:[1234]}\n", "filters"),
     ("filters: [exclude]\n", "filters"), ("history_from: 2020-01-01\n", "history_from: 2020-01-01"),
     ("filters.history_from: 2020-01-01\n", "filters.history_from: 2020-01-01"),
-    ("filters:\n  exclude: {chats: [1]}\n  exclude.chats: [1234]\n", "filters.exclude.chats")])
+    ("filters:\n  exclude: {chats: [1]}\n  exclude.chats: [1234]\n", "filters.exclude.chats"),
+    ("import:\n  exclude: {chats: [1234]}\n", "import.exclude"), ("filters:\n  Exclude: {chats: [1234]}\n", "filters.Exclude"),
+    ("filters:\n  exclude_chats: [1234]\n", "filters.exclude_chats"),
+    ("filters:\n  history-from: 2020-01-01\n", "filters.history-from: 2020-01-01")])
 def test_a_setting_in_another_place_of_the_file_sets_nothing_and_is_named(config_yaml, text, named):
     config_yaml(text)
     assert _unread() == [named]
 
 
+def test_a_name_without_a_value_in_another_place_is_fine(config_yaml):
+    config_yaml("exclude:\nfilters:\n  chats: []\n  exclude.chats: []\n")
+    assert _unread() == []
+
+
+@pytest.mark.parametrize("name", ["FILTERS__CHATS", "EXCLUDE__CHATS", "FILTERS__EXCLUDE_CHATS", "HISTORY_FROM", "FILTERS"])
+def test_a_variable_that_nothing_reads_is_named(monkeypatch, name):
+    monkeypatch.setenv(cfg.ENV_PREFIX + name, "2020-01-01" if name == "HISTORY_FROM" else "[1234]")
+    assert {u.set_as.split("=")[0] for u in cfg.Config.load().unread} == {cfg.ENV_PREFIX + name}
+
+
+@pytest.mark.parametrize("text, named", [
+    ("filters:\n  exclude:\n    chats: [1234]\n    chats: [5678]\n", "filters.exclude"),
+    ("filters:\n  exclude: {chats: [1234]}\n  exclude: {chats: [5678]}\n", "filters.exclude"),
+    ("filters:\n  exclude: {chats: [1234]}\ntimezone: UTC\nfilters:\n  group_size_limit: 20\n", "filters"),
+    ("filters:\n  history_from: 2020-01-01\n  history_from: 2021-01-01\n", "filters.history_from")])
+def test_a_name_that_is_there_twice_doesnt_lose_the_first(config_yaml, text, named):
+    config_yaml(text)
+    c = cfg.Config.load()
+    assert [u.set_as for u in c.unread] == [f"{named} (there more than once)"]
+    cfg.env_lines(c)  # and it can be printed
+
+
+def test_a_name_that_takes_the_place_of_a_merged_one_is_there_once(config_yaml):
+    config_yaml("x: &a {chats: [1]}\nfilters:\n  exclude:\n    <<: *a\n    chats: [1234]\n")
+    assert _unread() == [] and cfg.Config.load()["filters.exclude.chats"] == [1234]
+
+
+def test_the_example_added_to_the_end_of_the_file_doesnt_undo_the_rest(config_yaml):
+    text = "filters:\n  group_size_limit: 20\n  exclude: chats:[1234]\n  history_from: 01.01.2020\n"
+    config_yaml(text)
+    (u,) = cfg.Config.load().unread
+    assert (u.set_as, u.example) == ("filters.exclude and filters.history_from: 01.01.2020",
+                                     "filters:\n  exclude:\n    chats: [1234, 5678]\n  history_from: 2020-01-01")
+    config_yaml(text + u.example)
+    assert _unread() == ["filters (there more than once)"]
+    config_yaml(u.example)
+    assert _unread() == []
+
+
+@pytest.mark.parametrize("text, variables, named", [
+    ("filters:\n  exclude: chats:[1]", {"EXCLUDE__CHATS": "[Robin]"}, [f"{EXCLUDE}__CHATS"]),
+    ("", {"EXCLUDE": "{chat: [1]}", "EXCLUDE__CHATS": "[2]"}, [EXCLUDE]),
+    ("filters:\n  exclude: chats:[1]", {"EXCLUDE": "chats:[1]"}, [EXCLUDE]),
+    ("filters: {history_from: 2020}", {"HISTORY_FROM": "2021"}, [f"{SINCE}=2021"]),
+    ("filters.exclude: {chats: [1]}", {"EXCLUDE": "{chats: [1]}"}, []),
+    ("filters.exclude: {chats: [1]}", {"HISTORY_FROM": "2020-01-01"}, ["filters.exclude"])])
+def test_the_place_that_has_to_be_corrected_is_named(config_yaml, monkeypatch, text, variables, named):
+    config_yaml(text + "\n")
+    for name, value in variables.items():
+        monkeypatch.setenv(f"TEALEAVES__FILTERS__{name}", value)
+    assert _unread() == named
+
+
+@needs_db
+def test_a_date_picked_in_settings_wins_over_one_in_the_wrong_place(conn, config_yaml):
+    config_yaml("history_from: 2020-01-01\n")
+    assert _unread(conn) == ["history_from: 2020-01-01"]
+    cfg.set_ui_setting(conn, "filters.history_from", "2020-01-01")
+    assert _unread(conn) == []
+
+
 @needs_db
 def test_what_wins_over_the_file_counts(conn, config_yaml, monkeypatch):
     config_yaml("filters:\n  exclude: chats:[1234]\n  history_from: 01.01.2020\n")
-    assert _unread(conn) == ["filters.exclude", "filters.history_from: 01.01.2020"]
+    assert _unread(conn) == ["filters.exclude and filters.history_from: 01.01.2020"]
     cfg.set_ui_setting(conn, "filters.history_from", "2020-01-01")
     monkeypatch.setenv(f"{EXCLUDE}__CHATS", "[1234]")
     c = cfg.Config.load(conn)
@@ -156,10 +224,8 @@ def test_the_app_starts_and_the_log_names_it_once_without_what_is_in_the_list(co
         for page in ("/", "/status", "/import", "/chats", "/people", "/settings/importing", "/settings/server"):
             assert client.get(page).status_code == 200, page
     assert [r.getMessage() for r in caplog.records if r.name == "tealeaves.config"] == [
-        "filters.exclude in config.yaml can't be read, so nothing is imported until it is corrected. It is written like this: "
-        "filters: {exclude: {chats: [1234, 5678]}}",
-        "filters.history_from: 01.01.2020 in config.yaml can't be read, so nothing is imported until it is corrected. It is written "
-        "like this: filters: {history_from: 2020-01-01}"]
+        "filters.exclude and filters.history_from: 01.01.2020 in config.yaml can't be read, so nothing is imported until it is "
+        "corrected. It is written like this: filters: {exclude: {chats: [1234, 5678]}, history_from: 2020-01-01}"]
 
 
 @needs_db
@@ -168,12 +234,13 @@ def test_the_pages_show_what_to_correct(conn, config_yaml, monkeypatch):
     client = _client()
     for page in ("/", "/status", "/import"):
         text = _text(client.get(page).text)
-        assert TITLE in text and ("In config.yaml, filters.exclude has to be written like this, with your own values. Then run docker "
-                                  "compose restart. filters: exclude: chats: [1234, 5678]") in text, page
+        assert TITLE in text and ("In config.yaml, filters.exclude can't be read. Write it like this, with your own values, under the "
+                                  "one filters: of the file. What waits is imported within a minute. The id of a chat is a number, without "
+                                  "the -100 or the minus sign that some apps put in front. filters: exclude: chats: [1234, 5678]") in text, page
     config_yaml("")
     monkeypatch.setenv(SINCE, "01.01.2020")
     text = _text(client.get("/status").text)
-    assert (f"In .env, {SINCE}=01.01.2020 has to be written like this, with your own date. Then run docker compose up -d. "
+    assert (f"In .env, {SINCE}=01.01.2020 can't be read. Write it like this, with your own values, then run docker compose up -d. "
             f"{SINCE}=2020-01-01") in text
     assert "need a look" not in text  # the notice for other variables, which says that another value is used
     monkeypatch.setenv(SINCE, "2020-01-01")
@@ -269,6 +336,6 @@ def test_nothing_is_stored_by_another_way_in(conn, config_yaml, tmp_path):
     config_yaml("filters:\n  exclude: chats:[1234]\n  history_from: 2020\n")
     path = tmp_path / "result.json"
     path.write_text(json.dumps(_export()))
-    with pytest.raises(cfg.SettingError, match=r"filters.exclude in config.yaml can't be read.* filters.history_from: 2020 in config"):
+    with pytest.raises(cfg.SettingError, match="filters.exclude and filters.history_from: 2020 in config.yaml"):
         telegram_desktop.import_file(conn, path, cfg.Config.load(conn))
     assert _stored(conn) == [] and conn.execute("SELECT count(*) FROM chats").fetchone()[0] == 0

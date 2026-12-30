@@ -335,9 +335,25 @@ def get_path(d: dict, dotted: str, default: Any = None) -> Any:
     return cur
 
 
+ONCE = ("filters", "exclude", "chats", "history_from")  # an earlier one could keep a chat out (#639)
+
+
+class Repeated(list):
+    """The values of a name that a map has more than once. No setting of ONCE takes such a list."""
+
+
+yaml.SafeDumper.add_representer(Repeated, yaml.SafeDumper.represent_list)
+
+
 class _YamlLoader(yaml.SafeLoader):
     """YAML with each date and time as the text that is written, quotes or not (#635): 2020-01-01 is no date object, which
-    the settings table can't hold, and 13:30 isn't 810."""
+    the settings table can't hold, and 13:30 isn't 810. A name of ONCE that a map has more than once, of which YAML keeps the
+    last alone, has all its values, as a Repeated."""
+
+    def construct_mapping(self, node, deep=False):
+        all_of = {name: values for name in ONCE if len(values := [v for k, v in node.value if k.value == name]) > 1}
+        out = super().construct_mapping(node, deep=deep)
+        return out | {name: Repeated(self.construct_object(v, deep=True) for v in values) for name, values in all_of.items()}
 
 
 def _number(read):
@@ -500,6 +516,7 @@ def unknown_keys(data: dict) -> list[str]:
     """The keys in a config.yaml (after upgrade_old_names) that tealeaves doesn't read: a misspelling, or a key
     retired so long ago that it is no longer read as its new name."""
     known = public_keys()
+    in_open = tuple(f"{o}." for o in known if _open(o))
     out: list[str] = []
 
     def walk(d: dict, prefix: str) -> None:
@@ -507,7 +524,7 @@ def unknown_keys(data: dict) -> list[str]:
             key = f"{prefix}{k}"
             if key in known:
                 continue
-            if any(key.startswith(f"{o}.") for o in known if _open(o)):
+            if key.startswith(in_open):
                 continue
             if isinstance(v, dict) and v and any(p.startswith(f"{key}.") for p in known):
                 walk(v, key + ".")
@@ -602,18 +619,22 @@ class EnvSettings:
     retired: list[str] = field(default_factory=list)          # "OLD (now NEW)"
     unknown: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
-    unread: dict[str, str] = field(default_factory=dict)      # as names, for a value of KEEPS_OUT that can't be used
 
 
 def _env_value(dotted: str, raw: str) -> Any:
     """A variable's text as the key's value, or ValueError saying what is wrong with it."""
     default = get_path(DEFAULTS, dotted, _ABSENT)
+    keeps_out = any(_under(dotted, key) for key in KEEPS_OUT)
     if isinstance(default, str):
         return raw  # text as written: a schedule, a time zone or an address isn't read as YAML
     try:
         value = read_yaml(raw) if raw.strip() else None
     except yaml.YAMLError:
+        if keeps_out:
+            return raw
         raise ValueError("isn't valid YAML") from None
+    if keeps_out:  # used as it is, since the value that it would keep otherwise can let more in: _unread says what is wrong
+        return value
     want = {bool: "true or false", int: "a whole number", float: "a number", list: "a list such as [a, b]",
             dict: "a map such as {a: b}"}
     if default is _ABSENT or default is None or value is None:
@@ -677,10 +698,7 @@ def from_env(environ=None) -> EnvSettings:
         try:
             value = _env_value(dotted, raw)
         except ValueError as e:
-            if any(_under(dotted, key) for key in KEEPS_OUT):
-                out.unread[dotted] = name
-            else:
-                out.problems.append(f"{name} {e}")
+            out.problems.append(f"{name} {e}")
             continue
         if dotted.startswith("analysis.routes.") and value == _OLD_ROUTE:
             out.retired.append(f"{name}={_OLD_ROUTE} (now outside)")
@@ -730,14 +748,15 @@ def _warn_zone(c: "Config") -> None:
 
 def _is_chat_list(value: Any) -> bool:
     """Whether filters.exclude is unset or {chats: [ids]}. An id is a number, as Telegram's exports have it, or what
-    telegram_html.title_hash makes of a chat's name. Any other entry would match no chat."""
-    if value is None:
+    telegram_html.title_hash makes of a chat's name. Any other entry would match no chat. A name beside chats: is fine
+    while it is empty, as people: was in the example before 0.6.0."""
+    if value is None or value == []:
         return True
-    if not isinstance(value, dict) or set(value) - {"chats"}:
+    if not isinstance(value, dict) or any(v not in ([], {}) and (k, v) != ("people", None) for k, v in value.items() if k != "chats"):
         return False
     ids = value.get("chats")
     return ids is None or isinstance(ids, list) and all(
-        type(x) in (int, str) and re.fullmatch(r"[1-9][0-9]*|html-[0-9a-f]{16}", str(x)) for x in ids)
+        type(x) is int and x > 0 or type(x) is str and re.fullmatch(r"[1-9][0-9]*|html-[0-9a-f]{16}", x) for x in ids)
 
 
 def _is_start_date(value: Any) -> bool:
@@ -751,20 +770,20 @@ def _is_start_date(value: Any) -> bool:
     return False
 
 
-# What keeps chats and messages out: the key -> (whether a value can be read, one that can, its names, which in another
-# place of config.yaml set nothing: chats: beside exclude: and not under it, or exclude.chats: as one name). Nothing is
-# imported while one can't be read, as going on without it would bring in what is meant to stay out (#639, #640).
+# What keeps chats and messages out: the key -> (whether a value can be read, one that can, what a name that tealeaves
+# doesn't read has in it when it was meant to be this key). Nothing is imported while one can't be read, as going on
+# without it would bring in what is meant to stay out (#639, #640).
 A_DAY = "2020-01-01"
 KEEPS_OUT = {
-    "filters.exclude": (_is_chat_list, {"chats": [1234, 5678]}, {"exclude", "chats"}),
-    "filters.history_from": (_is_start_date, A_DAY, {"history_from"}),
+    "filters.exclude": (_is_chat_list, {"chats": [1234, 5678]}, re.compile(r"exclu|(^|\.)chats$|^filters$", re.I)),
+    "filters.history_from": (_is_start_date, A_DAY, re.compile(r"history.?from|^filters$", re.I)),
 }
 
 
 @dataclass(frozen=True)
 class Unread:
-    """A setting of KEEPS_OUT that can't be read, or filters itself. set_as is how it stands there, without the value of an
-    exclude list, as people write names in one. example is the same line as it can be read, and short is that in one line."""
+    """What config.yaml or a variable has of KEEPS_OUT that can't be read. set_as is how it stands there, without the value
+    of an exclude list, as people write names in one. example is how to write it, and short is that in one line."""
     set_as: str
     example: str
     short: str
@@ -775,38 +794,58 @@ class Unread:
                 f"imported until it is corrected. It is written like this: {self.short}")
 
 
-def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unread]:
-    """The settings of KEEPS_OUT that can't be read. file is what load_yaml gave, before what is saved and the environment
-    were set in data."""
-    def in_file(set_as: str, **example) -> Unread:
-        lines = [f"  {k}: {v}" if v == A_DAY else f"  {k}:\n    chats: {v['chats']}" for k, v in example.items()]
-        short = ", ".join(f"{k}: {v if v == A_DAY else _as_yaml(v)}" for k, v in example.items())
-        return Unread(set_as, "\n".join(["filters:", *lines]), f"filters: {{{short}}}")
+def _wrong_values(key: str, file: dict, data: dict, env: EnvSettings) -> dict[str, Any]:
+    """What is wrong when the value of key in data can't be read, {name: value}: the variables that can't, or else
+    config.yaml's key."""
+    can_read = KEEPS_OUT[key][0]
+    if can_read(get_path(data, key)):
+        return {}
+    wrong = {}
+    for k, value in env.values.items():
+        alone: dict = {}
+        set_path(alone, k, value)
+        if _under(k, key) and not can_read(get_path(alone, key)):
+            wrong[env.names[k]] = value
+    return wrong or {key: get_path(file, key)}
 
-    out = []
-    own = file.get("filters")
-    if own is not None and not isinstance(own, dict):  # such as exclude:{chats:[1234]}, without the spaces
-        out.append(in_file("filters", **{key.split(".")[1]: example for key, (_, example, _) in KEEPS_OUT.items()}))
-        own = None
-    elsewhere = [(str(k), v) for k, v in file.items() if k != "filters"]
-    elsewhere += [(path, v) for k, v in (own or {}).items() if (path := f"filters.{k}") not in KEEPS_OUT]
-    for key, (can_read, example, names) in KEEPS_OUT.items():
-        in_env = {k: name for k, name in env.names.items() if _under(k, key)}
-        wrong = {k: name for k, name in env.unread.items() if _under(k, key)}
-        misplaced = [(path, v) for path, v in elsewhere if v and names & set(path.split("."))]
-        if not wrong:
-            if not can_read(get_path(data, key)):
-                misplaced = [(key, get_path(file, key))]
-                if key in in_env or can_read(get_path(file, key)):
-                    wrong = in_env
-            elif in_env or key in saved or not misplaced:
-                continue
-        for k, name in wrong.items():
-            line = env_line(key, example) if k == key else env_line("filters.exclude.chats", example["chats"])
-            out.append(Unread(f"{name}={os.environ[name][:60]}" if example == A_DAY else name, line, line, in_env=True))
-        if not wrong:
-            path, value = misplaced[0]
-            out.append(in_file(f"{path}: {_as_yaml(value)[:60]}" if example == A_DAY else path, **{key.split(".")[1]: example}))
+
+def _misplaced(key: str, file: dict, env: EnvSettings, unknown: list[str]) -> dict[str, Any]:
+    """The names that nothing reads and that were meant to be key, {name: value}: chats: beside exclude: and not under it,
+    exclude.chats: as one name, a misspelling. One without a value in config.yaml sets nothing either way. unknown is
+    unknown_keys of file."""
+    meant = KEEPS_OUT[key][2]
+    filters = file.get("filters") if isinstance(file.get("filters"), dict) else {}
+    out = {path: get_path(file, path, file.get(path)) for path in unknown if meant.search(path)}
+    out |= {str(k): v for k, v in file.items() if _under(str(k), key)}
+    out |= {path: v for k, v in filters.items() if "." in str(k) and _under(path := f"filters.{k}", key)}
+    return {path: v for path, v in out.items() if v} | {n: None for n in env.unknown if meant.search(_env_key(n))}
+
+
+def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unread]:
+    """What can't be read of KEEPS_OUT. file is what load_yaml gave, before what is saved and the environment were set in data."""
+    out, in_file, block, line = [], [], ["filters:"], []
+    unknown = unknown_keys(file)
+    for key, (_, example, _) in KEEPS_OUT.items():
+        found = _wrong_values(key, file, data, env)
+        if not found and key not in saved and not any(_under(k, key) for k in env.names):
+            found = _misplaced(key, file, env, unknown)
+        for name in [n for n in found if n.startswith(ENV_PREFIX)]:
+            del found[name]
+            chats = name == env_name("filters.exclude.chats")
+            right = env_line("filters.exclude.chats", example["chats"]) if chats else env_line(key, example)
+            out.append(Unread(f"{name}={os.environ[name][:60]}" if example == A_DAY else name, right, right, in_env=True))
+        for name, value in found.items():
+            if any(isinstance(v, Repeated) for v in (value, *(value.values() if isinstance(value, dict) else ()))):
+                name += " (there more than once)"
+            elif example == A_DAY and name != "filters":
+                name += f": {_as_yaml(value)[:60]}"
+            in_file.append(name)
+        if found:
+            short = key.removeprefix("filters.")
+            block.append(f"  {short}: {A_DAY}" if example == A_DAY else f"  {short}:\n    chats: {example['chats']}")
+            line.append(f"{short}: {_as_yaml(example)}")
+    if in_file:  # one example for all of them, as a second filters: in the file would undo the first
+        out.insert(0, Unread(" and ".join(dict.fromkeys(in_file)), "\n".join(block), f"filters: {{{', '.join(line)}}}"))
     return out
 
 
