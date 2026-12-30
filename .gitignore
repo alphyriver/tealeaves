@@ -24,6 +24,7 @@ __pycache__/
 app/build/
 # The docs website as built (zensical.toml); a release publishes it
 /site/
+/zensical-*.toml
 /.cache/
 *.egg-info/
 .coverage

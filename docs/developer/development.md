@@ -117,6 +117,9 @@ python -m venv .venv-docs && .venv-docs/bin/pip install --require-hashes -r app/
 .venv-docs/bin/zensical build --strict    # what CI runs: fails on a broken link
 ```
 
+That makes the pages of "Next", with only the last release in the version menu. `python3 app/tools/docs_site.py config main` (or a
+release's tag) writes the settings of a website as it is published, for `zensical build -f`. See [Releasing](releasing.md#the-docs-website).
+
 A picture is written twice, one line under the other: the light one with `#gh-light-mode-only` at the end of its address, the dark one with
 `#gh-dark-mode-only`. GitHub and the website then show the one that fits. A `<picture>` can't follow the website's own
 light and dark switch, so use it only for the logo, which the website hides.

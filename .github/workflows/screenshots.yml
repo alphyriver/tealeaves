@@ -117,7 +117,13 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/docs"   # apart from the app, whose packages have other versions
           "$RUNNER_TEMP/docs/bin/pip" install --quiet --require-hashes -r requirements/docs.txt
-          (cd .. && "$RUNNER_TEMP/docs/bin/zensical" build --strict)
+          cd ..   # all three kinds of website: the release's two, as if these pages were the last release, and Next
+          for tag in main "v$(python app/tools/release.py check)"; do
+            for kind in $(python app/tools/docs_site.py config "$tag"); do
+              "$RUNNER_TEMP/docs/bin/zensical" build --strict --clean -f "zensical-$kind.toml"
+            done
+          done
+          cd app
           python -m e2e.docs_site --site ../site --out screenshots
 
       - name: Keep main's picture where only a shade nobody can see differs

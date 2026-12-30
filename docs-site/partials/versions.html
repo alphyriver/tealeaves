@@ -1,0 +1,15 @@
+{# The docs of each version, as plain links to their start pages: another version may not have this page. The list is
+   the one these pages were built with (app/tools/docs_site.py). #}
+{% set kind = config.extra.kind | d("next") %}
+{% set website = config.extra.website | d(config.site_url) %}
+{% set current = {"next": "Next", "latest": "Latest"}[kind] | d(config.extra.release) %}
+<details class="versions">
+  <summary><span class="md-visually-hidden">Version of these pages: </span>{{ current }} {% include ".icons/lucide/chevron-down.svg" %}</summary>
+  <ul>
+    <li><a href="{{ website | replace("://", "://preview.") }}"{% if kind == "next" %} aria-current="true"{% endif %}>Next <span>not released yet</span></a></li>
+    <li><a href="{{ website }}"{% if kind == "latest" %} aria-current="true"{% endif %}>Latest{% if kind == "latest" %} <span>{{ config.extra.release }}</span>{% endif %}</a></li>
+    {% for version in config.extra.versions | d([config.extra.release]) %}
+      <li><a href="{{ website | replace("://", "://v" ~ (version | replace(".", "-")) ~ ".") }}"{% if kind == "release" and version == config.extra.release %} aria-current="true"{% endif %}>{{ version }}</a></li>
+    {% endfor %}
+  </ul>
+</details>
