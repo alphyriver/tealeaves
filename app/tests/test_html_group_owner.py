@@ -7,6 +7,7 @@ import os
 import pytest
 
 from tealeaves import config as cfg
+from tealeaves import own_accounts
 from tealeaves.importers import telegram_desktop, telegram_html
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -86,5 +87,10 @@ def test_the_page_says_what_to_do_and_doing_it_works(conn, load):
     page = TestClient(app).get(f"/import/history/{res['import_id']}").text.replace("&#39;", "'")
     assert "An HTML export has names only" in page and "Account information" not in page
     res = load(GROUP + ["Kai Moreau"], names=["Sam Orlo"])  # a newer export of the chat
-    assert _owner(conn, res) is None and _mine(conn) == 1
+    # A contact can have your name, so its page asks (#550), and a yes makes the earlier messages yours too
+    assert _owner(conn, res) is None and _mine(conn) == 0
+    asked, = own_accounts.open_questions(conn)
+    own_accounts.say_yes(conn, cfg.Config.load(conn), asked["id"], asked["shown"])
+    conn.commit()
+    assert asked["name"] == "Sam Orlo" and _mine(conn) == 1
     assert _one(conn, "SELECT count(*) FROM persons WHERE display_name = 'Sam Orlo'") == 0
