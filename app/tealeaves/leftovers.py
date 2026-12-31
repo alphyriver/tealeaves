@@ -21,6 +21,15 @@ class Left:
     todo: str = ""
 
 
+def _may_have_read(models: list[str]) -> str:
+    """own, search or both, as gate.may_have_read says them."""
+    who, they, run = {("search",): ("the search model", "that model", "runs. If it is"), ("own", "search"): (
+        "your own model and the search model", "those models", "run. If one is")}.get(
+        tuple(models), ("your own model", "that model", "runs. If it is"))
+    return (f"What {who} may have read at an outside address, which can include names. The app can't tell where {they} {run} "
+            f"outside your network, what it read can't be called back from here.")
+
+
 def _any(conn, sql: str, *args) -> bool:
     return conn.execute(f"SELECT EXISTS ({sql})", args).fetchone()[0]
 
@@ -82,9 +91,7 @@ def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[st
     if been := gate.were_outside(conn, c):  # the outbound log doesn't list what these read
         out.append(Left("own_outside", "What your own models read at an outside address, which can include names. It can't "
                                        "be called back from here." if been == "did" else
-                        "What your own model may have read at an outside address, which can include names. The app "
-                        "can't tell where that model runs. If it is outside your network, what it read can't be called "
-                        "back from here."))
+                        _may_have_read(gate.may_have_read(conn, c))))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
         out.append(Left("outside", "What was already sent to an outside model, with stand-ins for the names the app found. It "
                                    "can't be called back from here."))
