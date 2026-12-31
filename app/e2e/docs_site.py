@@ -21,6 +21,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 
+from e2e import opened
 from e2e.screenshots import WIDTHS
 
 SHOTS = {"home": "", "install": "install/install/", "settings": "install/settings/", "privacy": "reference/privacy/"}
@@ -122,7 +123,7 @@ def main(argv=None) -> int:
             for scheme in ("light", "dark"):
                 context = browser.new_context(viewport={"width": w, "height": h}, color_scheme=scheme,
                                               reduced_motion="reduce")
-                page = context.new_page()
+                page = opened.follow(context.new_page())
                 at = [""]
                 where = f"{width_name}, {scheme}"
                 page.on("request", lambda r: None if r.url.startswith((*homes.values(), "data:", "blob:")) else problems.append(
@@ -131,15 +132,15 @@ def main(argv=None) -> int:
                 page.on("console", lambda m: m.type == "error" and problems.append(f"{at[0]} ({where}): {m.text}"))
                 for path in pages:
                     at[0] = f"/{path}"
-                    page.goto(home + (f"{path}/" if path else ""), wait_until="networkidle")
+                    opened.go(page, home + (f"{path}/" if path else ""))
                     wide = page.evaluate("document.scrollingElement.scrollWidth")
                     if wide > w + 1:
                         problems.append(f"/{path} ({where}): {wide}px wide")
                 for name, path in SHOTS.items():
-                    page.goto(home + path, wait_until="networkidle")
+                    opened.go(page, home + path)
                     page.screenshot(path=str(out / f"docs-{name}{'-dark' if scheme == 'dark' else ''}-{width_name}.png"))
                 at[0] = "the search"
-                page.goto(home, wait_until="networkidle")
+                opened.go(page, home)
                 if (title := page.locator("article h1").inner_text()) and not title.startswith("Quick start"):
                     problems.append(f"the front address ({where}) shows {title!r}, not the quick start")
                 if width_name == "desktop":   # Tab goes through the header from left to right
@@ -159,7 +160,8 @@ def main(argv=None) -> int:
                 page.screenshot(path=str(out / f"docs-search{'-dark' if scheme == 'dark' else ''}-{width_name}.png"))
                 for kind, address in homes.items():
                     at[0] = f"the start page of {kind}"
-                    page.goto(address, wait_until="networkidle")
+                    opened.go(page, address)
+                    page.wait_for_timeout(500)  # for what a script would ask another site for a little later
                     picture = out / f"docs-versions-{kind}{'-dark' if scheme == 'dark' else ''}-{width_name}.png"
                     problems += [f"{at[0]} ({where}): {x}" for x in version_menu(page, kind, width_name != "desktop", str(picture))]
                 if context.cookies():

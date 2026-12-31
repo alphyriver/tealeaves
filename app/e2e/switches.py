@@ -13,6 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from e2e import opened
 from e2e.motion import Checks, _sql
 from e2e.screenshots import WIDTHS, start
 
@@ -81,7 +82,7 @@ class Switches(Checks):
         names = [f"Contact {i:02}" for i in range(1, 7)]
         for name in names:
             self.switch(p, name).evaluate("(el) => el.click()")
-        p.wait_for_load_state("networkidle")
+        opened.settle(p)
         p.wait_for_timeout(500)
         self.check("six pressed at once are all saved, and all on", self.pulled(*names) == 6
                    and all(self.switch(p, n).is_checked() for n in names), self.pulled(*names))
@@ -91,12 +92,12 @@ class Switches(Checks):
         one = self.switch(p, "Contact 10")
         for _ in range(3):
             one.evaluate("(el) => el.click()")
-        p.wait_for_load_state("networkidle")
+        opened.settle(p)
         p.wait_for_timeout(500)
         self.check("three presses on one leave it on", one.is_checked() and self.pulled("Contact 10") == 1)
         for _ in range(2):
             one.evaluate("(el) => el.click()")
-        p.wait_for_load_state("networkidle")
+        opened.settle(p)
         p.wait_for_timeout(500)
         self.check("and two more leave it on still", one.is_checked() and self.pulled("Contact 10") == 1)
         p.context.close()
@@ -195,12 +196,12 @@ class Switches(Checks):
             row = p.locator("#chatlist tr", has_text="Contact 04")
             row.get_by_role("switch").set_checked(on)
             row.get_by_role("button", name="Save").click()
-            p.wait_for_load_state()
+            opened.settle(p)
             self.check(f"without scripts, Save turns it {'on' if on else 'off'}", self.pulled("Contact 04") == on)
         p.get_by_role("checkbox", name="Select Contact 04", exact=True).check()
         p.get_by_role("checkbox", name="Select Contact 06", exact=True).check()
         p.locator("#pickbar").get_by_role("button", name="Pull", exact=True).click()
-        p.wait_for_load_state()
+        opened.settle(p)
         self.check("and the bar works on the rows ticked", self.pulled("Contact 04", "Contact 06") == 2)
         p.context.close()
 
