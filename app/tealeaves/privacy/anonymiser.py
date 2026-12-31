@@ -263,13 +263,17 @@ def letters_of(text: str) -> str:
     return _SIGNS_AND_DOTS.sub("", signs_read(text)).translate(_LIKE_ASCII).lower().replace("\u03c2", "\u03c3")
 
 
-def _between(run: str, spaces: bool = True, may_go: bool = True, dots: bool = False, needs_dot: bool = False) -> str:
+def _between(run: str, spaces: bool = True, may_go: bool = True, dots: bool = False, needs_dot: bool = False,
+             joined: bool = False) -> str:
     """A pattern for any signs in the place of run, the ones between two words. spaces: False where a space or a line break
     counts only if run has one. dots: whether a single dot counts too, without a space, as "rose. Hill" can be two sentences.
-    may_go: whether signs that don't show may also be left out. needs_dot: whether one of run may not."""
+    may_go: whether signs that don't show may also be left out. needs_dot: whether one of run may not.
+    joined: whether spaces and line breaks alone don't count."""
     if dot := re.search(_DOT, run):
         before, after = (_between(signs) if signs else "" for signs in (run[:dot.start()], run[dot.end():]))
         return f"(?:{before}{_DOT}{after}|{HIDDEN}*{_DOT}{HIDDEN}*" + ("" if needs_dot else f"|[{_ANY}]+") + ")"
+    if joined and " " not in run and "\n" not in run:
+        return rf"[ \n]*[_{HIDDEN}-][{_ANY}]*"
     any_sign = f"[{_ANY}]" if spaces or " " in run or "\n" in run else "[_\xad-]"
     signs = any_sign + ("*" if may_go and run.strip(HIDDEN) == "" else "+")
     return f"(?:{signs}|{HIDDEN}*{_DOT}{HIDDEN}*)" if dots else signs
@@ -286,14 +290,16 @@ def _written_with_signs(surface: str) -> str:
 
 
 def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_written: bool = False,
-                parted: bool = False, dots: bool = True, spread: bool = False) -> NameFinder:
+                parted: bool = False, dots: bool = True, joined: bool = False,
+                spread: bool = False) -> NameFinder:
     """What finds name in the readings() of a text wherever it isn't part of a longer word. A digit beside it doesn't make it
     longer, except where the name has a digit and no more than SHORT letters, or a number that is a word of its own
     ("Block 12"). Nor does a _. Between the words of a name, any run of signs (_SIGNS) is read as any other (#649,
     #651). spaces: False for a username, or a find that is an ordinary phrase, where one written without a space isn't read
     as one with it: "call_me" is in no "call me". as_written: only with the signs that it has itself. parted: never without
     any where it has only signs that don't show, as in an "in" and a "to" with one between them. dots: whether a
-    dot can be between two words of it. spread: also with signs that don't show between its letters."""
+    dot can be between two words of it. joined: not with spaces alone in the place of another sign, as "I-Will" is in no "i will",
+    but is in "i - will". spread: also with signs that don't show between its letters."""
     flags = re.IGNORECASE if any_case else 0
     name = name if as_written else as_stored(name)
     # Not between initials alone: "P. M." and "E G" are in "3 p.m." and "e.g." then
@@ -306,7 +312,7 @@ def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_writte
     only_words = dots and not {*words_of(name)}.isdisjoint(STOPWORDS) and _reads_as_text(name)
     signs = [_between(m.group(0), spaces, not parted,
                       dots and not re.search(r"\d", name_only[m.start() - 1] + name_only[m.end()]),
-                      only_words or any(len(w) == 1 and not UNSPACED.match(w) for w in beside))
+                      only_words or any(len(w) == 1 and not UNSPACED.match(w) for w in beside), joined)
              for m, *beside in zip(between.finditer(name_only), words, words[1:])]
     written = "".join((f"{HIDDEN}*".join(map(re.escape, w)) if spread else re.escape(w)) + sign
                       for w, sign in zip(words, [*signs, ""]))
@@ -319,7 +325,7 @@ def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_writte
         written += f"(?=[ _-]{{{len(after)}}})" if " " in after else re.escape(after)
     more = {"as_written": as_written, "letters": letters_of(name),
             "spread": None if as_written or spread else
-            functools.partial(name_finder, name, any_case, spaces, parted=parted, dots=dots, spread=True)}
+            functools.partial(name_finder, name, any_case, spaces, parted=parted, dots=dots, joined=joined, spread=True)}
     if UNSPACED.search(name):
         return NameFinder(re.compile(written, flags), AS_IT_IS, **more)
     short = sum(ch.isalpha() for ch in name) <= SHORT
@@ -1227,6 +1233,7 @@ class Anonymiser:
         self._as_one: set[str] = set()  # known names in which a _ or a - is no space
         self._as_saved: set[str] = set()  # saved finds that count only with the signs they were written with
         self._no_dots: set[str] = set()  # saved finds of everyday words, which are read with the dots that they have and no others
+        self._joined: set[str] = set()  # saved finds of everyday words that count only with a sign between them that isn't a space
         self._parted: set[str] = set()  # saved finds that would be refused without the signs in them that don't show
         self._by_capitals: list[tuple[str, str, str, str]] = []  # words that are a name only by their capitals, as _surfaces
         self._written: set[tuple[str, str]] = set()  # (a known name in lower case, its stand-in)
@@ -1445,7 +1452,7 @@ class Anonymiser:
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
         # retired on the Requests page (#132) isn't matched either.
         saved: list[tuple[str, str, str, str]] = []
-        no_spaces: set[str] = set()  # those of everyday words, once written with another sign than a - or a _
+        no_spaces: set[str] = set()  # those of everyday words that were written with another sign than a - or a _
         with_spaces: set[str] = set()
         self._as_saved, self._parted, self._no_dots = set(), set(), set()
         unreadable = 0
@@ -1497,8 +1504,8 @@ class Anonymiser:
         # also a name or a find that is none of that
         ordinary = {v for v, *_x in saved
                     if not re.search(_DOT, v) and all(w in STOPWORDS or ordinary_phrase(w) for w in words_of(v))}
-        ordinary |= no_spaces - with_spaces
         self._no_dots -= names_too
+        self._joined = no_spaces - with_spaces - names_too
         self._as_one = (usernames | ordinary) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
         entries = [(f, tok, "known", "person") for f, tok in entries] + saved
@@ -1522,7 +1529,8 @@ class Anonymiser:
     def _finder(self, surface: str, tok: str, form: Callable[[str], str] = str) -> NameFinder:
         """name_finder for one of the known names, in form (apart). An everyday surname is found only as written."""
         finder = name_finder(form(surface), any_case=tok != "[NAME]", spaces=surface not in self._as_one,
-                             as_written=surface in self._as_saved, parted=surface in self._parted, dots=surface not in self._no_dots)
+                             as_written=surface in self._as_saved, parted=surface in self._parted, dots=surface not in self._no_dots,
+                             joined=surface in self._joined)
         return replace(finder, fits=_starts_with_capital) if (surface, tok) in self._need_capital else finder
 
     def _capital_finders(self) -> list[tuple[NameFinder, str, str, str]]:

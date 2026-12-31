@@ -308,6 +308,16 @@ def test_a_find_of_everyday_words_with_another_sign_leaves_the_words(conn, nobod
         f"{will}, {will}, met {will}, @{will}; {inn}, {inn}; {rose}, {rose}"
 
 
+def test_such_a_find_counts_with_a_sign_that_is_no_space(conn, nobody):
+    a = nobody()
+    tok, two = a.token_for("person", "I\u2014Will", "presidio"), a.token_for("person", "sun_-the\u3000rose", "presidio")
+    a._names = None
+    for sign in (" \u2014 ", " - ", "\u2011\t", "\u200b\u00a0", "\u2060\u2028", "-", "_"):
+        assert a.clean_text(f"ok i{sign}will, @i{sign}will, sun{sign}the rose", False)[0] == f"ok {tok}, @{tok}, {two}"
+    for text in ("i will", "i  will", "i\u00a0will", "i\nwill", "sun the rose"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+
+
 def test_a_find_that_can_be_a_name_is_found_with_any_sign(conn, nobody):
     a = nobody()
     finds = ("Grace\u2014Lee", "An\u2014Lee", "Rose\u2014Hope", "I-Will", "Pellix\u2014Will", "Hope-Garden\ufe0f")
@@ -635,14 +645,15 @@ def test_a_contact_named_like_a_number_is_replaced(conn, nobody):
 
 # ---------- how fast ----------
 
-@pytest.mark.parametrize("name", ["Ana - Hill", "- Hill", "Hill -", "Ana -- - Hill", "- -", "Ana\u200bHill", "Ana Hill", "A.Hill"])
+@pytest.mark.parametrize("name", ["Ana - Hill", "- Hill", "Hill -", "Ana -- - Hill", "- -", "Ana\u200bHill", "Ana Hill", "A.Hill", "Al.Hill"])
 def test_a_long_row_of_signs_takes_no_longer(name):
     start = time.perf_counter()
     for row in ("-" * 60_000, " " * 60_000, "- " * 30_000, "_-" * 30_000, "\u200b" * 60_000, "\n" * 60_000, "\u2013\u00a0" * 30_000, "." * 60_000, "\u200b." * 30_000,
                 "".join(EVERY_SIGN) * 400):
         assert len(an.as_stored(row + "x" + row)) < 130_000
         for text in (f"hill, ana{row}x", f"hill ana {row}hil"):
-            list(an.name_finder(name).find(an.readings(text)))
+            for joined in (False, True):
+                list(an.name_finder(name, joined=joined).find(an.readings(text)))
     assert not name_left("Person_002 " * 20_000, ["Person"])
     assert time.perf_counter() - start < 5
     assert name_left("Ana" + "-" * 60_000 + "Hill", ["Ana - Hill"])
