@@ -3,10 +3,10 @@
 Accepts a full-account export (result.json with personal_information and chats.list) or a single-chat
 export (result.json that is one chat object).
 
-Only a full export with its account information says who you are. Without that (and without me.telegram_user_id), an
-owner the database already knows is used. Only while it knows none does a one-to-one chat tell: the sender who isn't the
-chat is taken as you, and the import's page names them. A group by itself doesn't tell, and nobody is guessed: the
-page says so.
+While tealeaves doesn't know you, a full export says who you are with its account information, and an export of a one-to-one
+chat by its senders: the one who isn't the chat is taken as you, and the import's page names them. A group by itself doesn't
+tell, and nobody is guessed: the page says so. Once you are known, no export makes someone else you: where one may be from
+another account of yours, the import's page asks (own_accounts.py), and until you answer its sender is someone else.
 """
 from __future__ import annotations
 
@@ -14,14 +14,15 @@ import hashlib
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
-from .. import config as cfg, db
+from .. import config as cfg, own_accounts
 from ..privacy import own_names
-from ..privacy.forget import suppression_key
+from ..privacy.forget import is_forgotten, suppression_key
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, keep_guess, queue_post_import,
                      start_import, write_chats)
 
@@ -134,11 +135,15 @@ def parse_chat(chat: dict, tz: ZoneInfo, me_platform_id: str | None) -> ParsedCh
     )
 
 
+def account_id(data: dict) -> str | None:
+    """Whose export it is, as its account information says."""
+    info = data.get("personal_information")
+    return f"user{info['user_id']}" if info and info.get("user_id") else None
+
+
 def parse_export(data: dict, tz: ZoneInfo, configured_me_id: str | None) -> tuple[list[ParsedChat], str | None]:
-    me_id = None
-    pi = data.get("personal_information")
-    if pi and pi.get("user_id"):
-        me_id = f"user{pi['user_id']}"
+    if me_id := account_id(data):
+        pass
     elif configured_me_id:
         me_id = f"user{configured_me_id}" if not str(configured_me_id).startswith("user") else str(configured_me_id)
     if "chats" in data:
@@ -181,24 +186,63 @@ def one_to_one_owner(chats: list[ParsedChat]) -> tuple[str, ParsedChat] | None:
     return found.popitem() if len(found) == 1 else None
 
 
-def _owner(conn, chats: list[ParsedChat]) -> tuple[str | None, bool, ParsedChat | None]:
-    """(your id, apart, the chat it was inferred from) for an export that doesn't say. apart: the chats show which sender
-    is you, but an earlier import stored that sender as another person, who is left as they are: only an export or a
-    setting that names you may join two people into one."""
-    mine = {r[0] for r in conn.execute(
-        "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND person_id = %s "
-        "AND platform_user_id LIKE 'user%%'", (db.me_person_id(conn),))}
-    if mine:
-        # Nothing is inferred then: someone else's export of their own chat looks the same as one from another account of
-        # yours. mine also counts you as a member of a group where you didn't write.
-        return min(mine & {m.sender_platform_id for ch in chats for m in ch.messages} or mine), False, None
-    if (found := one_to_one_owner(chats)) is None:
-        return None, False, None
-    uid, chat = found
+@dataclass
+class Owner:
+    """Who you are in an export, as far as it can be told."""
+    id: str | None = None
+    how: str | None = None                # by what the id is known to be yours (own_accounts.HOW); None: it was yours before
+    told_by: ParsedChat | None = None     # the chat it was guessed from
+    apart: bool = False                   # the chats show which sender is you, but an earlier import stored them as someone else
+    ask: str | None = None                # a sender who may be you: the import's page asks
+    forgotten: bool = False               # the export's account is one you forgot as a person
+
+
+def _with_you(chat: ParsedChat, ids: set[str], names: set[str]) -> bool:
+    """Whether a one-to-one chat is with you, so that its other sender is your contact. names: what you are called, while no
+    id of yours is known. A contact can share your name, so it is no chat with you when you wrote in it."""
+    if chat.kind == "saved" or f"user{chat.platform_chat_id}" in ids:
+        return chat.kind != "saved"
+    return own_accounts.folded(chat.title) in names and not any(
+        own_accounts.folded(m.sender_name) in names for m in chat.messages if m.sender_platform_id != chat.counterpart_platform_id)
+
+
+def _known_owner(conn, c: cfg.Config, chats: list[ParsedChat], said: str | None) -> Owner | None:
+    """Who you are where tealeaves knows you already, or None. No other account becomes yours by its export then: it is
+    asked about, whether the account information names it (said) or its one-to-one chats show it (#550)."""
+    sure, stored = own_accounts.sure_ids(conn, c), own_accounts.handles(conn)
+    if not sure and not stored:
+        return None
+    ids = sure | {uid for uid in stored if uid.startswith("user")}
+    if said in ids:
+        return Owner(said, own_accounts.SURE if said in sure else own_accounts.EXPORT)
+    if (typed := own_accounts.typed_id(c)) is not None:
+        me = typed
+    else:  # ids also counts you as a member of a group where you didn't write
+        me = min(ids & {m.sender_platform_id for ch in chats for m in ch.messages} or ids, default=None)
+    asked = said
+    if asked is None:
+        found = one_to_one_owner([ch for ch in chats if not _with_you(ch, ids, set() if ids else own_accounts.names(conn, c))])
+        asked = found[0] if found and found[0] not in ids else None
+    return Owner(me, own_accounts.SURE if me in sure else None, ask=asked,
+                 forgotten=me is None and said is not None and is_forgotten(conn, "telegram", said))
+
+
+def _first_owner(conn, chats: list[ParsedChat], said: str | None) -> Owner:
+    """Who you are where tealeaves knows nobody yet: the export's account, or else the sender its one-to-one chats show. A
+    sender whom an earlier import stored as another person is left as they are: only an export or a setting that names you
+    may join two people into one, and the page asks first where something you added hangs on that person. Someone you said isn't
+    you isn't taken, and the import's page says so, nor is someone you forgot."""
+    uid, chat = (said, None) if said is not None else one_to_one_owner(chats) or (None, None)
+    if uid is None or own_accounts.refused(conn, uid):
+        return Owner(ask=uid)
+    if said is not None:
+        if is_forgotten(conn, "telegram", said):
+            return Owner(forgotten=True)
+        return Owner(ask=said) if own_accounts.has_yours_on_it(conn, said) else Owner(said, own_accounts.EXPORT)
     taken = {r[0] for r in conn.execute(
         "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
         ([uid, suppression_key("telegram", uid)],))}
-    return (None, uid in taken, None) if taken else (uid, False, chat)
+    return Owner(apart=uid in taken) if taken else Owner(uid, own_accounts.GUESS, chat)
 
 
 def import_file(conn, path: Path, c: cfg.Config) -> dict:
@@ -210,7 +254,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
         iid = start_import(conn, "telegram", "desktop_json", path.name, fh)
         finish_import(conn, iid, None, "duplicate", f"same file as import {dup[0]}")
         with open(path, "rb") as f:  # an import before 0.13.0 didn't keep your name (#548)
-            own_names.keep_from_export(conn, account_information(f))
+            own_names.keep_from_known_export(conn, account_information(f))
         conn.commit()
         log.info("this export was already imported (import %s); nothing to do", dup[0])
         return {"import_id": iid, "status": "duplicate", "messages_new": 0}
@@ -220,27 +264,28 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
     stats = ImportStats()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        own_names.keep_from_export(conn, data.get("personal_information"))
+        said = account_id(data)
+        own_names.keep_from_export(conn, data.get("personal_information"), sure=said in own_accounts.sure_ids(conn, c))
         conn.commit()  # before write_chats, which waits for a Forget: that can wait for these names
         tz = cfg.tz(c)
-        chats, me_id = parse_export(data, tz, c.get("me.telegram_user_id"))
-        apart, told_by = False, None
-        if me_id is None:
-            me_id, apart, told_by = _owner(conn, chats)
-            if me_id is not None:  # read again: a group's member count includes you
-                chats, me_id = parse_export(data, tz, me_id)
-        if me_id is None:
+        chats, counted = parse_export(data, tz, c.get("me.telegram_user_id"))
+        you = _known_owner(conn, c, chats, said) or _first_owner(conn, chats, said)
+        if counted is None and you.id:  # read again: a group's member count includes you
+            chats, _ = parse_export(data, tz, you.id)
+        if you.id is None:
             log.warning("no account owner id in the export and me.telegram_user_id not set: "
                         "your own messages cannot be told apart")
-        if told_by:  # kept with the import, so that its page can say who was taken as you
-            name = next((m.sender_name for m in told_by.messages if m.sender_platform_id == me_id and m.sender_name), None)
-            stats.owner_guess = {"id": me_id, "name": name, "chat": told_by.platform_chat_id, "kind": told_by.kind}
+        if told_by := you.told_by:  # kept with the import, so that its page can say who was taken as you
+            name = next((m.sender_name for m in told_by.messages if m.sender_platform_id == you.id and m.sender_name), None)
+            stats.owner_guess = {"id": you.id, "name": name, "chat": told_by.platform_chat_id, "kind": told_by.kind}
             keep_guess(conn, iid, stats.owner_guess)
-        write_chats(conn, "telegram", "desktop_json", chats, me_id, iid, c, stats)
+        write_chats(conn, "telegram", "desktop_json", chats, you.id, iid, c, stats, you.how, you.ask)
         read = [ch for ch in chats if ch.platform_chat_id in stats.chats]
-        if apart and read:
+        if you.forgotten:
+            stats.owner = "forgotten"
+        elif you.apart and read:
             stats.owner = "apart"
-        elif me_id is None and any(m.sender_platform_id not in (None, ch.counterpart_platform_id)
+        elif you.id is None and stats.asked is None and any(m.sender_platform_id not in (None, ch.counterpart_platform_id)
                                    for ch in read for m in ch.messages):
             stats.owner = "unknown"  # someone here may be you
         finish_import(conn, iid, stats, "done")

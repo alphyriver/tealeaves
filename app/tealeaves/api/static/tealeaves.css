@@ -564,6 +564,7 @@ details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .notice p:not(.title), .firstrun p:not(.title) { margin: 0.25rem 0 0; color: var(--ink-soft); }
 .notice .acts, .firstrun .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }
 .notice .acts p { min-width: 0; }  /* a long command breaks (#660) */
+.whose { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.9rem 0; }  /* whether an export is yours (#550) */
 .notice .acts pre { flex: 1 1 100%; margin: 0; padding: 0.5rem 0.75rem; background: var(--paper); }
 .firstrun { border-left-color: var(--sencha); padding: 1.25rem 1.4rem; margin-bottom: 2.25rem; }
 .firstrun .title { font-size: 1.6rem; }

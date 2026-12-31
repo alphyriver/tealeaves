@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from .. import people_actions
+from .. import own_accounts, people_actions
 from ..privacy.forget import PREFIX
 
 # Why a chat was skipped: (one, more than one, why, what decides it: its address and the words of the link)
@@ -40,6 +40,7 @@ OTHER = ("other attachment", "other attachments")
 KINDS = {"direct": ("one-to-one chat", "one-to-one chats"), "group": ("group", "groups"), "channel": ("channel", "channels"),
          "bot": ("chat with a bot", "chats with bots"), "saved": ("chat with yourself", "chats with yourself")}
 SAME_NAME_ROWS = 8
+CHAT_ROWS = 20
 
 
 def _count(n: int, words: tuple) -> str:
@@ -65,7 +66,7 @@ def _setting_day(value: str | None) -> str:
 
 def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
     """The report as the page shows it, or None for an import without one. pull: it came from Telegram itself."""
-    if not rep or rep.keys() == {"owner_guess"}:  # kept before anything was counted, by one that hasn't ended or was stopped
+    if not rep or "read" not in rep:  # kept before anything was counted, by one that hasn't ended or was stopped
         return None
     read, skipped, unread = rep.get("read") or {}, rep.get("skipped") or {}, rep.get("unread") or {}
     not_pulled, left_out = rep.get("not_pulled") or {}, rep.get("left_out") or {}
@@ -102,6 +103,26 @@ def _guess(conn, guess: dict | None) -> dict | None:
     row = conn.execute("SELECT title FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s "
                        "AND deleted_at IS NULL", (guess["chat"],)).fetchone()
     return guess | {"number": guess["id"].removeprefix("user"), "title": row and row[0]}
+
+
+def asked(conn, rep: dict | None) -> dict | None:
+    """The question whether an import's sender is you, with your answer (#550). Also for one that was stopped."""
+    q = own_accounts.question(conn, rep["asked"]) if rep and rep.get("asked") else None
+    return q and q | {"in_group": bool(rep.get("asked_in_group"))}  # another import can ask about them in the other way
+
+
+def chats_of(conn, iid: int) -> dict:
+    """The chats an import added messages to that are still here: {"only": those that hold nothing else, "shared": those with
+    messages from other imports, "more": how many aren't listed}. A chat is known by the contact's id, so someone else's chat
+    with a contact of yours lands in yours."""
+    rows = [{"id": i, "title": title, "messages": n, "others": others} for i, title, n, others in conn.execute(
+        """SELECT ch.id, ch.title, count(*) FILTER (WHERE m.import_id = %(i)s),
+                  count(*) FILTER (WHERE m.import_id IS DISTINCT FROM %(i)s)
+           FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE ch.deleted_at IS NULL AND ch.id IN (SELECT chat_id FROM messages WHERE import_id = %(i)s)
+           GROUP BY ch.id ORDER BY 3 DESC, ch.id""", {"i": iid})]
+    return {"only": [r for r in rows if not r["others"]][:CHAT_ROWS], "shared": [r for r in rows if r["others"]][:CHAT_ROWS],
+            "more": sum(max(0, sum(bool(r["others"]) == shared for r in rows) - CHAT_ROWS) for shared in (False, True))}
 
 
 def _same_name(conn, groups: list[list[int]]) -> list[dict]:

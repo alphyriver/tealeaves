@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% from "_whose.html" import answers, which, no_more %}
+{% block title %}Is {{ q.name }} also you?{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/import">Import</a>{% if iid %} / <a href="/import/history/{{ iid }}">The export</a>{% endif %}</p>{% endblock %}
+{% macro n(v, one) %}{{ "{:,}".format(v) }} {{ one }}{{ 's' if v != 1 }}{% endmacro %}
+{% block body %}
+{% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
+{% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+{% if request.query_params.get("changed") and can_edit %}<p class="bad" role="alert">What goes with {{ q.name }} changed since you opened this page, so nothing was saved. Look at the list again.</p>{% endif %}
+<p class="lede">{{ which(q) }}{% if q.answer == 'no' %} You said that they are someone else.{% endif %}</p>
+<h2>If it is you</h2>
+<ul class="prose">
+<li>{% if q.messages %}{{ n(q.messages, 'message') }} from {{ q.name }} {{ 'counts' if q.messages == 1 else 'count' }} as yours{% if q.before %}, {{ '{:,}'.format(q.before) }} of them from other imports{% endif %}.{% else %}Messages from {{ q.name }} count as yours from then on.{% endif %}</li>
+{% if q.others %}<li>{{ q.others[:-1]|join(', ') ~ ' and ' ~ q.others[-1] if q.others|length > 1 else (q.others[0][0]|upper ~ q.others[0][1:]) }} {{ 'become' if q.others|length > 1 else 'becomes' }} yours too, as {{ q.name }} is known by {{ 'them' if q.others|length > 1 else 'it' }} here.</li>{% endif %}
+{% if q.kept_out %}<li>{{ q.name }} is kept out now. These messages would be read and counted like your others.</li>{% endif %}
+{% if q.chats %}<li>{{ 'Your one-to-one chat with ' ~ q.name ~ ' becomes a chat' if q.chats == 1 else 'Your one-to-one chats with ' ~ q.name ~ ' become chats' }} with yourself.</li>{% endif %}
+{% if q.nicknames %}<li>The nicknames of {{ q.name }} become yours.</li>{% endif %}
+{% if q.saved %}<li>Life events and follow-ups saved with {{ q.name }} become yours.</li>{% endif %}
+<li>Summaries of the conversations with these messages are written again, and the figures are counted again.</li>
+{% if q.questions %}<li>{{ n(q.questions, 'question') }} about {{ q.name }} on Ask {{ 'is' if q.questions == 1 else 'are' }} deleted, with {{ 'its answer' if q.questions == 1 else 'their answers' }}.</li>{% endif %}
+<li>The entry of {{ q.name }} on the People page is deleted{% if q.lost %}, with {{ q.lost[:-1]|join(', ') ~ ' and ' ~ q.lost[-1] if q.lost|length > 1 else q.lost[0] }}{% endif %}. This can't be undone: the way back is a backup from before.</li>
+</ul>
+<h2>If it isn't</h2>
+<p class="prose">{{ q.name }} stays someone else. {{ no_more(q) }}</p>
+{% if can_edit %}{{ answers(q, here=true) }}{% endif %}
+<p><a href="{{ '/import/history/' ~ iid if iid else '/import' }}">{{ 'Decide later' if can_edit else 'Back' }}</a></p>
+{% endblock %}
