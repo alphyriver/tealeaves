@@ -157,19 +157,19 @@ def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
             conn.execute("UPDATE settings SET value = %s WHERE key = 'filters.exclude'", (Jsonb(hidden),))
 
 
-def _all_names(conn, pid: int, chat_ids: list[int]) -> set[str]:
+def _all_names(conn, pid: int, chat_ids: list[int], short: bool = False) -> set[str]:
     """Every name this person has here, read before Forget takes them away: also the titles of their one-to-one chats, what
-    an HTML export called them, and the names of whoever was merged into them."""
+    an HTML export called them, and the names of whoever was merged into them. short: also those of one character."""
     found = conn.execute(
         """SELECT unnest(display_name || coalesce(nicknames, '{}')) FROM persons WHERE id = %(p)s AND forgotten_at IS NULL
            UNION SELECT username FROM handles WHERE person_id = %(p)s
            UNION SELECT substr(platform_user_id, 6) FROM handles WHERE person_id = %(p)s AND platform_user_id LIKE 'name:%%'
            UNION SELECT title FROM chats WHERE id = ANY(%(c)s)
-           UNION SELECT o.value FROM own_names o JOIN handles h ON h.platform = 'telegram' AND h.platform_user_id = 'user' || o.user_id
+           UNION SELECT o.value FROM own_names o JOIN handles h ON h.platform = 'telegram' AND h.platform_user_id = 'user' || abs(o.user_id)
                  WHERE h.person_id = %(p)s
            UNION SELECT e->>'name' FROM person_merges, jsonb_array_elements(entries) e WHERE person_id = %(p)s""", {"p": pid, "c": chat_ids})
     names = {(n or "").strip().lstrip("@") for (n,) in found}
-    return {n for n in names if len(n) > 1 and not n.lower().startswith("unknown ")}
+    return {n for n in names if len(n) > (not short) and not n.lower().startswith("unknown ")}
 
 
 def _joined(name: str, between: str) -> str:
@@ -239,6 +239,8 @@ def forget(conn, pid: int) -> dict:
     Raises chats.Busy when an import stores one chat for longer than a page waits. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
+    from .. import config as cfg, own_accounts  # here: it reads this module while it loads
+
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
     chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
@@ -249,7 +251,7 @@ def forget(conn, pid: int) -> dict:
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
     own, own_ids = _own_chats(conn, pid)
-    names = _all_names(conn, pid, [r[0] for r in own])
+    names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)
     direct = [chat_id for chat_id, _, _, deleted in own if not deleted]
     # The conversations they were in, for the questions whose answers read them (#68), deleted below.
@@ -301,6 +303,7 @@ def forget(conn, pid: int) -> dict:
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
+    own_names.forget_names(conn, pid, every_name, own_accounts.sure_ids(conn, cfg.Config.load(conn)))
     own_names.forget_accounts(conn, [pid])  # an account of yours that you forget as a person (#548), or an export's (#550)
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
