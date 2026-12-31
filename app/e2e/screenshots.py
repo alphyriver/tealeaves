@@ -1411,9 +1411,9 @@ def main(argv=None) -> int:
         browser.close()
     server.should_exit = True
 
-    lines = ["# Screenshots on the demo seed", "", "| Page | Path | Width | File | Wider than the screen |",
+    lines = ["# Screenshots on the demo seed", "", "| Page | Path | Width | Picture | Wider than the screen |",
              "|---|---|---|---|---|"]
-    lines += [f"| {n} | `{p_}` | {wn} | {f} | {'yes' if wide else ''} |" for n, p_, wn, f, wide in rows]
+    lines += [f"| {n} | `{p_}` | {wn} | {f.removesuffix('.png')} | {'yes' if wide else ''} |" for n, p_, wn, f, wide in rows]
     if problems:
         lines += ["", "## Problems", ""] + [f"- {x}" for x in problems]
     (out / list_name("index", a.share)).write_text("\n".join(lines) + "\n")

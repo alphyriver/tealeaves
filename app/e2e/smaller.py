@@ -13,12 +13,17 @@ from pathlib import Path
 
 from PIL import Image
 
+LONGEST = 16383  # pixels, the most that a WebP can be high or wide
+
 
 def smaller(png: Path) -> int:
     """Puts a WebP in the PNG's place, once it is sure to show the same, and returns the bytes saved. The same picture gives
     the same file each time, with one version of Pillow: pyproject.toml pins it."""
     webp, was = png.with_suffix(".webp"), png.stat().st_size
     with Image.open(png) as picture:
+        if max(picture.size) > LONGEST:
+            print(f"{png.name} is {picture.height:,} pixels high, more than a WebP can be, so it stays a PNG")
+            return 0
         picture.load()
         picture.save(webp, lossless=True, exact=True, quality=75, method=4)  # exact: also the colour of what can't be seen
         with Image.open(webp) as now:
@@ -34,7 +39,7 @@ def main(argv=None) -> int:
     pictures = sorted(f for f in Path(p.parse_args(argv).out).glob("*.png") if not f.name.startswith("readme-"))
     with ThreadPoolExecutor() as at_once:
         saved = sum(at_once.map(smaller, pictures))
-    print(f"{len(pictures)} pictures are WebP now, {saved / 1e6:.1f} MB smaller together")
+    print(f"WebP now: {sum(not f.exists() for f in pictures)} of {len(pictures)} pictures, {saved / 1e6:.1f} MB smaller together")
     return 0
 
 

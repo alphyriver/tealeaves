@@ -282,16 +282,20 @@ jobs:
             before=$(git -C "$work" rev-parse HEAD)
 
             # What differs from main's pictures, by the hash git already has of each: no picture of main's is fetched.
-            unset was && declare -A was=()
+            unset was before_of && declare -A was=() before_of=()
             while read -r _ _ blob file; do
               if [[ $file =~ $plain ]]; then was[$file]=$blob; fi
             done < <(git -C "$work" ls-tree HEAD:main 2>/dev/null)
-            changed=() new=() gone=()
+            changed=() new=() gone=() kinds=()
             for i in "${!files[@]}"; do
-              file=${files[i]}
-              if [ -z "${was[$file]:-}" ]; then new+=("$file")
-              elif [ "${was[$file]}" != "${blobs[i]}" ]; then changed+=("$file"); fi
-              unset 'was[$file]'
+              file=${files[i]} there=${files[i]}
+              if [ -z "${was[$file]:-}" ]; then   # main can have the other kind: a PNG until its first run after #597
+                case "$file" in *.webp) there=${file%.webp}.png ;; *) there=${file%.png}.webp ;; esac
+              fi
+              if [ -z "${was[$there]:-}" ]; then new+=("$file"); continue; fi
+              if [ "${was[$there]}" != "${blobs[i]}" ]; then changed+=("$file") before_of[$file]=$there; fi
+              [ "$there" = "$file" ] || kinds+=("$there")
+              unset 'was[$there]'
             done
             while read -r file; do
               if [ -n "$file" ] && [ -f "screenshots/$(list_of "$file")" ]; then gone+=("$file"); fi
@@ -309,7 +313,7 @@ jobs:
             git -C "$work" read-tree HEAD
             mkdir -p "$work/$name"
             if [ "$name" = main ]; then
-              for file in "${gone[@]}"; do git -C "$work" rm -fq --cached -- "main/$file"; done
+              for file in "${gone[@]}" "${kinds[@]}"; do git -C "$work" rm -fq --cached -- "main/$file"; done
               cp "${paths[@]}" screenshots/*.md "$work/main/"
               if [ -f screenshots/main-commit.txt ]; then cp screenshots/main-commit.txt "$work/main/"; fi
             else
@@ -321,7 +325,7 @@ jobs:
               for file in "${changed[@]}" "${new[@]}"; do cp "screenshots/$file" "$work/$name/"; done
               { printf '# %s against main: %s\n\n%s\n\n| Picture | Before | After |\n|---|---|---|\n' "$name" "$count" "$note"
                 for file in "${changed[@]}"; do
-                  printf '| %s | <img src="../main/%s" width="400"> | <img src="%s" width="400"> |\n' "${file%.*}" "$file" "$file"
+                  printf '| %s | <img src="../main/%s" width="400"> | <img src="%s" width="400"> |\n' "${file%.*}" "${before_of[$file]}" "$file"
                 done
                 for file in "${new[@]}"; do printf '| %s | new | <img src="%s" width="400"> |\n' "${file%.*}" "$file"; done
                 for file in "${gone[@]}"; do printf '| %s | <img src="../main/%s" width="400"> | gone |\n' "${file%.*}" "$file"; done
@@ -336,7 +340,7 @@ jobs:
               { printf '### Pictures against main: %s\n\n%s\n\n' "$count" "$note"
                 printf '[The folder](https://github.com/%s/tree/%s/%s)\n\n' "$repo" "$sha" "$name"
                 was_at="https://github.com/$repo/blob/$before/main" is_at="https://github.com/$repo/blob/$sha/$name"
-                for file in "${changed[@]}"; do printf -- '- %s: [before](%s), [after](%s)\n' "${file%.*}" "$was_at/$file" "$is_at/$file"; done
+                for file in "${changed[@]}"; do printf -- '- %s: [before](%s), [after](%s)\n' "${file%.*}" "$was_at/${before_of[$file]}" "$is_at/$file"; done
                 for file in "${new[@]}"; do printf -- '- %s: [new](%s)\n' "${file%.*}" "$is_at/$file"; done
                 for file in "${gone[@]}"; do printf -- '- %s: gone, [before](%s)\n' "${file%.*}" "$was_at/$file"; done
               } >> "$GITHUB_STEP_SUMMARY"

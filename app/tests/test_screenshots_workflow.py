@@ -358,6 +358,46 @@ def test_webp_pictures_are_saved_in_place_of_the_pngs(shots):
     assert '| people | <img src="../main/people.webp" width="400"> | <img src="people.webp" width="400"> |' in readme
 
 
+def test_a_change_is_one_change_also_where_main_has_the_other_kind_of_file(shots):
+    """Side by side, and not one new and one gone. Main keeps one of the two, also of a check that stopped early."""
+    said = shots.save({"people.webp": "2", "chats": "1", "you": "1"}, pr="7")
+    assert "1 changed, 0 new, 0 gone" in said and "main/people.png), [after]" in said and "pr-7/people.webp)" in said
+    readme = shots.git("-C", str(shots.repo), "show", "main:pr-7/README.md")
+    assert '| people | <img src="../main/people.png" width="400"> | <img src="people.webp" width="400"> |' in readme
+    shots.save({"motion-fold": "1", "people": "1", "chats": "1"})
+    shots.save({"motion-fold.webp": "1b", "people.webp": "1b", "chats": "1"}, stopped=("motion",))
+    assert shots.folder("main") == ["chats.png", "motion-fold.webp", "people.webp"]
+    assert "0 new, 0 gone" in shots.save({"motion-fold": "1", "people": "1", "chats": "1"}, pr="8")  # an older run, once more
+
+
+def test_a_picture_too_high_for_webp_stays_a_png(tmp_path, capsys):
+    was = _picture(tmp_path / "people.png", size=(4, smaller.LONGEST + 1))
+    _picture(tmp_path / "you.png", size=(4, smaller.LONGEST))
+    assert smaller.main(["--out", str(tmp_path)]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["people.png", "you.webp"] and (tmp_path / "people.png").read_bytes() == was
+    said = capsys.readouterr().out
+    assert "people.png is 16,384 pixels high" in said and "WebP now: 1 of 2 pictures" in said
+
+
+def test_every_part_with_pictures_makes_them_smaller_before_it_compares_them():
+    steps = [s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["parts"]["steps"] if "python -m e2e." in str(s.get("run"))]
+    last, compare = steps[-2:]
+    assert last["run"] == "python -m e2e.smaller --out screenshots" and compare["run"] == "python -m e2e.unchanged --out screenshots"
+    assert last["if"] == compare["if"] and "continue-on-error" not in last
+
+
+@pytest.mark.parametrize("ref, left", [("refs/heads/main", "people.webp"), ("refs/pull/7/merge", "people.png")])
+def test_on_main_a_png_makes_way_and_elsewhere_it_comes_back(shots, tmp_path, monkeypatch, ref, left):
+    git, out = unchanged._git, tmp_path / "taken"
+    monkeypatch.setattr(unchanged, "_git", lambda *a, **kw: git(*(str(shots.repo) if str(x).startswith("https://") else x for x in a), **kw))
+    monkeypatch.setattr(unchanged, "alike", lambda was, now: True)
+    monkeypatch.setenv("GITHUB_REF", ref)
+    out.mkdir()
+    (out / "people.webp").write_text("1, smaller")
+    unchanged.main(["--out", str(out)])
+    assert [p.name for p in out.iterdir()] == [left]
+
+
 def test_without_a_folder_main_every_picture_stays_as_it_was_taken(tmp_path):
     empty = Shots(tmp_path)
     main = tmp_path / "main"
