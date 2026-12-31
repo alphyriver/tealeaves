@@ -48,7 +48,7 @@ def _settings(request: Request, section: str, index: bool):
     fields = {f.key: f for r in sec.rows for f in r.fields}
     changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
                      "yaml": settings_page.words(fields[key], theirs)}
-               for key, theirs in settings_page.changed_here(c, cfg.load_yaml(), sources, sec).items()}
+               for key, theirs in settings_page.changed_here(c, cfg.yaml_alone(), sources, sec).items()}
     r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page,
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
                summaries={s.id: settings_page.summary(s, c, telegram, reader, known) for s in settings_page.SECTIONS},
@@ -276,7 +276,7 @@ async def reset_settings(request: Request, section: str, key: str = ""):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
-        changes = settings_page.changed_here(c, cfg.load_yaml(), sources, sec)
+        changes = settings_page.changed_here(c, cfg.yaml_alone(), sources, sec)
         if key:
             changes = {k: v for k, v in changes.items() if k == key}
         changes = {k: v for k, v in changes.items() if not (k in settings_page.CONFIRM and demo_off.reason("rewrite"))}

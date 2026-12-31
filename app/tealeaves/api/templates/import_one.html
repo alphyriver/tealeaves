@@ -45,7 +45,7 @@
 {%- if g.kind == 'saved' %} your Saved Messages.
 {%- elif g.title %} your chat with {{ g.title }}, as the other sender there.
 {%- else %} a chat that isn't here any more.{% endif %}</p>
-<p class="prose">Not you? Then this export was someone else's. Deleting its chats removes their messages, but that sender stays counted as you. For now only <a href="{{ source().url|replace('/tree/', '/blob/') if '/tree/' in source().url else source().url ~ '/blob/main' }}/docs/guides/importing.md#if-someone-else-was-taken-as-you" rel="noreferrer">starting again with an empty database</a> undoes that.</p>
+<p class="prose">Not you? Then this export was someone else's. Deleting its chats removes their messages, but that sender stays counted as you. For now only <a href="{{ docs('guides/importing.md#if-someone-else-was-taken-as-you') }}" rel="noreferrer">starting again with an empty database</a> undoes that.</p>
 </section>{% endif %}
 
 {% if asked %}{% set q = asked %}<section data-key="whose" id="whose">

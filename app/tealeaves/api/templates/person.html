@@ -216,7 +216,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if has_readings %}{% set reader = p.reader %}{% set rd = p.readings %}{% set cl = rd.closeness if rd else none %}
 <section class="wide" id="readings">
 <h2>How the models read them</h2>
-<p class="key">How {{ p.name }} writes to you, as the models read it, not who they are.{% if rd or p.tie %} Closeness and the five traits are read from the summaries of your conversations. The {{ reader }} model reads every person you track{% if rd and rd.reviewer %}; the reviewing model read the same summaries through the MCP server, with stand-ins in place of every name ({{ rd.reviewer_model }}, as it reported itself){% endif %}.{% endif %}</p>
+<p class="key">How {{ p.name }} writes to you, as the models read it, not who they are.{% if rd or p.tie %} Closeness and the five traits are read from the summaries of your conversations. The {{ reader }} model reads every person you track{% if rd and rd.reviewer %}; the reviewing model read the same summaries through the MCP server, with stand-ins for the names the app finds ({{ rd.reviewer_model }}, as it reported itself){% endif %}.{% endif %}</p>
 {% set cl_shown = (cl.local if cl.local is not none else cl.reviewer) if cl else none %}
 <details class="phonefold" open data-fold-below="760"><summary>Show {{ [
     ('closeness (%g of 7)'|format(cl_shown|round(1))) if cl_shown is not none else '',

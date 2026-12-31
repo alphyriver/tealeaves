@@ -34,7 +34,7 @@ step is only here. Status says at any time which parts are ready, and what the o
     made.
 
 **What leaves your server:** nothing from your chats, until you connect something. The app sends no telemetry, and an outside
-model or an AI client gets only what you set it up for, with names replaced.
+model or an AI client gets only what you set it up for, with stand-ins for the names the app finds. A name [can be missed](../reference/privacy.md#known-limits).
 [Every outside connection](../reference/privacy.md#every-outside-connection) has the whole list, downloads included.
 
 If something looks different, see [troubleshooting](../guides/troubleshooting.md). After that, each part has its own guide:

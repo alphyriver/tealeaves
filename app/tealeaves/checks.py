@@ -14,7 +14,7 @@ answer records the model, prompt version and MCP token. tealeaves doesn't ask yo
 
 The tables stay on this server: they aren't readable by the Grafana role and Forget deletes every item that shows the
 forgotten person. Only the MCP check tools serve anything from them, to a token allowed to label checks: the
-conversation and summaries of a reviewing model batch's items, with stand-ins in place of every name, never a subject line.
+conversation and summaries of a reviewing model batch's items, with stand-ins for the names the app finds, never a subject line.
 """
 from __future__ import annotations
 

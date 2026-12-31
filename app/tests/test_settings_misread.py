@@ -151,13 +151,13 @@ def test_a_name_of_your_own_may_have_dots(config_yaml):
     ("analysis:\n  session_gap_hours: 4\n  session_gap_hours: 5\n", "analysis.session_gap_hours"),
     ("timezone: UTC\nanalysis: {topics_max: 5, topics_max: 6}\ntimezone: UTC\n", "analysis.topics_max, timezone"),
     ("llm: {model_server: {ids: {a: b, a: c}}}\n", "llm.model_server.ids.a"),
-    ("analysis: {claude: {enabled: false, enabled: false}}\n", "analysis.claude.enabled"),
+    ("analysis: {claude: {enabled: false}, claude: {enabled: false}}\n", "analysis.claude"),
     ("import: {schedule: 0 3 * * *}\nimport: {platforms: {telegram: {selection: only}}}\n", "import")])
 def test_a_name_that_is_there_twice_is_named_in_the_log_once(config_yaml, monkeypatch, caplog, text, named):
     monkeypatch.setattr(cfg, "_warned_old_names", True)
     config_yaml(text)
     assert cfg.Config.load().unread == [] and cfg.Config.load().unread == []
-    (said,) = _said(caplog)
+    (said,) = [line for line in _said(caplog) if "counts as" not in line]  # which test_settings_read_strictly.py looks at
     assert f"only the last of each is read: {named}. " in said
 
 
