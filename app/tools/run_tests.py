@@ -19,8 +19,13 @@ APP = Path(__file__).resolve().parents[1]
 # After the others, one at a time: the first reads how far the whole server has written, and the second drops a database
 # while every migrate() looks at all of them.
 ALONE = {"test_settings_writes.py", "test_cov_db.py"}
-SECONDS = {"test_check_status.py": 54, "test_run_pins.py": 31, "test_person_order.py": 20, "test_names_train.py": 15,
-           "test_danger_style.py": 14, "test_cov_cli.py": 13, "test_ask.py": 11}  # the slow ones; the rest go by size
+SECONDS = {"test_models_on_your_network.py": 60, "test_status_steps.py": 48, "test_settings_read_strictly.py": 40,
+           "test_long_lists.py": 33, "test_person_order.py": 28, "test_model_missing.py": 27, "test_follow_ups.py": 27,
+           "test_model_test.py": 26, "test_cov_cli.py": 26, "test_whose_export.py": 26, "test_check_status.py": 26,
+           "test_names_train.py": 26, "test_gone_stays_gone.py": 24, "test_model_download.py": 22, "test_run_pins.py": 21,
+           "test_every_check.py": 19, "test_demo_notice.py": 18, "test_backups.py": 17, "test_overview.py": 16,
+           "test_check_jobs.py": 16, "test_ask.py": 14, "test_cov_desktop_import.py": 12, "test_chats_page.py": 12,
+           "test_people_selection.py": 12, "test_sign_in.py": 12}  # the slow ones, as measured for #671; the rest go by size
 
 
 def split(files: list[Path], shards: int) -> list[list[Path]]:

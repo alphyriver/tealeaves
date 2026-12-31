@@ -57,15 +57,6 @@ def test_stand_ins_leave_no_tracked_name():
     assert not any(part in text for part in ("Mei Ling", "Darren", "Priya", "Tan", "Koh", "Nair"))
 
 
-@pytest.fixture()
-def seeded(conn, tmp_path, monkeypatch):
-    from cryptography.fernet import Fernet
-    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
-    from tealeaves.demo import seed
-    return seed()
-
-
 @needs_db
 def test_the_demo_shows_each_conversation_with_its_own_summary_and_messages(seeded, conn):
     from fastapi.testclient import TestClient
