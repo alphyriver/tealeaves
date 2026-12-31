@@ -155,10 +155,12 @@ def preview(conn, chat_id: int) -> dict | None:
            FROM chats ch WHERE ch.id = %s""", (chat_id,)).fetchone()
     if not row:
         return None
+    from .privacy import own_names
+
     people = _people_only_here(conn, chat_id, db.me_person_id(conn))
     return {"id": row[0], "title": row[1], "kind": row[2], "platform": row[3], "messages": row[4],
             "sessions": row[5], "findings": row[6], "sources": row[7] or "", "follow_ups": row[8],
-            "people": [p[1] for p in people]}
+            "people": [p[1] for p in people], "asked": own_names.asked_about(conn, [p[0] for p in people])}
 
 
 def _forget_readings(conn, chat_id: int, session_ids: list[int]) -> list[int]:
@@ -194,7 +196,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     VictoriaMetrics series are the caller's to remove, after commit) and counts for the message shown
     afterwards. Raises LookupError if the chat does not exist, and Busy when an import doesn't let go of it.
     """
-    from .privacy import forget
+    from .privacy import forget, own_names
 
     hold_people(conn, alone=True, wait_s=PAGE_WAITS_S)
     row = conn.execute("SELECT platform, platform_chat_id, kind FROM chats WHERE id = %s", (chat_id,)).fetchone()
@@ -253,6 +255,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         forget.hash_chat_ids(conn, {(platform, platform_chat_id)})
 
     if people:
+        own_names.forget_accounts(conn, people, but_asked=True)  # from an export of their account (#550): no foreign key takes them
         # Handles, pseudonyms, findings, rollups and annotations cascade from persons.
         conn.execute("DELETE FROM persons WHERE id = ANY(%s)", (people,))
 
