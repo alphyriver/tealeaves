@@ -78,7 +78,8 @@ def test_rows_change_for_enlarged_text_alone():
     nothing moves from 320 px on, nor from 761 px, where the menu stands beside the page (#660)."""
     css = _css()
     phone, twice, wide = (float(w) * 16 for w in re.findall(r"@container page \(max-width: ([\d.]+)rem\)", css))
-    assert twice < phone < 320 - 2 * 20
+    assert twice < phone < 320 - 2 * 24  # where you sign in, the page has 1.5rem at each side and is 30rem wide at most
+    assert wide < (30 - 2 * 1.5) * 16 and "main.door { border-left: 0; max-width: 30rem; margin: 0 auto; padding: 3.5rem 1.5rem 4rem; }" in css
     assert re.search(r"@media \(min-width: 761px\) \{[^\n]*\n  @container page", css) and wide < 761 - 15 * 16 - 2 * 0.04 * 761 - 1
     assert "container: page / inline-size; padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem;" in css
     assert "display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh;" in css

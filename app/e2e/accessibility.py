@@ -4,7 +4,7 @@
 
 On each page of e2e/screenshots.py, in light and dark, on a desktop and a phone: axe-core's rules for WCAG 2.2 A and AA
 and its best practices, among them contrast, labels and the size of what is pressed. On top of those, that nothing is
-wider than the screen at six widths, also with a wider font than this computer's, nor on a phone with text at 150 and 200%, where
+wider than the screen at six widths, also with a wider font than this computer's, nor on a phone or beside the menu with text at 150 and 200%, where
 no text is crushed beside something else, all of it has grown and the name at the top stays clear of the Menu button, that every
 table has a name, and that Tab reaches every control, each with a ring around it and in view. Prints each check, writes
 accessibility.md, and fails if a check does.
@@ -24,6 +24,8 @@ from e2e.screenshots import TEXT_SIZE, WIDTHS, arrange, pages, prepare, start
 # at 400%.
 NARROW = (320, 360, 375, 390, 412, 640)
 ENLARGED = ("150%", "200%")  # the sizes that text is set to on the phone's width and the narrowest, 200% last
+# And on a wide screen, where the menu stays beside the page. At 200% the pages of a person and of Apps are still wider (#670).
+ENLARGED_WIDE = ((1024, "150%", ()), (1280, "200%", ("person", "apps", "demo-person", "demo-apps")))
 
 AXE = """async () => (await axe.run(document, {resultTypes: ['violations'], runOnly: {type: 'tag',
     values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']}})).violations
@@ -59,17 +61,18 @@ CRAMPED = """() => [...document.querySelectorAll('.tag')].filter((t) => { const 
 
 # Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page with room
 # to spare, more than three lines in a column narrower than six of their letters are tall, and words that run out of their own
-# column. Left out are code and addresses, which break anywhere, and words with hyphens of their own.
+# column, button or tag. Left out are code and addresses, which break anywhere, words with hyphens of their own, and what a
+# screen reader skips, such as the years under a figure. It doesn't see one text drawn over another.
 CRUSHED = """() => { const main = document.querySelector('main'), css = getComputedStyle(main), out = new Map(), range = document.createRange();
   const room = main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
   const say = (e, why) => out.has(e) || out.set(e, `${why}: ${e.outerHTML.slice(0, 90)}`);
   const lines = (rects) => new Set(rects.map((r) => Math.round(r.top))).size;
   const texts = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
   while (texts.nextNode()) { const node = texts.currentNode, own = node.parentElement, look = getComputedStyle(own);
-    if (!node.data.trim() || !own.checkVisibility() || look.hyphens === 'auto'
+    if (!node.data.trim() || !own.checkVisibility()
       || own.closest('code, pre, svg, option, select, textarea, script, .visually-hidden, [aria-hidden=true]')) continue;
     let column = own;
-    while (getComputedStyle(column).display.startsWith('inline') && column !== main) column = column.parentElement;
+    while (['inline', 'contents'].includes(getComputedStyle(column).display) && column !== main) column = column.parentElement;
     const box = column.getBoundingClientRect(), size = parseFloat(look.fontSize), all = [];
     if (box.width < 2) continue;  // kept for a screen reader alone
     for (const m of node.data.matchAll(/\\S+/g)) {
@@ -77,7 +80,7 @@ CRUSHED = """() => { const main = document.querySelector('main'), css = getCompu
       const parts = [...range.getClientRects()].filter((r) => r.width), right = Math.max(...parts.map((r) => r.right));
       all.push(...parts);
       if (right > box.right + 1.5 && getComputedStyle(column).overflowX === 'visible') say(column, `${Math.round(right - box.right)} px outside`);
-      if (/^["(“‘]*\\p{L}{3,14}[.,;:!?)"”’…]*$/u.test(m[0]) && lines(parts) > 1 && parts.reduce((sum, r) => sum + r.width, 0) < 0.85 * room)
+      if (look.hyphens !== 'auto' && /^["(“‘]*\\p{L}[\\p{L}'’]{2,13}[.,;:!?)"”’…]*$/u.test(m[0]) && lines(parts) > 1 && parts.reduce((sum, r) => sum + r.width, 0) < 0.85 * room)
         say(own, `${m[0]} in pieces`);
     }
     if (lines(all) > 3 && box.width < Math.min(6 * size, room / 2)) say(column, `${Math.round(box.width)} px wide`); }
@@ -169,7 +172,7 @@ class Accessibility(Checks):
 
     def one_page(self, name: str, path: str, setup: dict, session: str | None) -> None:
         self.where = name
-        found, wide, nameless, wider, uneven, enlarged, crushed, small, cramped = [], {}, [], {}, [], {}, {}, [], []
+        found, wide, nameless, wider, uneven, enlarged, crushed, small, cramped, larger = [], {}, [], {}, [], {}, {}, [], [], {}
         for width in WIDTHS:
             p = self.open(width, path, setup, session)
             found += [f"{width}, {f}" for f in self.rules(p)]
@@ -177,6 +180,12 @@ class Accessibility(Checks):
             uneven += [f"{width}: {u}" for u in p.evaluate(UNEVEN)]
             if width == "desktop":
                 keys = self.tabbing(p)
+                for w, size, known in ENLARGED_WIDE:
+                    p.evaluate(TEXT_SIZE, size)
+                    p.set_viewport_size({"width": w, "height": WIDTHS["desktop"][1]})
+                    if not name.startswith(known) and (over := p.evaluate(TOO_WIDE)):
+                        larger[f"{w} px, {size}"] = over
+                p.evaluate(TEXT_SIZE, "")
             else:
                 p.evaluate(SIZES)
                 for size in ENLARGED:
@@ -201,6 +210,7 @@ class Accessibility(Checks):
         self.check("nothing is wider than the screen, from 320 px", wide == {}, wide)
         self.check("nor with a font a tenth wider", wider == {}, wider)
         self.check("nor on a phone with text at 150 and 200%", enlarged == {}, enlarged)
+        self.check("nor beside the menu on a wide screen", larger == {}, larger)
         self.check("where no text is crushed beside something", crushed == {}, crushed)
         self.check("where all text grows with it", small == [], [len(small), *small[:4]])
         self.check("and a tag on two lines can be read", cramped == [], cramped[:4])
@@ -227,10 +237,10 @@ class Accessibility(Checks):
         p.context.close()
 
     def the_header(self) -> None:
-        """The name and the Menu button beside each other, at the ordinary size and with text at 200% (#660)."""
+        """The name and the Menu button beside each other, at the ordinary size and with larger text (#660)."""
         self.where = "every page"
         p = self.open("phone", "/people", {}, self.session)
-        for size in ("100%", "200%"):
+        for size in ("100%", *ENLARGED):
             p.evaluate(TEXT_SIZE, size)
             touching = {}
             for opened in (False, True):
