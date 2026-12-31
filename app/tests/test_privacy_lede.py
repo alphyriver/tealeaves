@@ -145,6 +145,8 @@ def test_nothing_says_that_no_name_ever_goes_out():
 @needs_db
 @pytest.mark.parametrize("path", ["/apps", "/requests/checks"])
 def test_the_short_line_links_to_what_can_be_missed(conn, key, path):
-    assert "/docs/reference/privacy.md#known-limits" in _page(path)
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    assert "/docs/reference/privacy.md#known-limits" in TestClient(app).get(path).text
     docs = pathlib.Path(__file__).parents[2] / "docs" / "reference" / "privacy.md"
     assert "\n### Known limits\n" in docs.read_text()

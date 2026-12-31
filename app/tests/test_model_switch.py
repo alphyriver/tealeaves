@@ -315,7 +315,7 @@ def test_what_goes_to_the_outside_model_with_them_is_said_with_its_cost(conn, ga
     _set(conn, analysis__routes__topics="local", analysis__routes__person_labels="local")
     assert "Your own profile goes to the outside model" in _page("/settings/models")
     monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
-    assert "each request can cost money" in _words(_client().post("/settings/models/again").text)
+    assert "Each request can cost money" in _words(_client().post("/settings/models/again").text)
 
 
 def test_a_job_left_over_when_the_old_model_is_back_queues_nothing(conn, gateway, chat):
