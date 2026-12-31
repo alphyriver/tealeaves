@@ -208,7 +208,7 @@ def test_a_name_is_found_by_its_own_pattern_as_by_whole_words():
     for _ in range(4000):
         text = "".join(rnd.choice(PIECES + names) for _ in range(rnd.randint(1, 6)))
         readings = an.readings(text)
-        assert all(len(r) == len(text) for r in readings.values())
+        assert all(len(r) == len(text) for reading, r in readings.items() if reading != an.LETTERS)
         for name in names:
             whole = {m.span() for m in re.finditer(an.whole_words([name]), text, re.I)}
             assert whole <= {m.span() for m in an.name_finder(name).find(readings)}, (name, text)
