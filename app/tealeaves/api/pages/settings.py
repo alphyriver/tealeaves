@@ -183,7 +183,7 @@ async def save_settings(request: Request, section: str):
                     if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
                         continue
                     val = settings_page.parse(f, settings_page.submitted(f, form), now)
-                    if val != now or settings_page.unread(c, f):
+                    if settings_page.to_save(c, f, val, now, form):
                         changes[f.key] = val
         except settings_page.Invalid as e:
             return _go(f"/settings/{section}?error={quote_plus(str(e))}", "/settings")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import pytest
 import yaml
@@ -264,7 +265,7 @@ def test_a_pull_stops_before_it_asks_telegram_for_anything(conn, config_yaml, mo
 
 BOTS = "filters.include_bots"
 UNREAD = 'data-savebar="unread">'
-ELSEWHERE = "Nothing is imported, because a setting can't be read. Status says what to correct."
+ELSEWHERE = "Nothing is imported, because a setting has to be corrected. Status says which."
 IN_SETTINGS = "Bots: {} in config.yaml can't be read, so nothing is imported. Save the box as you want it, or correct the file."
 
 
@@ -329,17 +330,16 @@ def test_a_switch_in_the_environment_is_corrected_there(conn, config_yaml, monke
     monkeypatch.setenv(BOT := "TEALEAVES__FILTERS__INCLUDE_BOT", "false")
     cfg.set_ui_setting(conn, BOTS, True)
     conn.commit()
-    said = f"{BOT}=false in the environment is no setting, but it looks like {BOTS}, which is true."
+    said = f"{BOT}=false in the environment looks like a misspelled {BOTS}, which is true."
+    line = f"{BOT}=false looks like a misspelled {BOTS} , so nothing is imported. Correct it"
     client.post("/settings/importing", data={"filters.group_size_limit": "50", BOTS: "on"})
     page = client.get("/settings/importing").text
-    assert (f"{said} So nothing is imported, and the box is unticked here. Rename that line or take it out, or save the box "
-            "unticked.") in _text(page) and not _bots(page) and "Bots: off here" not in _text(page)
+    assert f"{line}, or save the box unticked." in _text(page) and not _bots(page) and "Bots: off here" not in _text(page)
     status = _text(client.get("/status").text)
     assert (f"Nothing is imported, because a setting seems to be misspelled. {said} Going on could bring in what that line is meant to "
-            "keep out. Rename it or take it out, then run docker compose up -d.") in status and "match no setting" not in status
+            "keep out. Correct it or take it out, then run docker compose up -d.") in status and "match no setting" not in status
     monkeypatch.setenv(cfg.env_name(BOTS), "true")  # which locks the box
-    assert f"{said} So nothing is imported, and the box is unticked here. Rename that line or take it out." in _text(
-        client.get("/settings/importing").text)
+    assert f"{line}." in _text(client.get("/settings/importing").text)
     monkeypatch.delenv(cfg.env_name(BOTS))
     client.post("/settings/importing", data={"filters.group_size_limit": "50"})
     conn.rollback()
@@ -349,12 +349,12 @@ def test_a_switch_in_the_environment_is_corrected_there(conn, config_yaml, monke
 @needs_db
 def test_a_misspelled_line_of_the_file_is_named_and_gone_with_a_save(conn, config_yaml, caplog):
     config_yaml("filters: {include_bots: true, include_bot: false}\n")
-    said = f"filters.include_bot: false in config.yaml is no setting, but it looks like {BOTS}, which is true."
+    said = f"filters.include_bot: false in config.yaml looks like a misspelled {BOTS}, which is true."
     client = _client()
     page = client.get("/settings/importing").text
-    assert (f"{said} So nothing is imported, and the box is unticked here. Rename that line or take it out, or save the box as you "
-            "want it.") in _text(page) and not _bots(page)
-    assert f"{said} Nothing is imported until that line is renamed or taken out." in _said(caplog)
+    assert f"filters.include_bot: false looks like a misspelled {BOTS} , so nothing is imported. Correct it, or save the box." in _text(
+        page) and not _bots(page)
+    assert f"{said} Nothing is imported until that line is corrected or taken out." in _said(caplog)
     for path in ("/", "/status", "/import"):
         assert f"{said} Going on could bring in" in _text(client.get(path).text), path
     client.post("/settings/importing", data={"filters.group_size_limit": "50"})
@@ -366,7 +366,7 @@ def test_a_misspelled_line_of_the_file_is_named_and_gone_with_a_save(conn, confi
     ("filters: {include_bots: true}\n", {"FILTERS__INCLUDE_BOT": "false"}, "TEALEAVES__FILTERS__INCLUDE_BOT=false"),
     ("filters: {include_bots: true}\n", {"FILTERS__BOTS": "no"}, "TEALEAVES__FILTERS__BOTS=no"),
     ("filters: {include_bots: true}\n", {"INCLUDE_BOTS": "'false'"}, "TEALEAVES__INCLUDE_BOTS='false'"),
-    ("filters: {include_bots: true}\n", {"FILTERS_INCLUDE_BOTS": "{a"}, "TEALEAVES__FILTERS_INCLUDE_BOTS={a"),
+    ("filters: {include_bots: true}\n", {"FILTERS_INCLUDE_BOTS": "{a"}, "TEALEAVES__FILTERS_INCLUDE_BOTS"),
     ("filters: {include_channels: true, include_chanels: false}\n", {}, "filters.include_chanels: false"),
     ("filters: {include_saved_messages: true, saved-messages: false}\n", {}, "filters.saved-messages: false"),
     ("filters: {include_bots: true}\ninclude_bots: false\n", {}, "include_bots: false"),
@@ -379,8 +379,8 @@ def test_a_misspelled_line_of_the_file_is_named_and_gone_with_a_save(conn, confi
     ("", {"FILTERS__INCLUDE_BOTS": "true", "FILTERS__INCLUDE_BOT": "false"}, "TEALEAVES__FILTERS__INCLUDE_BOT=false"),
     ("filters: {include_channels: true, chanels: false}\n", {}, "filters.chanels: false"),
     ("filters: {include_saved_messages: true, include_saved: false}\n", {}, "filters.include_saved: false"),
-    ("filters: {include_bots: true}\n", {"FILTER": "{include_bots: false}"}, "TEALEAVES__FILTER={include_bots: false}"),
-    (_selection("all_except"), {"IMPORT__PLATFORM__TELEGRAM": "{selection: only}"}, "TEALEAVES__IMPORT__PLATFORM__TELEGRAM={selection: only}")])
+    ("filters: {include_bots: true}\n", {"FILTER": "{include_bots: false}"}, "TEALEAVES__FILTER"),
+    (_selection("all_except"), {"IMPORT__PLATFORM__TELEGRAM": "{selection: only}"}, "TEALEAVES__IMPORT__PLATFORM__TELEGRAM")])
 def test_a_misspelled_name_that_asks_for_less_stops_imports(config_yaml, monkeypatch, text, variables, named):
     config_yaml(text)
     for name, value in variables.items():
@@ -407,6 +407,51 @@ def test_a_misspelled_name_that_lets_nothing_more_in_is_only_logged(config_yaml,
     for name, value in variables.items():
         monkeypatch.setenv(cfg.ENV_PREFIX + name, value)
     assert _unread() == []
+
+
+@needs_db
+@pytest.mark.parametrize("text, variables, named", [
+    ("filters: {include_channels: true, channels: [Quillon Vash, Quillon group]}\n", {}, "filters.channels in config.yaml"),
+    ("filters: {include_bots: true, bots: quillon-token}\n", {}, "filters.bots in config.yaml"),
+    ("filters: {include_bots: true}\n", {"BOT": "123456:ABC-quillon-token"}, "TEALEAVES__BOT in the environment"),
+    ("filters: {include_bots: true}\n", {"FILTERS__INCLUDE_BOT": "false # quillon-token"}, "TEALEAVES__FILTERS__INCLUDE_BOT in the environment"),
+    ("filters: {include_bots: true}\n", {"FILTER": "{include_bots: false, exclude: {chats: [Quillon Vash]}}"}, "TEALEAVES__FILTER in the environment")])
+def test_the_notice_of_a_misspelled_name_shows_no_value_but_a_choice(conn, config_yaml, monkeypatch, caplog, text, variables, named):
+    """It can be a list of names, or a token."""
+    config_yaml(text)
+    for name, value in variables.items():
+        monkeypatch.setenv(cfg.ENV_PREFIX + name, value)
+    client = _client()
+    pages = {path: _text(client.get(path).text) for path in ("/", "/status", "/import", "/settings/importing", "/settings/server")}
+    said = " ".join(_said(caplog))
+    assert f"{named} looks like a misspelled" in said and all(f"{named} looks like a misspelled" in pages[p] for p in ("/", "/status", "/import"))
+    assert named.split()[0] + " looks like a misspelled" in pages["/settings/importing"]
+    assert not re.search("quillon|vash", " ".join([said, caplog.text, *pages.values()]), re.I)
+
+
+@needs_db
+def test_a_page_from_before_the_file_changed_undoes_nothing(conn, config_yaml):
+    """Settings was open with the box ticked, then include_bot: false was written, and something else is saved in that tab."""
+    config_yaml("filters: {include_bots: true}\n")
+    client = _client()
+    page = client.get("/settings/importing").text
+    shown = dict(re.findall(r'name="(filters\.\w+\.shown)" value="(\w+)"', page))
+    assert shown == {f"{BOTS}.shown": "on", "filters.include_channels.shown": "off", "filters.include_saved_messages.shown": "off"}
+    config_yaml("filters: {include_bots: true, include_bot: false}\n")
+    for form in ({BOTS: "on", **shown}, {BOTS: "on"}):  # the second as a page from before this version sends it
+        client.post("/settings/importing", data={"filters.group_size_limit": "60", **form})
+        conn.rollback()
+        assert _unread(conn) == ["filters.include_bot: false"] and cfg.Config.load(conn)["filters.group_size_limit"] == 60
+    client.post("/settings/importing", data={"filters.group_size_limit": "60", **shown})  # unticked there
+    conn.rollback()
+    assert _unread(conn) == [] and cfg.Config.load(conn)[BOTS] is False
+    # and ticked on a page that showed the notice
+    cfg.set_ui_setting(conn, BOTS, None)
+    conn.execute("DELETE FROM settings WHERE key = %s", (BOTS,))
+    conn.commit()
+    client.post("/settings/importing", data={"filters.group_size_limit": "60", BOTS: "on", f"{BOTS}.shown": "unread"})
+    conn.rollback()
+    assert _unread(conn) == [] and cfg.Config.load(conn)[BOTS] is True
 
 
 @needs_db

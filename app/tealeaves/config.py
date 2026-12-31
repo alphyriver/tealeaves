@@ -1039,12 +1039,12 @@ class Unread:
     @property
     def misspelled(self) -> str:
         """What is wrong with a name that looks_like a setting."""
-        return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} is no setting, but it looks like "
-                f"{self.looks_like}, which is {self.used}.")
+        return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} looks like a misspelled {self.looks_like}, "
+                f"which is {self.used}.")
 
     def __str__(self) -> str:
         if self.looks_like:
-            return f"{self.misspelled} Nothing is imported until that line is renamed or taken out."
+            return f"{self.misspelled} Nothing is imported until that line is corrected or taken out."
         return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} can't be read, so nothing is "
                 f"imported until it is corrected.{self.choices} It is written like this: {self.short}")
 
@@ -1122,13 +1122,20 @@ def _misspelled(key: str, used: Any, not_read: list[tuple[str, Any]], env: EnvSe
                 inside = flatten(value, f"{name}.")
         return [(path, v) for path, v in inside.items() if _looks_like(path, key) and _asks_for_less(key, v, used)]
 
-    out = [Unread(f"{path}: {_in_quotes(v)[:60]}", looks_like=key, used=_as_yaml(used)) for name, value in not_read for path, v in less(name, value)]
+    def says(value: Any) -> bool:
+        """Whether a value is one that the setting takes. Any other may be a name or a key, and isn't shown."""
+        return isinstance(value, bool) or value in ("true", "false", *SELECTION_MODES)
+
+    out = [Unread(f"{path}: {_in_quotes(v)}" if says(v) else path, looks_like=key, used=_as_yaml(used))
+           for name, value in not_read for path, v in less(name, value)]
     for name in env.unknown:
         value: Any = os.environ[name]
         with contextlib.suppress(*NOT_READ):
             value = read_yaml(value)
         if less(_env_key(name), value):
-            out.append(Unread(f"{name}={os.environ[name][:60]}", in_env=True, looks_like=key, used=_as_yaml(used)))
+            written = os.environ[name].strip()
+            shown = says(value) and re.fullmatch(r"""["']?\w+["']?""", written)  # nothing beside the value, such as a comment
+            out.append(Unread(f"{name}={written}" if shown else name, in_env=True, looks_like=key, used=_as_yaml(used)))
     return out
 
 

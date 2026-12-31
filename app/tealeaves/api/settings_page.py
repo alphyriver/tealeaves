@@ -228,6 +228,16 @@ def submitted(f: Field, form: Any) -> str | None:
     return raw
 
 
+def to_save(c: cfg.Config, f: Field, val: Any, now: Any, form: Any) -> bool:
+    """Whether to save what a page held for a control. For a switch that lets chats in, only when it was changed on that page, or
+    couldn't be read there: a page that was open since before config.yaml changed would undo that (#655). One that doesn't say
+    how the box was shown can only make such a switch stricter then."""
+    shown = form.get(f"{f.key}.shown") if f.key in cfg.KEEPS_OUT else None
+    if shown:
+        return shown == "unread" or val != (shown == "on")
+    return not val if unread(c, f) else val != now
+
+
 def words(f: Field, value: Any) -> str:
     """A stored value in the words the page uses for it."""
     if f.kind == "bool":

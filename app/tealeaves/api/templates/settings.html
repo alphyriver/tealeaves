@@ -14,7 +14,7 @@
 <p class="back{{ ' always' if signin_page }}"><a href="{{ '/settings/account' if signin_page else '/settings' }}">{{ 'Account' if signin_page else 'Settings' }}</a></p>
 <h2 id="h-{{ sec.id }}">{{ sec.title }}</h2>
 <p class="key">{{ sec.intro }}</p>
-{% if unread_elsewhere %}<p class="bad">Nothing is imported, because a setting can't be read. <a href="/status">Status</a> says what to correct.</p>{% endif %}
+{% if unread_elsewhere %}<p class="bad">Nothing is imported, because a setting has to be corrected. <a href="/status">Status</a> says which.</p>{% endif %}
 {% if is_demo() and sec.id == 'schedules' %}<p class="key">Nothing runs on these schedules in the demo: no importer, worker or backup service does.</p>{% endif %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
 {% if changed %}{# A form of its own: Enter in a setting saves the section, never this. #}
@@ -32,7 +32,7 @@
 {% macro control(f) -%}
 {% set v = values[f.key] %}{% set locked = f.key in rewrites and demo_off('rewrite') %}{% set off %}{% if f.key in env or locked %} disabled{% endif %}{% if locked %} aria-describedby="demo-{{ fid(f) }}"{% endif %}{% endset %}
 {%- if f.kind in ('bool', 'tick') -%}
-<label class="tick"><input type="checkbox" name="{{ f.key }}"{{ ' checked' if (v == f.choices[0][0] if f.kind == 'tick' else v) }}{{ off }}> {{ f.label }}{{ chip(f) }}</label>
+<label class="tick">{% if f.key in sp.cfg.KEEPS_OUT %}<input type="hidden" name="{{ f.key }}.shown" value="{{ 'unread' if f.key in unread else 'on' if v else 'off' }}">{% endif %}<input type="checkbox" name="{{ f.key }}"{{ ' checked' if (v == f.choices[0][0] if f.kind == 'tick' else v) }}{{ off }}> {{ f.label }}{{ chip(f) }}</label>
 {%- elif f.kind == 'radio' -%}
 <fieldset class="radios"><legend class="visually-hidden">{{ f.label }}</legend>
 {% for val, w in f.choices %}<label class="tick"><input type="radio" name="{{ f.key }}" value="{{ val }}"{{ ' checked' if val == v }}{{ off }}> {{ w }}</label>{% endfor %}
@@ -75,7 +75,7 @@
 {% if r.id == 'names' and known_names %}<p>Used too, from your Telegram account or an export: {{ known_names|join(', ') }}.</p>{% endif %}
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>It runs on the schedule <code>{{ values[r.fields[0].key] }}</code>.{% if r.fields[0].key not in env %} Pick a time to run it once a day instead.{% endif %}</p>{% endif %}
 {% if r.id == 'history_from' and sp.misread(values[r.fields[0].key]) %}<p>It is set to <code>{{ values[r.fields[0].key] }}</code>, which is no date that tealeaves can read, so nothing is imported. {% if r.fields[0].key in env %}<a href="/status">Status</a> has the line to correct.{% else %}Pick a date here, or correct it in config.yaml.{% endif %}</p>{% endif %}
-{% for f in r.fields if f.key in unread %}{% set u = unread[f.key] %}<p>{% if u.looks_like %}{{ u.misspelled }} So nothing is imported, and the box is unticked here. Rename that line or take it out{{ '' if f.key in env else ', or save the box unticked' if u.in_env else ', or save the box as you want it' }}.
+{% for f in r.fields if f.key in unread %}{% set u = unread[f.key] %}<p>{% if u.looks_like %}<code>{{ u.set_as }}</code> looks like a misspelled <code>{{ f.key }}</code>, so nothing is imported. Correct it{{ '' if f.key in env else ', or save the box unticked' if u.in_env else ', or save the box' }}.
 {%- else %}{{ f.label }}: <code>{{ u.keys[f.key] }}</code> in {{ "the server's environment" if u.in_env else 'config.yaml' }} can't be read, so nothing is imported. {% if f.key in env %}<a href="/status">Status</a> has the line to correct.{% else %}Save the box as you want it, or correct the file.{% endif %}{% endif %}</p>
 {% endfor %}{% if r.id == 'outside' and model and place != 'lan' and not is_demo() %}<p>No doesn't keep text on your network now: {{ 'your own model counts as outside it' if place == 'outside' else "the app can't tell where your own model runs" }}. It still reads your chats, with stand-ins for the names the app finds, but a name can be missed. <a href="{{ docs('reference/privacy.md#known-limits') }}" rel="noreferrer">See what can be missed</a>.</p>{% endif %}
 {% for f in r.fields if f.key in env %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
