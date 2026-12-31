@@ -206,7 +206,7 @@ Status says what is missing.
 
 The server keeps what you import (messages, chat titles, people's names, usernames and Telegram ids), what is made from it, and people's profile pictures.
 
-That includes an index of the words in your messages, for a search by words. It holds the words of every few neighbouring messages, not in their order, and how often each word comes up. The worker makes it on this server without a model, and nothing from it goes to connected apps, outside models or the dashboards. Service messages, chats that are kept out or not read, and what people you keep out wrote in groups aren't in it. The app shows nothing from it yet.
+That includes an index of the words in your messages, for a search by words. It holds the words of every few neighbouring messages, not in their order, and how often each word comes up. Of a very long message, only the first 50,000 characters are in it. The worker makes it on this server without a model, and nothing from it goes to connected apps, outside models or the dashboards. Service messages, chats that are kept out or not read, and what people you keep out wrote in groups aren't in it. The app shows nothing from it yet.
 
 | Protection | Status |
 |---|---|

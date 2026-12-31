@@ -140,14 +140,12 @@ def _choose_picked(conn, c, choice: str, keys: list[str]) -> dict:
     if choice == "night":
         done = [r for r in found if r["switch"]]
     elif choice == "in":
-        for r in out:
-            chat_store.let_in(conn, r["id"])
+        chat_store.let_in_all(conn, [r["id"] for r in out])
     elif choice == "out":
-        for r in found:
-            if r["id"] is None:
-                chat_store.keep_out_unstored(conn, r["pid"])
-            else:
-                chat_store.keep_out(conn, r["id"])
+        # First, as an import that is storing one of them for the first time is waited for
+        for pid in sorted(r["pid"] for r in found if r["id"] is None):
+            chat_store.keep_out_unstored(conn, pid)
+        chat_store.keep_out_all(conn, [r["id"] for r in found if r["id"] is not None])
     if choice != "in":
         tg.set_pull(conn, [r["pid"] for r in done if r["pullable"]], choice == "night",
                     c.get("import.platforms.telegram.selection") or "ask")

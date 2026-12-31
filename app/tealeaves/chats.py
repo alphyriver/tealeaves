@@ -52,7 +52,7 @@ def _lock(conn, name: str, shared: bool = False, wait_s: int | None = None) -> N
 
 
 # Everyone takes these in one order, so that nobody waits in a circle: hold_people, then hold, then hold_words, then any row.
-# An import and the choices for one chat hold rows before the last one: see hold_words.
+# An import and the choices for chats hold rows before the last one: see hold_words.
 
 def hold_people(conn, alone: bool = False, wait_s: int | None = None) -> None:
     """Keep anyone from being forgotten until the transaction ends. What stores something about people takes this before it
@@ -74,39 +74,53 @@ def hold_words(conn) -> None:
 
     Two hold rows by then. An import that brings edits takes it by a trigger as it ends, or everyone would wait while it
     stores a long chat. So nobody who has it may wait for a row that an import holds: Forget, a chat's delete and a merge are
-    alone with hold_people, and what is done to a person locks them in a way that an import doesn't mind. A choice for one
-    chat waits for the chat's row first, which only an import and those three change."""
+    alone with hold_people, and what is done to a person locks them in a way that an import doesn't mind. A choice for
+    chats waits for the rows of all of them first (hold_rows), which only an import and those three change."""
     conn.execute("SELECT search_index_hold()")
 
 
-def _requeue(conn, chat_id: int, classify: bool = False) -> None:
-    """After a chat is kept out or let back in, the figures are counted again. For a direct chat its person's open
+def hold_rows(conn, chat_ids) -> None:
+    """Hold these chats' rows, in one order, until the transaction ends: all of them before the first is changed, so that
+    none is waited for with the index of words held. An import holds the row of the chat it is storing."""
+    conn.execute("SELECT 1 FROM chats WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (list(chat_ids),))
+
+
+def _requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
+    """After chats are kept out or let back in, the figures are counted again. For a direct chat its person's open
     loops, topics and labels are worked out again too, from the chats that count now (#237): through their summaries,
-    which queue those jobs when they end."""
+    which queue those jobs when they end. Once for all of them, so that the jobs are queued in the order everyone has."""
     hold_words(conn)
-    row = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
-                       (chat_id,)).fetchone()
-    if row and row[0]:
-        jobs.enqueue(conn, "track_changed", {"person_id": row[0]}, priority=15)
+    people = [r[0] for r in conn.execute(
+        """SELECT DISTINCT counterpart_person_id FROM chats
+           WHERE id = ANY(%s) AND kind = 'direct' AND counterpart_person_id IS NOT NULL ORDER BY 1""", (chat_ids,))]
+    for pid in people:
+        jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
     if classify:
         jobs.enqueue(conn, "classify", {}, priority=20)  # kept out before its messages had a mood (#599)
     jobs.enqueue(conn, "rollups", {}, priority=30)
     search_index.queue(conn)
-    if row and row[0]:
+    for pid in people:
         for job in ("open_loops", "topics", "person_labels"):
-            jobs.enqueue(conn, job, {"person_id": row[0]}, priority=60)
-        # your own profile read that chat too (#307); later, once the summaries and figures it reads are done
+            jobs.enqueue(conn, job, {"person_id": pid}, priority=60)
+    if people:
+        # your own profile read those chats too (#307); later, once the summaries and figures it reads are done
         jobs.enqueue(conn, "self_profile", {}, priority=80, delay_seconds=300)
 
 
-def keep_out(conn, chat_id: int) -> bool:
-    """Leave a stored chat out of analysis and of every later import. False if there is no such chat, or it is
-    deleted; keeping out one that is out already changes nothing."""
+def keep_out_all(conn, chat_ids) -> None:
+    """Leave stored chats out of analysis and of every later import. One that is out already, or deleted, stays as it is."""
     hold_people(conn)
-    if conn.execute("""UPDATE chats SET excluded = true, skipped_reason = 'excluded'
-                       WHERE id = %s AND deleted_at IS NULL AND NOT excluded RETURNING id""", (chat_id,)).fetchone():
-        _requeue(conn, chat_id)
-        return True
+    hold_rows(conn, chat_ids)
+    changed = [r[0] for r in conn.execute(
+        """UPDATE chats SET excluded = true, skipped_reason = 'excluded'
+           WHERE id = ANY(%s) AND deleted_at IS NULL AND NOT excluded RETURNING id""", (list(chat_ids),))]
+    if changed:
+        _requeue(conn, changed)
+
+
+def keep_out(conn, chat_id: int) -> bool:
+    """The same for one chat. False if there is no such chat, or it is deleted."""
+    keep_out_all(conn, [chat_id])
     return conn.execute("SELECT EXISTS (SELECT 1 FROM chats WHERE id = %s AND deleted_at IS NULL)",
                         (chat_id,)).fetchone()[0]
 
@@ -130,15 +144,22 @@ def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
     return row[0] if row else None
 
 
-def let_in(conn, chat_id: int) -> bool:
-    """Undo keep_out: the chat is analysed again and later imports bring it up to date. False if it wasn't kept out."""
+def let_in_all(conn, chat_ids) -> list[int]:
+    """Undo keep_out_all: the chats are analysed again and later imports bring them up to date. Returns those that were
+    kept out."""
     hold_people(conn)
-    if not conn.execute("""UPDATE chats SET excluded = false, skipped_reason = NULL
-                           WHERE id = %s AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""",
-                        (chat_id,)).fetchone():
-        return False
-    _requeue(conn, chat_id, classify=classifier.waiting(conn, chat_id))
-    return True
+    hold_rows(conn, chat_ids)
+    changed = [r[0] for r in conn.execute(
+        """UPDATE chats SET excluded = false, skipped_reason = NULL
+           WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
+    if changed:
+        _requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
+    return changed
+
+
+def let_in(conn, chat_id: int) -> bool:
+    """The same for one chat. False if it wasn't kept out."""
+    return bool(let_in_all(conn, [chat_id]))
 
 
 def _people_only_here(conn, chat_id: int, me: int | None) -> list[tuple[int, str]]:

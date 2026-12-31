@@ -13,6 +13,7 @@ import pytest
 
 from tealeaves import chats, config as cfg, db, eligible, jobs, people_actions, people_merge, readiness, search_index as si
 from tealeaves.analysis.sessions import build_sessions
+from tealeaves.api.pages import chats as chats_pages
 from tealeaves.importers import common
 from tealeaves.privacy import forget
 
@@ -559,19 +560,93 @@ def test_an_import_with_someones_new_message_and_an_edit_lets_them_be_kept_out(a
     nothing_that_may_not(conn)
 
 
-def _import_edits(a):
-    """An import of the group in which every message was edited since, the newest first."""
-    rows = a.conn.execute("""SELECT m.platform_message_id, 'user' || m.sender_person_id, p.display_name, m.sent_at FROM messages m
-                             JOIN persons p ON p.id = m.sender_person_id WHERE chat_id = %s ORDER BY m.sent_at DESC, m.id DESC""", (a.group,)).fetchall()
+def _import(a, chat_ids, edits=True):
+    """An import of these chats, one after the other, each with a new title. edits: every message was edited since."""
     c = cfg.Config.load(a.conn)
     iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
     a.conn.commit()
-    group = common.ParsedChat(platform_chat_id="777", kind="group", title="A chat", member_count=3, member_count_source="api")
-    group.messages = [common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=name, sent_at=at, body=f"edited {i}",
-                                           edited_at=at + timedelta(days=90)) for i, who, name, at in rows]
-    stats = common.write_chats(a.conn, "telegram", "desktop_json", [group], None, iid, c)
+    parsed = []
+    for chat in chat_ids:
+        other = {a.with_ada: a.ada, a.with_ben: a.ben}.get(chat)
+        one = common.ParsedChat(platform_chat_id=str(other or 777), kind="direct" if other else "group", title="Another title",
+                                counterpart_platform_id=f"user{other}" if other else None,
+                                member_count=None if other else 3, member_count_source=None if other else "api")
+        one.messages = [common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=name, sent_at=at,
+                                             body=f"edited {i}" if edits else body, edited_at=at + timedelta(days=90) if edits else None)
+                        for i, who, name, at, body in a.conn.execute(
+                            """SELECT m.platform_message_id, 'user' || m.sender_person_id, p.display_name, m.sent_at, m.body FROM messages m
+                               JOIN persons p ON p.id = m.sender_person_id WHERE chat_id = %s ORDER BY m.sent_at DESC, m.id DESC""", (chat,))]
+        parsed.append(one)
+    a.conn.commit()
+    stats = common.write_chats(a.conn, "telegram", "desktop_json", parsed, None, iid, c)
     common.queue_post_import(a.conn, iid, stats)
     common.finish_import(a.conn, iid, stats, "done")
+
+
+def _all_chats(a):
+    return [a.with_ada, a.with_ben, a.group]
+
+
+def _picked(choice):
+    """All three chats selected on Chats, and one button."""
+    def does(a):
+        chats.hold_people(a.conn)
+        chats_pages._choose_picked(a.conn, cfg.Config.load(a.conn), choice, [f"c{i}" for i in _all_chats(a)])
+    return does
+
+
+@needs_db
+@pytest.mark.parametrize("edits", [True, False])
+@pytest.mark.parametrize("last_first", [False, True])
+@pytest.mark.parametrize("choice", ["out", "in"])
+def test_several_chats_chosen_while_an_import_stores_one_of_them(archive, conn, monkeypatch, choice, last_first, edits):
+    """The import has that chat's row, and wants the index as it ends if there are edits. Until then nobody else waits."""
+    every = _all_chats(archive)[::-1 if last_first else 1]
+    if choice == "in":
+        chats.keep_out_all(conn, every)
+    complete(conn)
+    stores, go_on, real = threading.Event(), threading.Event(), common.upsert_chat
+
+    def stops(own, *args):
+        out = real(own, *args)
+        if not stores.is_set():
+            stores.set()
+            assert go_on.wait(20)
+        return out
+    monkeypatch.setattr(common, "upsert_chat", stops)
+
+    def imports(own):
+        a = object.__new__(Archive)
+        a.__dict__ = {**archive.__dict__, "conn": own}
+        _import(a, every, edits)
+
+    def chooses(own):
+        a = object.__new__(Archive)
+        a.__dict__ = {**archive.__dict__, "conn": own}
+        _picked(choice)(a)
+    one = _in_thread(imports)
+    assert stores.wait(20)
+    two = _in_thread(chooses)
+    with db.connect(autocommit=True) as looks:
+        for _ in range(200):
+            if looks.execute("""SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                                               AND wait_event IN ('transactionid', 'tuple'))""").fetchone()[0]:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("the choice never waited for the import")
+        free = looks.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", (si.LOCK,)).fetchone()[0]
+    go_on.set()
+    _ended(*one)
+    _ended(*two)
+    assert free
+    out = conn.execute("SELECT count(*) FROM chats WHERE excluded").fetchone()[0]
+    assert out == (3 if choice == "out" else 0)
+    nothing_that_may_not(conn)
+    conn.commit()
+    for chat in every:
+        build_sessions(conn, chat, 3)
+    complete(conn)
 
 
 def _post_import(a):
@@ -589,9 +664,9 @@ def _claim(a):
 
 
 AT_ONCE = {
-    "import": _import_edits, "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
-    "delete": lambda a: chats.delete(a.conn, a.group), "keep a person out": _keep_out, "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
-    "keep a chat out": lambda a: chats.keep_out(a.conn, a.group), "let a chat in": lambda a: chats.let_in(a.conn, a.group), "merge": _merge, "claim": _claim}
+    "import": lambda a: _import(a, _all_chats(a)[::-1]), "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
+    "delete": lambda a: chats.delete(a.conn, a.group), "keep people out": lambda a: people_actions.act(a.conn, "exclude", [a.ben, a.ada]), "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
+    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "claim": _claim}
 
 
 @needs_db
@@ -600,8 +675,8 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
     """Each pair at once, with a pause after every statement and every passage, so that they do overlap."""
     if "include" in (one, two) or "merge" in (one, two):  # one of the two is kept out, which makes them touch the index
         conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (archive.ben,))
-    if "let a chat in" in (one, two):
-        chats.keep_out(conn, archive.group)
+    if "let chats in" in (one, two):
+        chats.keep_out_all(conn, [archive.group, archive.with_ada])
     conn.commit()
     complete(conn)
     conn.execute("UPDATE sessions SET content_hash = 'other' WHERE chat_id = %s", (archive.group,))  # there is something to do
