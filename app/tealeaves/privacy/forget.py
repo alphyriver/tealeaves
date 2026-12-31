@@ -247,6 +247,7 @@ def forget(conn, pid: int) -> dict:
 
     for platform, cid in sorted(_own_chats(conn, pid)[1]):
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
+    chats.hold_words(conn)
     own, own_ids = _own_chats(conn, pid)
     names = _all_names(conn, pid, [r[0] for r in own])
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)

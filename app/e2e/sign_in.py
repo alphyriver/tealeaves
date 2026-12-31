@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from e2e import opened
 from e2e.motion import Checks
 from e2e.screenshots import WIDTHS, _oidc, start
 
@@ -26,7 +27,7 @@ class SignIn(Checks):
         p.get_by_label("Password").fill(password)
         with p.expect_response(lambda r: r.request.method == "POST") as answer:
             p.get_by_role("button", name="Sign in").click()
-        p.wait_for_load_state("networkidle")
+        opened.settle(p)
         return answer.value
 
     def password(self, width: str) -> None:
@@ -39,13 +40,13 @@ class SignIn(Checks):
                    and p.get_by_label("Password").count() == 1, (said.status, p.url))
         self.go(p, "/sign-in?next=/people")
         said = self.fill(p, PASSWORD)
-        opened = urlsplit(p.url).path == "/people"
-        self.check("the right one opens the page asked for", said.status == 303 and opened, (said.status, p.url))
-        if opened:
+        got_in = urlsplit(p.url).path == "/people"
+        self.check("the right one opens the page asked for", said.status == 303 and got_in, (said.status, p.url))
+        if got_in:
             if width == "phone":
                 p.get_by_text("Menu", exact=True).click()
             p.get_by_role("button", name="Sign out").click()
-            p.wait_for_load_state("networkidle")
+            opened.settle(p)
             self.check("signing out leads back to the form", p.get_by_text("You're signed out.").count() == 1, p.url)
         p.context.close()
 
@@ -54,7 +55,7 @@ class SignIn(Checks):
         self.session = session
         p = self.page(width, "/waiting")
         p.get_by_role("button", name="Sign out").click()
-        p.wait_for_load_state("networkidle")
+        opened.settle(p)
         self.check("someone waiting for an admin can sign out", p.get_by_text("You're signed out.").count() == 1, p.url)
         p.context.close()
 
