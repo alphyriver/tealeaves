@@ -295,15 +295,6 @@ def test_person_provenance_names_the_runs_behind_each_section(conn):
 
 # ---------------------------------------------------------------- pages and the command line, on the demo seed
 
-@pytest.fixture()
-def seeded(conn, tmp_path, monkeypatch):
-    from cryptography.fernet import Fernet
-    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
-    from tealeaves.demo import seed
-    return seed()
-
-
 @needs_db
 def test_pages_show_runs_and_pin_them(seeded):
     from fastapi.testclient import TestClient

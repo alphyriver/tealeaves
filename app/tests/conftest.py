@@ -4,9 +4,16 @@ Tests that need a database take the conn fixture: DATABASE_URL must point at a p
 tests may wipe (CI starts one). Each such test module skips itself when DATABASE_URL is unset.
 """
 import ipaddress
+import os
 import socket
+import time
 
 import pytest
+
+
+# Each run of an analysis is kept with its commit. Asking git for it takes 0.1 s, and a test can make a hundred (#671).
+# test_cov_runs.py has the tests of asking.
+os.environ.setdefault("TEALEAVES_COMMIT", "a commit of the tests")
 
 
 def _local(host) -> bool:
@@ -40,18 +47,63 @@ def _no_network():
         yield
 
 
+def migrated(c) -> bool:
+    """Whether every migration is in this database: migrate() writes more than a test keeps, each time (#671)."""
+    from importlib import resources
+    there = c.execute("SELECT to_regclass('public.schema_migrations') IS NOT NULL").fetchone()[0]
+    done = {r[0] for r in c.execute("SELECT name FROM schema_migrations")} if there else set()
+    c.commit()
+    return done == {p.name for p in resources.files("tealeaves.migrations").iterdir() if p.name.endswith(".sql")}
+
+
+def nobody_else_writes(c, seconds: float = 5) -> None:
+    """An earlier test may have left a connection with a transaction open. Its rows can't be seen yet, and would turn up in the next
+    test: wait for it, and fail when it stays."""
+    until = time.monotonic() + seconds
+    while open_ones := c.execute("""SELECT state, left(query, 200) FROM pg_stat_activity WHERE datname = current_database()
+                                    AND pid <> pg_backend_pid() AND backend_type = 'client backend' AND xact_start IS NOT NULL""").fetchall():
+        c.rollback()  # or the same answer comes again
+        assert time.monotonic() < until, f"an earlier test left a transaction open: {open_ones}"
+        time.sleep(0.05)
+    c.rollback()
+
+
+def empty(c) -> None:
+    """Take every row away and let every number start at 1 again. Only the tables that have rows are truncated, with
+    those that point at them: all of them take 0.1 s to 0.3 s, for each of more than 3,000 tests (#671)."""
+    nobody_else_writes(c)
+    tables = [r[0] for r in c.execute(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
+    if filled := [r[0] for r in c.execute(" UNION ALL ".join(f"SELECT '{t}' WHERE EXISTS (SELECT 1 FROM {t})" for t in tables))]:
+        c.execute("TRUNCATE " + ", ".join(filled) + " RESTART IDENTITY CASCADE")
+    c.execute("""SELECT setval(format('%I.%I', schemaname, sequencename)::regclass, start_value, false) FROM pg_sequences
+                 WHERE schemaname = 'public' AND (last_value IS NOT NULL OR sequencename LIKE 'pseudonym_numbers_%')""")
+    # of a table whose rows a test deleted; the stand-ins' numbers can be set to a start of their own, which looks unused
+    c.commit()
+
+
 @pytest.fixture()
 def conn():
     """A migrated database with every table emptied."""
     from tealeaves import db
-    db.migrate()
     with db.connect() as c:
-        tables = [r[0] for r in c.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
-        c.execute("TRUNCATE " + ", ".join(tables) + " RESTART IDENTITY CASCADE")
-        c.commit()
+        if not migrated(c):
+            db.migrate()
+        empty(c)
         yield c
         c.rollback()
+
+
+@pytest.fixture()
+def seeded(conn, tmp_path, monkeypatch):
+    """The demo's own data, with the keys its app makes on the first start: the ids that demo.seed() gives. Its data are the same
+    whatever a test sets in its settings file or environment."""
+    import copy
+
+    import demo_copy
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.delenv("TEALEAVES_DEMO", raising=False)
+    return copy.deepcopy(demo_copy.fill(conn, tmp_path))
 
 
 @pytest.fixture()

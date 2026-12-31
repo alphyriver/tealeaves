@@ -200,23 +200,28 @@ SECRET = "invented-secret-token-123"
 
 
 @needs_db
-@pytest.mark.parametrize("name", ["mcp", "anonymiser", "anonymiser.name_model", "analysis", "analysis.claude", "import",
-                                  "mcp.server_token", "mcp.enabled"])
+@pytest.mark.parametrize("names", [("mcp", "anonymiser", "analysis", "import"), ("mcp.server_token", "anonymiser.name_model", "analysis.claude"),
+                                   ("mcp.enabled",)], ids=["groups", "under a group", "a switch"])  # those that can be wrong at once: a page takes a while
 @pytest.mark.parametrize("written", [SECRET, f"'{SECRET}'", f"{{a: {SECRET}}}", f"[{SECRET}]", f"[{SECRET}", "8123456789"])
-def test_a_notice_names_the_line_alone(conn, config_yaml, monkeypatch, caplog, name, written):
+def test_a_notice_names_the_line_alone(conn, config_yaml, monkeypatch, caplog, names, written):
     value = SECRET if SECRET in written else written
+
+    def named(said: list[str]) -> None:
+        """careful names each line and no other, and so do the pages."""
+        lines, page = cfg.Config.load(conn).careful, _pages()
+        assert {line.partition(" can't be read")[0] for line in lines} == set(said)
+        assert "careful-settings" in page and all(line in _text(page) for line in said) and value not in page + " ".join(lines)
     with caplog.at_level(logging.DEBUG):
-        monkeypatch.setenv(cfg.env_name(name), written)
-        by_env, page = cfg.Config.load(conn).careful, _pages()
-        assert by_env and all(line.startswith(f"{cfg.env_name(name)} in the environment can't be read") for line in by_env)
-        assert "careful-settings" in page and value not in page
-        monkeypatch.delenv(cfg.env_name(name))
-        if written != f"[{SECRET}" and (name.startswith("mcp.") or not written.startswith("{")):  # no YAML, or a map where one goes
-            config_yaml(_lines(name, written))
-            in_file, page = cfg.Config.load(conn).careful, _pages()
-            assert in_file and all(line.startswith(f"{name} in config.yaml can't be read") for line in in_file)
-            assert "careful-settings" in page and value not in page
-            config_yaml(_lines(name, written) * 2)
+        for name in names:
+            monkeypatch.setenv(cfg.env_name(name), written)
+        named([f"{cfg.env_name(name)} in the environment" for name in names])
+        for name in names:
+            monkeypatch.delenv(cfg.env_name(name))
+        in_file = [n for n in names if written != f"[{SECRET}" and (n.startswith("mcp.") or not written.startswith("{"))]
+        if in_file:  # no YAML can't be there, nor a map where one goes
+            config_yaml(lines := "".join(_lines(name, written) for name in in_file))
+            named([f"{name} in config.yaml" for name in in_file])
+            config_yaml(lines * 2)
             assert value not in " ".join(cfg.Config.load(conn).careful) + _pages()
     assert value not in caplog.text
 

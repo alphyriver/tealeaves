@@ -196,11 +196,13 @@ def status_page(request: Request):
         ready = readiness.parts(conn, c, backup)
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
         model = models.set_up(conn, c)
+    env = cfg.from_env()
+    env.unknown = [name for name in env.unknown if not any(u.in_env and u.set_as.partition("=")[0] == name for u in c.unread)]  # said above
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": logs.clean_addresses(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, failed_total=failed_total, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, tests=failing, reading=reading, search=search, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures, env=cfg.from_env(), careful=c.careful, sends_figures=sends_figures, ready=ready, model=model, demo=readiness.demo(),
+                  pictures=pictures, env=env, careful=c.careful, sends_figures=sends_figures, ready=ready, model=model, demo=readiness.demo(),
                   zone_set=bool(cfg.is_set(c, "timezone") and str(c.get("timezone") or "").strip()),
                   asked_outside=c.kept_local.get("analysis.routes.ask"),
                   unknown_zone=cfg.unknown_zone(c), zone_line=cfg.zone_line(c), zone_in_env="timezone" in c.env)

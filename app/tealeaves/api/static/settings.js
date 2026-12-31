@@ -1,5 +1,6 @@
 // The bar at the bottom of a settings section (#224): it counts what changed since the page came, offers to discard it,
-// and Save works only when there is something to save. Without scripts, Save is simply always there.
+// and Save works only when there is something to save, or while a box shows a switch that can't be read, as saving it settles
+// that (#655). Without scripts, Save is simply always there.
 (function () {
   var form = document.querySelector('form[data-savebar]');
   if (!form) return;
@@ -16,9 +17,9 @@
   function update() {
     var names = {};  // by name, so a radio group counts once
     [].forEach.call(form.elements, function (el) { if (el.name && changed(el)) names[el.name] = true; });
-    var n = Object.keys(names).length;
-    said.textContent = n ? n + ' unsaved change' + (n === 1 ? '.' : 's.') : 'No unsaved changes.';
-    save.disabled = !n;
+    var n = Object.keys(names).length, unread = form.dataset.savebar === 'unread';
+    said.textContent = n ? n + ' unsaved change' + (n === 1 ? '.' : 's.') : unread ? 'Not saved as shown.' : 'No unsaved changes.';
+    save.disabled = !n && !unread;
     discard.hidden = !n;
     if (n && !dirty) bar.classList.add('rises');
     if (!n) bar.classList.remove('rises');

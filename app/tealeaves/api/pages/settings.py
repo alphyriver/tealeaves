@@ -54,6 +54,8 @@ def _settings(request: Request, section: str, index: bool):
                summaries={s.id: settings_page.summary(s, c, telegram, reader, known) for s in settings_page.SECTIONS},
                known_names=settings_page.not_set(c, known), signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
                details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
+               unread={key: u for key, f in fields.items() if (u := settings_page.unread(c, f))},
+               unread_elsewhere=section == "importing" and settings_page.unread_elsewhere(c),
                tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
@@ -182,7 +184,7 @@ async def save_settings(request: Request, section: str):
                     if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
                         continue
                     val = settings_page.parse(f, settings_page.submitted(f, form), now)
-                    if val != now:
+                    if settings_page.to_save(c, f, val, now, form):
                         changes[f.key] = val
         except settings_page.Invalid as e:
             return _go(f"/settings/{section}?error={quote_plus(str(e))}", "/settings")
