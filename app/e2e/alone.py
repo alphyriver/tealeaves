@@ -1,7 +1,7 @@
 """Whether each page of the browser checks is the same whichever pages came before it (#597): the server is asked for all of them
 in order and then in reverse, and gives the same page both times. A page that depends on another one's setup would come out
 differently once they are taken in another order, side by side or alone, and its picture would seem to have changed. What a
-reader does on a page (arrange) isn't part of it. It takes about four minutes.
+reader does on a page (arrange) isn't part of it. It takes about a minute.
 
     python -m e2e.alone            # needs DATABASE_URL, an empty database that it may fill; no browser
 """

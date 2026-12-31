@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from . import clock, opened
-from .seed_again import seed_again
+from .seed_again import SEED, seed_again
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
@@ -1230,41 +1230,57 @@ def start() -> tuple:
 
 def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     """The database and settings as this page's setup asks, and the page's path. The database is the seed's before that."""
+    if not SEED:  # what a page has that asks for nothing is part of the seed that every page starts from
+        _set_up(seeded, port, {}, all_of_it=True)
     seed_again()
+    _set_up(seeded, port, setup)
+    for n, which in enumerate(("first", "second")):
+        if f"/waiting/{which}" in path:
+            path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
+    return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
+
+
+def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> None:
+    def when(key: str, do, default=False) -> None:
+        """For what is only in the database: another page finds it as the seed has it."""
+        if all_of_it or key in setup:
+            do(setup.get(key, default))
+
+    # What is also in this process or a file isn't put back with the seed, so it is set for every page
     TELEGRAM["state"] = setup.get("telegram", "logged_in")
     TELEGRAM["keys"] = setup.get("telegram_keys")
-    _heartbeat(setup.get("heartbeat", 0.2))
+    when("heartbeat", _heartbeat, 0.2)
     _config_yaml(setup.get("mcp_url"), port, setup.get("yaml", ""))
-    _backup(setup.get("backup", "ok"))
-    _server_token(setup.get("server_token", True))
+    when("backup", _backup, "ok")
+    when("server_token", _server_token, True)
     _other_key(setup.get("other_key", False))
-    _tried(setup.get("tried_days_ago"))
+    when("tried_days_ago", _tried, None)
     _download(setup.get("download"), setup.get("demo", False))
-    _gpu_hold(setup.get("gpu_hold", False))
-    _failed_jobs(setup.get("failed_jobs", False))
-    _summaries_queued(setup.get("summaries_queued", False))
-    _photos_only(seeded, setup.get("photos_only", False))
+    when("gpu_hold", _gpu_hold)
+    when("failed_jobs", _failed_jobs)
+    when("summaries_queued", _summaries_queued)
+    when("photos_only", lambda on: _photos_only(seeded, on))
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
-    _own_reads(setup.get("own_reads"))
-    _your_names(setup.get("your_names"))
-    _maybe_outside(setup.get("maybe_outside", False))
-    _embedding(setup.get("embedding"))
-    _unchecked(bool(setup.get("unchecked")))
-    _read_in_part(seeded, setup.get("read_in_part", False))
-    _indexing_again(setup.get("indexing_again", False))
-    _nothing_read(setup.get("nothing_read", False))
-    _held_run(setup.get("held_run", False))
-    _outside_made(setup.get("outside_made", False))
-    _outside_summary(seeded, setup.get("outside_summary", False))
-    _source_gone(seeded, setup.get("source_gone", False))
-    _setup_list(setup.get("setup_list", False))
-    _merged(seeded, setup.get("merged", False))
-    _nothing_open(seeded, setup.get("nothing_open", False))
-    _keep_out(seeded["chat"], setup.get("keep_out", False))
-    _skip_group(setup.get("skip_group"))
-    _held(setup.get("held", ()))
-    _measured_in_groups(setup.get("in_groups", False))
-    _oidc(setup.get("oidc", False))
+    when("own_reads", _own_reads, None)
+    when("your_names", _your_names, None)
+    when("maybe_outside", _maybe_outside)
+    when("embedding", _embedding, None)
+    when("unchecked", _unchecked)
+    when("read_in_part", lambda on: _read_in_part(seeded, on))
+    when("indexing_again", _indexing_again)
+    when("nothing_read", _nothing_read)
+    when("held_run", _held_run)
+    when("outside_made", _outside_made)
+    when("outside_summary", lambda on: _outside_summary(seeded, on))
+    when("source_gone", lambda on: _source_gone(seeded, on))
+    when("setup_list", _setup_list)
+    when("merged", lambda on: _merged(seeded, on))
+    when("nothing_open", lambda on: _nothing_open(seeded, on))
+    when("keep_out", lambda on: _keep_out(seeded["chat"], on))
+    when("skip_group", _skip_group, None)
+    when("held", _held, ())
+    when("in_groups", _measured_in_groups)
+    when("oidc", _oidc)
     _deploy(setup.get("deploy", False))
     _env(setup.get("env"))
     _s3_keys(setup.get("s3_keys", False))
@@ -1272,16 +1288,13 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _mcp_port(setup.get("mcp_port"))
     _no_model(setup.get("no_model", False))
     _reader_switched(setup.get("reader_switched"))
-    _new_chats(setup.get("new_chats", False))
-    _kept_out(setup.get("kept_out", False))
-    _uploaded(setup.get("uploaded", False))
-    _requests(setup.get("requests", False))
-    _long_names(seeded, setup.get("long_names", False))
+    when("new_chats", _new_chats)
+    when("kept_out", _kept_out)
+    when("uploaded", _uploaded)
+    when("requests", _requests)
+    when("long_names", lambda on: _long_names(seeded, on))
     _imported(seeded, setup.get("imported"))
     _whose(seeded, setup.get("whose"))
-    for n, which in enumerate(("first", "second")):
-        path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
-    return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
 
 
 def arrange(page, setup: dict) -> None:
