@@ -229,11 +229,12 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
             detail = "None is set up." if not model and state != "lan" else {
                       "lan": "On this network.",
                       "outside": "At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is "
-                                 "treated as outside: it reads stand-ins only and the extra check doesn't run.",
+                                 "treated as outside: it reads stand-ins only. What it reads gets the check for capitalised "
+                                 "words, but not the extra check.",
                       "unknown": "The app can't tell where it runs: the model gateway didn't answer, refused to say or "
                                  "gave no list of models, or an address can't be looked up. Until it can, your own model reads "
-                                 "stand-ins only and the extra check doesn't run. List it in the model gateway with an "
-                                 "address on your network."}[state]
+                                 "stand-ins only. What it reads gets the check for capitalised words, but not the extra check. "
+                                 "List it in the model gateway with an address on your network."}[state]
         rows.append({"ok": ch["ok"], "what": what, "detail": detail})
     return rows
 
