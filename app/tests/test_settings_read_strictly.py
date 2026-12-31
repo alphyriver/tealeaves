@@ -249,6 +249,19 @@ def test_the_notice_of_a_retired_name_in_the_file_points_to_one_that_works(confi
     assert f"analysis.claude (now {points_to})." in caplog.text
 
 
+@pytest.mark.parametrize("written", ["!!map a", "!!map [a]", "!!bool a", "!!int ''", "!!null 1"])
+@pytest.mark.parametrize("name", ["mcp", "analysis", "anonymiser", "import", ENABLED, "analysis.claude.monthly_token_budget",
+                                  "analysis.session_gap_hours"])
+def test_a_variable_with_a_tag_that_doesnt_fit(config_yaml, monkeypatch, name, written):
+    config_yaml(ROUTED + "  outside: {enabled: true}\n")
+    monkeypatch.setenv(cfg.env_name(BUDGET), "")
+    monkeypatch.setenv(cfg.env_name(name), written)
+    c = cfg.Config.load()
+    assert c[BUDGET] == 2_000_000
+    if name in ("analysis", ENABLED) and written != "!!null 1":
+        assert not cfg.outside_enabled(c) and c.careful
+
+
 def test_an_empty_variable_named_after_a_group_changes_nothing(config_yaml, monkeypatch):
     config_yaml(ROUTED)
     monkeypatch.setenv(name := cfg.env_name("analysis.outside"), "")

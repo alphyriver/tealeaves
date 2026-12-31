@@ -678,6 +678,10 @@ class EnvSettings:
     limits: list = field(default_factory=list)                # each value of LIMIT, also one that another wins over
 
 
+# What read_yaml raises for a text that is no YAML, or whose tag doesn't fit its value, such as !!bool a
+NOT_READ = (yaml.YAMLError, ValueError, LookupError, TypeError, RecursionError)
+
+
 def _env_value(dotted: str, raw: str) -> Any:
     """A variable's text as the key's value, or ValueError saying what is wrong with it."""
     default = get_path(DEFAULTS, dotted, _ABSENT)
@@ -686,7 +690,7 @@ def _env_value(dotted: str, raw: str) -> Any:
         return raw  # text as written: a schedule, a time zone or an address isn't read as YAML
     try:
         value = read_yaml(raw) if raw.strip() else None
-    except yaml.YAMLError:
+    except NOT_READ:
         if as_it_is:
             return raw
         raise ValueError("isn't valid YAML") from None
@@ -774,7 +778,7 @@ def from_env(environ=None) -> EnvSettings:
                 for key in under:  # a value in place of a map, which none of them can take; one set by its own name wins
                     out.values.setdefault(key, [])  # the name says it, so not the value
                     out.names.setdefault(key, name)
-                with contextlib.suppress(yaml.YAMLError, LookupError):  # LookupError: !!bool before another word
+                with contextlib.suppress(*NOT_READ):
                     value = read_yaml(raw)
                     out.limits += [get_path(value, k[len(dotted) + 1:]) for k in (LIMIT, OLD_LIMIT) if _under(k, dotted)]
             else:
