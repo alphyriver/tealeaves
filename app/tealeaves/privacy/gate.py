@@ -57,8 +57,11 @@ EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#4
 PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses than a home network's counted as one
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
 # {model alias: since when} of each that may have read names at an outside address: it wrote something from them, and then
-# its place wasn't known. Until #464 it read names all the same (#552).
+# its place wasn't known. Until #464 it read names all the same (#552). The second is the same for the embedding model, which
+# read them until #408: there are embeddings, and its place wasn't known (#572).
 MAYBE_OUTSIDE_KEY = "own_model_maybe_outside"
+SEARCH_MAYBE_KEY = "search_model_maybe_outside"
+MAYBE_KEYS = {PLACE_KEY: MAYBE_OUTSIDE_KEY, EMBED_KEY: SEARCH_MAYBE_KEY}  # by the record of the model's place
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
 UNCHECKED_KEY = "own_model_unchecked"  # set while your own model, not known to be on your network, waits for the names service (#467)
@@ -217,14 +220,17 @@ def _keep(conn, key: str, place: str, base: str, alias: str, sure: bool = True) 
     # Earlier rules said outside of one whose address isn't shown too, so while it still isn't, that isn't known
     before = _surely_outside(old) or (old.get("place") in OUTSIDE and old.get("rules") != PLACE_RULES and sure)
     if (before or (sure and place in OUTSIDE)) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
-            and (key != EMBED_KEY or _embedded_before(conn, old)):
+            and (key != EMBED_KEY or cfg.get_state(conn, SEARCH_MAYBE_KEY) or _embedded_before(conn, old)):
         cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
     new = {"place": place, "base_url": base, "alias": alias, "sure": sure, "rules": PLACE_RULES}
-    if key == PLACE_KEY and place == "lan" and alias in (maybe := cfg.get_state(conn, MAYBE_OUTSIDE_KEY) or {}):
-        cfg.set_state(conn, MAYBE_OUTSIDE_KEY, {k: v for k, v in maybe.items() if k != alias})
+    if place == "lan" and (maybe := cfg.get_state(conn, MAYBE_KEYS[key]) or {}):
+        # That the embedding model was seen at home counts whatever it is called, as _was_lan does
+        left = {k: v for k, v in maybe.items() if key == PLACE_KEY and k != alias}
+        if left != maybe:
+            cfg.set_state(conn, MAYBE_KEYS[key], left)
     if any(old.get(k) != v for k, v in new.items()) or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
-        if key == PLACE_KEY and place == "unknown":
-            _note_maybe_outside(conn, old, alias)
+        if (key == PLACE_KEY and place == "unknown") or (key == EMBED_KEY and place not in ("lan", *OUTSIDE)):
+            _note_maybe_outside(conn, key, old, alias)
         seen = {"homes": sorted({*_homes(old), *([alias] if place == "lan" else [])})} if key == PLACE_KEY else \
             {"was_lan": place == "lan" or _was_lan(old)}
         cfg.set_state(conn, key, {**new, "at": time.time(), **seen})
@@ -235,8 +241,9 @@ def _surely_outside(record: dict) -> bool:
 
 
 def _embedded_before(conn, old: dict) -> bool:
-    """Whether an embedding model at an outside address may have read text there. Since #408 one gets none, so only what
-    was embedded before then counts: there are embeddings, and the model has never been seen on your network."""
+    """Whether an embedding model at an outside address, or at one that isn't known, may have read text there. Since #408
+    one gets none, so only what was embedded before then counts: there are embeddings, and the model has never been seen on
+    your network."""
     return not _was_lan(old) and conn.execute("SELECT EXISTS (SELECT 1 FROM embeddings)").fetchone()[0]
 
 
@@ -255,22 +262,34 @@ def _may_have_read_names(conn, record: dict, alias: str) -> bool:
         "SELECT EXISTS (SELECT 1 FROM findings WHERE route = 'local' AND model = %s)", (alias,)).fetchone()[0]
 
 
-def _note_maybe_outside(conn, record: dict, alias: str) -> None:
-    """Keep that a model whose place isn't known may have read names, for when what it wrote is deleted or made again."""
+def _note_maybe_outside(conn, key: str, record: dict, alias: str) -> None:
+    """Keep that a model whose place isn't known may have read names, for when what it made of them is deleted or made
+    again. key and record: which of the two models, and what was known of its place until now."""
     from .. import config as cfg
 
-    maybe = cfg.get_state(conn, MAYBE_OUTSIDE_KEY) or {}
-    if alias not in maybe and _may_have_read_names(conn, record, alias):
-        cfg.set_state(conn, MAYBE_OUTSIDE_KEY, {**maybe, alias: time.time()})
+    maybe = cfg.get_state(conn, MAYBE_KEYS[key]) or {}
+    if alias not in maybe and (_embedded_before(conn, record) if key == EMBED_KEY else _may_have_read_names(conn, record, alias)):
+        cfg.set_state(conn, MAYBE_KEYS[key], {**maybe, alias: time.time()})
 
 
 def before_a_delete(conn, c) -> None:
-    """Keep it before a chat's or a person's findings go, in the same transaction: the worker may not have looked since the
-    update (#552). Without any record nobody has looked yet, as in the demo."""
+    """Keep it before a chat's or a person's findings and embeddings go, in the same transaction: the worker may not have
+    looked since the update (#552). Without any record nobody has looked yet, as in the demo."""
     from .. import config as cfg
+    from ..llm import embed_alias
 
-    if (rec := cfg.get_state(conn, PLACE_KEY)) and reader_place(c) == "unknown":
-        _note_maybe_outside(conn, rec, _whose(c)[1])
+    rec, embed = cfg.get_state(conn, PLACE_KEY), cfg.get_state(conn, EMBED_KEY)
+    if rec and reader_place(c) == "unknown":
+        _note_maybe_outside(conn, PLACE_KEY, rec, _whose(c)[1])
+    if (rec or embed) and _embedding_unknown(conn, c):
+        _note_maybe_outside(conn, EMBED_KEY, embed or {}, embed_alias(c))
+
+
+def _embedding_unknown(conn, c) -> bool:
+    """Whether the worker's record doesn't say now where the embedding model runs."""
+    from ..llm import embed_alias
+
+    return _kept(conn, EMBED_KEY, _whose(c)[0], embed_alias(c)) not in ("lan", *OUTSIDE)
 
 
 def _was_lan(record: dict) -> bool:
@@ -312,7 +331,7 @@ def record_place(conn, c) -> str | None:
         place = "outside"
     elif (place := _reader_by_gateway(c, alias)) is None:
         if _kept(conn, PLACE_KEY, base, alias) is None:  # so its place isn't known now (#552)
-            _note_maybe_outside(conn, cfg.get_state(conn, PLACE_KEY) or {}, alias)
+            _note_maybe_outside(conn, PLACE_KEY, cfg.get_state(conn, PLACE_KEY) or {}, alias)
         return None
     elif place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
         place = "unknown"
@@ -470,16 +489,26 @@ def were_outside(conn, c) -> str | None:
     """did when your own model runs at an outside address or did once, or the embedding model read text at one (#403).
     may while your own model is only treated as outside, because the gateway doesn't say where it runs. And when its place
     isn't known, or once wasn't (MAYBE_OUTSIDE_KEY), and it wrote something from real names: until that model is found on
-    your network. Without any record nobody has looked yet, as in the demo. Or None."""
+    your network. And the same for the embedding model, by what was embedded before #408 (#572). Without any record nobody
+    has looked yet, as in the demo. Or None."""
+    from .. import config as cfg
+
+    if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(cfg.get_state(conn, PLACE_KEY) or {}) or gateway_outside(c):
+        return "did"
+    return "may" if may_have_read(conn, c) else None
+
+
+def may_have_read(conn, c) -> list[str]:
+    """Which models may have read names at an outside address: own, your own model, and search, the embedding model."""
     from .. import config as cfg
 
     rec = cfg.get_state(conn, PLACE_KEY) or {}
-    if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(rec) or gateway_outside(c):
-        return "did"
-    if rec.get("place") in OUTSIDE or cfg.get_state(conn, MAYBE_OUTSIDE_KEY):
-        return "may"
-    place = reader_place(c)
-    return "may" if place == "outside" or (place == "unknown" and rec and _may_have_read_names(conn, rec, _whose(c)[1])) else None
+    own = rec.get("place") in OUTSIDE or bool(cfg.get_state(conn, MAYBE_OUTSIDE_KEY))
+    if not own:
+        place = reader_place(c)
+        own = place == "outside" or (place == "unknown" and bool(rec) and _may_have_read_names(conn, rec, _whose(c)[1]))
+    # By the note alone, which the worker makes as it looks: most often it finds the model at home a moment after an update
+    return ["own"] * own + ["search"] * bool(cfg.get_state(conn, SEARCH_MAYBE_KEY))
 
 
 def names_ready(conn, c) -> bool:
@@ -570,14 +599,18 @@ def require_on_network(c, alias: str, timeout: float = 3) -> None:
 def record_embedding(conn, c) -> str | None:
     """The worker's part (#408): record where the embedding model runs, for the pages. None, and nothing written, when
     the gateway doesn't answer. It gets more time while something waits for the answer (note_skipped), or a gateway that is
-    always slow would hold that for good though the model can be used (#565)."""
+    always slow would hold that for good though the model can be used (#565). And while the answer would end that the model
+    may have read names (#572)."""
     from .. import config as cfg
     from ..llm import ModelServerDown, ROUTES_TIMEOUT, embed_alias
 
     alias = embed_alias(c)
     try:
-        place = network_place(c, alias, ROUTES_TIMEOUT if cfg.get_state(conn, SKIPPED_KEY) else 3)
+        place = network_place(c, alias, ROUTES_TIMEOUT if cfg.get_state(conn, SKIPPED_KEY) or cfg.get_state(
+            conn, SEARCH_MAYBE_KEY) or _embedded_before(conn, cfg.get_state(conn, EMBED_KEY) or {}) else 3)
     except ModelServerDown:
+        if _embedding_unknown(conn, c):
+            _note_maybe_outside(conn, EMBED_KEY, cfg.get_state(conn, EMBED_KEY) or {}, alias)
         return None
     _keep(conn, EMBED_KEY, place, _whose(c)[0], alias)
     return place

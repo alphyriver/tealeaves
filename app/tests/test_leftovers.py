@@ -173,6 +173,7 @@ def test_a_delete_before_the_worker_looked_keeps_that_names_may_have_been_read(c
     c = cfg.Config.load(conn)
     monkeypatch.setattr(gate, "reader_place", lambda c: place)
     conn.execute("DELETE FROM findings")
+    conn.execute("DELETE FROM embeddings")  # the search model has a test of its own
     conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, route, model, prompt_version, payload)
                     VALUES ('label', 'k', %s, %s, 'local', 'local-reader', 'v1', '{}')""", (pid, chat))
     if record:
@@ -241,6 +242,31 @@ def test_a_file_name_that_fits_someone_else_too_is_named_before_forget(conn, ana
     conn.commit()
     _client().post(f"/people/{pid}/forget", data={"confirm": "forget"})
     assert conn.execute("SELECT DISTINCT file_name FROM imports").fetchall() == [("Rowan Tamsin.json",)]
+
+
+@pytest.mark.parametrize("what", ["chat", "person"])
+@pytest.mark.parametrize("place, kept", [("unknown", True), ("unlisted", True), ("lan", False), (None, False)])
+def test_a_delete_keeps_that_the_search_model_may_have_read_names(conn, ana, monkeypatch, what, place, kept):
+    """The delete takes the embeddings, the only sign of it (#572). A record of the version before says where the model was,
+    and the worker hasn't looked since the update."""
+    from tealeaves import config as cfg, leftovers
+    from tealeaves.llm import embed_alias
+    from tealeaves.privacy import gate
+    pid, chat = ana
+    c = cfg.Config.load(conn)
+    monkeypatch.setattr(gate, "reader_place", lambda c: "lan")
+    conn.execute("DELETE FROM embeddings")
+    message = conn.execute("SELECT id FROM messages WHERE chat_id = %s LIMIT 1", (chat,)).fetchone()[0]
+    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('message', %s, 'm', %s)", (message, str([0.0] * 1024)))
+    if place:
+        cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"), "alias": embed_alias(c), "at": 0,
+                                             "rules": gate.PLACE_RULES, "was_lan": place == "lan"})
+    title = conn.execute("SELECT title FROM chats WHERE id = %s", (chat,)).fetchone()[0]
+    conn.commit()
+    path, confirm = (f"/chats/{chat}/delete", title or "delete") if what == "chat" else (f"/people/{pid}/forget", "forget")
+    assert "error" not in _client().post(path, data={"confirm": confirm, "keep_out": "1"}, follow_redirects=False).headers["location"]
+    assert not conn.execute("SELECT EXISTS (SELECT 1 FROM embeddings)").fetchone()[0]
+    assert [x.text for x in leftovers.can_stay(conn, c) if x.key == "own_outside"] == [leftovers._may_have_read(["search"])] * kept
 
 
 def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana, monkeypatch):
