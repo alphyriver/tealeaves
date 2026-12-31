@@ -12,7 +12,8 @@ you say that the account is yours by its id.
 The account information of an export is kept before it is known whose it is (own_accounts.py). While that account belongs to
 someone else here, its names are theirs and get their stand-in (of_others), so that they are replaced in every text either way,
 and go when that person is forgotten or deleted with their last chat. A delete leaves them while the page still asks whether
-the account is yours: they are replaced as yours from then on, but aren't listed among your names.
+the account is yours: they are replaced as yours from then on, but aren't listed among your names. So does the name that an
+HTML export or an export of one chat asks about, which is kept then.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from .. import db
 
 _UNKNOWN = re.compile(r"unknown(?:\s+\S+)?", re.IGNORECASE)
 _CJK = re.compile(r"[\u3400-\u9fff]")
+NO_ID = 0  # own_names.user_id of a name that no account's id is known for: an HTML export has names only
 
 
 def _is_name(value: str) -> bool:
@@ -49,10 +51,27 @@ def keep(conn, user_id, name: str | None, usernames=(), sure: bool = False) -> b
     if not str(user_id or "").isdecimal() or not sure and _forgotten(conn, user_id):
         return False
     found = {("name", (name or "").strip())} | {("username", str(u or "").strip().lstrip("@")) for u in usernames}
-    rows = [(int(user_id), kind, value) for kind, value in sorted(found) if _is_name(value)]
+    return _store(conn, [(int(user_id), kind, value) for kind, value in sorted(found)])
+
+
+def _store(conn, rows: list[tuple[int, str, str]]) -> bool:
+    rows = [r for r in rows if _is_name(r[2])]
     with conn.cursor() as cur:
         cur.executemany("INSERT INTO own_names (user_id, kind, value) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", rows)
         return bool(rows) and cur.rowcount > 0
+
+
+def _id_among(platform_user_ids) -> int:
+    """The Telegram id that a person known by these is kept under."""
+    return min((int(u) for uid in platform_user_ids if (u := uid.removeprefix("user")).isdecimal()), default=NO_ID)
+
+
+def keep_of_person(conn, platform_user_ids, name: str | None) -> None:
+    """Keep the name of someone who is you, known by these handles, so that its parts count too: as a nickname it is matched
+    whole. Their names from HTML exports count by the handles themselves (known)."""
+    under = _id_among(platform_user_ids)
+    if under != NO_ID or f"name:{name}" not in platform_user_ids:
+        _store(conn, [(under, "name", (name or "").strip())])
 
 
 def keep_from_export(conn, info, sure: bool = False) -> bool:
@@ -81,7 +100,9 @@ def keep_connected(conn) -> None:
         keep(conn, account[0], account[1], [account[2]])
 
 
-_THEIRS = """FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = 'user' || o.user_id
+# The handle that a kept name belongs to, while somebody has it here
+_HANDLE = f"CASE WHEN o.user_id = {NO_ID} THEN 'name:' || o.value ELSE 'user' || o.user_id END"
+_THEIRS = f"""FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = {_HANDLE}
              AND h.person_id IS DISTINCT FROM %(me)s"""
 
 
@@ -91,18 +112,36 @@ def of_others(conn) -> list[tuple[int, str, str]]:
                                     "ORDER BY o.kept_at, o.kind, o.value", {"me": db.me_person_id(conn)}) if _is_name(r[2])]
 
 
+def _open(conn, people: list[int]) -> tuple[list[str], list[tuple[int, str, str]]]:
+    """Those of these people whom tealeaves still asks about: (their handles, but for any you said no to; what they are called
+    here, as rows of own_names). Not the nicknames you gave them, which are no names of the account."""
+    handles, rows = [], []
+    for name, uids, refused in conn.execute(
+            """SELECT p.display_name, array_agg(h.platform_user_id ORDER BY h.id) FILTER (WHERE h.yours IS DISTINCT FROM 'no'),
+                      bool_or(h.yours IS NOT DISTINCT FROM 'no')
+               FROM handles h JOIN persons p ON p.id = h.person_id WHERE h.person_id = ANY(%s) AND h.platform = 'telegram'
+               GROUP BY p.id HAVING bool_or(h.yours = 'ask') ORDER BY p.id""", (people,)):
+        handles += uids
+        rows += [(NO_ID, "name", uid.removeprefix("name:")) for uid in uids if uid.startswith("name:")]
+        if not refused and "name:" + name not in uids:  # with a no, it may be that account's name
+            rows.append((_id_among(uids), "name", name))
+    return handles, [r for r in rows if _is_name(r[2])]
+
+
 def forget_accounts(conn, people: list[int], but_asked: bool = False) -> None:
-    """Delete the names of the accounts that are these people's, before they or their handles go. but_asked: leave those that
-    tealeaves still asks about, which may be yours."""
-    conn.execute("""DELETE FROM own_names o USING handles h WHERE h.person_id = ANY(%s) AND h.platform = 'telegram'
-                      AND h.platform_user_id = 'user' || o.user_id AND NOT (%s AND h.yours IS NOT DISTINCT FROM 'ask')""", (people, but_asked))
+    """Delete the names of the accounts that are these people's, before they or their handles go. but_asked: keep the names of
+    those that tealeaves still asks about, who may be you."""
+    handles, rows = _open(conn, people) if but_asked else ([], [])
+    conn.execute(f"""DELETE FROM own_names o USING handles h WHERE h.person_id = ANY(%s) AND h.platform = 'telegram'
+                       AND h.platform_user_id = {_HANDLE} AND h.platform_user_id <> ALL(%s)""", (people, handles))
+    _store(conn, rows)
 
 
 def asked_about(conn, people: list[int]) -> list[str]:
-    """The names of these people's accounts that forget_accounts leaves with but_asked."""
-    return [r[0] for r in conn.execute("""SELECT DISTINCT o.value FROM own_names o JOIN handles h ON h.platform = 'telegram'
-                                            AND h.platform_user_id = 'user' || o.user_id
-                                          WHERE h.person_id = ANY(%s) AND h.yours = 'ask' AND o.kind = 'name' ORDER BY 1""", (people,))]
+    """The names that forget_accounts keeps with but_asked."""
+    handles, rows = _open(conn, people)
+    kept = conn.execute(f"SELECT o.value FROM own_names o WHERE o.kind = 'name' AND {_HANDLE} = ANY(%s)", (handles,))
+    return sorted({r[0] for r in kept} | {value for _id, _kind, value in rows})
 
 
 def of_account(conn, platform_user_id: str) -> str | None:
@@ -121,7 +160,7 @@ def known(conn, only_yours: bool = False, yours: set[str] = frozenset()) -> tupl
     found = conn.execute(f"""SELECT o.kind, o.value FROM own_names o WHERE NOT EXISTS (SELECT 1 {_THEIRS}) AND (NOT %(only)s OR EXISTS (
                                SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = 'user' || o.user_id)
                                OR 'user' || o.user_id = ANY(%(yours)s)
-                               OR NOT EXISTS (SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.person_id = %(me)s))
+                               OR o.user_id <> {NO_ID} AND NOT EXISTS (SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.person_id = %(me)s))
                              ORDER BY o.kept_at, o.kind, o.value""", {"me": db.me_person_id(conn), "only": only_yours, "yours": list(yours)}).fetchall()
     if (account := _connected(conn)) and not _forgotten(conn, account[0]):
         found += [("name", account[1]), ("username", account[2])]

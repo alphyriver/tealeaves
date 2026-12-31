@@ -230,6 +230,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
                last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""", p)
     conn.execute("DELETE FROM findings WHERE person_id = %(g)s AND kind = ANY(%(r)s)", p | {"r": list(_REBUILT)})
     ask.forget_person(conn, gone, [])
+    known_by = [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE person_id = %(g)s AND platform = 'telegram'", p)]
     for sql in ("UPDATE handles SET person_id = %(me)s, yours = %(how)s, came_with = %(h)s WHERE person_id = %(g)s",
                 "UPDATE chats SET counterpart_person_id = %(me)s WHERE counterpart_person_id = %(g)s",
                 "DELETE FROM chat_members WHERE person_id = %(g)s",
@@ -254,8 +255,9 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
     mine = conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
     names = [n for n in (g[1], *(g[2] or [])) if n and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.I)]
     conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (list(dict.fromkeys([*mine, *names])), me))
-    if platform == "telegram":  # the name of your account, so its parts count too; a nickname is matched whole (#548)
-        own_names.keep(conn, platform_user_id.removeprefix("user"), g[1])
+    # Their name here, so its parts count too, whichever of their handles it was; a nickname is matched whole (#548)
+    if platform == "telegram":
+        own_names.keep_of_person(conn, [platform_user_id] if platform_user_id.startswith("user") else known_by, g[1])
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
     if chat_ids:
