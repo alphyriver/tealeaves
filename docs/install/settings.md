@@ -30,10 +30,11 @@ line in `.env` too:
     - `filters.include_channels`, `filters.include_bots` and `filters.include_saved_messages` take `true` or `false`, without quotes
         in `config.yaml`.
     - `import.platforms.telegram.selection` takes `ask`, `only` or `all_except`.
-    - A misspelled name for one of these four stops imports only when it asks for less than the value that is used, such as
-        `include_bot: false` beside `include_bots: true`. Otherwise it is only named in the log.
-    - On the Settings page, the box of a switch that can't be read is unticked and says so. Saving the page stores the boxes as
-        they are.
+    - A misspelled name for one of the three switches or for the choice of new chats stops imports only when it asks for less than
+        the value that is used, such as `include_bot: false` beside `include_bots: true`. Otherwise the log names it. A choice saved
+        in Settings wins over a misspelled line in `config.yaml`, but not over a misspelled variable.
+    - On the Settings page, a switch that can't be read has an unticked box, with a line that says why. Saving the page stores each
+        box as it is shown.
 - Settings of what may leave the server, such as `analysis.outside.enabled` and `analysis.outside.require_preview`, and
     `import.platforms.telegram.api_pull` take only the values listed for them, and a switch only `true` or `false`, without quotes in
     `config.yaml`. Any other value counts as the careful choice, such as `always` for `require_preview`, and the log and the

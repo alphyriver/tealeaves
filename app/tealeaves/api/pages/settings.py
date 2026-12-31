@@ -54,6 +54,7 @@ def _settings(request: Request, section: str, index: bool):
                known_names=settings_page.not_set(c, known), signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
                details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
                unread={key: u for key, f in fields.items() if (u := settings_page.unread(c, f))},
+               unread_elsewhere=section == "importing" and settings_page.unread_elsewhere(c),
                tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it

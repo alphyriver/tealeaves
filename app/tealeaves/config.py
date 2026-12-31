@@ -887,7 +887,7 @@ def _is_switch(value: Any) -> bool:
 # What keeps chats and messages out: the key -> (whether a value can be read, one that can, what a name that tealeaves
 # doesn't read has in it when it was meant to be this key). Nothing is imported while one can't be read, as going on
 # without it would bring in what is meant to stay out (#639, #640, #647). The last is None for a key whose default lets
-# nothing more in: a misspelled name is only logged, unless it asks for less than the value that is used (_outdone, #655).
+# nothing more in: a misspelled name is only logged, unless it asks for less than the value that is used (_misspelled, #655).
 A_DAY = "2020-01-01"
 KEEPS_OUT = {
     "filters.exclude": (_is_chat_list, {"chats": [1234, 5678]}, re.compile(r"exclu|(^|\.)chats$|^filters$", re.I)),
@@ -1012,12 +1012,14 @@ def _take_care(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[st
 class Unread:
     """What config.yaml or a variable has of KEEPS_OUT that can't be read. set_as is how it stands there, without the value
     of an exclude list, as people write names in one. example is how to write it, and short is that in one line. keys has
-    each setting it is about, with how that one stands there."""
+    each setting it is about, with how that one stands there. Or a name that is no setting but looks_like one, which is used."""
     set_as: str
-    example: str
-    short: str
+    example: str = ""
+    short: str = ""
     in_env: bool = False
     keys: dict[str, str] = field(default_factory=dict)
+    looks_like: str = ""
+    used: str = ""
 
     @property
     def under(self) -> str:
@@ -1034,7 +1036,15 @@ class Unread:
             said.append("The choices for new chats are ask, only and all_except.")
         return "".join(f" {s}" for s in said)
 
+    @property
+    def misspelled(self) -> str:
+        """What is wrong with a name that looks_like a setting."""
+        return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} is no setting, but it looks like "
+                f"{self.looks_like}, which is {self.used}.")
+
     def __str__(self) -> str:
+        if self.looks_like:
+            return f"{self.misspelled} Nothing is imported until that line is renamed or taken out."
         return (f"{self.set_as} in {'the environment' if self.in_env else 'config.yaml'} can't be read, so nothing is "
                 f"imported until it is corrected.{self.choices} It is written like this: {self.short}")
 
@@ -1077,35 +1087,48 @@ def _misplaced(key: str, file: dict, env: EnvSettings, unknown: list[str]) -> di
     return {path: v for path, v in out.items() if v} | {n: None for n in env.unknown if meant.search(_env_key(n))}
 
 
+def _close(a: str, b: str) -> bool:
+    return a == b or difflib.SequenceMatcher(None, a, b).ratio() > 0.9
+
+
 def _looks_like(name: str, key: str) -> bool:
-    """Whether a name that nothing reads was meant to be key: the last part of it is key's, but for a letter or two, what
-    stands before it, or the include_ of a switch."""
-    last, want = name.lower().replace("-", "_").rpartition(".")[2], key.rpartition(".")[2]
+    """Whether a name that nothing reads was meant to be key: its last part is key's, but for a letter or two or the include_
+    of a switch, and what stands before that is no other place than key's. FILTERS_INCLUDE_BOTS has one underscore too few."""
+    *above, last = name.lower().replace("-", "_").split(".")
+    *places, want = key.split(".")
     short = want.removeprefix("include_")
-    return last.endswith(want) or last in (short, short[:-1]) or difflib.SequenceMatcher(None, last, want).ratio() > 0.85
+    if not above and f"_{key.replace('.', '_')}".endswith(f"_{last}") and last.endswith(short):
+        return True
+    said = (_close(last, want) or _close(last, short) or last == short[:-1]
+            or short.startswith(last.removeprefix("include_") + "_"))  # saved, for saved_messages
+    return said and all(any(difflib.SequenceMatcher(None, a, p).ratio() > 0.8 for p in places) for a in above)
 
 
 def _asks_for_less(key: str, value: Any, used: Any) -> bool:
     """Whether a value would let fewer chats in than the one that is used, or can't be read, so that nobody can tell."""
     lets_in = (True,) if KEEPS_OUT[key][0] is _is_switch else ("all_except", "all")  # more than the default does
-    if value is None or value == "" or used not in lets_in:
+    if value in (None, "", [], {}) or used not in lets_in:
         return False
     return value not in lets_in or lets_in.index(value) < lets_in.index(used)
 
 
-def _outdone(key: str, used: Any, not_read: list[tuple[str, Any]], env: EnvSettings) -> dict[str, Any]:
-    """The names that nothing reads, {name: value}, that were meant to be key and ask for less than the value that is used:
-    include_bot: false beside include_bots: true, which would let in what the first was meant to keep out (#655)."""
-    out = {}
-    for name, value in not_read:
-        inside = flatten(value, f"{name}.") if isinstance(value, dict) else {name: value}
-        out |= {path: v for path, v in inside.items() if _looks_like(path, key) and _asks_for_less(key, v, used)}
+def _misspelled(key: str, used: Any, not_read: list[tuple[str, Any]], env: EnvSettings) -> list[Unread]:
+    """The names that nothing reads, that look like key and ask for less than the value that is used: include_bot: false
+    beside include_bots: true, which would let in what the first was meant to keep out (#655)."""
+    def less(name: str, value: Any) -> list[tuple[str, Any]]:
+        inside = {name: value}
+        if isinstance(value, dict):
+            with contextlib.suppress(RecursionError):  # an alias of itself
+                inside = flatten(value, f"{name}.")
+        return [(path, v) for path, v in inside.items() if _looks_like(path, key) and _asks_for_less(key, v, used)]
+
+    out = [Unread(f"{path}: {_in_quotes(v)[:60]}", looks_like=key, used=_as_yaml(used)) for name, value in not_read for path, v in less(name, value)]
     for name in env.unknown:
         value: Any = os.environ[name]
         with contextlib.suppress(*NOT_READ):
             value = read_yaml(value)
-        if _looks_like(_env_key(name), key) and _asks_for_less(key, value, used):
-            out[name] = value
+        if less(_env_key(name), value):
+            out.append(Unread(f"{name}={os.environ[name][:60]}", in_env=True, looks_like=key, used=_as_yaml(used)))
     return out
 
 
@@ -1127,7 +1150,7 @@ def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unrea
             elif key in several and "filters (there more than once)" not in in_file:  # an earlier one could keep more out
                 found = {key: None}
         if not found and not meant:  # a value from Settings or a variable wins over config.yaml, but over no other variable
-            found = _outdone(key, get_path(data, key), [] if key in saved or by_env else not_read, env)
+            out += _misspelled(key, get_path(data, key), [] if key in saved or by_env else not_read, env)
         for name in [n for n in found if n.startswith(ENV_PREFIX)]:
             del found[name]
             chats = name == env_name("filters.exclude.chats")
