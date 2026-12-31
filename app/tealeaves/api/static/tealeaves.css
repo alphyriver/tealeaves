@@ -29,7 +29,7 @@
 * { box-sizing: border-box; }
 html { background: var(--paper); color: var(--ink); }
 body { margin: 0; overflow-wrap: break-word;  /* a long name or address breaks before it widens the page */
-  font: 15px/1.5 var(--sans); font-variant-numeric: tabular-nums;
+  font: 0.9375rem/1.5 var(--sans); font-variant-numeric: tabular-nums;
   display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
 
 /* The menu: a book's table of contents, page names with dotted leaders to their counts. */
@@ -55,7 +55,7 @@ body { margin: 0; overflow-wrap: break-word;  /* a long name or address breaks b
 .menu a.entry:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
 .menu summary { display: none; }
 
-main { padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem; min-width: 0; border-left: 1px solid var(--vein); }
+main { container: page / inline-size; padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem; min-width: 0; border-left: 1px solid var(--vein); }
 main > * { max-width: var(--measure); }
 main > .pg { max-width: var(--page); }  /* page numbers are as wide as their list (#384) */
 main > .transcript + .pg { max-width: var(--measure); }
@@ -154,7 +154,7 @@ label { cursor: pointer; }
 .register .controls { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
 .profile .standfirst { font: 1.4375rem/1.6 var(--serif); font-variation-settings: "opsz" 24; margin: 1.375rem 0 0.75rem; }
 .profile .standfirst b { font-weight: 600; }
-.traits { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.25rem 2rem; margin: 0 0 1rem; }
+.traits { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); gap: 0.25rem 2rem; margin: 0 0 1rem; }
 .trait { display: flex; justify-content: space-between; border-bottom: 1px dotted var(--vein); padding: 0.3rem 0; font-family: var(--serif); }
 .trait .score { font: 0.85rem var(--sans); color: var(--ink-soft); }
 .loops { list-style: none; padding: 0; }
@@ -183,7 +183,7 @@ label { cursor: pointer; }
 .pips i { width: 0.5rem; height: 0.5rem; border-radius: 50%; border: 1px solid var(--sencha); }
 .pips i.on { background: var(--sencha); }
 .topics-list .topic { white-space: nowrap; border-bottom: 1px dotted var(--ink-soft); cursor: help; }
-.flags { display: inline-flex; gap: 0.4rem; }
+.flags { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; }
 .actions .tag { align-self: center; }
 button[aria-pressed="true"] { background: var(--paper-deep); border-color: var(--sencha); color: var(--sencha); }
 .filter { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
@@ -350,7 +350,7 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .register .strip .controls { margin-left: auto; }
 .register:not(table) { border-top: 1px solid var(--ink); }
 .register .drift { grid-column: 1; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--hojicha); font-weight: 600; }
-.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(10.625rem, 1fr)); border-top: 1px solid var(--ink); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10.625rem, 100%), 1fr)); border-top: 1px solid var(--ink); }
 .steps li { padding: 0.85rem 1rem 1rem 0.75rem; border-right: 1px dotted var(--vein); }
 .steps li.busy { background: var(--paper-deep); }
 .steps .stepno { font-size: 0.8rem; color: var(--ink-soft); margin: 0; }
@@ -480,7 +480,7 @@ p.aside { margin: 0.5rem 0 0; }
 .addrow + .folded, #pulls + .folded, .numbered + .key, .numbered + p { margin-top: 1rem; }
 .folded + .muted { margin-top: 0.6rem; }
 .numbered + .folded { margin-top: 0.7rem; }
-.named-tag { white-space: nowrap; }  /* a name and its tag stay on one line */
+.named-tag { display: inline-block; }  /* a name and its tag stay on one line, where they fit on one */
 .addrow .tag { margin-right: 0.6rem; vertical-align: 1px; }
 .numbered { list-style: none; counter-reset: step; margin: 1rem 0 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--vein); }
 .numbered li { counter-increment: step; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
@@ -563,6 +563,7 @@ details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .notice .title, .firstrun .title { margin: 0; font: 1.25rem/1.4 var(--serif); font-variation-settings: "opsz" 20; color: var(--ink); }
 .notice p:not(.title), .firstrun p:not(.title) { margin: 0.25rem 0 0; color: var(--ink-soft); }
 .notice .acts, .firstrun .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }
+.notice .acts p { min-width: 0; }  /* a long command breaks (#660) */
 .whose { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.9rem 0; }  /* whether an export is yours (#550) */
 .notice .acts pre { flex: 1 1 100%; margin: 0; padding: 0.5rem 0.75rem; background: var(--paper); }
 .firstrun { border-left-color: var(--sencha); padding: 1.25rem 1.4rem; margin-bottom: 2.25rem; }
@@ -596,7 +597,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .eventform .choice label { padding: 0.35rem 0; color: var(--ink); }
 .add-event .eventform { margin-top: 0.75rem; }
 .eventform .whenline { grid-column: 1 / -1; margin: 0; }
-.add-event .choice { display: flex; gap: 1.25rem; }
+.add-event .choice { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 .mirror.pick span { cursor: pointer; }
 .mirror.pick span:hover { background: color-mix(in srgb, var(--vein) 45%, transparent); }
 
@@ -685,6 +686,10 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
 
 @media (max-width: 760px) {
   .ratings { grid-template-columns: minmax(0, 1fr); }
+  .closeness { container-type: inline-size; }
+  @container (max-width: 14rem) {  /* large text: the words under the picture (#660) */
+    .ios-picked { flex-wrap: wrap; }
+  }
   .events { height: calc(0.3rem + var(--rows-narrow, 1) * 1.9rem); }
   .events span { height: calc(1.9rem + var(--row-narrow, 0) * 1.9rem); }
   .settings .sections { flex: 1 1 100%; padding: 0; border: 0; }
@@ -724,10 +729,13 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
   body { display: block; }
   /* One bar: the name, and Menu as a button at its right. Open, the list comes under both. */
-  .menu { position: relative; height: auto; border-bottom: 1px solid var(--vein); padding: 0 1.25rem; }
+  .menu { position: relative; container: menu / inline-size; height: auto; border-bottom: 1px solid var(--vein); padding: 0 1.25rem; }
   .wordmark { display: flex; align-items: center; width: max-content; height: 60px; margin: 0; font-size: 1.625rem; }
   .menu summary { display: flex; align-items: center; position: absolute; top: 8px; right: 1rem; min-height: 44px; padding: 0 0.875rem; border: 1px solid var(--ink-soft); border-radius: 3px; color: var(--ink); list-style: none; }
   .menu summary::-webkit-details-marker { display: none; }
+  @container menu (max-width: 14rem) {  /* large text: Menu under the name, not over its end (#660) */
+    .menu summary { position: static; width: max-content; margin-bottom: 8px; }
+  }
   .menu .group:first-of-type { padding-top: 0.25rem; }
   .menu li { margin: 0; }
   .menu a.entry { align-items: center; min-height: 44px; font-size: 1.1875rem; }
@@ -795,7 +803,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .coverage .row > span:first-child { position: sticky; left: 0; width: max-content; }
   /* How far each metric is checked (#228): the metric with its status beside it, then who makes it and the figure. */
   table.metrics { display: block; overflow: visible; border-top: 1px solid var(--ink); }
-  table.metrics > thead { display: none; }
+  table.metrics tr:not(:has(> td)) { display: none; }
   table.metrics > tbody { display: block; }
   table.metrics tr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.15rem 0.75rem; align-items: center;
     padding: 0.6rem 0; border-bottom: 1px solid var(--vein); }
@@ -842,6 +850,11 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .showfind .find { flex-wrap: nowrap; flex-basis: 100%; min-width: 0; }
   .showfind .find select { flex: 0 1 auto; min-width: 0; }
   .showfind .find label { flex: none; }
+  .showfind { container-type: inline-size; }
+  @container (max-width: 14rem) {  /* large text: the field and its button each on a line (#660) */
+    .showfind .find { flex-wrap: wrap; }
+    .showfind .find input[type=search] { flex-basis: 100%; }
+  }
   .chatlist td.num { text-align: left; }
   .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: calc(36px + 0.7rem); }  /* under the name */
   .pg a, .pg .gap, .pg button { min-width: 44px; min-height: 44px; }
@@ -971,7 +984,9 @@ body.read-only main form[method="post"]:not([action="/rows"]), body.read-only ma
    so they read as labels, not buttons. The word always says it: colour is never the only cue. */
 .tag { display: inline-flex; align-items: center; font: 500 0.75rem/1 var(--sans); padding: 0.3rem 0.6rem;
   border-radius: 999px; border: 1px solid var(--ink-soft); color: var(--ink-soft); white-space: nowrap; }
-p > .tag { white-space: normal; }  /* one longer than the line wraps (#646) */
+/* One longer than the line wraps (#646), with 0.25rem between its lines. The padding gives that back, so a tag on one line is
+   as tall as the others (#660). */
+p > .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
 /* The tag of a line, with the sample and the day behind it where two models were compared (#290). */
 .tagline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
@@ -986,7 +1001,7 @@ p > .tag { white-space: normal; }  /* one longer than the line wraps (#646) */
 .recover pre { margin: 0.5rem 0 0; padding: 0.6rem 0.75rem; overflow-wrap: anywhere; }
 .recover pre code { padding: 0; }
 .recover-tried { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; }
-.recover-tried .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+.recover-tried .field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 
 /* What is ready (#394): the setup list of a new install on the Overview, and the same words in a table on Status. */
 .tag.failed { border-color: var(--ume); color: var(--ume); }
@@ -1125,3 +1140,96 @@ td.pick { width: 3rem; padding-right: 0; }
 .demo-route ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
 .demo-route li { padding: 0.2rem 0; }
 .tag.example { border-style: dashed; vertical-align: 1px; white-space: nowrap; }
+
+/* Enlarged text (#660). A page's width is counted in its text's own size here, so these hold for a phone with text at 150%
+   or more and never at the ordinary size: 320 px are 17.5rem of page then, and 17rem where you sign in. What stands beside
+   something goes under it. */
+@container page (max-width: 16.9rem) {
+  .attention, .ask, .register li, .register li:has(.strip), .lifelog li:not(:has(form)), .transcript li, .settings .kv, .settings .facts dl,
+  .masthead:has(> .avatar), .checkcounts > label { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .register .strip { grid-column: 1; grid-row: auto; }
+  .transcript .text { order: 0; }
+  .register .strip { justify-self: stretch; }
+  .settings .facts dl { gap: 0; }
+  .settings .facts dd { margin-bottom: 0.4rem; }
+  /* a person of a list: the box and the picture on a line of their own */
+  .register li:has(> .avatar), .register.picks li:has(> .avatar) { grid-template-columns: 48px minmax(0, 1fr); }
+  .register li > .avatar { grid-column: 1; grid-row: auto; }
+  .register.picks li > .avatar { grid-column: 2; }
+  .register.picks li > .box { grid-column: 1; grid-row: auto; }
+  .register li > .avatar ~ .who, .register li > .avatar ~ .about, .register li > .avatar ~ .drift, .register li > .avatar ~ .strip,
+  .register.picks li > .avatar ~ .who, .register.picks li > .avatar ~ .about, .register.picks li > .avatar ~ .drift,
+  .register.picks li > .avatar ~ .strip { grid-column: 1 / -1; }
+  /* a fact's value under its name */
+  table.facts, table.facts tbody, table.facts tr, table.facts th, table.facts td { display: block; width: auto; }
+  table.facts th { padding: 0.5rem 0 0; border: 0; }
+  table.facts td { padding: 0 0 0.5rem; }
+  /* a row's action under the row */
+  table:has(td.acts) tr, table.sent tr { grid-template-columns: minmax(0, 1fr); }
+  table:has(td.acts) td.acts, .chatlist.picks td.acts, table:has(td.acts):not(.chatlist) td.acts { flex-flow: row wrap; justify-content: flex-start;
+    align-items: center; grid-column: 1 / -1; grid-row: auto; align-self: start; margin-top: 0.3rem; text-align: left; }
+  table.sent td.tagged { grid-column: 1; grid-row: auto; }
+  .chatlist.picks tr { grid-template-columns: 44px minmax(0, 1fr); }
+  .chatlist.picks td.acts { grid-column: 2; }
+  .chatlist .acts > .muted { max-width: none; }
+  .chatlist .pulls .switch { flex-direction: row; gap: 0.6rem; }
+  .settings table.accounts td.acts form { flex-direction: row; flex-wrap: wrap; }
+  .chatlist .acts, .chatlist .kind, .chatlist .when, .token-table td:nth-child(2), .token-table .acts, .everyone-table .acts, table.runs td.acts,
+  td.when, .sent .when, .asked .state { white-space: normal; }
+  .revoke form { margin-left: 0; }
+  /* a check's state under its name */
+  table.privacy-table:not(.phone-rows), table.privacy-table:not(.phone-rows) > tbody { display: block; }
+  table.privacy-table:not(.phone-rows) tr:not(:has(> td)) { display: none; }
+  table.privacy-table:not(.phone-rows) tr { display: block; padding: 0.7rem 0; border-bottom: 1px solid var(--vein); }
+  table.privacy-table:not(.phone-rows) td { display: block; border: 0; padding: 0; }
+  .privacy-table .size, .sent .size { white-space: normal; }
+  main button, main a.button-link { white-space: normal; }
+  /* three columns that no longer fit scroll in a box of their own, with their words whole */
+  table.tie-cues, table.wording { display: block; position: relative; overflow-x: auto; }
+  :is(table.tie-cues, table.wording) :is(th, td) { hyphens: manual; overflow-wrap: normal; }
+  :is(table.tie-cues, table.wording) th:first-child { width: auto; min-width: 6.5em; }
+}
+@container page (max-width: 11rem) {  /* twice the size on a phone: a picture, a number and a box stand over their words */
+  td.name:has(> .avatar), table:has(td.acts) td.name:has(> .avatar), table.stacks td.name:has(> .avatar) { padding-left: 0; }
+  td.name > .avatar, table.stacks td.name > .avatar { position: static; display: flex; margin-bottom: 0.25rem; }
+  .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: 0; }
+  .chatlist.picks tr, table.stacks.picks tr, .numbered li { grid-template-columns: minmax(0, 1fr); }
+  .chatlist.picks td, .chatlist.picks td.pick, .chatlist.picks td.acts, table.stacks.picks td, table.stacks.picks td.pick { grid-column: 1; grid-row: auto; }
+  /* and a panel, a step or a list has its words from edge to edge, so that the long ones stay whole */
+  .card, .note, .notice, .notice.calm-notice, .firstrun, .fu-later, .settings .role .switched { padding-inline: 0.3rem; }
+  .loops li { padding-left: 1.1rem; }
+  .steps li { padding-inline: 0; border-right: 0; }
+  main :is(ul, ol):not([class], .setup > *), .settings .role .switched ul { padding-left: 0; list-style-position: inside; }
+  .setup ol { padding-left: 1.1rem; }
+  .setup li { padding-left: 0; }
+  .balance .sides { grid-template-columns: minmax(0, 1fr); }
+  .balance .sides span:nth-child(n) { padding: 0; }
+  .balance .sides span:first-child { text-align: left; }
+  .balance .sides span:last-child { text-align: right; }
+  .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
+  .named-tag code, main label > span, .choice label, .crumb, .sides span { overflow-wrap: anywhere; }
+  main :is(button, a.button-link):not(.link) { padding-inline: 0.3rem; }
+  .recover-tried input { min-width: 0; max-width: 100%; }
+  main :is(button, a.button-link, label, .tag) { max-width: 100%; }  /* so that a long name in one breaks */
+}
+@media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
+  /* Chats, Checks, People and Accounts have the widest. Their rows are a table inside the box, as wide as the box, so nothing moves while they
+     fit. The box is 0.25rem wider at each side than its rows, for the ring around what the keyboard reaches. */
+  @container page (max-width: 48rem) {
+    #chatlist table, table.checks, table.everyone-table, .settings table.accounts { display: block; position: relative; width: auto; margin-inline: -0.25rem; padding-inline: 0.25rem; overflow-x: auto; }
+    :is(#chatlist table, table.checks, table.everyone-table, table.accounts) > tbody { display: table; width: 100%; }
+  }
+  @container page (max-width: 26.9rem) {
+    table { display: block; position: relative; overflow-x: auto; }  /* relative, so that what it hides for a screen reader scrolls with it */
+    .attention, .ask, .register li, .register li:has(.strip), .register li:has(> .avatar), .register.picks li:has(> .avatar), .lifelog li:not(:has(form)),
+    .asked li, .transcript li, .ov-row, .ov-who, .ov-who li, .settings .set { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+    .register .strip, .register li > :is(.avatar, .box), .register.picks li > :is(.avatar, .box),
+    .register li > .avatar ~ :is(.who, .about, .drift, .strip), .register.picks li > .avatar ~ :is(.who, .about, .drift, .strip) { grid-column: 1; grid-row: auto; }
+    .register .strip, .settings .set > * { justify-self: stretch; }
+    .settings .sections { flex: 1 1 100%; }
+    .settings .section { flex-basis: 100%; }
+    .find { min-width: 0; max-width: 100%; }
+    .find select, .find input { min-width: 0; }
+    button, a.button-link { white-space: normal; }
+  }
+}
