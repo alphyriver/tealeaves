@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from . import clock, opened
+from .seed_again import seed_again
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
@@ -121,6 +122,7 @@ def _reader(place: str | None) -> None:
     if not _REAL_READER_PLACE:
         _REAL_READER_PLACE.append(gate.reader_place)
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
+    gate._forget_place()  # an answer is remembered for a minute, and the page before may have had another
 
 
 def _maybe_outside(on: bool) -> None:
@@ -899,7 +901,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("overview-jobs-waiting", "/", {"held": (("person_labels", "waiting_budget", 9000), ("topics", "waiting_budget", 9000),
                                                  ("open_loops", "waiting_gate", None))}),
         ("status", "/status", {}),
-        ("menu-open", "/people", {"menu_open": True}),
+        ("menu-open", "/people", {"menu_open": True, "pictures": ("phone",)}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
         ("status-backup-no-weekly", "/status", {"backup": "weekly"}),
         ("recovery", "/status/recovery", {}),
@@ -982,7 +984,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         # the parts of pages in the README: docs/assets/<name>-light.png and <name>-dark.png (#291)
-        *((f"readme-{name}{'-dark' if dark else ''}", path, {"part": part, "dark": dark})
+        *((f"readme-{name}{'-dark' if dark else ''}", path, {"part": part, "dark": dark, "pictures": ("desktop",)})
           for name, path, part in (("overview", "/", ("body", 860)),
                                    ("conversation", f"/conversations/{seeded['conversation']}", ("main", 990)),
                                    ("person", f"/people/{mei}", ("#patterns", 990)),
@@ -1063,8 +1065,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-names", "/requests/names", {}),
         ("requests-names-dark", "/requests/names", {"dark": True}),
         ("requests-names-other-key", "/requests/names", {"other_key": True, "open": ".folded > summary"}),
-        ("settings", "/settings", {}),
-        ("settings-dark", "/settings", {"dark": True}),
+        ("settings", "/settings", {"pictures": ("phone",)}),  # on a wide screen, Settings opens on Account
+        ("settings-dark", "/settings", {"dark": True, "pictures": ("phone",)}),
         ("settings-account", "/settings/account", {}),
         ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-account-remove-names", "/settings/account",  # it asks first (#623)
@@ -1125,7 +1127,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-checks-details", "/settings/sharing", {"open": "#checks .facts > summary"}),
         ("settings-server-files", "/settings/server", {"open": ".server-yaml:last-of-type > summary"}),
         ("settings-server-files-dark", "/settings/server", {"open": ".server-yaml:last-of-type > summary", "dark": True}),
-        ("settings-server-env", "/settings/server", {"env": ENV_SET}),
+        ("settings-server-env", "/settings/server", {"env": ENV_SET, "pictures": ("desktop",)}),
         ("settings-server-reader", "/settings/server", {"env": READER_AT, "open": ".server-yaml > summary:has-text('Models:')"}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("status-zone-unknown", "/status", {"env": NO_SUCH_ZONE}),
@@ -1138,7 +1140,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("apps-dark", "/apps", {"dark": True}),
         ("apps-revoke", "/apps", {"open": ".revoke > summary"}),
         ("apps-server-token-off", "/apps", {"server_token": False}),
-        ("apps-not-answering", "/apps", {"heartbeat": 10}),
+        ("apps-not-answering", "/apps", {"heartbeat": 12}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
         # port nothing listens on
         ("apps-live", "/apps", {"mcp_url": "self"}),
@@ -1158,7 +1160,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("checks-outside", "/checks", {"outside_made": True}),
         ("checks-result", f"/checks/{seeded['checks']['events']}", {}),
         ("checks-short", f"/checks/{seeded['checks']['short']}", {}),
-        ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
+        ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {"pictures": ()}),  # Checks opens on the same one
         ("checks-traits", f"/checks/{seeded['checks']['traits']}", {}),
         ("checks-politeness", f"/checks/{seeded['checks']['polite']}", {}),
         ("sign-in", "/sign-in", {"session": None}),
@@ -1166,7 +1168,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("sign-in-wrong", "/sign-in?error=wrong", {"session": None}),
         ("signed-out", "/sign-in?out=1", {"session": None, "oidc": True}),
         ("signed-out-banner", "/people", {"banner": True}),
-        ("waiting", "/waiting", {"session": "waiting"}),
+        ("waiting", "/waiting", {"session": "waiting", "oidc": True}),
         ("settings-signin", "/settings/signin", {"oidc": True}),
         ("settings-signin-dark", "/settings/signin", {"oidc": True, "dark": True}),
         ("settings-signin-deploy", "/settings/signin", {"deploy": True}),
@@ -1192,7 +1194,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
             ("sign-in", "/sign-in", {"session": None}))],
         ("apps-another-port", "/apps", {"mcp_port": "18082"}),
-        # an install without a language model (#586): last, as what a model made is deleted for them
+        # an install without a language model (#586)
         *[(f"no-model-{name}", path, {**setup, "no_model": True, "reader": "unknown", "embedding": "unknown"})
           for name, path, setup in (
             ("overview", "/", {}),
@@ -1201,7 +1203,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("status-dark", "/status", {"dark": True}),
             ("ask", "/ask", {}),
             ("settings-models", "/settings/models", {}),
-            ("settings-sharing", "/settings/sharing", {}),
+            ("settings-sharing", "/settings/sharing", {"pictures": ("desktop",)}),  # its own menu says the difference
             ("checks", "/requests/checks", {}))],
     ]
 
@@ -1227,7 +1229,8 @@ def start() -> tuple:
 
 
 def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
-    """The database and settings as this page's setup asks, and the page's path."""
+    """The database and settings as this page's setup asks, and the page's path. The database is the seed's before that."""
+    seed_again()
     TELEGRAM["state"] = setup.get("telegram", "logged_in")
     TELEGRAM["keys"] = setup.get("telegram_keys")
     _heartbeat(setup.get("heartbeat", 0.2))
@@ -1343,8 +1346,9 @@ def main(argv=None) -> int:
         for name, path, setup in pages(seeded):
             if a.only and name not in a.only:
                 continue
-            path = prepare(seeded, port, path, setup)
-            for width_name, (w, h) in WIDTHS.items():
+            widths = setup.get("pictures", tuple(WIDTHS))  # not at a width where another page's picture shows the same
+            path = prepare(seeded, port, path, setup) if widths else path
+            for width_name, (w, h) in ((n, WIDTHS[n]) for n in widths):
                 context = browser.new_context(viewport={"width": w, "height": h},
                                               reduced_motion="reduce",  # a still of the page, not of it moving (#229)
                                               color_scheme="dark" if setup.get("dark") else "light")

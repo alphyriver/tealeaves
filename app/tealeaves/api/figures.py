@@ -211,7 +211,8 @@ def clock(conn, pid: int, tz: ZoneInfo, limit: int = 1400) -> dict | None:
     rows = conn.execute(
         """SELECT m.sent_at, m.is_me FROM messages m JOIN chats ch ON ch.id = m.chat_id
            WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'
-             AND coalesce(m.media_type, '') <> 'service' AND m.id %% %s = 0""", (pid, step)).fetchall()
+             AND coalesce(m.media_type, '') <> 'service' AND m.id %% %s = 0
+           ORDER BY m.sent_at, m.id""", (pid, step)).fetchall()  # which dot lies over another is always the same
     span = (last - first).total_seconds() or 1
     dots = []
     for sent_at, is_me in rows:

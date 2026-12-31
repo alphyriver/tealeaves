@@ -48,7 +48,7 @@ python -m e2e.screenshots --out screenshots
 The workflow saves only the pictures that differ from `main`'s, so a page that didn't change has to give the same picture
 each time. `e2e/clock.py` holds the clock still for that: the app and its database are at one moment for the whole run. What
 else differs by chance on a page, such as a random value or an order that isn't settled, needs a fixed stand-in in
-`e2e/screenshots.py`. A few pixels that are a shade lighter on another machine don't count (`e2e/unchanged.py`). A page that is listed as changed on pull requests that never touched it is the sign of one.
+`e2e/screenshots.py`. Each page starts from the demo's seed again, whatever the page before it changed, and `python -m e2e.alone` checks without a browser that the order of the pages makes no difference. A few pixels that are a shade lighter on another machine don't count (`e2e/unchanged.py`). A page that is listed as changed on pull requests that never touched it is the sign of one.
 
 The four pictures in the README are parts of such pages, from the demo: they are in `docs/assets/`. When one of those pages
 changes, copy the workflow's `readme-<name>-desktop.png` over `<name>-light.png`, and `readme-<name>-dark-desktop.png` over
