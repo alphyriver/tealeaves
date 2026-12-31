@@ -4,9 +4,15 @@ Tests that need a database take the conn fixture: DATABASE_URL must point at a p
 tests may wipe (CI starts one). Each such test module skips itself when DATABASE_URL is unset.
 """
 import ipaddress
+import os
 import socket
 
 import pytest
+
+
+# Each run of an analysis is kept with its commit. Asking git for it takes 0.1 s, and a test can make a hundred (#671).
+# test_cov_runs.py has the tests of asking.
+os.environ.setdefault("TEALEAVES_COMMIT", "a commit of the tests")
 
 
 def _local(host) -> bool:
@@ -52,6 +58,17 @@ def conn():
         c.commit()
         yield c
         c.rollback()
+
+
+@pytest.fixture()
+def seeded(conn, tmp_path, monkeypatch):
+    """The demo's own data, with the keys its app makes on the first start: the ids that demo.seed() gives."""
+    import copy
+
+    import demo_copy
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.delenv("TEALEAVES_DEMO", raising=False)
+    return copy.deepcopy(demo_copy.fill(conn, tmp_path))
 
 
 @pytest.fixture()

@@ -2,7 +2,6 @@
 tests need DATABASE_URL (see conftest.py) and skip without it."""
 from __future__ import annotations
 
-import pytest
 
 from test_overview import _client, _flat
 from test_run_pins import needs_db
@@ -16,19 +15,6 @@ SWITCHED_OFF = ("/import", "/import/nightly", "/import/logout", "/import/pull", 
                 "/import/login/phone", "/import/login/code", "/import/login/password", "/import/login/cancel",
                 "/chats/new-chats", "/ask", "/settings/models/test", "/model-server/check", "/jobs/1/retry", "/apps/tokens",
                 "/apps/tokens/1/rotate", "/apps/server-token")
-
-
-@pytest.fixture
-def seeded(conn, monkeypatch, tmp_path):
-    """The demo's own data, with the keys its app makes on the first start."""
-    from cryptography.fernet import Fernet
-
-    from tealeaves import demo
-    for name, value in (("pseudonym.key", Fernet.generate_key().decode()), ("session.key", Fernet.generate_key().decode())):
-        (tmp_path / name).write_text(value)
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
-    monkeypatch.delenv("TEALEAVES_DEMO", raising=False)
-    return demo.seed()
 
 
 def _switch(monkeypatch, on: bool):
