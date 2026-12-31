@@ -320,6 +320,26 @@ def test_such_a_find_counts_with_a_sign_that_is_no_space(conn, nobody):
         assert not a.known_left(text) and a.clean_text(text, False)[0] == text
 
 
+@pytest.mark.parametrize("find", ["Good\u00adman", "Free\u200bman", "Black\u2060well", "Grace\u200bPark"])
+def test_a_name_of_two_everyday_words_is_found_as_one_word(conn, nobody, find):
+    a = nobody()
+    tok = a.token_for("person", find, "presidio")
+    a._names = None
+    name = "".join(filter(str.isalpha, find)).capitalize()
+    for text in (name, name.lower(), name.upper(), find):
+        assert a.known_left(f"met {text} today")
+        assert a.clean_text(f"met {text} today", False)[0] == f"met {tok} today"
+
+
+def test_a_find_with_a_dot_leaves_the_words_written_as_one(conn, nobody):
+    a = nobody()
+    for find in ("go.In", "to.Day", "in.To", "may.Be", "work.Out", "lunch.Will"):
+        a.token_for("person", find, "presidio")
+    a._names = None
+    text = "today we go into town, maybe a workout, then lunch will be at noon"
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+
+
 def test_such_a_find_with_a_space_in_it_counts_with_any_sign(conn, nobody):
     a = nobody()
     tok = a.token_for("person", "sun\u2028the\u3000-rose", "presidio")

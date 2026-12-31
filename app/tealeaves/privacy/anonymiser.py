@@ -1141,8 +1141,9 @@ def _with_capitals(form: str) -> set[str]:
 
 
 def _is_joined(text: str, s: int, e: int) -> bool:
-    """Whether the words in text[s:e] have any sign in them but spaces and line breaks: "i - will" has, "i will" hasn't."""
-    return re.search(rf"[_{HIDDEN}-]", text[s:e]) is not None
+    """Whether the words in text[s:e] are joined by more than spaces and line breaks: "i - will" and "goodman" are, "i will"
+    isn't."""
+    return re.search(rf"[_{HIDDEN}-]", text[s:e]) is not None or re.search(r"[ \n]", text[s:e]) is None
 
 
 def _capital_fits(text: str, s: int, e: int) -> bool:
