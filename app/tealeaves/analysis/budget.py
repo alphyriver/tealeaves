@@ -37,7 +37,7 @@ class Budget:
         counts: what the same job counted before for this route. A prompt keeps the count it was packed with, so it
         isn't refused when the model server stops counting and the estimate is higher (#480).
         as_sent: gives a text about as long as it goes out, when it isn't sent as it is packed: [NAME_12] is longer than most
-        words that it stands for (#575)."""
+        words that it stands for (#575). What that adds is estimated, on top of the text's own count."""
         self.llm, self.route, self.job_type = llm, route, job_type
         self._cache = {} if counts is None else counts
         self.model = models[0] if models else None  # counted with the route's usual model when None
@@ -51,13 +51,15 @@ class Budget:
         self._counter = getattr(llm, "count_tokens", None)
         self.answer = ANSWER_TOKENS.get(job_type, DEFAULT_ANSWER)
         self._as_sent = None
-        self.system = self.count(system)
+        self.system = self.count(system)  # nothing in the app's own words is replaced
         self._as_sent = as_sent
         self.tokens = self.context - self.system - self.answer - int(self.context * MARGIN) - TEMPLATE_TOKENS
 
     def count(self, text: str) -> int:
-        if self._as_sent:
-            text = self._as_sent(text)
+        longer = max(0, estimate_tokens(self._as_sent(text)) - estimate_tokens(text)) if self._as_sent else 0
+        return self._count(text) + longer
+
+    def _count(self, text: str) -> int:
         key = hashlib.sha1(text.encode()).hexdigest()
         if key not in self._cache:
             if not self._counter:
@@ -71,10 +73,11 @@ class Budget:
     def fits(self, text: str) -> bool:
         return self.count(text) <= self.tokens
 
-    def check(self, text: str) -> int:
-        """The prompt's tokens; PromptTooLong when it is over budget."""
+    def check(self, text: str, into_margin: bool = False) -> int:
+        """The prompt's tokens; PromptTooLong when it is over budget. into_margin: it may take up the margin, as one that was
+        packed before it had to go out with stand-ins."""
         n = self.count(text)
-        if self.tokens <= 0 or n > self.tokens:
+        if self.tokens <= 0 or n > self.tokens + (int(self.context * MARGIN) if into_margin else 0):
             raise PromptTooLong(f"{self.job_type}: the prompt needs {n:,} tokens but only {max(self.tokens, 0):,} fit "
                                 f"(context {self.context:,}, system prompt {self.system:,}, answer {self.answer:,}, "
                                 f"margin {int(self.context * MARGIN):,}); it was not sent")

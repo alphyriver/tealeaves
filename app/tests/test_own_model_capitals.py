@@ -167,15 +167,17 @@ def test_the_names_of_topics_are_checked_though_the_app_wrote_them_in_small_lett
     from tealeaves.analysis import llm_jobs
     chat_id, pid = _seed(conn, sessions=5)
     _summarise(conn, chat_id)
-    names = ["zorbina calls", "zorbina's trips", "a little zorbina", "work", "office", "travel"]
+    names = ["zorbina calls", "o'quellmark's trips", "self care and a little zorbina", "work", "office", "travel"]
     monkeypatch.setattr(groups, "NAMES", names)
     monkeypatch.setattr(groups, "AXIS", dict(zip(names, groups.AXIS.values(), strict=True)))
     llm = groups.GroupingLLM(lambda lines: {"name": lines[0]})
     place[0] = where
     llm_jobs.job_topics(_ctx(conn, llm=llm, c=_cfg(analysis__topics_max=3)), {"person_id": pid})
-    assert sorted(llm.named[0]) == ["A little [NAME_1]", "[NAME_1] Calls", "[NAME_1]'s Trips"] and llm.named[1] == ["Office", "Work"]
-    found = set(groups._topics(conn, pid))
-    assert not [n for n in found if "[name" in n] and any("zorbina" in n for n in found)
+    assert [re.sub(r"\d", "1", line) for line in sorted(llm.named[0], key=len)] == [
+        "[NAME_1] calls", "o'[NAME_1]'s trips", "self care and a little [NAME_1]"] and llm.named[1] == ["office", "work"]
+    # self is a word there and not you, and the group's name, its first line here, has the names back
+    assert sorted(groups._topics(conn, pid)) == sorted(["travel", "office", names[0] if llm.named[0][0].endswith("calls") else names[1]
+                                                        if llm.named[0][0].endswith("trips") else names[2]])
 
 
 @needs_db
@@ -192,33 +194,75 @@ def test_each_request_of_a_job_comes_out_as_it_would_alone(conn, place, where):
 
 
 GERMAN = " ".join(["Der Hund frisst Knochen im Garten hinter dem Haus."] * 700)
+MALAY = " ".join(["Rumah besar dekat pasar, nanti makan. Pasar buka, rumah itu jauh. Nanti makan di rumah, besar dekat pasar."] * 400)
 
 
 @needs_db
-def test_a_text_is_packed_as_long_as_it_goes_out(conn, place):
-    """[NAME_12] is longer than most words that it stands for, and German writes every noun with a capital."""
+@pytest.mark.parametrize("said", [GERMAN, MALAY], ids=["German", "Malay"])
+def test_a_text_is_packed_as_long_as_it_goes_out(conn, place, said):
+    """[NAME_12] is longer than most words that it stands for. German writes every noun with a capital, and a word that isn't
+    an English one goes in small letters too once it had a capital."""
     from tealeaves.analysis import budget, llm_jobs
     from tealeaves.llm import estimate_tokens
-    chat_id, _pid = _seed(conn, sessions=1, name="Ana", body_me=GERMAN, body_them="ja")
+    chat_id, _pid = _seed(conn, sessions=1, name="Ana", body_me=said, body_them="ja")
     llm = Echo()
     place[0] = "outside"
     ctx = _ctx(conn, llm=llm)
     llm_jobs.job_session_summary(ctx, {"chat_id": chat_id})
     [(system, user)] = llm.sent
     room = budget.Budget(llm, "local", "session_summary", system).tokens
-    assert "[NAME_2] frisst" in user and 0.8 * room < estimate_tokens(user) <= room
+    assert "[NAME_2]" in user and 0.8 * room < estimate_tokens(user) <= room
     count = [_ctx(conn, llm=llm).budget("session_summary", "").count("Hund") for place[0] in ("outside", "lan")]
     assert count == [estimate_tokens("[NAME_12]"), estimate_tokens("Hund")]
 
 
+def _packed_for_home(ctx, said):
+    fits = ctx.budget("session_summary", "")
+    return said[:next(n for n in range(len(said), 0, -100) if fits.fits(said[:n]))]
+
+
 @needs_db
-def test_a_text_packed_for_home_isnt_sent_when_it_is_too_long_with_stand_ins(conn, wire):  # noqa: F811
+def test_a_text_packed_for_home_goes_out_when_the_margin_holds_its_stand_ins(conn, wire):  # noqa: F811
+    _seed(conn, name="Ana")
+    ctx = _llm_ctx(conn)
+    said = _packed_for_home(ctx, ("I went out with Zorbina and we had a long and lovely day at the beach. " + "it was so warm there that nobody wanted to leave. " * 4) * 800)
+    wire.at["local-reader"] = AWAY
+    ctx.run("session_summary", "", said, [])
+    ctx.run("session_summary", "", said, [])  # and so do the other prompts that the job packed before it knew
+    assert len(wire.prompts()) == 2 and "Zorbina" not in wire.bodies()
+
+
+@needs_db
+def test_one_that_is_too_long_even_so_isnt_sent(conn, wire):  # noqa: F811
     from tealeaves.llm import PromptTooLong
     _seed(conn, name="Ana")
     ctx = _llm_ctx(conn)
-    fits = ctx.budget("session_summary", "")
-    text = GERMAN[:next(n for n in range(len(GERMAN), 0, -500) if fits.fits(GERMAN[:n]))]
+    said = _packed_for_home(ctx, GERMAN)
     wire.at["local-reader"] = AWAY
     with pytest.raises(PromptTooLong, match="it was not sent"):
-        ctx.run("session_summary", "", text, [])
+        ctx.run("session_summary", "", said, [])
     assert not wire.prompts()
+
+
+@needs_db
+def test_topics_packed_for_home_are_tried_again_and_not_stored_in_part(conn, wire):  # noqa: F811
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.llm import PromptTooLong
+    chat_id, pid = _seed(conn, sessions=8)
+    _summarise(conn, chat_id)
+    conn.execute("UPDATE findings SET payload = payload || jsonb_build_object('summary', %s::text) WHERE kind = 'summary'",
+                 (GERMAN[:12000],))
+    conn.commit()
+    asked = []
+
+    def happens(path):
+        if path != ASK:
+            return None
+        asked.append(1)
+        wire.at["local-reader"] = AWAY  # after the first answer
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
+            {"topics": ["dogs"], "sessions": [{"ref": "S1", "topics": [0]}]})}}]})
+    wire.happens = happens
+    with pytest.raises(PromptTooLong):
+        llm_jobs.job_topics(_llm_ctx(conn), {"person_id": pid})
+    assert asked == [1] and not conn.execute("SELECT 1 FROM findings WHERE kind = 'topic'").fetchall()

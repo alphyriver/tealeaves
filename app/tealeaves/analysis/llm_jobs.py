@@ -194,14 +194,18 @@ class Ctx:
                          as_sent=self._with_numbers if away else None)
 
     def _with_numbers(self, text: str) -> str:
-        """text about as long as your own model gets it outside your network, with a [NAME_12] for each capitalised word that
-        is replaced: a language that writes every noun with a capital has a lot of them."""
-        from ..privacy.anonymiser import caps_spans
-        out, at = [], 0
+        """text about as long as your own model gets it outside your network, with a [NAME_12] for each word that the check for
+        capitals replaces. A language that writes every noun with a capital has a lot of them, and one that isn't an English word
+        goes in small letters too."""
+        from ..privacy.anonymiser import ORDINARY_ENGLISH, caps_spans
+        out, at, words = [], 0, set()
         for s, e, *_ in sorted(caps_spans(text, self.anon.loc)):
             out += [text[at:s], "[NAME_12]"]
             at = e
-        return "".join(out) + text[at:]
+            words.add(re.split("['’]", text[s:e])[0].lower())
+        text = "".join(out) + text[at:]
+        words = {w for w in words if len(w) > 2 and w not in ORDINARY_ENGLISH}
+        return _WORD_RE.sub(lambda m: "[NAME_12]" if m[0].lower() in words else m[0], text) if words else text
 
     def carry_on(self, e: LLMError) -> None:
         """For a job that keeps what its other calls gave when one fails: raises when the model server is down, which
@@ -244,7 +248,8 @@ class Ctx:
         headed = frozenset({"user"} if transcripts else ())
         # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
         place = None if route == "outside" else self.moved or gate.reader_place(self.c)
-        self.budget(job_type, system, kind := schema, place).check(user)
+        away = place not in (None, "lan")
+        self.budget(job_type, system, kind := schema, place).check(user, into_margin=away)
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
             outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
@@ -276,7 +281,7 @@ class Ctx:
                 raise
             log.info("%s: your own model isn't known to be on your network any more, so it is asked with stand-ins", job_type)
             place = self.moved = "unknown" if isinstance(e, PlaceUnknown) else "outside"
-            self.budget(job_type, system, kind, place).check(user)  # it was packed to go as it is
+            self.budget(job_type, system, kind, place).check(user, into_margin=True)  # it was packed to go as it is
             clean = self._cleaned(job_type, instructions, user, place, headed, saved, small)
             res = self._ask_your_own(job_type, clean, system, user, schema, place)
         self.odd = 0
@@ -291,7 +296,7 @@ class Ctx:
         nothing is made when what finds names can't read the text."""
         self.anon.new_request()  # a job reads many conversations: each comes out as it would on its own
         if small and place != "lan":
-            user = _with_capitals(user)
+            user = _with_capitals(user, self.anon.loc)
         try:
             return self.anon.pseudonymise({"system": system, "saved": saved, "user": user}, purpose=f"local:{job_type}",
                                           sweep=False, caps=place != "lan", own={"system": _prompt_words()}, numbered=True,
@@ -320,12 +325,18 @@ class Ctx:
                                       schema, route="local", with_names=place == "lan")
 
 
-def _with_capitals(text: str) -> str:
-    """text with a capital at the start of each word that the check for capitalised words would then replace: that check goes
-    by capitals, which a topic's name lost when the app stored it. An everyday word that is a surname too stays small."""
-    from ..privacy.anonymiser import EVERYDAY_NAMES
-    return re.sub(r"[^\W\d_]+(?:['’][^\W\d_]+)*",
-                  lambda m: m[0] if m[0].lower() in EVERYDAY_NAMES else m[0][0].upper() + m[0][1:], text)
+_WORD_RE = re.compile(r"[^\W\d_]+")
+
+
+def _with_capitals(text: str, loc) -> str:
+    """text with a capital for each word that could be a name, so that the check for capitalised words replaces it: a topic's
+    name lost its capitals when the app stored it. The other words stay small, also an everyday one that is a surname too."""
+    from ..privacy.anonymiser import EVERYDAY_NAMES, caps_spans
+    raised = _WORD_RE.sub(lambda m: m[0] if m[0].lower() in EVERYDAY_NAMES or len(m[0][0].upper()) > 1 else m[0][0].upper() + m[0][1:], text)
+    out = list(text)
+    for start, *_ in caps_spans(raised, loc):
+        out[start] = raised[start]
+    return "".join(out)
 
 
 def _unsent(place: str, e: Exception) -> str:
@@ -1020,6 +1031,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                                         session_ids=ref_map.values(), holds={"summaries": len(idx)})
         except LLMError as e:
             ctx.carry_on(e)
+            if ctx.moved and isinstance(e, tb.PromptTooLong):  # packed for your network: the next try packs it anew
+                raise
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
             shape = "" if isinstance(e, tb.PromptTooLong) else _answer_shape(ctx.llm)  # else the last answer is another call's
             failed.append(f"call {n} of {len(batches)}: {e}{shape}")
