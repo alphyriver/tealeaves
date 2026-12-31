@@ -49,6 +49,7 @@ The workflow saves only the pictures that differ from `main`'s, so a page that d
 each time. `e2e/clock.py` holds the clock still for that: the app and its database are at one moment for the whole run. What
 else differs by chance on a page, such as a random value or an order that isn't settled, needs a fixed stand-in in
 `e2e/screenshots.py`. A page that is listed as changed on pull requests that never touched it is the sign of one. A few pixels that are a shade lighter on another machine don't count (`e2e/unchanged.py`).
+They are saved as lossless WebP (`e2e/smaller.py`), about a third of a PNG's size, as every one of them is kept for good.
 
 Each page starts from the demo's seed again, whatever the page before it changed (`e2e/seed_again.py`). To check that no page depends on the ones before it, this asks the server for all of them in two orders. It needs no browser, takes about a minute and empties the database too:
 
