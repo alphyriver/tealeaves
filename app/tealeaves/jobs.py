@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
@@ -73,7 +74,7 @@ def claim(conn, queue: str, leave: tuple[str, ...] = ()):
         (queue, list(leave), GROUPING in leave, JOB_LOCK),
     ).fetchone()
     if row:
-        conn.execute(f"SELECT pg_advisory_lock(%s, {JOB_LOCK_ID}) FROM jobs WHERE id = %s", (JOB_LOCK, row[0]))
+        conn.execute("SELECT pg_advisory_lock(%s, %s), " + NOTICED, (JOB_LOCK, _lock_id(row[0])))
     conn.commit()
     return row
 
@@ -85,9 +86,18 @@ HELD = """SELECT objid::bigint::int FROM pg_locks WHERE locktype = 'advisory' AN
           AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND pid <> pg_backend_pid()"""
 
 
+# Postgres notices within two minutes that the other end of this connection is gone, and lets go of its locks
+NOTICED = """set_config('tcp_keepalives_idle', '60', false), set_config('tcp_keepalives_interval', '10', false),
+             set_config('tcp_keepalives_count', '6', false)"""
+
+
+def _lock_id(job_id: int) -> int:
+    return job_id % 2147483648
+
+
 def let_go(conn, job_id: int) -> None:
     """The job isn't running any more: how it ended is stored."""
-    conn.execute(f"SELECT pg_advisory_unlock(%s, {JOB_LOCK_ID}) FROM jobs WHERE id = %s", (JOB_LOCK, job_id))
+    conn.execute("SELECT pg_advisory_unlock(%s, %s)", (JOB_LOCK, _lock_id(job_id)))
     conn.commit()
 
 
@@ -296,28 +306,30 @@ def worker_runs(conn) -> bool:
         (WORKER_LOCK,)).fetchone()[0]
 
 
-def recover_stale(conn, minutes: int | None = 120, max_attempts: int = MAX_TRIES) -> int:
+def recover_stale(conn, minutes: int | None = 120, max_attempts: int = MAX_TRIES, mine: Collection[int] = ()) -> int:
     """Jobs left running by a worker that stopped go back to pending; minutes=None takes every running job (the
     caller holds the worker lock). Never one whose worker is still connected and runs it, as after the database dropped only
-    the connection with the worker's lock (#511). A job that has had its tries fails instead, so a job
-    that keeps stopping the worker (running out of memory, say) can't loop. One whose work is already queued again
+    the connection with the worker's lock, and none of mine: the jobs of this process, whose threads put them back themselves
+    (#511). A job that has had its tries fails instead, so a job that keeps stopping the worker (running out of memory, say) can't loop. One whose work is already queued again
     (the same dedupe key pending or waiting) is closed, since a second pending copy isn't allowed. Returns how many
     were recovered."""
     held = HELD.replace("%s", "%(job_lock)s")
     old = "" if minutes is None else "AND j.started_at < now() - make_interval(mins => %(minutes)s)"
     rows = conn.execute(
         f"""WITH orphan AS (
-                SELECT j.id, j.attempts >= %(max)s AS spent,
+                SELECT j.id, j.attempts, j.attempts >= %(max)s AS spent,
                        row_number() OVER (PARTITION BY j.dedupe_key ORDER BY j.id) > 1
                        OR EXISTS (SELECT 1 FROM jobs l WHERE l.dedupe_key = j.dedupe_key
                                   AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')) AS queued
-                FROM jobs j WHERE j.status = 'running' {old} AND NOT ((j.id %% 2147483648)::int = ANY(ARRAY({held}))))
+                FROM jobs j WHERE j.status = 'running' {old} AND NOT ((j.id %% 2147483648)::int = ANY(ARRAY({held})))
+                  AND NOT j.id = ANY(%(mine)s))
             UPDATE jobs SET status = CASE WHEN o.spent OR o.queued THEN 'failed' ELSE 'pending' END,
                    finished_at = CASE WHEN o.spent OR o.queued THEN now() END,
                    last_error = %(err)s || CASE WHEN o.queued THEN %(copy)s ELSE '' END,
                    run_after = now()
-            FROM orphan o WHERE jobs.id = o.id RETURNING jobs.id, jobs.status""",
-        {"minutes": minutes, "job_lock": JOB_LOCK, "max": max_attempts, "err": ORPHAN_ERROR, "copy": model_errors.COPY},
+            FROM orphan o WHERE jobs.id = o.id AND jobs.status = 'running' AND jobs.attempts = o.attempts  -- it may have ended since
+            RETURNING jobs.id, jobs.status""",
+        {"minutes": minutes, "job_lock": JOB_LOCK, "mine": list(mine), "max": max_attempts, "err": ORPHAN_ERROR, "copy": model_errors.COPY},
     ).fetchall()
     for job_id, status in rows:
         if status == "failed":

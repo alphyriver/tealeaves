@@ -28,15 +28,19 @@ ROUTES_TIMEOUT = 15        # for the gateway's list of models, which can be slow
 ROUTES_AGAIN_TIMEOUT = 3   # and once it was slower than that: the same client doesn't wait as long again
 
 
+LOADING_RE = re.compile(r"^\W*(still )?loading model\b|\bmodel\b.*\bis (still |currently )?loading\b", re.I | re.S)
+
+
 def _loads(r: httpx.Response) -> bool:
-    """Whether a model server says that it is still loading, as llama-server does with a 503 and "Loading model" in JSON. A
+    """Whether a model server says that it is still loading, as llama-server does with a 503 and the error "Loading model". A
     proxy in front of one that is stopped answers 503 too, in words of its own, and waiting for that is in vain (#511)."""
     if r.status_code != 503:
         return False
     try:
-        return "loading" in json.dumps(r.json()).lower()
-    except ValueError:
+        error = r.json()["error"]
+    except (ValueError, KeyError, TypeError):
         return False
+    return bool(LOADING_RE.search(str(error.get("message") if isinstance(error, dict) else error)))
 
 
 class LLMError(RuntimeError):

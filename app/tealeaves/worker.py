@@ -233,7 +233,7 @@ def _reconnect(conn, tries: int):
 
 def _put_back(conn, job_id: int, attempts: int, e: Exception) -> None:
     """The job a lost connection interrupted goes back to pending (or fails after its tries), so it doesn't stay
-    marked running until the worker restarts. Best effort: if the database is still away, a restart takes it back. Not one
+    marked running until the worker restarts. Best effort: if the database is still away, _keep_lock takes it back later. Not one
     that another worker took up meanwhile, or it would run twice (#511)."""
     try:
         if not jobs.still_runs(conn, job_id, attempts):
@@ -267,6 +267,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
             tries += 1
             if (job := getattr(e, "tealeaves_job", None)) is not None:
                 _put_back(conn, *job, e)
+                RUNNING.discard(job[0])
             continue
         tries = 0
         if outcome == "empty":
@@ -398,11 +399,13 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         time.sleep(3)
         return "waited"
     job_id, job_type, scope, attempts = row
+    RUNNING.add(job_id)
     try:
         _run(queue, conn, c, job_id, job_type, scope, attempts, models_only)
     except Exception as e:  # the job couldn't be recorded (the database went): loop() puts it back once reconnected
         e.tealeaves_job = (job_id, attempts)
         raise
+    RUNNING.discard(job_id)
     jobs.let_go(conn, job_id)
     return "ran"
 
@@ -514,25 +517,29 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         llm.http.close()
 
 
+RUNNING: set[int] = set()  # the jobs that the threads of this process run, or are about to put back
+
+
 def _keep_lock(lock, state: dict):
     """The worker's lock, taken again when the database dropped the connection that held it (#511): without it Status says
-    that no worker runs. When another worker has it by then, both share the queue, and this one goes on asking. Whoever
-    gets it takes back the jobs of a worker that is gone, never one that is running (jobs.recover_stale)."""
-    if jobs.has_worker_lock(lock):
-        return lock
-    lock = None
+    that no worker runs. When another worker has it by then, both share the queue, and this one goes on asking. Whoever has
+    it takes back the jobs of a worker that is gone, at every look: Postgres can take a while to notice that one is."""
+    if not jobs.has_worker_lock(lock):
+        lock = None
     try:
-        if (lock := jobs.take_worker_lock()) is None:
-            if not state["without"]:
-                log.warning("another worker took the lock while this one was without the database; sharing the jobs with it")
-                state["without"] = True
-            return None
-        state["without"] = False
+        if lock is None:
+            if (lock := jobs.take_worker_lock()) is None:
+                if not state["without"]:
+                    log.warning("another worker took the lock while this one was without the database; sharing the jobs with it")
+                    state["without"] = True
+                return None
+            state["without"] = False
+            log.info("this worker has the lock")
         with db.tx() as conn:
-            n = jobs.recover_stale(conn, None)
-        log.info("this worker has the lock%s", f", and took back {n} job(s) of one that stopped" if n else "")
+            if (n := jobs.recover_stale(conn, None, mine=RUNNING.copy())):
+                log.info("took back %s job(s) left running by a worker that stopped", n)
     except Exception as e:  # the database is still away: the next look, in a few seconds, tries again
-        log.debug("could not take the worker's lock: %s", logs.what(e))
+        log.debug("could not take the worker's lock, or what it is for: %s", logs.what(e))
     return lock
 
 

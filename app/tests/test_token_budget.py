@@ -281,7 +281,8 @@ def test_a_server_that_doesnt_wake_is_waited_for_only_once(monkeypatch, tmp_path
 
 
 @pytest.mark.usefixtures("server_here")
-@pytest.mark.parametrize("says", [{"text": "<h1>503 Service Temporarily Unavailable</h1>"}, {"json": {"message": "no server is available"}}])
+@pytest.mark.parametrize("says", [{"text": "<h1>503 Service Temporarily Unavailable</h1>"}, {"json": {"message": "no server is available"}},
+                                  {"json": {"error": "upstream downloading maintenance page"}}, {"json": {"error": {"message": "error loading model: no such file"}}}])
 def test_a_proxy_without_its_model_server_isnt_waited_for(monkeypatch, tmp_path, says):
     """Its 503 isn't the model server's own, which says that it is loading (#511)."""
     from tealeaves import llm as llm_mod

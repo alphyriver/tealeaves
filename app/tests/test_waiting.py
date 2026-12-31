@@ -1,6 +1,8 @@
 """#511: work that waited, failed or was lost too early around the model server and the database.
 Needs DATABASE_URL (see conftest.py)."""
 import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -137,7 +139,11 @@ def test_a_lost_job_isnt_put_back_under_another_workers_claim(conn):
         assert _job(conn, jid) == ("running", 2)
         worker._put_back(conn, jid, 2, OSError("gone"))
         assert _job(conn, jid) == ("pending", 2)
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.commit()
         assert jobs.claim(conn, "cpu") is None   # still held, whatever its status says
+        jobs.let_go(other, jid)
+        assert jobs.claim(conn, "cpu")[0] == jid
 
 
 def test_a_lock_that_is_free_again_takes_back_the_jobs_of_the_worker_that_had_it(conn):
@@ -150,12 +156,147 @@ def test_a_lock_that_is_free_again_takes_back_the_jobs_of_the_worker_that_had_it
     assert _job(conn, jid)[0] == "running"   # its worker is connected
     gone.close()
     for _ in range(50):
-        if conn.execute("SELECT count(*) FROM pg_locks WHERE objsubid = 2 AND classid = %s", (jobs.JOB_LOCK,)).fetchone()[0] == 0:
+        if not _held(conn):
             break
         time.sleep(0.1)
     lock = worker._keep_lock(None, {"without": True})
     lock.close()
     assert _job(conn, jid)[0] == "pending"
+
+
+def _held(conn):
+    conn.commit()
+    return conn.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND classid = %s", (jobs.JOB_LOCK,)).fetchone()[0]
+
+
+def test_a_job_that_ended_is_let_go(conn, monkeypatch):
+    seen = []
+    monkeypatch.setattr(worker, "run_job", lambda *a, **k: seen.append((_held(conn), len(worker.RUNNING))) or {})
+    monkeypatch.setattr(db, "connect", lambda **k: later)
+    later = psycopg.connect(os.environ["DATABASE_URL"])
+    monkeypatch.setattr(later, "close", lambda: None)
+    jobs.enqueue(conn, "metrics_push", {})
+    conn.commit()
+    try:
+        worker.loop("cpu", threading.Event(), once=True)
+        assert seen == [(1, 1)] and _held(conn) == 0 and not worker.RUNNING   # its connection is still open
+    finally:
+        monkeypatch.undo()
+        later.close()
+
+
+def test_a_job_deleted_while_it_runs_leaves_no_lock(conn):
+    jid = jobs.enqueue(conn, "rollups", {})
+    assert jobs.claim(conn, "cpu")[0] == jid
+    conn.execute("DELETE FROM jobs")
+    jobs.let_go(conn, jid)
+    assert _held(conn) == 0
+
+
+def test_postgres_notices_that_a_worker_is_gone(conn):
+    jobs.enqueue(conn, "rollups", {})
+    conn.commit()
+    with psycopg.connect(os.environ["DATABASE_URL"]) as c:
+        jobs.claim(c, "cpu")
+        assert [c.execute(f"SHOW tcp_keepalives_{k}").fetchone()[0] for k in ("idle", "interval", "count")] == ["60", "10", "6"]
+
+
+def test_the_job_of_a_killed_worker_comes_back_once_postgres_has_noticed(conn):
+    """Its connection lives on until the statement it was at has ended, longer than the next worker takes to start."""
+    jid = jobs.enqueue(conn, "rollups", {})
+    conn.commit()
+    child = subprocess.Popen([sys.executable, "-c", "from tealeaves import db, jobs; c = db.connect(); jobs.claim(c, 'cpu'); "
+                              "print('claimed', flush=True); c.execute('SELECT pg_sleep(3)')"], stdout=subprocess.PIPE, text=True)
+    assert child.stdout.readline() == "claimed\n"
+    time.sleep(0.5)
+    child.kill()
+    child.wait()
+    lock, state = worker._keep_lock(None, {"without": True}), {"without": False}
+    try:
+        assert _job(conn, jid)[0] == "running"
+        until = time.monotonic() + 20
+        while _held(conn) and time.monotonic() < until:
+            time.sleep(0.2)
+        assert worker._keep_lock(lock, state) is lock and _job(conn, jid)[0] == "pending"
+    finally:
+        lock.close()
+
+
+def test_a_takeback_that_failed_is_tried_again(conn, monkeypatch):
+    jid = jobs.enqueue(conn, "rollups", {})
+    conn.execute("UPDATE jobs SET status = 'running', attempts = 1, started_at = now()")
+    conn.commit()
+    real, tries = jobs.recover_stale, []
+
+    def once(*a, **k):
+        tries.append(1)
+        if len(tries) == 1:
+            raise psycopg.errors.DeadlockDetected("x")
+        return real(*a, **k)
+    monkeypatch.setattr(jobs, "recover_stale", once)
+    lock = worker._keep_lock(None, {"without": True})
+    assert lock is not None and _job(conn, jid)[0] == "running"
+    worker._keep_lock(lock, {"without": False}).close()
+    assert _job(conn, jid)[0] == "pending"
+
+
+def test_a_job_that_ends_during_the_takeback_isnt_run_again(conn):
+    """The takeback saw it running, and waits for its row while the job ends and is let go."""
+    jid = jobs.enqueue(conn, "rollups", {})
+    conn.commit()
+    back = []
+    with psycopg.connect(os.environ["DATABASE_URL"]) as mine:
+        jobs.claim(mine, "cpu")
+        jobs.finish(mine, jid)   # not stored yet
+        mine.execute("SELECT pg_advisory_unlock(%s, %s)", (jobs.JOB_LOCK, jid))
+
+        def takeback():
+            with db.tx() as c:
+                back.append(jobs.recover_stale(c, None))
+        t = threading.Thread(target=takeback)
+        t.start()
+        for _ in range(100):
+            if conn.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+                break
+            conn.commit()
+            time.sleep(0.05)
+        mine.commit()
+        t.join(10)
+    assert back == [0] and _job(conn, jid) == ("done", 1)
+
+
+def test_another_slot_doesnt_run_what_a_slot_is_still_at(conn, monkeypatch):
+    """Postgres drops every connection during a model call, which doesn't notice (analysis.model_slots above 1)."""
+    monkeypatch.setattr(worker, "RECONNECT_SECONDS", (0,))
+    monkeypatch.setattr(worker.models, "left", lambda *a: {})
+    jid = jobs.enqueue(conn, "topics", {"person_id": 1})
+    conn.commit()
+    lock, asking, answer, starts, stop = jobs.take_worker_lock(), threading.Event(), threading.Event(), [], threading.Event()
+
+    def run_job(wconn, *_a, **_k):
+        starts.append(wconn)
+        asking.set()
+        assert answer.wait(20)
+        wconn.execute("SELECT 1")
+        return {}
+    monkeypatch.setattr(worker, "run_job", run_job)
+    t = threading.Thread(target=worker.loop, args=("gpu", stop))
+    t.start()
+    try:
+        assert asking.wait(20)
+        _drop(lock, starts[0])
+        time.sleep(0.2)
+        lock = worker._keep_lock(lock, {"without": False})
+        assert lock is not None and _job(conn, jid) == ("running", 1) and worker.RUNNING == {jid}
+        stop.set()
+        answer.set()
+        t.join(20)
+        assert len(starts) == 1 and _job(conn, jid) == ("pending", 1) and not worker.RUNNING   # its own thread put it back
+    finally:
+        stop.set()
+        answer.set()
+        t.join(20)
+        lock.close()
 
 
 # ---------------------------------------------------------------- while the only queue is busy
@@ -250,3 +391,16 @@ def test_a_job_queued_again_keeps_its_place(conn, place):
     jobs.claim(conn, "gpu")
     jobs.again(conn, jid, "a conversation went")
     assert conn.execute("SELECT priority FROM jobs WHERE status = 'pending'").fetchall() == [(place,)]
+
+
+def test_a_wait_for_the_gateway_isnt_a_job_that_gave_way(conn):
+    """What a summary job keeps when it gives way, it adds up at the end. A job that only waited for the gateway kept nothing."""
+    from test_cov_llm_jobs import FakeLLM, _ctx, _seed
+    from tealeaves.analysis import llm_jobs
+    chat, _pid = _seed(conn, sessions=2)
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat})
+    jobs.wait_for_gateway(conn, jid, "slow", 60, answered=False)
+    ctx = _ctx(conn, llm=FakeLLM())
+    ctx.job_id = jid
+    llm_jobs.job_session_summary(ctx, {"chat_id": chat})
+    assert conn.execute("SELECT progress FROM jobs WHERE id = %s", (jid,)).fetchone()[0] == {"gateway_tries": 1}
