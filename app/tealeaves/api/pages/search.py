@@ -44,7 +44,7 @@ def _page(request: Request, typed: str | None = None, person: str = "", status: 
             c.started_at = c.started_at.astimezone(tz)
             for m in c.messages:
                 m.sent_at = m.sent_at.astimezone(tz)
-    page = render(request, "search.html", typed=typed or "", people=people, chosen=chosen if name else None, name=name,
+    page = render(request, "search.html", typed=typed or "", people=people, chosen=chosen if name else None, their_name=name,
                   covered=covered, lists=lists, problem=problem)
     page.status_code = status
     if typed is not None:

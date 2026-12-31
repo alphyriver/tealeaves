@@ -421,7 +421,7 @@ def _in_message(terms: list[Term], runs: list[str], body: str) -> float:
 def _marked(body: str, terms: list[Term], phrases: list[list[str]]) -> list[tuple[str, bool]]:
     """The text in parts, with the words that were found apart from the rest; of a long one what is around the first."""
     least = MINOR * max(t.weight for t in terms)
-    wanted = {w for t in terms if t.weight >= least and not t.letter for _, ws in t.ways for w in ws}
+    wanted = {w for t in terms if t.weight > least and not t.letter for _, ws in t.ways for w in ws}
     letters = {t.letter for t in terms if t.letter}
     if phrases:  # the phrase itself, with its small words
         wanted |= {w for p in phrases if _has(_units(body), p) for w in search_index.words(" ".join(p))}
@@ -458,7 +458,7 @@ def _conversations(conn, hits: list[_Hit], terms: list[Term], phrases: list[str]
             worth = [_in_message(terms, runs, m[-1]) for m in messages]
             rated.append((h, messages, worth))
     least = MINOR * max(t.weight for t in terms)
-    rated = [r for r in rated if r[0].fits or r[0].score >= least]  # one that only has "the" isn't close
+    rated = [r for r in rated if r[0].fits or r[0].score > least]  # one that only has "the" isn't close
     rated.sort(key=lambda r: (r[0].every, r[0].fits, r[0].score + max(r[2]) / 2), reverse=True)
     fitting = sum(h.fits for h, _, _ in rated)
     rated = rated[:min(max(fitting, CLOSEST), MOST)]

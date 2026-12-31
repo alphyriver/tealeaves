@@ -170,7 +170,6 @@ def seed(today: date | None = None) -> dict:
             photos.save(conn, people[name][0], n, demo_picture(*colours))
         for (chat_id,) in conn.execute("SELECT id FROM chats WHERE deleted_at IS NULL AND NOT excluded").fetchall():
             build_sessions(conn, chat_id, 3)
-        search_index.build(conn)  # no worker runs in the demo (#295)
         _demo_scores(conn)
         # Two counts of the messages, the first pinned as a baseline, as after a model switch. Values words (#94) are
         # counted with a made-up demo list standing in for the Personal Values Dictionary, which isn't in the repository.
@@ -510,6 +509,7 @@ def seed(today: date | None = None) -> dict:
         analysis_log.add(conn, "Do the people the reviewing model rates as warmer also get longer replies from you?",
                          "A weak link at most, a rank correlation under 0.3: reply length follows the topic more "
                          "than the person.")
+        search_index.build(conn)  # no worker runs in the demo (#295). Last, as a message that is edited leaves the index
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],

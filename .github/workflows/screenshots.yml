@@ -135,6 +135,10 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'behaviour' }}
         run: python -m e2e.onpage --out screenshots
 
+      - name: Check searching, and coming back to what was found
+        if: ${{ !cancelled() && matrix.part == 'behaviour' }}
+        run: python -m e2e.search --out screenshots
+
       - name: Get axe-core, the accessibility rules the next check runs in each page
         if: startsWith(matrix.part, 'accessibility-')
         working-directory: ${{ runner.temp }}

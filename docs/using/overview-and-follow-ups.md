@@ -12,6 +12,7 @@ opens the full lists. Each person's page has the follow-ups with that person.
 
 ## What the Overview shows
 
+- **Search your messages**: a box that finds a conversation by [words you remember](search.md).
 - **Follow-ups**: those kept by you, and suggestions.
 - **Recent conversations**: the newest one-to-one conversation with each of the people you talked to last.
 - **Waiting for you**: requests to approve and new chats to decide about. It shows only when there are any.
@@ -33,7 +34,7 @@ A follow-up is something offered, a question to answer or a plan. A model sugges
 | **Done**, **Handled elsewhere** or **Dismiss** | It is closed, and moves to the Closed list |
 | **Snooze** | It leaves the list until the day you pick, then comes back under Kept by you |
 
-To save one that the model missed, open the conversation and press **Follow up** beside the message. This works in one-to-one
+To save one that the model missed, open the conversation and press **Follow up** beside the message, or [search](search.md) for it. This works in one-to-one
 conversations.
 
 You can give a follow-up you keep a date, under **Snooze or set a date**. The nearest date comes first. When a later message may

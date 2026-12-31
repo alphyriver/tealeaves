@@ -896,7 +896,7 @@ def cmd_demo(a):
         raise SystemExit(1)
     db.wait_for_db()
     db.migrate()
-    with db.tx() as conn:
+    with db.connect() as conn:
         if not demo.nothing_stored(conn):
             print("the database already holds something, so it was left as it is")
             if readiness.demo():  # but for the index of words (#295), which an update can need made again: no worker does it here

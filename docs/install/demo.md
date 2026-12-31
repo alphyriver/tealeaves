@@ -27,7 +27,7 @@ TEALEAVES_DEMO_PORT=8090 docker compose -f docker-compose.demo.yml up -d
 ## What you can see
 
 Three people are tracked, with summaries, topics, follow-ups, the models' readings of each person, life events, the
-reviewing model's checks and analysis runs. Everyone in the demo is invented.
+reviewing model's checks and analysis runs. You can search their messages too. Everyone in the demo is invented.
 
 Only the web app and its database run. No worker, model or importer does, so nothing new is imported or analysed. Every
 page says so, what can't work is switched off with the reason beside it, and the backups, jobs and models you see are

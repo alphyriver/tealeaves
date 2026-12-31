@@ -13,7 +13,7 @@
 
   async function again(search) {
     const form = document.querySelector("#search .searchbox");
-    if (!form || search.account !== (form.dataset.account || "")) return;
+    if (!form || form.q.defaultValue || search.account !== (form.dataset.account || "")) return;
     form.q.value = search.q;
     if (form.person) form.person.value = search.person;
     const answer = await fetch("/search", { method: "POST", headers: { "X-Tealeaves-Live": "1" },
