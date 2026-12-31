@@ -268,12 +268,12 @@ class Accessibility(Checks):
         for size in ("100%", *ENLARGED):
             p.evaluate(TEXT_SIZE, size)
             touching = {}
-            for opened in (False, True):
-                p.evaluate("(open) => { document.getElementById('menu').open = open; }", opened)
+            for is_open in (False, True):
+                p.evaluate("(open) => { document.getElementById('menu').open = open; }", is_open)
                 for w in NARROW:
                     p.set_viewport_size({"width": w, "height": WIDTHS["phone"][1]})
                     if over := p.evaluate(TOUCHING):
-                        touching[f"{w}, {'open' if opened else 'closed'}"] = over
+                        touching[f"{w}, {'open' if is_open else 'closed'}"] = over
             self.check(f"the name and the Menu button don't overlap, with text at {size}", touching == {}, touching)
         p.context.close()
 

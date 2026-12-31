@@ -1213,11 +1213,11 @@ td.pick { width: 3rem; padding-right: 0; }
   main :is(button, a.button-link, label, .tag) { max-width: 100%; }  /* so that a long name in one breaks */
 }
 @media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
-  /* Chats and Checks have the widest. Their rows are a table inside the box, as wide as the box, so nothing moves while they
+  /* Chats, Checks, People and Accounts have the widest. Their rows are a table inside the box, as wide as the box, so nothing moves while they
      fit. The box is 0.25rem wider at each side than its rows, for the ring around what the keyboard reaches. */
   @container page (max-width: 48rem) {
-    #chatlist table, table.checks { display: block; position: relative; width: auto; margin-inline: -0.25rem; padding-inline: 0.25rem; overflow-x: auto; }
-    #chatlist table > tbody, table.checks > tbody { display: table; width: 100%; }
+    #chatlist table, table.checks, table.everyone-table, .settings table.accounts { display: block; position: relative; width: auto; margin-inline: -0.25rem; padding-inline: 0.25rem; overflow-x: auto; }
+    :is(#chatlist table, table.checks, table.everyone-table, table.accounts) > tbody { display: table; width: 100%; }
   }
   @container page (max-width: 26.9rem) {
     table { display: block; position: relative; overflow-x: auto; }  /* relative, so that what it hides for a screen reader scrolls with it */

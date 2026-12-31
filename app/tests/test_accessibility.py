@@ -85,17 +85,21 @@ def test_rows_change_for_enlarged_text_alone():
     assert "display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh;" in css
 
 
-def test_chats_and_checks_scroll_in_a_box_that_moves_nothing_while_they_fit():
+def test_the_widest_tables_scroll_in_a_box_that_moves_nothing_while_they_fit():
     """This one holds at the ordinary size too, in a window up to about 1100 px: the rows stay as wide as the page (#660)."""
     rule = re.search(r"@container page \(max-width: 48rem\) \{(.*?)\n  \}", _css(), re.S).group(1)
     box, rows = re.findall(r"([^\n{]+) \{ ([^}]*)\}", rule)
-    assert box[0].strip() == "#chatlist table, table.checks" and rows[0].strip() == "#chatlist table > tbody, table.checks > tbody"
+    assert box[0].strip() == "#chatlist table, table.checks, table.everyone-table, .settings table.accounts"
+    assert rows[0].strip() == ":is(#chatlist table, table.checks, table.everyone-table, table.accounts) > tbody"
     assert rows[1].strip() == "display: table; width: 100%;"
     side = {k: float(v) for k, v in re.findall(r"(margin|padding)-inline: (-?[\d.]+)rem", box[1])}
     assert "overflow-x: auto" in box[1] and side["margin"] == -side["padding"] < 0
     # one body holds all of the rows, so the headings stay over their columns
-    for page, name in (("chats.html", "chatlist"), ("checks.html", "checks")):
-        for table in re.findall(rf'<table class="[^"]*\b{name}\b.*?</table>', (API / "templates" / page).read_text(), re.S):
+    for page, name in (("chats.html", "chatlist"), ("checks.html", "checks"), ("people.html", "everyone-table"), ("person_merge.html", "everyone-table"),
+                       ("_settings_signin.html", "accounts")):
+        tables = re.findall(rf'<table class="[^>]*\b{name}\b.*?</table>', (API / "templates" / page).read_text(), re.S)
+        assert tables
+        for table in tables:
             assert "<thead" not in table and "<tbody" not in table
 
 
