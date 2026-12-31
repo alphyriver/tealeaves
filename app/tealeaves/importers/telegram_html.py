@@ -262,20 +262,27 @@ def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str,
     """(your sender id, by what it is known to be yours, the sender id to ask about), each None where there is none. A name
     of yours in the place of the other sender of a direct chat is you, also when the contact shares one. Someone else there
     is taken as you only while tealeaves knows nobody; after that the import's page asks (#550), but for a chat with you:
-    there that sender is your contact."""
+    there that sender is your contact. A name that an earlier import stored as another person's is never taken, as a contact
+    can have your name: the page asks about it."""
     names, typed = own_accounts.names(conn, c), [_norm(n) for n in c.get("me.names") or []]
 
     def refused(name: str) -> bool:
         return own_accounts.refused(conn, f"name:{name}")
-    if ours := [n for n, _ in Counter(n for _, n in others).most_common() if own_accounts.folded(n) in names and not refused(n)]:
-        return f"name:{ours[0]}", own_accounts.SURE if ours[0] in typed else own_accounts.GUESS, None
+
+    def theirs(name: str) -> bool:
+        return own_accounts.someone_elses(conn, f"name:{name}")
+    ours = [n for n, _ in Counter(n for _, n in others).most_common() if own_accounts.folded(n) in names and not refused(n)]
+    if mine := next((n for n in ours if not theirs(n)), None):
+        return f"name:{mine}", own_accounts.SURE if mine in typed else own_accounts.GUESS, None
     knows = own_accounts.sure_ids(conn, c) or own_accounts.handles(conn)
     votes = Counter(n for title, n in others if not (knows and own_accounts.folded(title) in names))
-    top = next((n for n, _ in votes.most_common(1)), None)
-    if top and not knows and not refused(top):
+    top = next(iter(ours), None) or next((n for n, _ in votes.most_common(1)), None)
+    if top and not knows and not refused(top) and not theirs(top):
         return f"name:{top}", own_accounts.GUESS, None
     seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {title for title, _ in others}
-    me = next((f"name:{n}" for n in typed if n in seen and not refused(n)), None)
+    spoke = [n for n in typed if n in seen and not refused(n)]
+    me = next((f"name:{n}" for n in spoke if not theirs(n)), None)
+    top = top or next((n for n in spoke if not me), None)
     return me, me and own_accounts.SURE, top and f"name:{top}"
 
 

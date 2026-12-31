@@ -291,9 +291,6 @@ def forget(conn, pid: int) -> dict:
                 "DELETE FROM metric_rollups WHERE person_id = %(p)s",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(p)s",
                 "DELETE FROM pseudonyms WHERE person_id = %(p)s",
-                # an account of yours that you forget as a person (#548)
-                """DELETE FROM own_names o USING handles h WHERE h.person_id = %(p)s AND h.platform = 'telegram'
-                     AND h.platform_user_id = 'user' || o.user_id""",
                 "DELETE FROM annotations WHERE person_id = %(p)s",
                 "DELETE FROM edges WHERE person_a = %(p)s OR person_b = %(p)s",
                 "DELETE FROM reactions WHERE person_id = %(p)s",
@@ -303,6 +300,7 @@ def forget(conn, pid: int) -> dict:
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
+    own_names.forget_accounts(conn, [pid])  # an account of yours that you forget as a person (#548), or an export's (#550)
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as
@@ -320,7 +318,7 @@ def forget(conn, pid: int) -> dict:
             "SELECT id, platform, platform_user_id FROM handles WHERE person_id = %s", (pid,)).fetchall():
         if not uid.startswith(PREFIX):
             conn.execute(
-                "UPDATE handles SET platform_user_id = %s, username = NULL, phone_hash = NULL WHERE id = %s",
+                "UPDATE handles SET platform_user_id = %s, username = NULL, phone_hash = NULL, yours = NULL WHERE id = %s",
                 (suppression_key(platform, uid), hid))
             # An import that was stopped before it stored anything may have taken them as you
             conn.execute("""UPDATE imports SET report = jsonb_set(report #- '{owner_guess,name}', '{owner_guess,id}', to_jsonb(%s::text))

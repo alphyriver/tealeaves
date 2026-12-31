@@ -1,9 +1,15 @@
 {# Whether a sender in an export is you too (#550): the import's page, Import, and a page of its own ask it the same way. #}
 {% macro who(q) %}<b>{{ q.name }}</b>{% if q.number %} (Telegram id {{ q.number }}){% endif %}{% endmacro %}
 
+{# Where the question comes from, for a place whose heading has the name. #}
+{% macro which(q) %}{{ 'An export you uploaded is from this account, with Telegram id ' ~ q.number if q.number else 'An HTML export you uploaded is from someone of this name' }}.{% endmacro %}
+
+{# What a no covers: an export knows a sender by id, an HTML export by name only. #}
+{% macro no_more(q) %}{{ 'No export with this Telegram id asks again, but an HTML export, which has only names, still can.' if q.number else 'No HTML export under this name asks again, but an export with a Telegram id still can.' }}{% endmacro %}
+
 {# here: the page itself says what a yes takes along, so it can be given there. #}
 {% macro answers(q, here=false) %}<div class="whose">
 {% if q.confirm and not here %}<a class="button-link" href="/import/whose/{{ q.id }}">Yes, that's me too</a>
-{% else %}<form method="post" action="/import/whose/{{ q.id }}" data-once><input type="hidden" name="answer" value="yes">{% if here %}<input type="hidden" name="confirmed" value="1">{% endif %}<button{{ ' class="danger"'|safe if q.confirm }}>Yes, that's me too</button></form>{% endif %}
+{% else %}<form method="post" action="/import/whose/{{ q.id }}" data-once><input type="hidden" name="answer" value="yes">{% if here %}<input type="hidden" name="shown" value="{{ q.shown }}">{% endif %}<button{{ ' class="danger"'|safe if q.confirm }}>Yes, that's me too</button></form>{% endif %}
 {% if q.answer == 'ask' %}<form method="post" action="/import/whose/{{ q.id }}" data-once><input type="hidden" name="answer" value="no"><button>No, it's someone else's</button></form>{% endif %}
 </div>{% endmacro %}

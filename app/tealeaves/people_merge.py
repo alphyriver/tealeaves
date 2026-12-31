@@ -19,7 +19,7 @@ import json
 import logging
 import re
 
-from . import chats, config as cfg, db, follow_ups, jobs, photos
+from . import ask, chats, config as cfg, db, follow_ups, jobs, photos
 from .privacy import own_names
 
 log = logging.getLogger(__name__)
@@ -191,12 +191,13 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
 def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: str = "sure") -> dict | None:
     """Your own account id, once known, belongs to you. If an earlier import made it someone else (an export
     without the owner's id, before me.telegram_user_id was set), that person was you all along: their messages
-    become yours (is_me), their handles, names, life events and the follow-ups you saved move to you, and the person is deleted.
+    become yours (is_me), their handles, names, life events and the follow-ups you saved move to you, and the person is deleted,
+    with your questions about them on Ask.
 
     The conversations those messages sit in had you as someone else, so their summaries are deleted and the
     chats are queued to be grouped and summarised again; the counted figures are rebuilt. how: by what the id is known to
-    be yours (handles.yours, own_accounts.py). Each message that moves keeps the handle it became yours by, for taking it
-    back later (#547). Returns what moved,
+    be yours (handles.yours, own_accounts.py). Each message that moves keeps the handle it became yours by, and so does each
+    handle of theirs, as a merged person has several: for taking all of it back later (#547). Returns what moved,
     or None when there was nothing to claim (no such handle, already yours, or a forgotten person's)."""
     row = conn.execute("SELECT person_id, id FROM handles WHERE platform = %s AND platform_user_id = %s",
                        (platform, platform_user_id)).fetchone()
@@ -228,7 +229,8 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
                first_seen = LEAST(chat_members.first_seen, EXCLUDED.first_seen),
                last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""", p)
     conn.execute("DELETE FROM findings WHERE person_id = %(g)s AND kind = ANY(%(r)s)", p | {"r": list(_REBUILT)})
-    for sql in ("UPDATE handles SET person_id = %(me)s, yours = %(how)s WHERE person_id = %(g)s",
+    ask.forget_person(conn, gone, [])
+    for sql in ("UPDATE handles SET person_id = %(me)s, yours = %(how)s, came_with = %(h)s WHERE person_id = %(g)s",
                 "UPDATE chats SET counterpart_person_id = %(me)s WHERE counterpart_person_id = %(g)s",
                 "DELETE FROM chat_members WHERE person_id = %(g)s",
                 """UPDATE sessions SET initiator_person_id = %(me)s, initiator_is_me = true

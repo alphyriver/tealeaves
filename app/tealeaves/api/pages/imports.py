@@ -91,8 +91,9 @@ def whose_export(request: Request, handle: int):
 
 
 @router.post("/import/whose/{handle}")
-def whose_export_is(handle: int, answer: str = Form(""), confirmed: str = Form("")):
-    """Your answer. A yes that takes more than this export's messages along is asked once more, on the page that says what."""
+def whose_export_is(handle: int, answer: str = Form(""), shown: str = Form("")):
+    """Your answer. A yes that takes more than this export's messages along is asked once more, on the page that says what,
+    and again when that has changed since the page was opened (shown)."""
     joined, page = None, f"/import/whose/{handle}"
     try:
         with db.tx() as conn:
@@ -101,14 +102,14 @@ def whose_export_is(handle: int, answer: str = Form(""), confirmed: str = Form("
             back = f"/import/history/{iid}" if iid else "/import"
             if q is None or q["answer"] == "yes" or answer not in ("yes", "no"):
                 return RedirectResponse(back, status_code=303)
-            if answer == "yes" and q["confirm"] and not confirmed:
-                return RedirectResponse(page, status_code=303)
             if answer == "yes":
-                joined = own_accounts.say_yes(conn, c, handle)
+                joined = own_accounts.say_yes(conn, c, handle, shown)
             else:
                 own_accounts.say_no(conn, handle)
-    except chat_store.Busy as e:
-        return RedirectResponse(f"{page}?{urlencode({'error': str(e)})}", status_code=303)
+    except own_accounts.Changed:  # the page says it as it is now
+        return RedirectResponse(page + ("?changed=1" if shown else ""), status_code=303)
+    except chat_store.Busy:
+        return RedirectResponse(f"{page}?{urlencode({'error': own_accounts.BUSY})}", status_code=303)
     left = push.forget_people(c, [joined["gone"]], "that person's old figures") if joined else ""
     return RedirectResponse(back + (f"?{urlencode({'msg': left.strip()})}" if left else ""), status_code=303)
 

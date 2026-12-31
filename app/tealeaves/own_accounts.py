@@ -7,6 +7,8 @@ when they are forgotten, or deleted with their last chat.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 
 from . import chats, config as cfg, db, people_merge
@@ -14,6 +16,11 @@ from .privacy import own_names
 
 GUESS, EXPORT, SURE = HOW = ("guess", "export", "sure")  # how a handle of yours is known, the weakest first
 ASK, NO = "ask", "no"                                    # on someone else's handle
+BUSY = "An import is storing a long chat right now, so your answer wasn't saved. Try again in a few minutes."
+
+
+class Changed(RuntimeError):
+    """What a yes takes along isn't what the page said, or the page never said it."""
 
 
 def typed_id(c: cfg.Config) -> str | None:
@@ -74,9 +81,17 @@ def refused(conn, platform_user_id: str) -> bool:
                         "AND yours = 'no')", (platform_user_id,)).fetchone()[0]
 
 
+def someone_elses(conn, platform_user_id: str) -> bool:
+    """Whether this sender is stored as another person, who isn't forgotten."""
+    return conn.execute("""SELECT EXISTS (SELECT 1 FROM handles h JOIN persons p ON p.id = h.person_id WHERE h.platform = 'telegram'
+                             AND h.platform_user_id = %s AND p.forgotten_at IS NULL AND p.id IS DISTINCT FROM %s)""",
+                        (platform_user_id, db.me_person_id(conn))).fetchone()[0]
+
+
 def question(conn, handle: int) -> dict | None:
     """What an import's page and the question's own page say about a sender it asked about: who they are, your answer
-    ("ask" while there is none, "yes" or "no"), and what a yes joins to you. None when they are gone or forgotten."""
+    ("ask" while there is none, "yes" or "no"), and what a yes joins to you and takes away, all of it (#550). "shown" stands
+    for that list, so that a yes given to an older one is told apart. None when they are gone or forgotten."""
     row = conn.execute(
         """SELECT h.platform_user_id, h.yours, p.id, p.display_name, p.tracked, p.notes IS NOT NULL, p.relationship_tag IS NOT NULL,
                   (SELECT count(*) FROM messages m WHERE m.sender_person_id = p.id),
@@ -86,23 +101,31 @@ def question(conn, handle: int) -> dict | None:
                   EXISTS (SELECT 1 FROM annotations a WHERE a.person_id = p.id) OR EXISTS (SELECT 1 FROM follow_ups u WHERE u.person_id = p.id),
                   (SELECT count(DISTINCT ch.id) FROM chats ch JOIN messages m ON m.chat_id = ch.id
                    WHERE ch.counterpart_person_id = p.id AND NOT EXISTS (
-                     SELECT 1 FROM imports i WHERE i.id = m.import_id AND i.report->>'asked' = h.id::text))
+                     SELECT 1 FROM imports i WHERE i.id = m.import_id AND i.report->>'asked' = h.id::text)),
+                  p.excluded, (SELECT count(*) FROM questions qu WHERE qu.person_id = p.id),
+                  EXISTS (SELECT 1 FROM person_merges pm WHERE pm.person_id = p.id),
+                  EXISTS (SELECT 1 FROM person_photos ph WHERE ph.person_id = p.id) AND EXISTS (
+                    SELECT 1 FROM person_photos ph WHERE ph.person_id = %s)
            FROM handles h JOIN persons p ON p.id = h.person_id
-           WHERE h.id = %s AND h.platform = 'telegram' AND p.forgotten_at IS NULL""", (handle,)).fetchone()
+           WHERE h.id = %s AND h.platform = 'telegram' AND p.forgotten_at IS NULL""", (me := db.me_person_id(conn), handle)).fetchone()
     if row is None:
         return None
-    uid, yours, pid, name, tracked, notes, tag, messages, before, read, saved, chats_before = row
+    (uid, yours, pid, name, tracked, notes, tag, messages, before, read, saved, chats_before, kept_out, questions, merged,
+     photo) = row
     q = {"id": handle, "number": uid.removeprefix("user") if uid.startswith("user") else None}
-    if pid == db.me_person_id(conn):
+    if pid == me:
         return q | {"answer": "yes", "name": own_names.of_account(conn, uid)}
     if yours not in (ASK, NO):  # a later merge or import settled it otherwise
         return None
     if re.fullmatch(r"unknown(?:\s+\S+)?", name.strip(), re.IGNORECASE):  # the importer's placeholder
         name = "a sender without a name"
     lost = [words for there, words in ((notes, "your notes"), (tag, "the tag"), (tracked, "tracking"),
+                                       (photo, "their picture"), (merged, "the list of who was merged into them"),
                                        (read, "what was read from their conversations")) if there]
-    return q | {"answer": "no" if yours == NO else "ask", "person": pid, "name": name, "messages": messages, "before": before,
-                "lost": lost, "saved": saved, "chats": chats_before, "confirm": bool(before or lost or saved or chats_before)}
+    goes = {"before": before, "lost": lost, "saved": saved, "chats": chats_before, "questions": questions, "kept_out": kept_out}
+    return q | goes | {"answer": "no" if yours == NO else "ask", "person": pid, "name": name, "messages": messages,
+                       "confirm": any(goes.values()),
+                       "shown": hashlib.sha256(json.dumps([pid, name, goes], sort_keys=True).encode()).hexdigest()[:32]}
 
 
 def open_questions(conn) -> list[dict]:
@@ -123,11 +146,18 @@ def say_no(conn, handle: int) -> bool:
                              AND person_id IS DISTINCT FROM %s RETURNING id""", (handle, db.me_person_id(conn))).fetchone() is not None
 
 
-def say_yes(conn, c: cfg.Config, handle: int) -> dict | None:
+def say_yes(conn, c: cfg.Config, handle: int, shown: str = "") -> dict | None:
     """They are you: what they wrote becomes yours, as when your account is known from the start. What was joined
-    (people_merge.claim_own_handle), or None when there is no such question any more. Alone, as an import may be storing what
-    they wrote right now: raises chats.Busy when it stores one chat for longer than a page waits."""
+    (people_merge.claim_own_handle), or None when there is no such question any more. shown: question()["shown"] of the page
+    you answered on. Raises Changed when more than the export's own messages goes along and that page didn't say so, or what
+    goes has changed since. Alone, as an import may be storing what they wrote right now: raises chats.Busy when it stores one
+    chat for longer than a page waits."""
     chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
-    row = conn.execute("""SELECT platform_user_id FROM handles WHERE id = %s AND platform = 'telegram' AND yours IN ('ask', 'no')
-                            FOR UPDATE""", (handle,)).fetchone()
-    return row and people_merge.claim_own_handle(conn, "telegram", row[0], db.ensure_me(conn, c), SURE)
+    row = conn.execute("""SELECT h.platform_user_id FROM handles h JOIN persons p ON p.id = h.person_id
+                          WHERE h.id = %s AND h.platform = 'telegram' AND h.yours IN ('ask', 'no') FOR UPDATE""", (handle,)).fetchone()
+    q = row and question(conn, handle)  # with the person held, nothing is added to them from here on
+    if not q:
+        return None
+    if q["confirm"] and shown != q["shown"]:
+        raise Changed(handle)
+    return people_merge.claim_own_handle(conn, "telegram", row[0], db.ensure_me(conn, c), SURE)

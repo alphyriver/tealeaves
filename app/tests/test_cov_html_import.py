@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tealeaves import config as cfg
+from tealeaves import own_accounts
 from tealeaves.importers import telegram_html as th
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -193,8 +194,11 @@ def test_an_html_group_without_your_name_is_imported_with_no_owner(conn, tmp_pat
     conn.commit()
     (root / "messages2.html").write_text(_page("Book club", _msg(310, "Ana Lee", "see you")))
     res = th.import_dir(conn, root, cfg.Config.load(conn))
-    assert res["owner_known"] and res["messages_new"] == 1
+    assert not res["owner_known"] and res["messages_new"] == 1  # a contact can have your name, so its page asks (#550)
+    conn.commit()
+    asked, = own_accounts.open_questions(conn)
     # Ana Lee is you: the messages stored before the setting become yours too (people_merge.claim_own_handle)
+    own_accounts.say_yes(conn, cfg.Config.load(conn), asked["id"], asked["shown"])
     assert sorted(r[0] for r in conn.execute("SELECT platform_message_id FROM messages WHERE is_me")) == \
         ["301", "304", "310"]
 

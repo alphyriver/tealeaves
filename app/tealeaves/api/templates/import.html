@@ -1,10 +1,10 @@
-{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_demo.html" import off, why %}{% from "_whose.html" import answers, who %}{% block title %}Import{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_demo.html" import off, why %}{% from "_whose.html" import answers, which %}{% block title %}Import{% endblock %}{% block body %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Two ways to bring chats in: connect Telegram once for nightly pulls, or upload an export. Then <a href="/chats">choose which chats are pulled</a>.</p>
 {{ problems(unread) }}
 {% if asked %}<div id="whose">{% for q in asked %}<div class="notice" role="status" data-key="whose-{{ q.id }}"><p class="title">Is {{ q.name }} also you?</p>
-<p>An export you uploaded is from {{ who(q) }}. Until you answer, {{ q.name }} counts as someone else.</p>
-{{ answers(q) }}</div>{% endfor %}</div>{% endif %}
+<p>{{ which(q) }}</p>
+{% if not (request.state.account and request.state.account.access == 'user') %}{{ answers(q) }}{% endif %}</div>{% endfor %}</div>{% endif %}
 
 <h2 id="telegram">Telegram</h2>
 {{ problems(paused, 'telegram') }}

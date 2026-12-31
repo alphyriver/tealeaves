@@ -33,14 +33,16 @@ does nothing, and a one-to-one export alone never joins people.
 
 Once tealeaves knows you, no export makes anyone else you by itself, whatever kind it is. Where one is from an account or
 under a name that isn't yours yet, it asks "Is this your export?", on the import's page, on Import and on the Overview. Until
-you answer, that sender counts as someone else.
+you answer, that sender counts as someone else. It asks too where an HTML export has a name of yours that is already someone
+else's here, as a contact can have the same name.
 
 - **Yes, that's me too** joins them to you: an account you no longer use, or an earlier name. Their messages count as yours. Their
-    entry on the People page goes. If more than this export hangs on it, such as notes or an earlier chat, a page first says
-    what goes.
+    entry on the People page goes. If more than this export hangs on it, such as notes, an earlier chat or questions on Ask, a page
+    first says what goes, and asks again if that changes while it is open.
     A yes can't be undone yet.
-- **No, it's someone else's** leaves them as they are, and no later export asks about them again while they are here. The
-    import's page then lists the chats it added messages to. One that also holds messages from your other imports is marked,
+- **No, it's someone else's** leaves them as they are, and no later export with the same Telegram id asks about them again while
+    they are here. An HTML export has only names, so it can still ask once, and a no to that one covers the name. The import's
+    page then lists the chats it added messages to. One that also holds messages from your other imports is marked,
     as deleting it removes those too.
 
 An HTML export shows names only. In a one-to-one chat, a name you already have here counts as you without asking. A
@@ -68,7 +70,7 @@ upload instead.
 JSON or a pull can show up as two people, and edits aren't recorded. In a one-to-one chat the app works out which name is
 yours, or asks. For group chats, add your display name under Settings, Account, Your names, before uploading. Where tealeaves
 couldn't tell which messages are yours, the import's page says so: add the name, then upload a newer export of the chat,
-one with messages since the last.
+one with messages since the last, and answer its question with yes.
 
 ### Without the web app
 

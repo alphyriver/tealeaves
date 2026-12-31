@@ -69,7 +69,7 @@ Telegram, or by uploading an export of one chat.</p>
 <section aria-labelledby="ov-waiting" data-key="waiting">
 <h2 id="ov-waiting">Waiting for you</h2>
 <p class="key">Each of these stays here until you act on it.</p>
-{% for w in o.waiting %}<div class="ov-row" data-row="{{ w.key }}"><p>{{ w.text }}</p><a class="button-link{{ ' primary-link' if w.primary }}" href="{{ w.href }}">{{ w.action }}</a></div>
+{% for w in o.waiting %}<div class="ov-row" data-row="{{ w.key }}"><p>{{ w.text }}</p>{% if w.key != 'whose' or not (request.state.account and request.state.account.access == 'user') %}<a class="button-link{{ ' primary-link' if w.primary }}" href="{{ w.href }}">{{ w.action }}</a>{% endif %}</div>
 {% endfor %}
 {% if o.new_chats %}<div class="ov-row" data-row="new-chats"><p>{{ o.new_chats }} new chat{{ 's' if o.new_chats != 1 }} on Telegram {{ 'are' if o.new_chats != 1 else 'is' }} waiting for you to say whether to pull {{ 'them' if o.new_chats != 1 else 'it' }}.</p><a class="button-link" href="/chats#new">Decide about {{ o.new_chats }} chat{{ 's' if o.new_chats != 1 }}</a></div>{% endif %}
 </section>

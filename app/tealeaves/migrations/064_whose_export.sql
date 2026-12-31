@@ -3,7 +3,10 @@
 --   yours, on a handle of yours: 'guess' (a chat's other sender, or a name in an HTML export), 'export' (the account
 --     information of an export) or 'sure' (you signed in, typed it in the settings, or said so). NULL: from before, not known.
 --   yours, on someone else's: 'ask' (an export may be yours, and the question is open) or 'no' (you said it isn't you).
-ALTER TABLE handles ADD COLUMN yours text CHECK (yours IN ('guess', 'export', 'sure', 'ask', 'no'));
+--   came_with, on a handle of yours that was someone else's: the handle (handles.id) they became you by, its own included. A
+--     merged person has several, and they are taken back together (#547).
+ALTER TABLE handles ADD COLUMN yours text CHECK (yours IN ('guess', 'export', 'sure', 'ask', 'no')),
+                    ADD COLUMN came_with bigint;
 
 -- The handle (handles.id) that a message counts as yours by, for taking that back later (#547): its sender's, or the one that
 -- made its sender you. NULL for everyone else's, and for yours from before. No foreign key: a handle that goes would have

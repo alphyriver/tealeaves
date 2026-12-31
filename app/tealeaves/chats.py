@@ -194,7 +194,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     VictoriaMetrics series are the caller's to remove, after commit) and counts for the message shown
     afterwards. Raises LookupError if the chat does not exist, and Busy when an import doesn't let go of it.
     """
-    from .privacy import forget
+    from .privacy import forget, own_names
 
     hold_people(conn, alone=True, wait_s=PAGE_WAITS_S)
     row = conn.execute("SELECT platform, platform_chat_id, kind FROM chats WHERE id = %s", (chat_id,)).fetchone()
@@ -253,6 +253,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         forget.hash_chat_ids(conn, {(platform, platform_chat_id)})
 
     if people:
+        own_names.forget_accounts(conn, people)  # what an export of their account said (#550), which no foreign key takes
         # Handles, pseudonyms, findings, rollups and annotations cascade from persons.
         conn.execute("DELETE FROM persons WHERE id = ANY(%s)", (people,))
 

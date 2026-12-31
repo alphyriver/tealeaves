@@ -4,6 +4,7 @@ names only. Needs DATABASE_URL (see conftest.py).
 import json
 import os
 import re
+import types
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,13 @@ def _answer(handle, answer, **more):
     return _web().post(f"/import/whose/{handle}", data={"answer": answer, **more}, follow_redirects=False)
 
 
+def _yes(conn, handle):
+    """A yes on the page that says what goes."""
+    shown = own_accounts.question(conn, handle)["shown"]
+    conn.commit()
+    return _answer(handle, "yes", shown=shown)
+
+
 YOURS = [(KAI, [SAM, KAI]), _full(SAM, _chat(KAI, [SAM, KAI])), _chat(KAI, [SAM, KAI])]
 THEIRS = [((ARI, [ROBIN, ARI]), "name:Robin Vale"), (_full(ROBIN, _chat(ARI, [ROBIN, ARI])), "user33"),
           (_chat(ARI, [ROBIN, ARI]), "user33"), (_chat(ROBIN, [ROBIN], "saved_messages"), None)]
@@ -151,7 +159,7 @@ def test_a_contact_keeps_everything_when_their_export_is_uploaded(conn, load, th
     said = _text(r.headers["location"])
     assert "2 messages from Robin Vale count as yours, 1 of them from other imports" in said
     assert "with your notes, the tag and tracking. This can't be undone" in said
-    r = _answer(q["id"], "yes", confirmed="1")
+    r = _yes(conn, q["id"])
     assert r.headers["location"] == f"/import/history/{iid}" and _handle(conn, uid)[1:] == (True, "sure")
     assert _one(conn, "SELECT count(*) FROM persons WHERE id = %s", pid) == 0 and _mine(conn).count(uid) == 2
 
@@ -160,7 +168,7 @@ def test_a_second_account_of_yours_is_joined_by_a_yes(conn, load):
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     iid = load(_full(OLD_SAM, _chat(KAI, [OLD_SAM, KAI], first=11)))
     said = _text(f"/import/history/{iid}")
-    assert "Is this your export? It is from Sam Before (Telegram id 55), who isn't you here. Until you answer, Sam Before" in said
+    assert "Is this your export? It is from Sam Before (Telegram id 55), who counts as someone else until you answer." in said
     assert "Sam Before. Is that also you?" in _text("/") and "Is Sam Before also you?" in _text("/import")
     assert _mine(conn) == ["user11"]
     _answer(_handle(conn, "user55")[0], "yes")
@@ -178,13 +186,13 @@ def test_a_no_is_remembered_and_lists_the_chats_it_added(conn, load):
     handle = _handle(conn, "user33")[0]
     assert _answer(handle, "no").headers["location"] == f"/import/history/{iid}"
     said, chat = _text(f"/import/history/{iid}"), _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'")
-    assert "this is someone else's export" in said and "These chats came with it" in said and "Ari Stone , 2 messages" in said
+    assert "who you said is someone else. No export with this Telegram id asks again" in said and "These chats came with it" in said and "Ari Stone , 2 messages" in said
     assert f'href="/chats/{chat}"' in _web().get(f"/import/history/{iid}").text
     again = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI, ROBIN])))
     assert _asked(conn, again) is None and _handle(conn, "user33")[1:] == (False, "no") and _mine(conn) == ["user11"]
-    assert "this is someone else's export" in _text(f"/import/history/{again}")
+    assert "who you said is someone else" in _text(f"/import/history/{again}")
     # Pressed by mistake: it can still be a yes
-    _answer(handle, "yes", confirmed="1")
+    _yes(conn, handle)
     assert _handle(conn, "user33")[1:] == (True, "sure")
 
 
@@ -198,7 +206,7 @@ def test_someone_who_isnt_you_is_never_guessed_either(conn, load, theirs, uid):
     iid = load(theirs)
     assert _mine(conn) == [] and _handle(conn, uid)[1:] == (False, "no") and _asked(conn, iid) is None
     said = _text(f"/import/history/{iid}")  # and the page doesn't say how to make it yours
-    assert "this is someone else's export" in said and "Your messages" not in said
+    assert "who you said is someone else" in said and "Your messages" not in said
 
 
 @pytest.mark.parametrize("data, uid, how", [
@@ -331,7 +339,7 @@ def test_a_yes_while_an_import_stores_a_chat_changes_nothing_and_says_so(conn, l
         chats.hold_people(importer)
         to = _answer(handle, "yes").headers["location"]
     assert to.startswith(f"/import/whose/{handle}?error=") and _handle(conn, "user33")[1:] == (False, "ask")
-    assert "import" in _text(to)
+    assert "your answer wasn't saved" in _text(to)
 
 
 def test_the_question_goes_with_the_person(conn, load):
@@ -346,6 +354,190 @@ def test_the_question_goes_with_the_person(conn, load):
     assert own_accounts.open_questions(conn) == []
     assert "Is this your export?" not in _text(f"/import/history/{first}") + _text(f"/import/history/{second}")
     assert _answer(12345, "yes").headers["location"] == "/import"
+
+
+# ---- what a yes takes along ----
+
+def _contact(conn, uid, **columns):
+    """The person with this handle, with these columns set."""
+    pid = _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = %s", uid)
+    for column, value in columns.items():
+        conn.execute(f"UPDATE persons SET {column} = %s WHERE id = %s", (value, pid))
+    conn.commit()
+    return pid
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["you are known", "nobody is"])
+@pytest.mark.parametrize("theirs", [(ARI, [SHORT, ARI]), (KAI, [SHORT, ARI, ROBIN])], ids=["one-to-one", "group"])
+def test_a_name_of_yours_that_a_contact_has_is_asked_about(conn, load, known, theirs):
+    """You typed Sam under your names, and a contact is called Sam."""
+    if known:
+        load((SHORT, [SAM, SHORT]))
+    else:
+        load((ROBIN, [SHORT, ARI, KAI]))
+    pid = _contact(conn, "name:Sam", notes="met at the pool")
+    before = _mine(conn)
+    iid = load(theirs, names=["Sam"])
+    assert _asked(conn, iid) == "name:Sam" and _mine(conn) == before
+    assert _one(conn, "SELECT notes FROM persons WHERE id = %s", pid) == "met at the pool"
+    _answer(_handle(conn, "name:Sam")[0], "no")
+    assert _asked(conn, load((theirs[0], [*theirs[1], SHORT]), names=["Sam"])) is None
+    assert _handle(conn, "name:Sam")[1:] == (False, "no")
+
+
+def test_a_guess_never_takes_a_contact_either(conn, load):
+    load((KAI, [ROBIN, ARI, SAM]))  # a group, which doesn't tell who you are
+    pid = _contact(conn, "name:Robin Vale", notes="met at the pool")
+    assert _asked(conn, load((ARI, [ROBIN, ARI]))) == "name:Robin Vale" and _mine(conn) == []
+    assert _one(conn, "SELECT notes FROM persons WHERE id = %s", pid) == "met at the pool"
+
+
+def test_your_other_name_still_counts_beside_one_that_a_contact_has(conn, load):
+    load((SHORT, [SAM, SHORT]))
+    iid = load((KAI, [SAM, SHORT, ARI]), names=["Sam", "Sam Orlo"])
+    assert _asked(conn, iid) is None and _mine(conn) == ["name:Sam Orlo"] * 2 and _handle(conn, "name:Sam")[1:] == (False, None)
+
+
+def test_a_yes_names_your_questions_about_them_and_takes_their_answers_along(conn, load):
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    handle, pid = _handle(conn, "user33")[0], _contact(conn, "user33")
+    assert not own_accounts.question(conn, handle)["confirm"]
+    answer = _one(conn, """INSERT INTO findings (kind, job_key, route, model, prompt_version, payload)
+                           VALUES ('answer', 'k', 'local', 'm', '1', '{}') RETURNING id""")
+    conn.execute("INSERT INTO questions (question, person_id, finding_id) VALUES ('Where do we swim?', %s, %s)", (pid, answer))
+    conn.commit()
+    r = _answer(handle, "yes")
+    assert r.headers["location"] == f"/import/whose/{handle}" and _handle(conn, "user33")[1] is False
+    assert "1 question about Robin Vale on Ask is deleted, with its answer." in _text(r.headers["location"])
+    _yes(conn, handle)
+    assert _handle(conn, "user33")[1] and _one(conn, "SELECT count(*) FROM questions") == 0
+    assert _one(conn, "SELECT count(*) FROM findings WHERE id = %s", answer) == 0
+
+
+def test_a_yes_names_the_rest_that_goes(conn, load):
+    from tealeaves import people_merge
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    pid, other = _contact(conn, "user33", excluded=True), _one(conn, "INSERT INTO persons (display_name) VALUES ('Robbie') RETURNING id")
+    people_merge.merge_all(conn, [pid, other], pid)
+    for who in (pid, db.me_person_id(conn)):
+        conn.execute("INSERT INTO person_photos (person_id, telegram_photo_id, mime, bytes) VALUES (%s, 1, 'image/png', 'x')", (who,))
+    conn.commit()
+    said = _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
+    assert "Robin Vale is kept out now. These messages would be read and counted like your others." in said
+    assert "with their picture and the list of who was merged into them. This can't be undone" in said
+
+
+@pytest.mark.parametrize("then", ["notes", "merge", "question"])
+def test_a_yes_to_an_older_list_is_asked_again(conn, load, then):
+    from tealeaves import people_merge
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    handle, pid = _handle(conn, "user33")[0], _contact(conn, "user33", relationship_tag="friend")
+    page = _web().get(f"/import/whose/{handle}").text
+    shown = re.search(r'name="shown" value="(\w+)"', page).group(1)
+    if then == "notes":
+        _contact(conn, "user33", notes="met at the pool")
+    elif then == "question":
+        conn.execute("INSERT INTO questions (question, person_id) VALUES ('Where do we swim?', %s)", (pid,))
+    else:
+        ari = _contact(conn, "user44")
+        people_merge.merge_all(conn, [pid, ari], people_merge.keeper(conn, [pid, ari]))
+    conn.commit()
+    to = _answer(handle, "yes", shown=shown).headers["location"]
+    assert to == f"/import/whose/{handle}?changed=1" and _handle(conn, "user33")[1:] == (False, "ask")
+    assert "changed since you opened this page, so nothing was saved" in _text(to)
+    _yes(conn, handle)
+    assert _handle(conn, "user33")[1:] == (True, "sure")
+
+
+def test_handles_that_became_yours_together_say_so(conn, load):
+    """A contact known by an id and by a name: taking one back has to take the other too (#547)."""
+    from tealeaves import people_merge
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load((ARI, [ROBIN, ARI]))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    load(_full(OLD_SAM, _chat(KAI, [OLD_SAM, KAI], first=11)))
+    pids = [_contact(conn, uid) for uid in ("user33", "name:Robin Vale")]
+    people_merge.merge_all(conn, pids, people_merge.keeper(conn, pids))
+    conn.commit()
+    handle, other = _handle(conn, "user33")[0], _handle(conn, "user55")[0]
+    _yes(conn, handle)
+    _yes(conn, other)
+    came = dict(conn.execute("SELECT platform_user_id, came_with FROM handles WHERE person_id = %s", (db.me_person_id(conn),)).fetchall())
+    conn.commit()
+    assert came == {"user11": None, "user33": handle, "name:Robin Vale": handle, "user55": other}
+
+
+def test_each_message_keeps_the_account_it_was_sent_from(conn, load):
+    """Two accounts of yours in one group."""
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(OLD_SAM, _chat(KAI, [OLD_SAM], first=11)))
+    _yes(conn, _handle(conn, "user55")[0])
+    load(_full(SAM, _chat(99, [SAM, OLD_SAM, OLD_SAM, KAI], "private_group")))
+    assert _mine(conn) == ["user11", "user11", "user55", "user55", "user55"]
+
+
+@pytest.mark.parametrize("answer", ["ask", "no"])
+def test_nothing_of_their_account_stays_when_they_are_deleted_with_their_last_chat(conn, load, answer):
+    from tealeaves import chats
+    from tealeaves.privacy import own_names
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    if answer == "no":
+        _answer(_handle(conn, "user33")[0], "no")
+    chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"))
+    conn.commit()
+    assert _handle(conn, "user33") is None and own_names.known(conn) == (["Sam Orlo"], ["sam_11"])
+    assert _one(conn, "SELECT count(*) FROM own_names WHERE user_id = 33") == 0
+    assert "Robin" not in _text("/settings/account")
+
+
+@pytest.mark.parametrize("answer", ["ask", "no"])
+def test_a_forgotten_persons_handle_keeps_no_answer(conn, load, answer):
+    from tealeaves.privacy import forget
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    handle = _handle(conn, "user33")[0]
+    if answer == "no":
+        _answer(handle, "no")
+    forget.forget(conn, _contact(conn, "user33"))
+    conn.commit()
+    assert _one(conn, "SELECT count(*) FROM handles WHERE id = %s AND yours IS NULL", handle) == 1
+
+
+def test_a_no_to_an_id_leaves_the_name_of_an_html_export_open(conn, load):
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    _answer(_handle(conn, "user33")[0], "no")
+    iid = load((ARI, [ROBIN, ARI]))
+    assert _asked(conn, iid) == "name:Robin Vale" and "An HTML export you uploaded is from someone of this name." in _text("/import")
+    _answer(_handle(conn, "name:Robin Vale")[0], "no")
+    assert "No HTML export under this name asks again" in _text(f"/import/history/{iid}")
+    assert _asked(conn, load((ARI, [ROBIN, ARI, ROBIN]))) is None
+
+
+@pytest.mark.parametrize("answer", ["ask", "no"])
+def test_a_read_only_account_sees_no_answer_buttons(conn, load, monkeypatch, answer):
+    from tealeaves.api.pages import shared
+    load(_full(SAM, _chat(ROBIN, [SAM, ROBIN])))
+    iid = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    handle = _handle(conn, "user33")[0]
+    if answer == "no":
+        _answer(handle, "no")
+    pages = ("/", "/import", f"/import/history/{iid}", f"/import/whose/{handle}")
+    assert any("/import/whose/" in _web().get(p).text for p in pages)
+    real = shared.templates.TemplateResponse
+
+    def as_user(request, *a, **kw):
+        request.state.account = types.SimpleNamespace(access="user", name="Kim", id=2, provider="oidc", username="kim")
+        return real(request, *a, **kw)
+    monkeypatch.setattr(shared.templates, "TemplateResponse", as_user)
+    for path in pages:
+        page = _web().get(path)
+        assert page.status_code == 200 and (answer == "no" or "Robin Vale" in page.text), path
+        assert "/import/whose/" not in page.text and "Yes, that" not in page.text, path
 
 
 # ---- names stay replaced ----
@@ -377,7 +569,7 @@ def test_the_names_of_an_exports_account_are_replaced_whatever_the_answer(conn, 
     assert re.fullmatch(r"(Person_\d+) and \1 came, says \1 to Self\.", asked)
     _answer(_handle(conn, "user33")[0], "no")
     assert cleaned() == asked
-    _answer(_handle(conn, "user33")[0], "yes", confirmed="1")
+    _yes(conn, _handle(conn, "user33")[0])
     assert cleaned() == "Self and Self came, says Self to Self."
 
 
@@ -402,6 +594,17 @@ def test_forgetting_them_takes_the_names_of_their_account_too(conn, load, cleane
     hashes = {h for h, in conn.execute("SELECT hash FROM forgotten_name_hashes")}
     assert {names_train.form_hash(b"k", f) for f in ("robin vale", "robin", "vale", "robin_33", "bobby swim")} <= hashes
     assert _one(conn, "SELECT count(*) FROM imports WHERE file_name ILIKE '%%robin%%'") == 0
+
+
+def test_the_name_model_learns_the_names_of_an_exports_account_as_names(conn, load):
+    """You saved them under another name than their account has."""
+    from tealeaves.privacy import names_train
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    pid = _contact(conn, "user33", display_name="Bobby Swim")
+    forms = names_train.name_forms(conn)
+    conn.commit()
+    assert {f for f in ("robin vale", "robin", "vale", "robin_33") if pid in forms.get(f, ())} == {"robin vale", "robin", "vale", "robin_33"}
 
 
 def test_settings_list_only_your_own_names(conn, load):

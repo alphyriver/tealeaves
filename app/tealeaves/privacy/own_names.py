@@ -9,7 +9,8 @@ They are no contact's names, so forgetting someone leaves them, and deleting a c
 that you forgot as a person is the exception: its name goes and isn't kept again, as nothing of a forgotten person is.
 
 The account information of an export is kept before it is known whose it is (own_accounts.py). While that account belongs to
-someone else here, its names are theirs and get their stand-in (of_others), so that they are replaced in every text either way.
+someone else here, its names are theirs and get their stand-in (of_others), so that they are replaced in every text either way,
+and go when that person is forgotten or deleted with their last chat.
 """
 from __future__ import annotations
 
@@ -83,6 +84,12 @@ def of_others(conn) -> list[tuple[int, str, str]]:
     """(person, "name" or "username", value) of each kept name whose account is someone else's here."""
     return [r for r in conn.execute(f"SELECT h.person_id, o.kind, o.value FROM own_names o, LATERAL (SELECT h.person_id {_THEIRS}) h "
                                     "ORDER BY o.kept_at, o.kind, o.value", {"me": db.me_person_id(conn)}) if _is_name(r[2])]
+
+
+def forget_accounts(conn, people: list[int]) -> None:
+    """Delete the names of the accounts that are these people's, before they or their handles go."""
+    conn.execute("""DELETE FROM own_names o USING handles h WHERE h.person_id = ANY(%s) AND h.platform = 'telegram'
+                      AND h.platform_user_id = 'user' || o.user_id""", (people,))
 
 
 def of_account(conn, platform_user_id: str) -> str | None:
