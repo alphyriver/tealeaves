@@ -208,7 +208,7 @@ def test_a_group_too_long_for_one_call_lists_its_largest_topics_that_fit(conn):
     ctx = _ctx(conn, llm=llm, c=_cfg(analysis__topics_max=3))
     real_budget = ctx.budget
 
-    def tight(job_type, system, kind=None):
+    def tight(job_type, system, kind=None, place=None):
         bud = real_budget(job_type, system, kind)
         if kind == "topic_group":
             bud.tokens = bud.count("cooking\neating out")   # room for the first two names only

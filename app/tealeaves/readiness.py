@@ -11,7 +11,7 @@ import os
 
 from . import config as cfg, db, health, jobs, models, search_index
 from . import telegram_account as tg
-from .privacy import gate
+from .privacy import gate, own_names
 
 STATES = {"unset": "Not set up", "off": "Turned off", "ready": "Ready", "working": "Working", "waiting": "Waiting",
           "failed": "Failed"}
@@ -243,8 +243,8 @@ def _known(conn, c) -> bool:
     (owner_guess), isn't enough, and neither is a name from an HTML export."""
     if c.get("me.names") or c.get("me.telegram_user_id") or not db.unnamed(c.get("me.display_name") or db.NO_NAME):
         return True
-    return tg.state(tg.DbStore(conn)) == "logged_in" or conn.execute(
-        """SELECT EXISTS (SELECT 1 FROM own_names) OR EXISTS (
+    return tg.state(tg.DbStore(conn)) == "logged_in" or own_names.told(conn) or conn.execute(
+        """SELECT EXISTS (
                SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.person_id = %s AND h.platform_user_id LIKE 'user%%'
                  AND NOT EXISTS (SELECT 1 FROM imports i WHERE i.report->'owner_guess'->>'id' = h.platform_user_id))""",
         (db.me_person_id(conn),)).fetchone()[0]

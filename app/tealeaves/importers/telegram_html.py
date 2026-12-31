@@ -260,13 +260,15 @@ def parse_html_export(root: Path, tz: ZoneInfo) -> tuple[list[ParsedChat], list[
 
 
 def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str, str]]
-           ) -> tuple[str | None, str | None, str | None, bool]:
-    """(your sender id, by what it is known to be yours, the sender id to ask about), each None where there is none, and
-    whether the one to ask about only wrote somewhere in it, such as in a group, so that the export needn't be theirs. A name of yours in the place of
+           ) -> tuple[str | None, str | None, str | None, bool, bool]:
+    """(your sender id, by what it is known to be yours, the sender id to ask about), each None where there is none,
+    whether the one to ask about only wrote somewhere in it, such as in a group, so that the export needn't be theirs, and
+    whether nobody is you or asked about because of someone you forgot. A name of yours in the place of
     the other sender of a direct chat is you, also when the contact shares one. Someone else there is taken as you only while
     tealeaves knows nobody; after that the import's page asks (#550), but for a chat with you: there that sender is your
     contact. A name that an earlier import stored as another person's is never taken, as a contact can have your name: the
-    page asks about it."""
+    page asks about it. The name of someone you forgot is neither taken nor asked about, also when it is one of yours: a
+    question would store them again, and Forget promised that nothing of them comes back."""
     names, typed = own_accounts.names(conn, c), [_norm(n) for n in c.get("me.names") or []]
 
     def refused(name: str) -> bool:
@@ -274,19 +276,29 @@ def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str,
 
     def theirs(name: str) -> bool:
         return own_accounts.someone_elses(conn, f"name:{name}")
-    ours = [n for n, _ in Counter(n for _, n in others).most_common() if own_accounts.folded(n) in names and not refused(n)]
+
+    def forgotten(name: str) -> bool:
+        return is_forgotten(conn, "telegram", f"name:{name}")
+
+    ours = [n for n, _ in Counter(n for _, n in others).most_common() if own_accounts.folded(n) in names
+            and not refused(n) and not forgotten(n)]
     if mine := next((n for n in ours if not theirs(n)), None):
-        return f"name:{mine}", own_accounts.SURE if mine in typed else own_accounts.GUESS, None, False
+        return f"name:{mine}", own_accounts.SURE if mine in typed else own_accounts.GUESS, None, False, False
     knows = own_accounts.sure_ids(conn, c) or own_accounts.handles(conn)
     votes = Counter(n for title, n in others if not (knows and own_accounts.folded(title) in names))
     top = next(iter(ours), None) or next((n for n, _ in votes.most_common(1)), None)
-    if top and not knows and not refused(top) and not theirs(top) and not is_forgotten(conn, "telegram", f"name:{top}"):
-        return f"name:{top}", own_accounts.GUESS, None, False
+    if top is not None and forgotten(top):
+        top = None
+    if top and not knows and not refused(top) and not theirs(top):
+        return f"name:{top}", own_accounts.GUESS, None, False, False
     seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {ch.title for ch in chats if ch.kind == "direct"}
-    spoke = [n for n in typed if n in seen and not refused(n)]
+    as_typed = {own_accounts.folded(n) for n in typed}
+    gone = any(forgotten(n) for n in {n for _, n in others} | {n for n in seen if own_accounts.folded(n) in as_typed})
+    spoke = [n for n in typed if n in seen and not refused(n) and not forgotten(n)]
     me = next((f"name:{n}" for n in spoke if not theirs(n)), None)
     wrote = None if top or me else next(iter(spoke), None)
-    return me, me and own_accounts.SURE, (top or wrote) and f"name:{top or wrote}", wrote is not None
+    return me, me and own_accounts.SURE, (top or wrote) and f"name:{top or wrote}", wrote is not None, \
+        gone and not (me or top or wrote)
 
 
 def export_hash(root: Path) -> str:
@@ -322,11 +334,13 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
     try:
         tz = cfg.tz(c)
         chats, others = parse_html_export(root, tz)
-        me_id, how, ask, stats.asked_in_group = _owner(conn, c, chats, others)
-        if me_id is None and ask is None:
+        me_id, how, ask, stats.asked_in_group, forgotten = _owner(conn, c, chats, others)
+        if me_id is None and ask is None and not forgotten:
             log.warning("HTML export: could not tell which sender is you; set me.names in the settings")
         write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c, stats, how, ask)
-        if me_id is None and stats.asked is None and _may_be_you(conn, [ch for ch in chats if ch.platform_chat_id in stats.chats]):
+        if forgotten:
+            stats.owner = "forgotten"
+        elif me_id is None and stats.asked is None and _may_be_you(conn, [ch for ch in chats if ch.platform_chat_id in stats.chats]):
             stats.owner = "unknown"
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)
