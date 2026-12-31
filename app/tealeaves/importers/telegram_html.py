@@ -287,12 +287,13 @@ def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str,
     knows = own_accounts.sure_ids(conn, c) or own_accounts.handles(conn)
     votes = Counter(n for title, n in others if not (knows and own_accounts.folded(title) in names))
     top = next(iter(ours), None) or next((n for n, _ in votes.most_common(1)), None)
-    if gone := top is not None and forgotten(top):
+    if top is not None and forgotten(top):
         top = None
     if top and not knows and not refused(top) and not theirs(top):
         return f"name:{top}", own_accounts.GUESS, None, False, False
     seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {ch.title for ch in chats if ch.kind == "direct"}
-    gone = gone or any(n in seen and forgotten(n) for n in typed)
+    as_typed = {own_accounts.folded(n) for n in typed}
+    gone = any(forgotten(n) for n in {n for _, n in others} | {n for n in seen if own_accounts.folded(n) in as_typed})
     spoke = [n for n in typed if n in seen and not refused(n) and not forgotten(n)]
     me = next((f"name:{n}" for n in spoke if not theirs(n)), None)
     wrote = None if top or me else next(iter(spoke), None)

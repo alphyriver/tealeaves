@@ -812,16 +812,6 @@ def test_every_name_of_someone_who_is_you_stays_replaced(conn, load, cleaned, an
     assert cleaned("Robin said hi. Vale too.") == "Self said hi. Self too."
 
 
-def test_a_name_without_an_id_stays_replaced_too(conn, load, cleaned):
-    """Someone from HTML exports only, who has another name here."""
-    load((KAI, [SAM, KAI]))
-    load((ARI, [ROBIN, ARI]))
-    _contact(conn, "name:Robin Vale", display_name="Bobby Swim")
-    conn.commit()
-    _yes(conn, _handle(conn, "name:Robin Vale")[0])
-    assert cleaned("Bobby said hi. Swim too, says Vale.") == "Self said hi. Self too, says Self."
-
-
 @pytest.mark.parametrize("theirs, uid", [((ARI, [ROBIN, ARI]), "name:Robin Vale"), (_chat(ARI, [ROBIN, ARI]), "user33"),
                                          (_full(ROBIN, _chat(ARI, [ROBIN, ARI])), "user33")], ids=["html", "one chat", "full"])
 @pytest.mark.parametrize("answer", ["ask", "no", "asked again, then no"])
@@ -860,7 +850,7 @@ def test_a_no_to_one_of_their_handles_counts_for_what_you_call_them(conn, load):
     conn.commit()
     for _ in range(2):
         _delete(conn, "Ari Stone")
-    assert conn.execute("SELECT user_id, value FROM own_names WHERE user_id <> 11").fetchall() == [(0, "Robin Vale")]
+    assert conn.execute("SELECT user_id, value FROM own_names WHERE user_id <> 11").fetchall() == [(-33, "Robin Vale")]  # goes with that id
 
 
 def test_forgetting_someone_takes_a_name_that_was_kept(conn, load):
@@ -873,6 +863,140 @@ def test_forgetting_someone_takes_a_name_that_was_kept(conn, load):
     forget.forget(conn, _contact(conn, "name:Robin Vale"))
     conn.commit()
     assert _one(conn, "SELECT count(*) FROM own_names") == 0
+
+
+_OWN = _full(SAM, _chat(KAI, [SAM, KAI]))
+_BACK_BY_ID = _chat(99, [KAI, ROBIN], "private_group")
+_BACK_BY_NAME = (KAI, [ROBIN, ARI, KAI])
+
+
+@pytest.mark.parametrize("asked, back, uid", [((ARI, [ROBIN, ARI]), _BACK_BY_ID, "user33"), (_chat(ARI, [ROBIN, ARI]), _BACK_BY_NAME, "name:Robin Vale"),
+                                              (_full(ROBIN, _chat(ARI, [ROBIN, ARI])), _BACK_BY_NAME, "name:Robin Vale")], ids=["html", "one chat", "full"])
+@pytest.mark.parametrize("called", ["Robin Vale", "robin  VALE"])
+def test_forgetting_someone_takes_a_kept_name_whatever_export_they_came_back_in(conn, load, cleaned, asked, back, uid, called):
+    from tealeaves.privacy import forget
+    load(_OWN)
+    load(asked)
+    _delete(conn, "Ari Stone", keep_out=False)
+    assert cleaned("I met Vale") == "I met Self"
+    load(back)
+    _contact(conn, uid, display_name=called)
+    forget.forget(conn, _contact(conn, uid))
+    conn.commit()
+    assert conn.execute("SELECT user_id, value FROM own_names ORDER BY kind").fetchall() == [(11, "Sam Orlo"), (11, "sam_11")]
+
+
+def test_a_merged_persons_kept_names_go_when_they_are_forgotten(conn, load):
+    from tealeaves import people_merge
+    from tealeaves.privacy import forget
+    load(_OWN)
+    load(_chat(99, [ROBIN, ARI], "private_group"))
+    load((ARI, [ROBIN, ARI]))
+    pids = [_contact(conn, uid) for uid in ("user33", "name:Robin Vale")]
+    conn.execute("UPDATE persons SET display_name = 'Bobby Swim' WHERE id = %s", (pids[0],))
+    people_merge.merge_all(conn, pids, people_merge.keeper(conn, pids), "Bobby Swim")
+    conn.commit()
+    for title in ("Book club", "Ari Stone"):
+        _delete(conn, title, keep_out=False)
+    assert conn.execute("SELECT user_id, value FROM own_names WHERE user_id <> 11 ORDER BY 2").fetchall() == [(-33, "Bobby Swim"), (-33, "Robin Vale")]
+    load(_chat(99, [ROBIN, ARI, KAI], "private_group"))
+    forget.forget(conn, _contact(conn, "user33"))
+    conn.commit()
+    assert _one(conn, "SELECT count(*) FROM own_names WHERE user_id <> 11") == 0
+
+
+def test_a_kept_name_of_one_character_goes_too(conn):
+    from tealeaves.privacy import forget, own_names
+    conn.execute("INSERT INTO own_names (user_id, kind, value) VALUES (0, 'name', '岚')")
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES ('岚') RETURNING id").fetchone()[0]
+    forget.forget(conn, pid)
+    assert own_names.known(conn) == ([], [])
+
+
+@pytest.mark.parametrize("known_by", ["handle", "setting", "account"])
+def test_forgetting_someone_with_your_name_leaves_yours(conn, load, known_by):
+    from tealeaves.privacy import forget, own_names
+    if known_by == "handle":
+        load(_OWN)
+    else:  # nothing of yours is imported yet
+        own_names.keep(conn, SAM, "Sam Orlo")
+        if known_by == "setting":
+            cfg.set_ui_setting(conn, "me.telegram_user_id", str(SAM))
+        else:
+            conn.execute("INSERT INTO telegram_account (id, user_id) VALUES (1, %s)", (SAM,))
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES ('Sam Orlo') RETURNING id").fetchone()[0]
+    forget.forget(conn, pid)
+    conn.commit()
+    assert own_names.known(conn)[0] == ["Sam Orlo"]
+
+
+def test_forgetting_someone_leaves_the_names_of_a_namesake_who_is_here(conn, load, cleaned):
+    from tealeaves.privacy import forget
+    load(_OWN)
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    _contact(conn, "user33", display_name="Bobby Swim")
+    load(_BACK_BY_NAME)
+    forget.forget(conn, _contact(conn, "name:Robin Vale"))
+    conn.commit()
+    assert re.fullmatch(r"(Person_\d+), or \1", cleaned("Robin Vale, or @robin_33"))
+
+
+def test_a_forgotten_name_that_came_back_and_was_deleted_isnt_yours(conn, load, cleaned):
+    """Nobody is known, and the question was never answered."""
+    from tealeaves import readiness
+    from tealeaves.privacy import forget
+    load((KAI, [ROBIN, ARI, SAM]))
+    forget.forget(conn, _contact(conn, "name:Robin Vale"))
+    conn.commit()
+    data = _full(ROBIN, _chat(ARI, [ROBIN, ARI]))
+    assert _asked(conn, load(data)) == "user33"
+    c = cfg.Config(cfg.DEFAULTS)
+    assert not readiness._known(conn, c)  # while the page asks, too
+    _delete(conn, "Ari Stone")
+    assert not readiness._known(conn, c) and "Robin" not in _text("/settings/account")
+    assert cleaned("I met Robin Vale today, and @robin_33.") == "I met Self today, and Self."
+
+
+def test_a_kept_name_counts_as_yours_after_a_later_yes(conn, load):
+    load(_OWN)
+    load((ARI, [ROBIN, ARI]))
+    load(_chat(ARI, [ROBIN, ARI]))
+    _delete(conn, "Ari Stone", keep_out=False)
+    _delete(conn, "Ari Stone", keep_out=False)
+    load(_chat(ARI, [ROBIN, ARI, ROBIN]))
+    _yes(conn, _handle(conn, "user33")[0])
+    assert "Robin Vale" in _text("/settings/account") and "robin vale" in own_accounts.names(conn, cfg.Config(cfg.DEFAULTS))
+
+
+@pytest.mark.parametrize("names, text, clean", [
+    (["Sam Orlo"], "Sam said orlo came with Sam Orlo", "Self said Self came with Self"),
+    (["Orlo Tan"], "Tan came, in a tan coat", "[NAME] came, in a tan coat"),  # an everyday word, as in a contact's name
+    (["My Other Phone"], "my other phone, the phone is broken", "Self, the phone is broken")])
+def test_the_parts_of_a_name_you_typed_count_as_a_contacts_do(conn, names, text, clean):
+    a = _anon(conn)
+    a.c.data["me"] = {**a.c.data["me"], "names": names}
+    assert a.clean_text(text, False)[0] == clean and a.known_left(text) and not a.known_left(clean)
+
+
+def test_a_contact_keeps_the_part_of_a_name_that_you_typed_too(conn):
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES ('Sam Vale') RETURNING id").fetchone()[0]
+    a = _anon(conn)
+    a.c.data["me"] = {**a.c.data["me"], "names": ["Sam Orlo"]}
+    assert a.clean_text("Sam met Orlo", False)[0] == f"{a.person_token(pid)} met Self"
+
+
+@pytest.mark.parametrize("known, names, theirs", [
+    (_full(SAM, _chat(KAI, [SAM, KAI])), [], (SAM, [ROBIN, SAM])),  # the title is a name of yours too
+    (None, ["robin vale"], (KAI, [ROBIN, ARI, KAI]))], ids=["title", "case"])
+def test_the_page_never_says_to_add_a_forgotten_name(conn, load, known, names, theirs):
+    from tealeaves.privacy import forget
+    load((KAI, [ROBIN, ARI, SHORT]))
+    forget.forget(conn, _contact(conn, "name:Robin Vale"))
+    conn.commit()
+    if known:
+        load(known)
+    said = _text(f"/import/history/{load(theirs, names=names)}")
+    assert "Someone you forgot wrote in this export" in said and "add your name" not in said
 
 
 def test_a_kept_name_doesnt_say_who_you_are(conn, load):

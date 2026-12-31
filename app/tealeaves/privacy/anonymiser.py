@@ -1310,11 +1310,13 @@ class Anonymiser:
         for pid, username in handles:
             if username.strip("@ "):
                 add_username(username, tokens[pid])
-        # The names your accounts have, and their parts (#548). After the contacts', so that one you share stays theirs.
+        # The names your accounts have, and their parts, as those you typed (#548). After the contacts', so that one you share stays theirs.
         names, own_usernames = own_names.known(self.conn)
         for pid, kind, value in own_names.of_others(self.conn):  # an export's account that is someone else's here (#550)
             (add if kind == "name" else add_username)(value, tokens[pid])
-        for name in names:
+        # Not one such as "My Other Phone", which is matched whole only, as a nickname is
+        typed = [n for n in self.c.get("me.names") or [] if not all(w in STOPWORDS or ordinary_phrase(w) for w in (n or "").lower().split())]
+        for name in [*names, *typed]:
             add(name, SELF_TOKEN)
         for username in own_usernames:
             add_username(username, SELF_TOKEN)
