@@ -1,10 +1,11 @@
-{% extends "base.html" %}{% from "_same_name.html" import person %}
+{% extends "base.html" %}{% from "_same_name.html" import person %}{% from "_whose.html" import answers, no_more, who %}{% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
 {% set pull = i.source == 'api' %}
 {% set what = ('Nightly pull' if i.started_by == 'schedule' else 'Telegram pull') if pull else 'Uploaded export' %}
 {% block title %}{{ what }}, {{ i.started_at.strftime('%-d %b %Y') }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/import">Import</a> / <a href="/import/history">Import history</a> / {{ i.started_at.strftime('%-d %b %Y, %H:%M') }}</p>{% endblock %}
 {% macro n(v, one, many=none) %}{{ "{:,}".format(v) }} {{ one if v == 1 else (many or one ~ 's') }}{% endmacro %}
 {% block body %}
+{% set msg = request.query_params.get("msg") %}{% if msg %}<p class="ok" role="status">{{ msg }}</p>{% endif %}
 <p class="lede" data-key="lede" data-import="{{ i.id }}" data-status="{{ i.status }}">{% if i.status == 'running' %}Started {{ i.started_at.strftime('%-d %B %Y at %H:%M') }} and still running, with {{ n(i.arrived, 'new message') }} so far.
 {%- elif i.status == 'duplicate' %}The same export was imported before, so nothing was read on {{ i.started_at.strftime('%-d %B %Y at %H:%M') }}.
 {%- elif i.status == 'failed' %}{{ 'Stopped for a restart' if stopped else 'Failed' }} on {{ (i.finished_at or i.started_at).strftime('%-d %B %Y at %H:%M') }}.
@@ -47,12 +48,30 @@
 <p class="prose">Not you? Then this export was someone else's. Deleting its chats removes their messages, but that sender stays counted as you. For now only <a href="{{ docs('guides/importing.md#if-someone-else-was-taken-as-you') }}" rel="noreferrer">starting again with an empty database</a> undoes that.</p>
 </section>{% endif %}
 
+{% if asked %}{% set q = asked %}<section data-key="whose" id="whose">
+<h2>{% if q.in_group %}{{ 'Is ' ~ q.called ~ ' you?' if q.answer == 'ask' else 'Who ' ~ q.called ~ ' is' }}{% else %}{{ 'Is this your export?' if q.answer == 'ask' else 'Whose export this is' }}{% endif %}</h2>
+{% if q.answer == 'ask' and q.in_group %}<p class="prose"><b>{{ q.called }}</b> wrote in this export{% if q.name != q.called %}, and is {{ q.name }} here{% endif %}. That is one of your names, but an earlier import stored it as someone else, so they count as someone else until you answer.</p>
+{% if can_edit %}{{ answers(q) }}{% endif %}
+{% elif q.answer == 'ask' %}<p class="prose">It is from {{ who(q) }}, who counts as someone else until you answer.</p>
+{% if can_edit %}{{ answers(q) }}{% endif %}
+{% elif q.answer == 'yes' %}<p class="prose">You said that {% if q.name %}{{ who(q) }}{% else %}the account with Telegram id {{ q.number }}{% endif %} is also you, so its messages count as yours.</p>
+{% else %}<p class="prose">{% if q.in_group %}You said that <b>{{ q.called }}</b> in this export is someone else.{% else %}It is from {{ who(q) }}, who you said is someone else.{% endif %} {{ no_more(q) }}</p>
+{% if added and added.only %}<p class="prose">These chats came with it. To remove one, open it and select Delete.</p>
+<ul>{% for ch in added.only %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }}</li>{% endfor %}</ul>{% endif %}
+{% if added and added.shared %}<p class="prose">It also added messages to chats that hold messages from other imports. Delete removes those too.</p>
+<ul>{% for ch in added.shared %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }} from this export and {{ '{:,}'.format(ch.others) }} from others</li>{% endfor %}</ul>{% endif %}
+{% if added and added.more %}<p class="key">And {{ n(added.more, 'more chat') }}, on the <a href="/chats">Chats page</a>.</p>{% endif %}
+{% if can_edit %}<p class="key">If {{ 'that is you' if q.in_group else 'it is yours' }} after all, you can still <a href="/import/whose/{{ q.id }}">change your answer</a>.</p>{% endif %}{% endif %}
+</section>{% endif %}
+
 {% if r and r.owner %}<section data-key="owner">
 <h2>Your messages</h2>
 <p class="prose">{% if r.owner == 'apart' %}Your messages in this export are under a separate person here, not under you, because an earlier import stored them that way.
+{%- elif r.owner == 'forgotten' %}This export is from someone you forgot, so tealeaves doesn't take them as you, and leaves out what they wrote. If that was you, enter your Telegram user id under <a href="/settings/account#telegram_id">Your Telegram account</a>, then upload a newer export.
 {%- else %}This export doesn't say who you are, so tealeaves couldn't tell which of its messages are yours.{% endif %}
-{% if i.source == 'desktop_html' %}
-An HTML export has names only. To make them yours, add your name, as the export shows it, to <a href="/settings/account">your names</a>, then upload a newer export of the chat, one with messages since this one.
+{% if r.owner == 'forgotten' %}
+{%- elif i.source == 'desktop_html' %}
+An HTML export has names only. To make them yours, add your name, as the export shows it, to <a href="/settings/account">your names</a>, then upload a newer export of the chat, one with messages since this one, and say yes where its page asks about that name.
 {%- else %}
 To make them yours, upload an export of your account data with <b>Account information</b> ticked, or connect Telegram and pull. <a href="/import#upload">Upload an export</a>{% endif %}</p>
 </section>{% endif %}

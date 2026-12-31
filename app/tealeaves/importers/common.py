@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import chats as chat_store
-from .. import db, jobs, logs, people_merge
+from .. import db, jobs, logs, own_accounts, people_merge
 from ..privacy.forget import PREFIX, chat_key, forgotten_ids, is_forgotten, suppression_key
 
 log = logging.getLogger(__name__)
@@ -76,8 +76,10 @@ class ImportStats:
     first: datetime | None = None                        # the oldest and the newest message it saw
     last: datetime | None = None
     history_from: str | None = None                      # the setting that left older messages out, as it was
-    owner: str | None = None                             # unknown or apart, where your messages may not count as yours
+    owner: str | None = None                             # unknown, apart or forgotten: your messages may not count as yours
     owner_guess: dict | None = None                      # who was taken as you, and the chat that showed it
+    asked: int | None = None                             # the handle (handles.id) of a sender who may be you (#550)
+    asked_in_group: bool = False                         # who only wrote in a group of it: it needn't be their export
     new_people: set = field(default_factory=set)
 
     def skip(self, platform_chat_id: str, why: str) -> None:
@@ -114,6 +116,7 @@ class ImportStats:
                 "group_limit": int(over[0].partition(">")[2]) if over else None,
                 "not_pulled": dict(self.not_pulled), "unread": dict(self.unread), "left_out": dict(self.left_out),
                 "history_from": self.history_from, "owner": self.owner, "owner_guess": self.owner_guess,
+                "asked": self.asked, "asked_in_group": self.asked_in_group,
                 "same_name": same_name(conn, self.new_people)}
 
 
@@ -140,17 +143,35 @@ def phone_hash(phone: str, salt: str) -> str:
 
 
 class PersonResolver:
-    def __init__(self, conn, platform: str, me_platform_id: str | None, me_person_id: int, claim: bool = True):
+    """how: by what me_platform_id is known to be yours (own_accounts.HOW), or None for one that was yours before. ask: the
+    id of a sender who may be you, to be marked as soon as they are stored. claim: an earlier import may have made your id
+    someone else's, and the caller is alone (chats.hold_people)."""
+
+    def __init__(self, conn, platform: str, me_platform_id: str | None, me_person_id: int, how: str | None = own_accounts.SURE,
+                 ask: str | None = None, claim: bool = True):
         self.conn = conn
         self.platform = platform
         self.me_platform_id = me_platform_id
         self.me_person_id = me_person_id
         self.cache: dict[str, int] = {}
         self.added: set[int] = set()  # people this import met for the first time
+        self.own: dict[str, int] = {}  # your handles, by platform id
+        self.ask = ask
         if me_platform_id:
-            if claim:  # an earlier import may have made your id someone else's; that person was you
-                people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id)
+            if claim:  # that person was you
+                people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id, how or own_accounts.SURE)
             self._link(me_platform_id, me_person_id, None)
+            if how:
+                own_accounts.mark(conn, platform, me_platform_id, me_person_id, how)
+        self.asked = own_accounts.ask(conn, platform, ask) if ask else None
+
+    def own_handle(self, platform_user_id: str) -> int | None:
+        """The number of your handle with this id, for messages.sent_as."""
+        if platform_user_id not in self.own:
+            row = self.conn.execute("SELECT id FROM handles WHERE platform = %s AND platform_user_id = %s",
+                                    (self.platform, platform_user_id)).fetchone()
+            self.own[platform_user_id] = row and row[0]
+        return self.own[platform_user_id]
 
     def _link(self, platform_user_id: str, person_id: int, username: str | None) -> None:
         self.conn.execute(
@@ -192,6 +213,8 @@ class PersonResolver:
             "INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (display,)
         ).fetchone()[0]
         self._link(platform_user_id, pid, None)
+        if platform_user_id == self.ask:
+            self.asked = own_accounts.ask(self.conn, self.platform, platform_user_id)
         self.added.add(pid)
         return pid
 
@@ -285,9 +308,11 @@ def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids
 
 
 def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_platform_id: str | None,
-                import_id: int, c: cfg.Config, total: ImportStats | None = None) -> ImportStats:
+                import_id: int, c: cfg.Config, total: ImportStats | None = None, how: str | None = own_accounts.SURE,
+                ask: str | None = None) -> ImportStats:
     """Store what an export or a page of a pull holds, a chat at a time. total: where the counts go, chat by chat as each
-    is stored, so that an import that breaks halfway still has those of the chats before it (#404)."""
+    is stored, so that an import that breaks halfway still has those of the chats before it (#404). how and ask: as
+    PersonResolver has them."""
     cfg.may_import(c)
     total = ImportStats() if total is None else total
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
@@ -295,8 +320,10 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     if claim:  # once at most for an account. Not beside another import, which is waited for
         conn.commit()
         chat_store.hold_people(conn, alone=True)
+        chat_store.hold_words(conn)
     me_pid = db.ensure_me(conn, c)
-    resolver = PersonResolver(conn, platform, me_platform_id, me_pid, claim)
+    resolver = PersonResolver(conn, platform, me_platform_id, me_pid, how, ask, claim)
+    _keep_asked(conn, import_id, resolver.asked, total)
     conn.commit()  # it can change many rows, when you were someone else before: none is held while a chat is waited for
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")
@@ -306,7 +333,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         stats = ImportStats()
         chat_store.hold_people(conn)  # each chat is a transaction: someone can be forgotten between two of them
         forgotten = forgotten_ids(conn)
-        resolver.cache.clear()  # or deleted, or merged into someone else
+        resolver.cache.clear()  # or deleted, or merged into someone else, or you said they are you
         chat_store.hold(conn, platform, pc.platform_chat_id)
         other = pc.counterpart_platform_id if pc.kind == "direct" else None
         reason = gone(conn, platform, pc)
@@ -340,8 +367,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             stats.saw(m.sent_at)
             row = conn.execute(
                 """INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, edited_at,
-                                         body, word_count, reply_to_message_id, forwarded, media_type, import_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                         body, word_count, reply_to_message_id, forwarded, media_type, import_id, sent_as)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (chat_id, platform_message_id) DO UPDATE SET
                        body = EXCLUDED.body, edited_at = EXCLUDED.edited_at, word_count = EXCLUDED.word_count
                    WHERE EXCLUDED.edited_at IS NOT NULL
@@ -349,7 +376,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                    RETURNING (xmax = 0) AS inserted""",
                 (chat_id, m.platform_message_id, sender, is_me, m.sent_at, m.edited_at, m.body,
                  word_count(m.body) if m.media_type != "service" else 0, m.reply_to, m.forwarded,
-                 m.media_type, import_id),
+                 m.media_type, import_id, resolver.own_handle(m.sender_platform_id) if is_me else None),
             ).fetchone()
             if row is not None:
                 if row[0]:
@@ -382,11 +409,20 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             # changed, edits included (recover_interrupted). One row per chat, however many pages or messages.
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (import_id, chat_id))
+        _keep_asked(conn, import_id, resolver.asked, total)
         conn.commit()
         stats.new_people = set(resolver.added)
         total.add(stats)
     total.new_people |= resolver.added
     return total
+
+
+def _keep_asked(conn, import_id: int, asked: int | None, total: ImportStats) -> None:
+    """Store with the import whom it asks about as soon as that is known, so that one that is stopped says it too (#550)."""
+    if asked is not None and asked != total.asked:
+        conn.execute("UPDATE imports SET report = coalesce(report, '{}') || %s WHERE id = %s",
+                     (Jsonb({"asked": asked, "asked_in_group": total.asked_in_group}), import_id))
+    total.asked = asked
 
 
 def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:

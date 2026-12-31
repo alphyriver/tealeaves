@@ -7,7 +7,8 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, model_switch, model_test, models, photos, readiness, rebuild, schedules, telegram_account as tg
+from ... import config as cfg, db, jobs, model_switch, model_test, models, own_accounts, photos, readiness, rebuild, schedules
+from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
 from ...privacy import gate, outbound, own_names
@@ -36,7 +37,7 @@ def _settings(request: Request, section: str, index: bool):
                "timeouts": models.timeouts(c) if section == "models" else None,
                "switched": {"reader": model_switch.reading(conn, c), "embeddings": model_switch.search(conn, c)}
                if section == "models" else {}}
-        reader, known = models.reader_words(conn, c), own_names.known(conn)[0]
+        reader, known = models.reader_words(conn, c), own_names.known(conn, only_yours=True, yours=own_accounts.sure_ids(conn, c))[0]
     ctx["wrong"] = models.needs_a_look(ctx["roles"])
     now = datetime.now(cfg.tz(c))
     for role in ctx["roles"]:
