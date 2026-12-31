@@ -46,16 +46,35 @@ def _no_network():
         yield
 
 
+def migrated(c) -> bool:
+    """Whether every migration is in this database: migrate() writes more than a test keeps, each time (#671)."""
+    from importlib import resources
+    there = c.execute("SELECT to_regclass('public.schema_migrations') IS NOT NULL").fetchone()[0]
+    done = {r[0] for r in c.execute("SELECT name FROM schema_migrations")} if there else set()
+    c.commit()
+    return done == {p.name for p in resources.files("tealeaves.migrations").iterdir() if p.name.endswith(".sql")}
+
+
+def empty(c) -> None:
+    """Take every row away and let every number start at 1 again. Only the tables that have rows are truncated, with
+    those that point at them: all of them take 0.1 s to 0.3 s, for each of 2,500 tests (#671)."""
+    tables = [r[0] for r in c.execute(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
+    if filled := [r[0] for r in c.execute(" UNION ALL ".join(f"SELECT '{t}' WHERE EXISTS (SELECT 1 FROM {t})" for t in tables))]:
+        c.execute("TRUNCATE " + ", ".join(filled) + " RESTART IDENTITY CASCADE")
+    c.execute("""SELECT setval(format('%I.%I', schemaname, sequencename)::regclass, start_value, false) FROM pg_sequences
+                 WHERE schemaname = 'public' AND last_value IS NOT NULL""")  # of a table whose rows a test deleted
+    c.commit()
+
+
 @pytest.fixture()
 def conn():
     """A migrated database with every table emptied."""
     from tealeaves import db
-    db.migrate()
     with db.connect() as c:
-        tables = [r[0] for r in c.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
-        c.execute("TRUNCATE " + ", ".join(tables) + " RESTART IDENTITY CASCADE")
-        c.commit()
+        if not migrated(c):
+            db.migrate()
+        empty(c)
         yield c
         c.rollback()
 
