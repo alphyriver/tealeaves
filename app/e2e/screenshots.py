@@ -130,15 +130,17 @@ def _reader(place: str | None) -> None:
     gate._forget_place()  # an answer is remembered for a minute, and the page before may have had another
 
 
-def _maybe_outside(on: bool) -> None:
-    """Your own model may have read names at an outside address before the update to #464 (#552)."""
+def _maybe_outside(on: bool, search: bool) -> None:
+    """Your own model may have read names at an outside address before the update to #464 (#552), or the search model
+    before #408 (#572)."""
     from tealeaves import config as cfg
     from tealeaves import db
     from tealeaves.privacy import gate
     with db.tx() as conn:
-        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.MAYBE_OUTSIDE_KEY}",))
-        if on:
-            cfg.set_state(conn, gate.MAYBE_OUTSIDE_KEY, {"local-reader": clock.time()})
+        for key, alias, wanted in ((gate.MAYBE_OUTSIDE_KEY, "local-reader", on), (gate.SEARCH_MAYBE_KEY, "local-embed", search)):
+            conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{key}",))
+            if wanted:
+                cfg.set_state(conn, key, {alias: clock.time()})
 
 
 def _own_reads(what: str | None) -> None:
@@ -1032,6 +1034,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-not-yours", "/chats/not-yours", {"not_yours": True}),  # someone else's chat with a contact of yours (#668)
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
+        ("chat-delete-maybe-search", f"/chats/{chat}/delete", {"maybe_search": True}),  # the search model alone (#572)
         ("person-merged", f"/people/{mei}", {"merged": True, "open": "[data-key=merges] > summary"}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
@@ -1289,7 +1292,8 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     when("own_reads", _own_reads, None)
     when("your_names", _your_names, None)
-    when("maybe_outside", _maybe_outside)
+    if all_of_it or {"maybe_outside", "maybe_search"} & setup.keys():
+        _maybe_outside(setup.get("maybe_outside", False), setup.get("maybe_search", False))
     when("embedding", _embedding, None)
     when("unchecked", _unchecked)
     when("read_in_part", lambda on: _read_in_part(seeded, on))
@@ -1371,10 +1375,23 @@ def shoot(page, path: Path, part: tuple[str, int] | None = None) -> None:
     page.screenshot(path=str(path), full_page=True, clip=clip)
 
 
+def dealt(listed: list, share: str) -> list:
+    """The pages of one share, "2/3" being the second of three: every third page from the second on."""
+    which, of = map(int, share.split("/"))
+    assert 1 <= which <= of, share
+    return listed[which - 1::of]
+
+
+def list_name(what: str, share: str) -> str:
+    """The name of a share's list, which says how many there are, so that whoever puts them together knows if one is missing."""
+    return f"{what}.md" if share == "1/1" else f"{what}-{share.replace('/', '-of-')}.md"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
+    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md (with --share 1/2: index-1-of-2.md)")
     p.add_argument("--only", nargs="*", help="page names to take (default: all)")
+    p.add_argument("--share", default="1/1", help="take one share of the pages, such as 2/3 for the second of three")
     a = p.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1385,7 +1402,7 @@ def main(argv=None) -> int:
     problems, rows = [], []
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for name, path, setup in pages(seeded):
+        for name, path, setup in dealt(pages(seeded), a.share):
             if a.only and name not in a.only:
                 continue
             widths = setup.get("pictures", tuple(WIDTHS))  # not at a width where another page's picture shows the same
@@ -1422,7 +1439,7 @@ def main(argv=None) -> int:
     lines += [f"| {n} | `{p_}` | {wn} | {f} | {'yes' if wide else ''} |" for n, p_, wn, f, wide in rows]
     if problems:
         lines += ["", "## Problems", ""] + [f"- {x}" for x in problems]
-    (out / "index.md").write_text("\n".join(lines) + "\n")
+    (out / list_name("index", a.share)).write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 1 if problems else 0
 
