@@ -107,8 +107,9 @@ def _requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
         jobs.enqueue(conn, "self_profile", {}, priority=80, delay_seconds=300)
 
 
-def keep_out_all(conn, chat_ids) -> None:
-    """Leave stored chats out of analysis and of every later import. One that is out already, or deleted, stays as it is."""
+def keep_out_all(conn, chat_ids) -> list[int]:
+    """Leave stored chats out of analysis and of every later import. Returns those that are out now, also the ones that
+    were already; one that is deleted, or gone, stays as it is."""
     hold_people(conn)
     hold_rows(conn, chat_ids)
     changed = [r[0] for r in conn.execute(
@@ -116,18 +117,19 @@ def keep_out_all(conn, chat_ids) -> None:
            WHERE id = ANY(%s) AND deleted_at IS NULL AND NOT excluded RETURNING id""", (list(chat_ids),))]
     if changed:
         _requeue(conn, changed)
+    return [r[0] for r in conn.execute("SELECT id FROM chats WHERE id = ANY(%s) AND deleted_at IS NULL", (list(chat_ids),))]
 
 
 def keep_out(conn, chat_id: int) -> bool:
     """The same for one chat. False if there is no such chat, or it is deleted."""
-    keep_out_all(conn, [chat_id])
-    return conn.execute("SELECT EXISTS (SELECT 1 FROM chats WHERE id = %s AND deleted_at IS NULL)",
-                        (chat_id,)).fetchone()[0]
+    return bool(keep_out_all(conn, [chat_id]))
 
 
 def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
     """Keep out a chat Telegram lists that nothing is stored from: it gets a row of its own, so a pull and an upload
-    both skip it. Returns that row's id, or None for a chat Telegram doesn't list, as one with someone you just forgot."""
+    both skip it. An import that is storing it for the first time is waited for; the row is the import's then, and the
+    caller keeps it out with keep_out_all. Returns the row's id, or None for a chat Telegram doesn't list, as one with
+    someone you just forgot."""
     from .privacy import forget
 
     hold_people(conn)
@@ -141,6 +143,8 @@ def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
                   CASE WHEN member_count IS NOT NULL THEN 'api' END, true, 'excluded'
            FROM telegram_dialogs WHERE platform_chat_id = %s
            ON CONFLICT (platform, platform_chat_id) DO NOTHING RETURNING id""", (platform_chat_id,)).fetchone()
+    row = row or conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s",
+                              (platform_chat_id,)).fetchone()
     return row[0] if row else None
 
 

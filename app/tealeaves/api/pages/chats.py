@@ -114,11 +114,14 @@ def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
     if row:
         pid = row[2] if row[1] == "telegram" else None
         if choice == "out":
-            chat_store.keep_out(conn, row[0])
+            if not chat_store.keep_out(conn, row[0]):
+                return False
         elif row[3]:
             chat_store.let_in(conn, row[0])
-    elif choice == "out" and chat_store.keep_out_unstored(conn, pid) is None:
-        return False
+    elif choice == "out":
+        made = chat_store.keep_out_unstored(conn, pid)
+        if made is None or not chat_store.keep_out(conn, made):
+            return False
     if pid is not None and choice != "in":  # including a chat again leaves its switch as it was
         found = conn.execute("SELECT 1 FROM telegram_dialogs WHERE platform_chat_id = %s", (pid,)).fetchone()
         if found:
@@ -142,10 +145,14 @@ def _choose_picked(conn, c, choice: str, keys: list[str]) -> dict:
     elif choice == "in":
         chat_store.let_in_all(conn, [r["id"] for r in out])
     elif choice == "out":
-        # First, as an import that is storing one of them for the first time is waited for
-        for pid in sorted(r["pid"] for r in found if r["id"] is None):
-            chat_store.keep_out_unstored(conn, pid)
-        chat_store.keep_out_all(conn, [r["id"] for r in found if r["id"] is not None])
+        # First those without a row, as an import that is storing one of them for the first time is waited for
+        ids = {r["key"]: r["id"] for r in found if r["id"] is not None}
+        for r in sorted((r for r in found if r["id"] is None), key=lambda r: r["pid"]):
+            ids[r["key"]] = chat_store.keep_out_unstored(conn, r["pid"])
+        now_out = set(chat_store.keep_out_all(conn, [i for i in ids.values() if i is not None]))
+        done = [r for r in found if ids[r["key"]] in now_out]
+        lost += len(found) - len(done)
+        found = done
     if choice != "in":
         tg.set_pull(conn, [r["pid"] for r in done if r["pullable"]], choice == "night",
                     c.get("import.platforms.telegram.selection") or "ask")

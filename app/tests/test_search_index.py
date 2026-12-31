@@ -649,6 +649,73 @@ def test_several_chats_chosen_while_an_import_stores_one_of_them(archive, conn, 
     complete(conn)
 
 
+@needs_db
+@pytest.mark.parametrize("kind", ["direct", "group"])
+@pytest.mark.parametrize("button", [{"pid": "888"}, {"which": "picked", "id": ["t888"]}])
+def test_a_chat_kept_out_while_an_import_stores_it_for_the_first_time(archive, conn, monkeypatch, button, kind):
+    """The import has made the chat's row and stores its messages when Keep out is pressed, and has more of them after it."""
+    from fastapi.testclient import TestClient
+
+    from tealeaves import telegram_account, worker
+    from tealeaves.analysis import stats
+    from tealeaves.api.app import app
+    complete(conn)
+    telegram_account.record_dialog(conn, "888", kind, "New Example", 2, None)
+    conn.execute("UPDATE persons SET tracked = true")
+    conn.commit()
+    stores, go_on, real = threading.Event(), threading.Event(), common.upsert_chat
+
+    def stops(own, *args):
+        out = real(own, *args)
+        if not stores.is_set():
+            stores.set()
+            assert go_on.wait(20)
+        return out
+    monkeypatch.setattr(common, "upsert_chat", stops)
+
+    def page(own, first):
+        chat = common.ParsedChat(platform_chat_id="888", kind=kind, title="New Example", member_count=2, member_count_source="api",
+                                 counterpart_platform_id="user888" if kind == "direct" else None)
+        chat.messages = [common.ParsedMessage(platform_message_id=str(n), sender_platform_id="user888", sender_name="New Example",
+                                              sent_at=START + timedelta(minutes=n), body=f"fresh{n}") for n in range(first, first + 20)]
+        iid = common.start_import(own, "telegram", "api", None, None)
+        own.commit()
+        done = common.write_chats(own, "telegram", "api", [chat], None, iid, cfg.Config.load(own))
+        common.finish_import(own, iid, done, "done")
+        common.queue_post_import(own, iid, done)
+        own.commit()
+    one = _in_thread(lambda own: page(own, 0))
+    assert stores.wait(20)
+    two = _in_thread(lambda own: TestClient(app).post("/chats/pulling", data={"pull": "out", **button}, follow_redirects=False).headers["location"])
+    with db.connect(autocommit=True) as looks:
+        for _ in range(200):
+            if looks.execute("""SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                                               AND wait_event = 'transactionid')""").fetchone()[0]:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("the button never waited for the import")
+    go_on.set()
+    _ended(*one)
+    said = _ended(*two)
+    assert "error" not in said and "done=out" in said and "lost" not in said and ("n=1" in said) == ("which" in button), said
+    page(conn, 20)
+    chat, excluded, reason, stored = conn.execute("""SELECT id, excluded, skipped_reason, (SELECT count(*) FROM messages WHERE chat_id = ch.id)
+                                                     FROM chats ch WHERE platform_chat_id = '888'""").fetchone()
+    assert (excluded, reason, stored) == (True, "excluded", 20)
+    c = cfg.Config.load(conn)
+    conn.execute("UPDATE persons SET tracked = true")
+    worker.h_post_import(conn, c, None, {"chat_ids": [chat]})
+    stats.rebuild_rollups(conn, c, archive.me)
+    conn.commit()
+    complete(conn)
+    assert not any(w.startswith("fresh") for w in index(conn))
+    assert conn.execute("SELECT count(*) FROM metric_rollups WHERE chat_id = %s", (chat,)).fetchone()[0] == 0
+    who = conn.execute("SELECT person_id FROM handles WHERE platform_user_id = 'user888'").fetchone()[0]
+    assert conn.execute("SELECT count(*) FROM metric_rollups WHERE person_id = %s", (who,)).fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'session_summary' AND scope->>'chat_id' = %s", (str(chat),)).fetchone()[0] == 0
+
+
 def _post_import(a):
     from tealeaves import worker
     worker.h_post_import(a.conn, cfg.Config.load(a.conn), None, {"chat_ids": [a.group, a.with_ada, a.with_ben]})
