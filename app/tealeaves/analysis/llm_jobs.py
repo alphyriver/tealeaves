@@ -120,6 +120,11 @@ def _number(value, default: float) -> float | None:
         return None
 
 
+class PackedForHome(tb.PromptTooLong):
+    """A prompt that was packed for your own model on your network, and is too long with the stand-ins it gets now that the
+    model isn't known to be there (#575). It fits once it is packed anew."""
+
+
 ODD_ANSWERS = 2   # and how many in a row that aren't in a model's shape: whatever answers isn't one (#568)
 SLOW_ANSWERS = 2  # how many slow answers one try of a job of many calls waits for (#334)
 
@@ -140,6 +145,8 @@ class Ctx:
         self.slow_before = 0  # and those from before the job gave way to another
         self._counts: dict[str, dict[str, int]] = {}  # by route: the tokens of each text this job has counted
         self.moved: str | None = None  # where your own model is, once it refused a prompt of this job (#480)
+        self.packed_for: str | None = None  # where it was when the job last packed a prompt for it
+        self.asked_at: str | None = None  # and in the last call of run()
         self.group_later = False  # topics stay ungrouped for now, and the worker is to see to them again (#408, #472)
 
     @property
@@ -189,7 +196,10 @@ class Ctx:
         """The token budget of one call of this job on its route (#81); kind names the call when it isn't the
         job's main one (period notes). place: where your own model is, when that was asked for this call already."""
         route = self.route(job_type)
-        away = route != "outside" and (place or self.moved or gate.reader_place(self.c)) != "lan"
+        at = None if route == "outside" else place or self.moved or gate.reader_place(self.c)
+        if at and not place:
+            self.packed_for = at
+        away = at not in (None, "lan")
         return tb.Budget(self.llm, route, kind or job_type, system, counts=self._counts.setdefault(route, {}),
                          as_sent=self._with_numbers if away else None)
 
@@ -231,10 +241,21 @@ class Ctx:
     def slow_answers(self) -> int:
         return self.slow_before + len(self.slow)
 
-    def run(self, job_type: str, system: str, user: str, person_ids: list[int],
-            schema: str | None = None, answer_schema: dict | None = None,
-            session_ids=(), optional: bool = False, holds: dict[str, int] | None = None,
-            transcripts: bool = False, saved: str = "", small: bool = False) -> tuple[dict, str, str]:
+    def run(self, *args, **kw) -> tuple[dict, str, str]:
+        """One call, as _run has it. PackedForHome in place of PromptTooLong when your own model moved since the job packed
+        the prompt, whoever noticed it: this call, or the model client that refused it."""
+        self.asked_at = None
+        try:
+            return self._run(*args, **kw)
+        except tb.PromptTooLong as e:
+            if self.packed_for == "lan" and self.asked_at not in (None, "lan"):
+                raise PackedForHome(*e.args, status=e.status) from e
+            raise
+
+    def _run(self, job_type: str, system: str, user: str, person_ids: list[int],
+             schema: str | None = None, answer_schema: dict | None = None,
+             session_ids=(), optional: bool = False, holds: dict[str, int] | None = None,
+             transcripts: bool = False, saved: str = "", small: bool = False) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
         which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
@@ -247,7 +268,7 @@ class Ctx:
         route = self.route(job_type)
         headed = frozenset({"user"} if transcripts else ())
         # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
-        place = None if route == "outside" else self.moved or gate.reader_place(self.c)
+        place = self.asked_at = None if route == "outside" else self.moved or gate.reader_place(self.c)
         away = place not in (None, "lan")
         self.budget(job_type, system, kind := schema, place).check(user, into_margin=away)
         schema = answer_schema or SCHEMAS[schema or job_type]
@@ -280,7 +301,7 @@ class Ctx:
             if place != "lan":
                 raise
             log.info("%s: your own model isn't known to be on your network any more, so it is asked with stand-ins", job_type)
-            place = self.moved = "unknown" if isinstance(e, PlaceUnknown) else "outside"
+            place = self.moved = self.asked_at = "unknown" if isinstance(e, PlaceUnknown) else "outside"
             self.budget(job_type, system, kind, place).check(user, into_margin=True)  # it was packed to go as it is
             clean = self._cleaned(job_type, instructions, user, place, headed, saved, small)
             res = self._ask_your_own(job_type, clean, system, user, schema, place)
@@ -517,6 +538,17 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     return out
 
 
+def _one_summary(ctx: Ctx, template: str, sid: int, started, whole: list, rows: list, person_ids: list[int]) -> tuple:
+    """(the summary, its route and model, the messages that were sent, what was read of the conversation in counts)."""
+    system = fill(template, owner=ctx.owner(ctx.route("session_summary")))
+    bud = ctx.budget("session_summary", system)
+    sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started, owner=ctx.owner(bud.route)), bud)
+    fitted = tb.shorten(user, bud)  # one message longer than the whole window
+    read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
+    return *ctx.run("session_summary", system, fitted, person_ids, session_ids=[sid], holds={"messages": len(sent)},
+                    transcripts=True), sent, read
+
+
 def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str], bool]:
     """What the job did, the models it wrote as, and whether the rest goes on in another job. Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
     is counted and passed over (#341); the job fails only when none could be. After two slow answers the conversations
@@ -572,24 +604,20 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         rows = ends(whole, limit)
         if not any(r[4] for r in rows):
             continue
-        system = fill(template, owner=ctx.owner(ctx.route("session_summary")))
-        bud = ctx.budget("session_summary", system)
-        sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started, owner=ctx.owner(bud.route)), bud)
-        fitted = tb.shorten(user, bud)  # one message longer than the whole window
-        read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
-        user = fitted
-        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         asked += 1
         ctx.moved = None  # each summary is a finding of its own, so a refusal holds for that one only
         try:
-            res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid],
-                                        holds={"messages": len(sent)}, transcripts=True)
+            try:
+                res, route, model, sent, read = _one_summary(ctx, template, sid, started, whole, rows, person_ids)
+            except PackedForHome:  # now it is packed with stand-ins
+                res, route, model, sent, read = _one_summary(ctx, template, sid, started, whole, rows, person_ids)
         except LLMError as e:
             ctx.carry_on(e)
             failures[str(sid)], why[str(sid)] = _kind(e), str(e)
             ctx.conn.execute("UPDATE sessions SET summary_failed_at = now() WHERE id = %s", (sid,))
             checkpoint()
             continue
+        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
                supersede_prefix=f"session_summary|session:{sid}|",
@@ -1029,10 +1057,10 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         try:
             res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)),
                                         session_ids=ref_map.values(), holds={"summaries": len(idx)})
+        except PackedForHome:  # and so are the batches after it: the job's next try packs them all anew
+            raise
         except LLMError as e:
             ctx.carry_on(e)
-            if ctx.moved and isinstance(e, tb.PromptTooLong):  # packed for your network: the next try packs it anew
-                raise
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
             shape = "" if isinstance(e, tb.PromptTooLong) else _answer_shape(ctx.llm)  # else the last answer is another call's
             failed.append(f"call {n} of {len(batches)}: {e}{shape}")
@@ -1212,6 +1240,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
                                           session_ids=set().union(*(merged[m] for m in listed)),
                                           holds={"topics": len(listed)})
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
+            except PackedForHome:
+                raise
             except LLMError as e:
                 ctx.carry_on(e)
                 given = ""

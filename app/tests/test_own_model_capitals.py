@@ -244,25 +244,70 @@ def test_one_that_is_too_long_even_so_isnt_sent(conn, wire):  # noqa: F811
     assert not wire.prompts()
 
 
-@needs_db
-def test_topics_packed_for_home_are_tried_again_and_not_stored_in_part(conn, wire):  # noqa: F811
-    from tealeaves.analysis import llm_jobs
-    from tealeaves.llm import PromptTooLong
-    chat_id, pid = _seed(conn, sessions=8)
-    _summarise(conn, chat_id)
-    conn.execute("UPDATE findings SET payload = payload || jsonb_build_object('summary', %s::text) WHERE kind = 'summary'",
-                 (GERMAN[:12000],))
-    conn.commit()
+def _moves(wire, answers, after, forgets):
+    """Your own model answers with answers, one a request, and is outside your network after this many. forgets: the minute
+    that its place is remembered for is over by then, so the job notices the move itself, before the model client does."""
     asked = []
 
     def happens(path):
         if path != ASK:
             return None
         asked.append(1)
-        wire.at["local-reader"] = AWAY  # after the first answer
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
-            {"topics": ["dogs"], "sessions": [{"ref": "S1", "topics": [0]}]})}}]})
+        if len(asked) == after:
+            wire.at["local-reader"] = AWAY
+            if forgets:
+                gate._forget_place()
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answers(len(asked)))}}]})
     wire.happens = happens
-    with pytest.raises(PromptTooLong):
+    return asked
+
+
+@needs_db
+@pytest.mark.parametrize("forgets", [False, True], ids=["the client refuses", "the job notices"])
+def test_topics_packed_for_home_are_tried_again_and_not_stored_in_part(conn, wire, forgets):  # noqa: F811
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid = _seed(conn, sessions=8)
+    _summarise(conn, chat_id)
+    conn.execute("UPDATE findings SET payload = payload || jsonb_build_object('summary', %s::text) WHERE kind = 'summary'",
+                 (GERMAN[:12000],))
+    conn.execute("""INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload)
+                    VALUES ('topic', %s, %s, 'local', 'local-reader', 'v0', '{"topic": "from before"}')""", (f"topics|person:{pid}|x", pid))
+    conn.commit()
+    asked = _moves(wire, lambda n: {"topics": [f"dogs {n}"], "sessions": [{"ref": f"S{max(1, n - 1)}", "topics": [0]}]}, 1, forgets)
+    with pytest.raises(llm_jobs.PackedForHome):
         llm_jobs.job_topics(_llm_ctx(conn), {"person_id": pid})
-    assert asked == [1] and not conn.execute("SELECT 1 FROM findings WHERE kind = 'topic'").fetchall()
+    conn.rollback()
+
+    def stored():
+        return conn.execute("SELECT count(*), bool_or(payload::text LIKE '%%from before%%') FROM findings "
+                            "WHERE kind = 'topic' AND superseded_by IS NULL", ()).fetchone()
+    assert asked == [1] and stored() == (1, True)
+    done = llm_jobs.job_topics(_llm_ctx(conn), {"person_id": pid})  # the next try packs them anew
+    assert "errors" not in done and len(asked) == 9 and stored() == (8, False)
+
+
+@needs_db
+def test_a_summary_packed_for_home_is_packed_once_more(conn, wire):  # noqa: F811
+    from tealeaves.analysis import llm_jobs
+    chat_id, _pid = _seed(conn, sessions=3, body_me=GERMAN, body_them="ja")
+    asked = _moves(wire, lambda n: {"summary": f"dogs {n}", "mood": "warm", "topics": []}, 1, forgets=False)
+    done = llm_jobs.job_session_summary(_llm_ctx(conn), {"chat_id": chat_id})
+    assert done["summarised"] == 3 and "errors" not in done and len(asked) == 3
+    assert conn.execute("SELECT model FROM findings WHERE kind = 'summary' ORDER BY id").fetchall() == [
+        ("local-reader",), ("local-reader+stand-ins",), ("local-reader+stand-ins",)]
+    assert conn.execute("SELECT count(*) FROM sessions WHERE summary_failed_at IS NOT NULL").fetchone() == (0,)
+
+
+@needs_db
+def test_the_name_of_a_group_isnt_left_out_for_it_either(conn, place, monkeypatch):
+    from tealeaves.analysis import llm_jobs
+    _chat, pid = _seed(conn, sessions=2)
+    ctx = _ctx(conn, llm=Echo())
+    monkeypatch.setattr(llm_jobs.embedding, "vectors", lambda conn, llm, names, **kw: ("m", [[1.0] + [0.0] * 1023 for _ in names]))
+    monkeypatch.setattr(llm_jobs.topic_groups, "max_topics", lambda c: 1)
+
+    def moved(*a, **kw):
+        raise llm_jobs.PackedForHome("too long")
+    monkeypatch.setattr(ctx, "run", moved)
+    with pytest.raises(llm_jobs.PackedForHome):
+        llm_jobs._group_topics(ctx, {"dogs": {1, 2}, "cats": {1}}, pid)
