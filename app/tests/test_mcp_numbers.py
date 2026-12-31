@@ -38,7 +38,8 @@ def _messages(conn, chat, sender, n, is_me=False, start=0):
 
 
 def _rollup(conn, pid, weeks_ago, **metrics):
-    start = date.today() - timedelta(days=date.today().weekday()) - timedelta(weeks=weeks_ago)
+    today = datetime.now(timezone.utc).date()  # the app's day in the tests, not the machine's (#662)
+    start = today - timedelta(days=today.weekday()) - timedelta(weeks=weeks_ago)
     for metric, value in metrics.items():
         conn.execute("""INSERT INTO metric_rollups (person_id, scope, period, period_start, metric, value)
                         VALUES (%s, 'person', 'week', %s, %s, %s)""", (pid, start, metric.replace("__", "."), value))
@@ -100,7 +101,7 @@ def test_profile_median_is_not_pulled_by_one_slow_week(conn):
     _rollup(conn, pid, 2, reply_latency_median__received=20, turns__received=40,
             questions__sent=50, messages__sent=100)
     _rollup(conn, pid, 3, reply_latency_median__received=86400, turns__received=1)
-    out = _summary(conn, "person", pid, date.today() - timedelta(days=180))
+    out = _summary(conn, "person", pid, datetime.now(timezone.utc).date() - timedelta(days=180))
     assert out["reply_latency_median.received"] == 10  # the old mean of weekly medians was 28,810
     assert out["question_ratio.sent"] == round(51 / 110, 3)  # from totals, not the mean of 0.1 and 0.5
     assert out["messages.sent"] == 110

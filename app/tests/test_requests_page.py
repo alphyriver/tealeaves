@@ -239,7 +239,7 @@ def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, no_presid
     client = _client()
     finds = _flat(client.get("/requests/names").text)
     assert "Name finder 1 0" in finds and "Name model 0 0 None yet" in finds and "Extra check 2 0" in finds
-    today = datetime.now().date().isoformat()
+    today = datetime.now(timezone.utc).date().isoformat()
     res = client.post("/requests/names", data={"source": "llm_sweep", "since": today, "action": "retire"},
                       follow_redirects=False)
     assert "Retired+1+Extra+check+finds+saved+on+or+after" in res.headers["location"]
