@@ -2,6 +2,7 @@
 
 Pipeline after an import:
 post_import (cpu) -> sessions rebuilt for changed chats -> classify (gpu) -> rollups (cpu) -> metrics_push (cpu)
+                                                        -> index_passages (cpu)
                                                         -> session_summary per tracked direct chat (gpu)
                                                            -> open_loops, topics, person_labels per person (gpu)
                                                            -> self_profile (gpu) -> rollups -> metrics_push
@@ -14,7 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, rebuild, runs, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -31,6 +32,7 @@ def h_post_import(conn, c, job_id, scope):
         conn.commit()
     jobs.enqueue(conn, "classify", {}, priority=20)
     jobs.enqueue(conn, "rollups", {}, priority=30)
+    search_index.queue(conn)
     _queue_llm(conn, c, scope.get("chat_ids", []))
     _queue_check_start(conn, c)
     return {"chats": len(out), "sessions_created": sum(o["created"] for o in out),
@@ -141,6 +143,11 @@ def h_check_start(conn, c, job_id, scope):
     return check_jobs.start(conn, c)
 
 
+def h_index_passages(conn, c, job_id, scope):
+    """The index of the words in your messages (#295): what isn't in it yet."""
+    return search_index.build(conn, lambda: jobs.others_first(conn, job_id))
+
+
 def h_track_changed(conn, c, job_id, scope):
     """You marked someone tracked in the web UI: queue their summaries."""
     rows = conn.execute("SELECT id FROM chats WHERE counterpart_person_id = %s", (scope["person_id"],)).fetchall()
@@ -149,13 +156,15 @@ def h_track_changed(conn, c, job_id, scope):
 
 
 CPU_HANDLERS = {"post_import": h_post_import, "rollups": h_rollups, "metrics_push": h_metrics_push,
-                "track_changed": h_track_changed, "check_start": h_check_start}
+                "track_changed": h_track_changed, "check_start": h_check_start,
+                search_index.JOB: h_index_passages}
 GPU_HANDLERS = {"classify": h_classify, "model_test": model_test.handle}
 
 
 # Jobs whose output is analysis results get a run record (tealeaves.runs).
 RECORDED_JOBS = {"rollups"} | set(llm_jobs.HANDLERS)
 ASKS_MODEL = jobs.MODEL_TYPES | {"model_test"}
+OWN_WORDS = ASKS_MODEL | {search_index.JOB}  # an error of theirs can quote what they read or were storing, so only its kind is kept
 
 
 def start_run(conn, c, job_id, job_type) -> int | None:
@@ -345,6 +354,10 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["embedding_checked"] = time.time()
         embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
         conn.commit()
+    if queue == "cpu" and time.time() - state.setdefault("words_checked", time.time()) > embedding.CHECK_SECONDS:
+        state["words_checked"] = time.time()
+        search_index.queue_due(conn)
+        conn.commit()
     if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
         state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
         gate.clear_unchecked(conn, c)
@@ -463,8 +476,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise
         conn.rollback()
-        finish_run(conn, run_id, "failed", {"error": model_errors.told(e, job_type in ASKS_MODEL)[:500]})
-        jobs.fail(conn, job_id, attempts, model_errors.whole(e, job_type in ASKS_MODEL))
+        finish_run(conn, run_id, "failed", {"error": model_errors.told(e, job_type in OWN_WORDS)[:500]})
+        jobs.fail(conn, job_id, attempts, model_errors.whole(e, job_type in OWN_WORDS))
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
             health.mark_ok(conn, *llm.answered)
         conn.commit()
@@ -504,6 +517,7 @@ def main(once: bool = False) -> None:
         _queue_count(conn)
         _queue_scoring(conn)
         _queue_indexing(conn, c)
+        search_index.queue_due(conn)
         _settle_statuses(conn)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,

@@ -144,10 +144,11 @@ def phone_hash(phone: str, salt: str) -> str:
 
 class PersonResolver:
     """how: by what me_platform_id is known to be yours (own_accounts.HOW), or None for one that was yours before. ask: the
-    id of a sender who may be you, to be marked as soon as they are stored."""
+    id of a sender who may be you, to be marked as soon as they are stored. claim: an earlier import may have made your id
+    someone else's, and the caller is alone (chats.hold_people)."""
 
     def __init__(self, conn, platform: str, me_platform_id: str | None, me_person_id: int, how: str | None = own_accounts.SURE,
-                 ask: str | None = None):
+                 ask: str | None = None, claim: bool = True):
         self.conn = conn
         self.platform = platform
         self.me_platform_id = me_platform_id
@@ -157,8 +158,8 @@ class PersonResolver:
         self.own: dict[str, int] = {}  # your handles, by platform id
         self.ask = ask
         if me_platform_id:
-            # An earlier import may have made your id someone else's; that person was you.
-            people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id, how or own_accounts.SURE)
+            if claim:  # that person was you
+                people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id, how or own_accounts.SURE)
             self._link(me_platform_id, me_person_id, None)
             if how:
                 own_accounts.mark(conn, platform, me_platform_id, me_person_id, how)
@@ -312,8 +313,13 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     cfg.may_import(c)
     total = ImportStats() if total is None else total
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
+    claim = bool(me_platform_id) and people_merge.to_claim(conn, platform, me_platform_id, db.me_person_id(conn))
+    if claim:  # once at most for an account. Not beside another import, which is waited for
+        conn.commit()
+        chat_store.hold_people(conn, alone=True)
+        chat_store.hold_words(conn)
     me_pid = db.ensure_me(conn, c)
-    resolver = PersonResolver(conn, platform, me_platform_id, me_pid, how, ask)
+    resolver = PersonResolver(conn, platform, me_platform_id, me_pid, how, ask, claim)
     _keep_asked(conn, import_id, resolver.asked, total)
     conn.commit()  # it can change many rows, when you were someone else before: none is held while a chat is waited for
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}

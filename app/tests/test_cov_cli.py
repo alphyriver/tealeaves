@@ -922,3 +922,23 @@ def test_slots_check_needs_conversations_and_reads_no_gpu_quietly(conn, secrets,
     assert cli._gpu_memory() == "1 MiB, 2 MiB; 3 MiB, 4 MiB"
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: type("R", (), {"returncode": 9, "stdout": ""})())
     assert cli._gpu_memory() is None
+
+
+def test_every_module_loads_on_its_own():
+    """Two that need each other can load in one order and not in the other, and each command starts with a different one."""
+    code = """
+import importlib, pkgutil, sys, tealeaves
+names = [m.name for m in pkgutil.walk_packages(tealeaves.__path__, "tealeaves.") if not m.name.endswith("__main__")]
+for name in names:
+    for old in [m for m in sys.modules if m.split(".")[0] == "tealeaves"]:
+        del sys.modules[old]
+    try:
+        importlib.import_module(name)
+    except ImportError as e:
+        print(name, e)
+print(len(names) > 50)
+"""
+    import subprocess
+    import sys
+    ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert ran.stdout == "True\n", ran.stdout + ran.stderr
