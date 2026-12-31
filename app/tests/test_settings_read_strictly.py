@@ -13,6 +13,7 @@ import re
 import pytest
 
 from tealeaves import config as cfg
+from tealeaves.api.settings_page import SECTIONS
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -33,6 +34,12 @@ def config_yaml(tmp_path, monkeypatch):
     return (tmp_path / "config.yaml").write_text
 
 
+def _said_of(name, sign, written):
+    """How a notice names a line: without the value where it may be a secret or hold names."""
+    hidden = name.startswith(("mcp.", "TEALEAVES__MCP__")) or written.startswith(("[", "{"))
+    return name if hidden else f"{name}{sign}{written}"
+
+
 def _lines(key, written):
     *above, last = key.split(".")
     return "".join(f"{'  ' * n}{name}:\n" for n, name in enumerate(above)) + f"{'  ' * len(above)}{last}: {written}\n"
@@ -42,6 +49,10 @@ def _page(path):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     return TestClient(app).get(path).text
+
+
+def _pages(paths=("/status", "/apps", "/requests", "/settings", *(f"/settings/{s.id}" for s in SECTIONS))):
+    return " ".join(map(_page, paths))
 
 
 def _text(page):
@@ -96,13 +107,13 @@ def test_any_other_value_counts_as_the_careful_choice(config_yaml, monkeypatch, 
         cfg.Config.load()
     (said,) = c.careful
     assert c[key] == careful and type(c[key]) is type(careful) and c.unread == []
-    assert said.startswith(f"{key}: ") and f" in config.yaml can't be read, so {key} counts as {cfg._as_yaml(careful)}." in said
+    assert said.startswith(f"{_said_of(key, ': ', written)} in config.yaml can't be read, so {key} counts as {cfg._as_yaml(careful)}.")
     assert caplog.messages.count(said) == 1
     choices = cfg.CAREFUL[key][0]
     config_yaml(_lines(key, str(3000000 if key == BUDGET else next(v for v in choices if v != careful)).lower()))  # which the variable wins over
     monkeypatch.setenv(cfg.env_name(key), written)
     c = cfg.Config.load()
-    assert c[key] == careful and c.careful[0].startswith(f"{cfg.env_name(key)}={written} in the environment can't be read")
+    assert c[key] == careful and c.careful[0].startswith(f"{_said_of(cfg.env_name(key), '=', written)} in the environment can't be read")
 
 
 def test_a_variable_that_is_no_yaml(monkeypatch):
@@ -162,7 +173,7 @@ def test_a_variable_with_only_quotes_or_spaces_counts_as_the_careful_choice(conf
     monkeypatch.setenv(cfg.env_name(key), written)
     c = cfg.Config.load()
     (said,) = c.careful
-    assert c[key] == careful and said.startswith(f"{cfg.env_name(key)}={written} in the environment can't be read")
+    assert c[key] == careful and said.startswith(f"{_said_of(cfg.env_name(key), '=', written)} in the environment can't be read")
 
 
 def test_a_variable_from_compose_with_only_spaces_is_kept_as_it_is():
@@ -172,16 +183,70 @@ def test_a_variable_from_compose_with_only_spaces_is_kept_as_it_is():
 
 
 @pytest.mark.parametrize("group", ["analysis.outside", "analysis.claude", "analysis"])
-@pytest.mark.parametrize("written", ["false", "never", "1000", "''"])
+@pytest.mark.parametrize("written", ["false", "never", "1000", "''", "!!bool a"])
 def test_a_variable_named_after_a_group(config_yaml, monkeypatch, group, written):
     config_yaml(ROUTED + "  outside: {enabled: true, require_preview: never}\n")
     monkeypatch.setenv(name := cfg.env_name(group), written)
     c = cfg.Config.load()
     assert (c[ENABLED], c[ASKS], c[BUDGET]) == (False, "always", 2_000_000) and not cfg.from_env().unknown
-    assert c.careful[0].startswith(f"{name}={written} in the environment can't be read, so {ENABLED} counts as false.")
+    assert c.careful[0] == (f"{name} in the environment can't be read, so {ENABLED} counts as false. {cfg.env_name(ENABLED)} takes "
+                            "true or false, without quotes.")
     monkeypatch.setenv(cfg.env_name(ENABLED), "true")  # one set by its own name wins
     c = cfg.Config.load()
     assert cfg.outside_enabled(c) and c[ASKS] == "always"
+
+
+SECRET = "invented-secret-token-123"
+
+
+@needs_db
+@pytest.mark.parametrize("name", ["mcp", "anonymiser", "anonymiser.name_model", "analysis", "analysis.claude", "import",
+                                  "mcp.server_token", "mcp.enabled"])
+@pytest.mark.parametrize("written", [SECRET, f"'{SECRET}'", f"{{a: {SECRET}}}", f"[{SECRET}]", f"[{SECRET}", "8123456789"])
+def test_a_notice_names_the_line_alone(conn, config_yaml, monkeypatch, caplog, name, written):
+    value = SECRET if SECRET in written else written
+    with caplog.at_level(logging.DEBUG):
+        monkeypatch.setenv(cfg.env_name(name), written)
+        by_env, page = cfg.Config.load(conn).careful, _pages()
+        assert by_env and all(line.startswith(f"{cfg.env_name(name)} in the environment can't be read") for line in by_env)
+        assert "careful-settings" in page and value not in page
+        monkeypatch.delenv(cfg.env_name(name))
+        if written != f"[{SECRET}" and (name.startswith("mcp.") or not written.startswith("{")):  # no YAML, or a map where one goes
+            config_yaml(_lines(name, written))
+            in_file, page = cfg.Config.load(conn).careful, _pages()
+            assert in_file and all(line.startswith(f"{name} in config.yaml can't be read") for line in in_file)
+            assert "careful-settings" in page and value not in page
+            config_yaml(_lines(name, written) * 2)
+            assert value not in " ".join(cfg.Config.load(conn).careful) + _pages()
+    assert value not in caplog.text
+
+
+@needs_db
+def test_what_config_yaml_says_beside_a_saved_value(conn, config_yaml):
+    for key, value in ((ASKS, "per_job_type"), (BUDGET, 5000), ("anonymiser.dates", "exact"), ("analysis.own_model_reads", "names")):
+        cfg.set_ui_setting(conn, key, value)
+    conn.commit()
+    sharing = "analysis: {outside: {require_preview: %s, monthly_token_budget: %s}, own_model_reads: %s}\nanonymiser: {dates: %s}\n"
+    config_yaml(sharing % ("always", 2_000_000, "stand_ins", "relative"))
+    careful = _page("/settings/sharing")
+    assert "2,000,000 tokens" in careful
+    config_yaml(sharing % ((f"[{SECRET}]",) * 4))
+    assert _page("/settings/sharing") == careful
+
+
+@pytest.mark.parametrize("name, points_to", [
+    ("analysis.claude", ENABLED), ("analysis.claude.enabled", ENABLED), ("analysis.claude.require_preview", ASKS)])
+def test_the_notice_of_a_retired_variable_points_to_one_that_works(monkeypatch, name, points_to):
+    monkeypatch.setenv(cfg.env_name(name), "true")
+    assert cfg.from_env().retired == [f"{cfg.env_name(name)} (now {cfg.env_name(points_to)})"]
+
+
+@pytest.mark.parametrize("written, points_to", [("false", ENABLED), ("{enabled: false}", "analysis.outside")])
+def test_the_notice_of_a_retired_name_in_the_file_points_to_one_that_works(config_yaml, monkeypatch, caplog, written, points_to):
+    monkeypatch.setattr(cfg, "_warned_old_names", False)
+    config_yaml(f"analysis: {{claude: {written}}}\n")
+    cfg.Config.load()
+    assert f"analysis.claude (now {points_to})." in caplog.text
 
 
 def test_an_empty_variable_named_after_a_group_changes_nothing(config_yaml, monkeypatch):
@@ -219,6 +284,55 @@ def test_a_lower_limit_stays_in_whichever_way_it_is_written(config_yaml, monkeyp
     monkeypatch.setenv(cfg.env_name(BUDGET), written)
     c = cfg.Config.load()
     assert c[BUDGET] == limit and len(c.careful) == 1
+
+
+OLD_BUDGET = "analysis.claude.monthly_token_budget"
+
+
+@pytest.mark.parametrize("environ", [
+    {"analysis.outside": "true", ENABLED: "true", OLD_BUDGET: "1000"}, {"analysis.claude": "true", ENABLED: "true", OLD_BUDGET: "1000"},
+    {BUDGET: "''", OLD_BUDGET: "1000"}, {BUDGET: "abc", OLD_BUDGET: "'1_000'"},
+    {"analysis.outside": "{monthly_token_budget: 1000}"}, {"analysis": "{claude: {monthly_token_budget: 1000}}"}])
+def test_the_lowest_limit_in_any_variable_stays(monkeypatch, environ):
+    for name, value in environ.items():
+        monkeypatch.setenv(cfg.env_name(name), value)
+    c = cfg.Config.load()
+    assert c[BUDGET] == 1000 and f"so {BUDGET} counts as 1000." in " ".join(c.careful)
+
+
+@pytest.mark.parametrize("text", [
+    "  outside: {monthly_token_budget: abc}\n  claude: {monthly_token_budget: 1000}\n",
+    "  outside: false\n  claude: {monthly_token_budget: 1000.0}\n",
+    "  outside: {monthly_token_budget: 1000, monthly_token_budget: 0}\n",
+    "  claude: {monthly_token_budget: '1_000'}\n  claude: {monthly_token_budget: 5000}\n",
+    "  outside: {monthly_token_budget: 5000}\n  outside: {monthly_token_budget: 1000}\n"])
+def test_the_lowest_limit_in_the_file_stays(config_yaml, monkeypatch, text):
+    config_yaml("analysis:\n" + text)
+    c = cfg.Config.load()
+    assert c[BUDGET] == 1000 and f"so {BUDGET} counts as 1000." in " ".join(c.careful)
+    monkeypatch.setenv(cfg.env_name(BUDGET), "abc")
+    assert cfg.Config.load()[BUDGET] == 1000
+    monkeypatch.setenv(cfg.env_name(BUDGET), "3000000")  # one that can be read wins, as before
+    assert cfg.Config.load()[BUDGET] == 3_000_000
+
+
+@needs_db
+@pytest.mark.parametrize("name", [BUDGET, OLD_BUDGET])
+def test_a_saved_lower_limit_stays(conn, monkeypatch, name):
+    conn.execute("INSERT INTO settings (key, value, source) VALUES (%s, '1000', 'ui')", (name,))
+    monkeypatch.setenv(cfg.env_name(BUDGET), "abc")
+    assert cfg.Config.load(conn)[BUDGET] == 1000
+
+
+@pytest.mark.parametrize("compose, limit", [("  ", 1000), ("abc", 1000), ("", 1000), ("5000", 5000), ("0", 0)])
+def test_a_limit_from_compose_over_one_in_env(monkeypatch, compose, limit):
+    monkeypatch.setenv(name := cfg.env_name(BUDGET), "1000")
+    monkeypatch.setenv(cfg.LIMIT_IN_ENV, "")  # so that it is taken back after the test
+    monkeypatch.setenv(cfg.COMPOSE_SETTINGS, f"{name}={compose}\n")
+    for _ in range(2):  # a command started by another reads it again
+        cfg.take_compose_settings()
+        c = cfg.Config.load()
+        assert c[BUDGET] == limit and len(c.careful) == (compose in ("  ", "abc"))
 
 
 @pytest.mark.parametrize("key", cfg.CAREFUL)
