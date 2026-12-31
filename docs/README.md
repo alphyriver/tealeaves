@@ -1,7 +1,7 @@
 # tealeaves docs
 
-tealeaves is a private journal of your Telegram conversations, on your own server. It shows what you still have to do, who you talk
-to and how that changes, and lets you read the conversation behind it.
+tealeaves is a private journal of your Telegram conversations, on your own server. It shows who you talk to and how that changes,
+and you can note what is still open. With a language model, it also writes summaries and suggests follow-ups.
 
 **Three ways in:**
 

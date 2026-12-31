@@ -29,8 +29,8 @@ list, which is rougher than a model.
 **Downloads:** the images, about 5 GB.
 
 **It is ready when** the Overview opens after you sign in. Status says that no language model is set up and what that leaves
-out. Nothing else waits for one. On the Overview, two steps under "Setting up" need a model and stay open: press **Close this
-list** when you have done the others.
+out. Nothing else waits for one. On the Overview, three steps under "Setting up" are for a model: choosing whom to track, seeing that the
+models answer, and reading a first summary. Press **Close this list** when you have done the others.
 
 ## Your own model server
 

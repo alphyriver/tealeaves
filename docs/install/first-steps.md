@@ -33,9 +33,9 @@ Counts and activity show within minutes of the import. **Without a language mode
 1. **Choose who to track.** Start with one or two people you know well: on the People page, select them and press Track. Everyone is
     counted, but only the people you track, and you, get summaries and a profile. The menu then shows how many you track beside
     People. Add more once you have seen what their pages show.
-2. **Wait for the readings.** Summaries, topics and suggested follow-ups come one conversation at a time, which can take hours on
-    a long history. Under Reading through your chats, Status shows how many are done. Ratings of a person need about 2,000
-    words from them.
+2. **Wait for the readings.** Summaries come one conversation at a time, which can take hours on a long history. Under Reading
+    through your chats, Status shows how many are done. A person's topics and suggested follow-ups come after their summaries,
+    and their ratings need about 2,000 words from them.
 
 **What leaves your server:** nothing from your chats, until you connect something. The app sends no telemetry, and an outside
 model or an AI client gets only what you set it up for, with stand-ins for the names the app finds. A name [can be missed](../reference/privacy.md#known-limits).

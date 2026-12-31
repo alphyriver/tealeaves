@@ -83,7 +83,7 @@ That is a working install. It counts your messages, and nothing from your chats 
 ## Next
 
 - [First steps](install/first-steps.md): copy the key that can't be made again, turn on backups and import the rest of your chats.
-- [Three ways to set up](install/setups.md): add a language model, for summaries, follow-ups and answers to questions.
+- [Three ways to set up](install/setups.md): add a language model, for summaries, suggested follow-ups and answers to questions.
 - [A person's page](using/person.md): what the page you just opened can show.
 
 If a step shows something else, see [troubleshooting](guides/troubleshooting.md).

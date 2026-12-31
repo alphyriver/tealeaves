@@ -25,7 +25,8 @@ from e2e import opened
 from e2e.screenshots import WIDTHS
 
 # What someone new looks for, and where the first result should lead (#603).
-FINDS = {"reverse proxy": ("guides/reverse-proxy/",), "no GPU": ("install/", "help/"), "install": ("install/",),
+FINDS = {"reverse proxy": ("guides/reverse-proxy/",), "no GPU": ("install/local-models/", "install/setups/", "install/requirements/", "help/"),
+         "install": ("install/install/", "install/requirements/", "install/setups/"),
          "backup": ("guides/backups/",), "restore": ("guides/backups/",), "search messages": ("using/search/", "help/")}
 
 SHOTS = {"home": "", "install": "install/install/", "settings": "install/settings/", "privacy": "reference/privacy/"}

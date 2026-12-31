@@ -122,9 +122,9 @@ later doesn't change them.
 
 ## Choose who to track
 
-Tracking is for installs with a [language model](../install/setups.md): it reads the people you track, and you, and writes their
-summaries and a profile. Everyone else is counted. On the People page, select one or two people to start with and press Track,
-and add more once you have seen what their pages show. The selection stays while you page, search and filter.
+Everyone is counted. For the people you track, and you, a [language model](../install/setups.md) also writes summaries and a
+profile, so without one you can skip this. On the People page, select one or two people to start with and press Track. Add
+more once you have seen what their pages show. The selection stays while you page, search and filter.
 
 - **Keep out** leaves people out of every analysis.
 - **Merge** joins two or more copies of the same person, after a page that says what goes and what stays.
