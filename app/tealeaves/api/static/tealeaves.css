@@ -596,7 +596,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .eventform .choice label { padding: 0.35rem 0; color: var(--ink); }
 .add-event .eventform { margin-top: 0.75rem; }
 .eventform .whenline { grid-column: 1 / -1; margin: 0; }
-.add-event .choice { display: flex; gap: 1.25rem; }
+.add-event .choice { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 .mirror.pick span { cursor: pointer; }
 .mirror.pick span:hover { background: color-mix(in srgb, var(--vein) 45%, transparent); }
 
@@ -1000,7 +1000,7 @@ p > .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block:
 .recover pre { margin: 0.5rem 0 0; padding: 0.6rem 0.75rem; overflow-wrap: anywhere; }
 .recover pre code { padding: 0; }
 .recover-tried { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; }
-.recover-tried .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+.recover-tried .field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 
 /* What is ready (#394): the setup list of a new install on the Overview, and the same words in a table on Status. */
 .tag.failed { border-color: var(--ume); color: var(--ume); }
@@ -1197,7 +1197,9 @@ td.pick { width: 3rem; padding-right: 0; }
   main :is(ul, ol):not([class]), .settings .role .switched ul { padding-left: 0; list-style-position: inside; }
   .setup li { padding-left: 0; }
   .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
-  .named-tag code, main label > span { overflow-wrap: anywhere; }
+  .named-tag code, main label > span, .choice label, .sides span { overflow-wrap: anywhere; }
+  main :is(button, a.button-link):not(.link) { padding-inline: 0.3rem; }
+  .recover-tried input { min-width: 0; max-width: 100%; }
   main :is(button, a.button-link, label, .tag) { max-width: 100%; }  /* so that a long name in one breaks */
 }
 @media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
