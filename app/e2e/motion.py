@@ -14,6 +14,7 @@ import contextlib
 import sys
 from pathlib import Path
 
+from e2e import opened
 from e2e.screenshots import WIDTHS, start
 
 # Every animation and transition that starts, and whether this page came in through a view transition. Chromium keeps
@@ -84,14 +85,14 @@ class Checks:
         c = self.browser.new_context(viewport={"width": w, "height": h}, **context)
         c.add_cookies([{"name": "tl_session", "value": self.session, "url": f"http://127.0.0.1:{self.port}"}])
         c.add_init_script(RECORD)
-        p = c.new_page()
+        p = opened.follow(c.new_page(), scripts=context.get("java_script_enabled", True))
         p.on("pageerror", lambda e: self.check("no script error", False, e))
         if path:
             self.go(p, path)
         return p
 
     def go(self, p, path: str) -> None:
-        p.goto(f"http://127.0.0.1:{self.port}{path}", wait_until="networkidle")
+        opened.go(p, f"http://127.0.0.1:{self.port}{path}")
 
     def until(self, p, true: str) -> None:
         """Waits for a page, in steps from here: the pages' own script-src 'self' stops wait_for_function."""
@@ -116,6 +117,7 @@ class Checks:
     def loading(self, width: str) -> None:
         for path in ("/", "/status", "/people", self.person, "/chats", "/findings", "/checks", "/settings/account", "/settings/sharing", "/requests", "/apps"):
             p = self.page(width, path)
+            p.wait_for_timeout(500)  # for what would start late
             moved = p.evaluate("[...moved, ...folds]")
             self.check(f"nothing moves as {path if path != self.person else 'a person page'} loads", moved == [], moved)
             p.context.close()
@@ -144,6 +146,7 @@ class Checks:
 
     def saved(self, width: str, still: bool) -> None:
         p = self.page(width, "/people?msg=Saved.", reduced_motion="reduce" if still else "no-preference")
+        p.wait_for_timeout(500)  # until it is there, and for what would start late
         moved = [m["what"] for m in p.evaluate("moved")]
         self.check("Saved " + ("shows at once" if still else "fades in"), moved == ([] if still else ["appear"]), moved)
         self.check("Saved stays", p.locator("p.ok").is_visible()
@@ -301,10 +304,10 @@ class Checks:
         for chats, _ in views.values():  # noted as each refresh settles: the next one takes the marks away again
             chats.evaluate("""() => { window.marked = []; document.addEventListener('htmx:afterSettle', () =>
                 window.marked.push(...%s.filter((row) => row[1] || row[2]))); }""" % listed)
-        for p in shots.values():  # stopped 90 ms into the refresh that brings the new import, for a picture
-            p.evaluate("""() => document.addEventListener('htmx:afterSettle', () => {
-                const stop = %s; if (document.querySelector('#imports .arrived')) { stop(90); window.stopped = true; }
-            })""" % STOP_AT)
+        for p in shots.values():  # stopped 90 ms into the refresh that brings the new import, for a picture, and refreshed no more
+            p.evaluate("""() => { document.addEventListener('htmx:afterSettle', () => {
+                const stop = %s; if (document.querySelector('#imports .arrived')) { stop(90); window.stopped = true; } });
+                document.addEventListener('htmx:beforeRequest', (e) => { if (window.stopped) e.preventDefault(); }); }""" % STOP_AT)
         wait(change)
         for chats, _ in views.values():
             self.until(chats, f"marked.some((row) => row[0] === {made['import']})")
