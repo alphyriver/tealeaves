@@ -140,7 +140,7 @@ def phone_hash(phone: str, salt: str) -> str:
 
 
 class PersonResolver:
-    def __init__(self, conn, platform: str, me_platform_id: str | None, me_person_id: int):
+    def __init__(self, conn, platform: str, me_platform_id: str | None, me_person_id: int, claim: bool = True):
         self.conn = conn
         self.platform = platform
         self.me_platform_id = me_platform_id
@@ -148,8 +148,8 @@ class PersonResolver:
         self.cache: dict[str, int] = {}
         self.added: set[int] = set()  # people this import met for the first time
         if me_platform_id:
-            # An earlier import may have made your id someone else's; that person was you.
-            people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id)
+            if claim:  # an earlier import may have made your id someone else's; that person was you
+                people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id)
             self._link(me_platform_id, me_person_id, None)
 
     def _link(self, platform_user_id: str, person_id: int, username: str | None) -> None:
@@ -291,8 +291,12 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     cfg.may_import(c)
     total = ImportStats() if total is None else total
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
+    claim = bool(me_platform_id) and people_merge.to_claim(conn, platform, me_platform_id, db.me_person_id(conn))
+    if claim:  # once at most for an account. Not beside another import, which is waited for
+        conn.commit()
+        chat_store.hold_people(conn, alone=True)
     me_pid = db.ensure_me(conn, c)
-    resolver = PersonResolver(conn, platform, me_platform_id, me_pid)
+    resolver = PersonResolver(conn, platform, me_platform_id, me_pid, claim)
     conn.commit()  # it can change many rows, when you were someone else before: none is held while a chat is waited for
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")

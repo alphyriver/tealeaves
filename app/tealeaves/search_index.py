@@ -27,6 +27,8 @@ MESSAGES = 10     # in a passage at most
 CHARACTERS = 700  # in a passage about; a longer message is one by itself
 SHARED = 2        # messages that a passage has in common with the one before it
 LONGEST = 64      # letters of a word that count: what is longer is no word that anyone remembers
+READ = 50_000     # characters of a message that are read, twelve times what Telegram takes. Postgres holds 1 MB of words in
+                  # a passage at most, and more than that would fail the job, and with it everything that comes after
 PART = 5_000      # messages read and stored in one transaction, about
 PART_CONVERSATIONS = 500
 COUNT_AFTER = 20  # parts: then the words they stored are added up, so that a search finds their spellings
@@ -134,7 +136,7 @@ def queue_due(conn) -> None:
 
 # ---------------------------------------------------------------- the job
 
-LOCK = "tealeaves.search_index"  # as search_index_hold() in migration 065 takes it, shared
+LOCK = "tealeaves.search_index"  # as search_index_hold() in migration 065 takes it
 WAIT = 0.5  # seconds until the next try, while something that takes messages out of the index is at work
 
 
@@ -197,7 +199,7 @@ def _part(conn, ids: list[int]) -> tuple[int, int]:
         """SELECT u.n, m.id, m.sent_at, m.body
            FROM unnest(%s::bigint[], %s::timestamptz[], %s::bigint[]) WITH ORDINALITY u(session_id, next_at, next_id, n)
            JOIN sessions s ON s.id = u.session_id CROSS JOIN LATERAL (
-               SELECT m.id, m.sent_at, m.body FROM messages m
+               SELECT m.id, m.sent_at, left(m.body, %s) AS body FROM messages m
                WHERE m.chat_id = s.chat_id AND m.sent_at BETWEEN coalesce(u.next_at, s.started_at) AND s.ended_at
                  AND (u.next_at IS NULL OR (m.sent_at, m.id) >= (u.next_at, u.next_id))
                  AND m.body <> '' AND coalesce(m.media_type, '') <> 'service'
@@ -205,14 +207,14 @@ def _part(conn, ids: list[int]) -> tuple[int, int]:
                                    AND (p.excluded OR p.forgotten_at IS NOT NULL))
                ORDER BY m.sent_at, m.id LIMIT %s) m
            ORDER BY u.n, m.sent_at, m.id LIMIT %s""",
-        ([f[0] for f in found], *[[f[k] if f[3] else None for f in found] for k in (4, 5)], PART + 1, PART + 1)).fetchall()
+        ([f[0] for f in found], *[[f[k] if f[3] else None for f in found] for k in (4, 5)], READ, PART + 1, PART + 1)).fetchall()
     by: dict[int, list[tuple]] = {}
     for n, *message in rows:
         by.setdefault(n - 1, []).append(message)
     cut = max(by) if len(rows) > PART else None  # the conversation of which not every message was read
     if cut is not None:  # it is begun in the next part, unless it is the only one
         found = found[:max(cut, 1)]
-    out, notes = [], []
+    out, notes, looked = [], [], []
     for n, (sid, chat_id, content_hash, *_) in enumerate(found):
         messages = by.get(n, [])
         spans, goes_on = split([len(m[2]) for m in messages]), (None, None)
@@ -221,16 +223,16 @@ def _part(conn, ids: list[int]) -> tuple[int, int]:
             goes_on = (first[1], first[0])
         made = [words(m[2]) for m in messages]
         out += [(chat_id, sid, messages[a][0], messages[b - 1][0], messages[a][1], messages[b - 1][1], b - a,
-                 " ".join({w for ws in made[a:b] for w in ws})) for a, b in spans]
+                 {w for ws in made[a:b] for w in ws}) for a, b in spans]
+        looked.append((sid, *(found[n][4:6] if found[n][3] else (None, None)), *goes_on))
         notes.append((sid, content_hash, *goes_on))
-    if fresh := [f[0] for f in found if not f[3]]:
-        conn.execute("DELETE FROM passages WHERE session_id = ANY(%s)", (fresh,))
+    out = _new(conn, looked, out)
     if out:
         conn.execute(
             """INSERT INTO passages (chat_id, session_id, first_message_id, last_message_id, started_at, ended_at, message_count, words)
                SELECT c, s, f, l, b, e, n, array_to_tsvector(string_to_array(w, ' '))
                FROM unnest(%s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::timestamptz[], %s::timestamptz[], %s::int[],
-                           %s::text[]) t(c, s, f, l, b, e, n, w)""", [list(column) for column in zip(*out)])
+                           %s::text[]) t(c, s, f, l, b, e, n, w)""", [list(column) for column in zip(*[(*row[:-1], " ".join(row[-1])) for row in out])])
     if notes:
         conn.execute(
             """INSERT INTO passage_sessions (session_id, content_hash, version, next_sent_at, next_message_id)
@@ -241,6 +243,25 @@ def _part(conn, ids: list[int]) -> tuple[int, int]:
     if cut is None:
         return len(ids), len(out)
     return ids.index(found[-1][0]) + (cut != 0), len(out)
+
+
+def _new(conn, looked: list[tuple], out: list[tuple]) -> list[tuple]:
+    """Those of the passages in out that aren't stored yet. One that is stored just so keeps its row and its id, as most do
+    when a message comes in at the end of a conversation, and any other goes. looked: each conversation, and from which
+    message to which it was split."""
+    stored = conn.execute(
+        """SELECT p.id, p.chat_id, p.session_id, p.first_message_id, p.last_message_id, p.started_at, p.ended_at, p.message_count,
+                  tsvector_to_array(p.words)
+           FROM unnest(%s::bigint[], %s::timestamptz[], %s::bigint[], %s::timestamptz[], %s::bigint[]) u(session_id, at, message, end_at, end_message)
+           JOIN passages p ON p.session_id = u.session_id
+            AND (u.at IS NULL OR (p.started_at, p.first_message_id) >= (u.at, u.message))
+            AND (u.end_at IS NULL OR (p.started_at, p.first_message_id) < (u.end_at, u.end_message))""",
+        [list(column) for column in zip(*looked)]).fetchall() if looked else []
+    made = {row[2]: row for row in out}
+    same = {row[3] for row in stored if made.get(row[3]) == (*row[1:-1], set(row[-1]))}
+    if gone := [row[0] for row in stored if row[3] not in same]:
+        conn.execute("DELETE FROM passages WHERE id = ANY(%s)", (gone,))
+    return [row for row in out if row[2] not in same]
 
 
 # ---------------------------------------------------------------- the two large indexes

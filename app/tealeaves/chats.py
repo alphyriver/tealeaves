@@ -31,6 +31,9 @@ PAGE_WAITS_S = 20
 BUSY = "An import is storing a long chat right now, so nothing was deleted. Try again in a few minutes."
 
 
+NOT_MERGED = "An import is storing a long chat right now, so nothing was merged. Try again in a few minutes."
+
+
 class Busy(RuntimeError):
     """An import held a lock for longer than a page waits. The transaction can only be rolled back."""
 
@@ -48,12 +51,13 @@ def _lock(conn, name: str, shared: bool = False, wait_s: int | None = None) -> N
         conn.execute("SELECT set_config('lock_timeout', %s, true)", (before,))
 
 
-# Everyone takes these in one order, so that nobody waits in a circle: hold_people, then hold, then any row.
+# Everyone takes these in one order, so that nobody waits in a circle: hold_people, then hold, then hold_words, then any row.
+# An import and the choices for one chat hold rows before the last one: see hold_words.
 
 def hold_people(conn, alone: bool = False, wait_s: int | None = None) -> None:
     """Keep anyone from being forgotten until the transaction ends. What stores something about people takes this before it
-    reads who is forgotten: an import for each chat and at its end, Telegram's chat list for each row, a merge, and the
-    choices on the Chats page. Forget and a chat's delete take it alone, so they wait for one chat of a running import at
+    reads who is forgotten: an import for each chat and at its end, Telegram's chat list for each row, and the choices on
+    the Chats page. Forget, a chat's delete and a merge take it alone, so they wait for one chat of a running import at
     most, and what comes after them finds the person or the chat gone."""
     _lock(conn, "tealeaves.people", shared=not alone, wait_s=wait_s)
 
@@ -64,16 +68,31 @@ def hold(conn, platform: str, platform_chat_id: str, wait_s: int | None = None) 
     _lock(conn, f"tealeaves.chat:{platform}:{platform_chat_id}", wait_s=wait_s)
 
 
-def _requeue(conn, chat_id: int) -> None:
+def hold_words(conn) -> None:
+    """Hold the index of the words in messages (#295, migration 065) until the transaction ends. What takes something out of it
+    calls this before it locks any row and before it queues a job, or could wait in a circle with someone who does the same.
+
+    Two hold rows by then. An import that brings edits takes it by a trigger as it ends, or everyone would wait while it
+    stores a long chat. So nobody who has it may wait for a row that an import holds: Forget, a chat's delete and a merge are
+    alone with hold_people, and what is done to a person locks them in a way that an import doesn't mind. A choice for one
+    chat waits for the chat's row first, which only an import and those three change."""
+    conn.execute("SELECT search_index_hold()")
+
+
+def _requeue(conn, chat_id: int, classify: bool = False) -> None:
     """After a chat is kept out or let back in, the figures are counted again. For a direct chat its person's open
     loops, topics and labels are worked out again too, from the chats that count now (#237): through their summaries,
     which queue those jobs when they end."""
-    jobs.enqueue(conn, "rollups", {}, priority=30)
-    search_index.queue(conn)
+    hold_words(conn)
     row = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
                        (chat_id,)).fetchone()
     if row and row[0]:
         jobs.enqueue(conn, "track_changed", {"person_id": row[0]}, priority=15)
+    if classify:
+        jobs.enqueue(conn, "classify", {}, priority=20)  # kept out before its messages had a mood (#599)
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    search_index.queue(conn)
+    if row and row[0]:
         for job in ("open_loops", "topics", "person_labels"):
             jobs.enqueue(conn, job, {"person_id": row[0]}, priority=60)
         # your own profile read that chat too (#307); later, once the summaries and figures it reads are done
@@ -118,9 +137,7 @@ def let_in(conn, chat_id: int) -> bool:
                            WHERE id = %s AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""",
                         (chat_id,)).fetchone():
         return False
-    _requeue(conn, chat_id)
-    if classifier.waiting(conn, chat_id):
-        jobs.enqueue(conn, "classify", {}, priority=20)  # kept out before its messages had a mood (#599)
+    _requeue(conn, chat_id, classify=classifier.waiting(conn, chat_id))
     return True
 
 
@@ -203,6 +220,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         raise LookupError(chat_id)
     platform, platform_chat_id, kind = row
     hold(conn, platform, platform_chat_id, wait_s=PAGE_WAITS_S)
+    hold_words(conn)
     # An import that took you from this chat keeps the sender's name (importers/telegram_desktop.py), which goes with it.
     conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
                       (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))

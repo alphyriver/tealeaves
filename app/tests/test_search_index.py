@@ -1,5 +1,6 @@
 """The index of the words in messages (#295): what goes in, and that everything which has to leave it does, in the same
 transaction and also while the job is at work. Invented chats only. Needs DATABASE_URL (see conftest.py)."""
+import itertools
 import logging
 import os
 import threading
@@ -12,6 +13,7 @@ import pytest
 
 from tealeaves import chats, config as cfg, db, eligible, jobs, people_actions, people_merge, readiness, search_index as si
 from tealeaves.analysis.sessions import build_sessions
+from tealeaves.importers import common
 from tealeaves.privacy import forget
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -166,8 +168,8 @@ def _merge_kept_out(a):
 
 
 def _regroup(a):
-    """Two messages of a conversation came to be another's: the group's first conversation starts later."""
-    a.conn.execute("UPDATE sessions SET content_hash = 'other' WHERE chat_id = %s", (a.group,))
+    """The messages of the group's conversations came to be another's."""
+    a.conn.execute("UPDATE sessions SET content_hash = 'other', ended_at = started_at - interval '1 second' WHERE chat_id = %s", (a.group,))
 
 
 TAKES_OUT = {
@@ -405,12 +407,13 @@ def test_the_job_waits_for_what_is_going_and_then_leaves_it_out(archive, conn, d
 
 @needs_db
 def test_nobody_waits_for_an_import_that_edited_a_message(archive, conn):
-    """An import holds a chat's edits until the whole chat is stored. Meanwhile someone in that chat can be kept out, and
-    the job goes on."""
+    """An import holds a chat, its new other person and its edits until the whole chat is stored. Meanwhile someone in that
+    chat can be kept out, and the job goes on."""
     complete(conn)
     conn.execute("UPDATE sessions SET content_hash = 'other' WHERE chat_id = %s", (archive.with_ben,))
     conn.commit()
     edited = _gone(archive, "edited")
+    conn.execute("UPDATE chats SET skipped_reason = 'group_size>50' WHERE id = %s", (archive.group,))
     edit(archive)  # not committed
     _ended(*_in_thread(si.build))
     with db.connect() as page:
@@ -425,7 +428,7 @@ def test_nobody_waits_for_an_import_that_edited_a_message(archive, conn):
 
 @needs_db
 def test_the_job_waits_without_standing_in_line(archive, conn):
-    """Behind someone being kept out, the job tries again now and then, so that the next one doesn't wait for both."""
+    """Behind someone being kept out, the job tries again now and then, and holds nothing that a Forget would wait for."""
     complete(conn)
     conn.execute("UPDATE sessions SET content_hash = 'other' WHERE chat_id = %s", (archive.with_ben,))
     conn.commit()
@@ -435,8 +438,8 @@ def test_the_job_waits_without_standing_in_line(archive, conn):
     assert job.is_alive()
     with db.connect() as page:
         page.execute("SET lock_timeout = '3s'")
-        page.execute("UPDATE chats SET excluded = true WHERE id = %s", (archive.with_ben,))
-        page.commit()
+        chats.hold_people(page, alone=True)
+        page.rollback()
     conn.commit()
     _ended(job, end)
     nothing_that_may_not(conn)
@@ -452,6 +455,190 @@ def test_two_that_take_out_the_same_words_at_once(archive, conn):
         _ended(ends, box)
     nothing_that_may_not(conn)
     assert index(conn)
+
+
+def _waits_for(conn, lock: str) -> bool:
+    """Whether someone waits for this lock, within a while."""
+    for _ in range(100):
+        if conn.execute("""SELECT EXISTS (SELECT 1 FROM pg_locks, hashtextextended(%s, 0) k WHERE locktype = 'advisory' AND NOT granted
+                             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                             AND (classid::bigint << 32) + objid::bigint = k)""", (lock,)).fetchone()[0]:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@needs_db
+@pytest.mark.parametrize("sql", ["DELETE FROM messages WHERE id = %(m)s", "UPDATE messages SET sender_person_id = %(out)s WHERE id = %(m)s",
+                                 "UPDATE messages SET media_type = 'service' WHERE id = %(m)s", "UPDATE messages SET body = '' WHERE id = %(m)s",
+                                 "UPDATE persons SET excluded = true WHERE id = %(ben)s", "UPDATE chats SET excluded = true WHERE id = %(chat)s"])
+def test_each_change_waits_by_itself_for_what_the_job_is_storing(archive, conn, sql):
+    """Whoever makes it, and whatever they hold: the database's own guard, without those of the app."""
+    out = archive.person("Kept Out")
+    conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (out,))
+    conn.commit()
+    given = {"m": archive.message(archive.with_ben, archive.ben), "out": out, "ben": archive.ben, "chat": archive.with_ben}
+    word = conn.execute("SELECT body FROM messages WHERE id = %(m)s", given).fetchone()[0].split()[-1]
+    conn.commit()
+    with db.connect() as job, db.connect() as looks:
+        assert si._alone(job)
+        si._part(job, [r[0] for r in job.execute("SELECT id FROM sessions")])  # not committed
+        other, end = _in_thread(lambda own: own.execute(sql, given))
+        assert _waits_for(looks, si.LOCK)
+        job.commit()
+        _ended(other, end)
+    assert word not in index(conn)
+
+
+@needs_db
+def test_the_job_and_a_change_count_words_one_after_the_other(archive, conn):
+    """The job counts in a transaction of its own, without the lock on the index."""
+    si._part(conn, [r[0] for r in conn.execute("SELECT id FROM sessions")])
+    conn.commit()
+    conn.execute("SELECT search_words_count()")  # not committed
+    other, end = _in_thread(lambda own: own.execute("UPDATE chats SET excluded = true WHERE id = %s", (archive.with_ben,)))
+    with db.connect() as looks:
+        assert _waits_for(looks, "tealeaves.search_words")
+    conn.commit()
+    _ended(other, end)
+    nothing_that_may_not(conn)
+
+
+@needs_db
+@pytest.mark.parametrize("does", ["forget", "keep a person out", "keep a group out", "delete a group"])
+def test_what_goes_while_an_import_ends_with_edits(archive, conn, does):
+    """The import takes its passages out as it ends, the newest first, and the other one the oldest first."""
+    complete(conn)
+    conn.execute("""CREATE FUNCTION slowly() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.1); RETURN OLD; END $$;
+                    CREATE TRIGGER slowly BEFORE DELETE ON passages FOR EACH ROW EXECUTE FUNCTION slowly()""")
+    conn.commit()
+    ids = [r[0] for r in conn.execute("SELECT id FROM messages WHERE chat_id = %s ORDER BY sent_at DESC, id DESC", (archive.group,))]
+    conn.commit()
+
+    def edits(own):
+        for i in ids:
+            own.execute("UPDATE messages SET body = body || ' edited', edited_at = now() WHERE id = %s", (i,))
+        own.commit()
+
+    def goes(own):
+        a = object.__new__(Archive)
+        a.__dict__ = {**archive.__dict__, "conn": own}
+        TAKES_OUT[does][0](a)
+    one = _in_thread(edits)
+    with db.connect(autocommit=True) as looks:
+        for _ in range(200):
+            if looks.execute("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep')").fetchone()[0]:
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("the import never came to its end")
+    two = _in_thread(goes)
+    _ended(*one)
+    _ended(*two)
+    conn.execute("DROP FUNCTION slowly() CASCADE")
+    conn.commit()
+    nothing_that_may_not(conn)
+    conn.commit()
+    for chat in (archive.with_ada, archive.with_ben, archive.group):
+        build_sessions(conn, chat, 3)
+    complete(conn)
+
+
+@needs_db
+@pytest.mark.parametrize("action", ["exclude", "include"])
+def test_an_import_with_someones_new_message_and_an_edit_lets_them_be_kept_out(archive, conn, action):
+    """The import holds their row for its new message, and wants the index as it ends."""
+    if action == "include":
+        _keep_out(archive)
+    complete(conn)
+    archive.say(archive.group, archive.ada, 30, day=9)
+    edit(archive)  # not committed
+    other, end = _in_thread(lambda own: people_actions.act(own, action, [archive.ada]))
+    _ended(other, end)
+    conn.commit()
+    nothing_that_may_not(conn)
+
+
+def _import_edits(a):
+    """An import of the group in which every message was edited since, the newest first."""
+    rows = a.conn.execute("""SELECT m.platform_message_id, 'user' || m.sender_person_id, p.display_name, m.sent_at FROM messages m
+                             JOIN persons p ON p.id = m.sender_person_id WHERE chat_id = %s ORDER BY m.sent_at DESC, m.id DESC""", (a.group,)).fetchall()
+    c = cfg.Config.load(a.conn)
+    iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
+    a.conn.commit()
+    group = common.ParsedChat(platform_chat_id="777", kind="group", title="A chat", member_count=3, member_count_source="api")
+    group.messages = [common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=name, sent_at=at, body=f"edited {i}",
+                                           edited_at=at + timedelta(days=90)) for i, who, name, at in rows]
+    stats = common.write_chats(a.conn, "telegram", "desktop_json", [group], None, iid, c)
+    common.queue_post_import(a.conn, iid, stats)
+    common.finish_import(a.conn, iid, stats, "done")
+
+
+def _post_import(a):
+    from tealeaves import worker
+    worker.h_post_import(a.conn, cfg.Config.load(a.conn), None, {"chat_ids": [a.group, a.with_ada, a.with_ben]})
+
+
+def _merge(a):
+    people_merge.merge_all(a.conn, (a.ada, a.ben), people_merge.keeper(a.conn, [a.ada, a.ben]))
+
+
+def _claim(a):
+    chats.hold_people(a.conn, alone=True)
+    people_merge.claim_own_handle(a.conn, "telegram", f"user{a.ben}", a.me)
+
+
+AT_ONCE = {
+    "import": _import_edits, "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
+    "delete": lambda a: chats.delete(a.conn, a.group), "keep a person out": _keep_out, "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
+    "keep a chat out": lambda a: chats.keep_out(a.conn, a.group), "let a chat in": lambda a: chats.let_in(a.conn, a.group), "merge": _merge, "claim": _claim}
+
+
+@needs_db
+@pytest.mark.parametrize("one, two", list(itertools.combinations_with_replacement(AT_ONCE, 2)))
+def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatch, one, two):
+    """Each pair at once, with a pause after every statement and every passage, so that they do overlap."""
+    if "include" in (one, two) or "merge" in (one, two):  # one of the two is kept out, which makes them touch the index
+        conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (archive.ben,))
+    if "let a chat in" in (one, two):
+        chats.keep_out(conn, archive.group)
+    conn.commit()
+    complete(conn)
+    conn.execute("UPDATE sessions SET content_hash = 'other' WHERE chat_id = %s", (archive.group,))  # there is something to do
+    conn.execute("""CREATE FUNCTION slowly() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.01); RETURN OLD; END $$;
+                    CREATE TRIGGER slowly BEFORE DELETE ON passages FOR EACH ROW EXECUTE FUNCTION slowly()""")
+    conn.commit()
+    real, start = psycopg.Connection.execute, threading.Barrier(2)
+
+    def paused(self, *args, **more):
+        out = real(self, *args, **more)
+        time.sleep(0.002)
+        return out
+
+    def runs(does):
+        def run(own):
+            a = object.__new__(Archive)
+            a.__dict__ = {**archive.__dict__, "conn": own}
+            start.wait(10)
+            try:
+                AT_ONCE[does](a)
+            except (LookupError, ValueError):  # the other one deleted or merged them
+                own.rollback()
+        return run
+    monkeypatch.setattr(psycopg.Connection, "execute", paused)
+    try:
+        both = [_in_thread(runs(does)) for does in (one, two)]
+        for ends in both:
+            _ended(*ends)
+    finally:
+        monkeypatch.setattr(psycopg.Connection, "execute", real)
+        conn.execute("DROP FUNCTION slowly() CASCADE")
+        conn.commit()
+    nothing_that_may_not(conn)
+    conn.commit()
+    for chat in (archive.with_ada, archive.with_ben, archive.group):
+        build_sessions(conn, chat, 3)
+    complete(conn)
 
 
 # ---------------------------------------------------------------- the job itself
@@ -541,6 +728,53 @@ def test_words_that_a_stop_left_uncounted_are_counted_later(archive, conn, monke
     monkeypatch.setattr(si, "_count", real)
     build_sessions(conn, archive.group, 3)
     complete(conn)
+
+
+@needs_db
+def test_passages_that_stay_the_same_keep_their_rows(archive, conn, monkeypatch):
+    for n in range(60):
+        archive.say(archive.with_ben, archive.ben, n, day=50, text=f"word{n}")
+    build_sessions(conn, archive.with_ben, 3)
+    complete(conn)
+    stored = "SELECT id, first_message_id FROM passages ORDER BY id"
+    before = conn.execute(stored).fetchall()
+    archive.say(archive.with_ben, archive.ben, 60, day=50, text="oneMore")
+    edited = archive.conn.execute("UPDATE messages SET body = 'other' WHERE body = 'word3' RETURNING id").fetchone()[0]
+    conn.commit()
+    build_sessions(conn, archive.with_ben, 3)
+    monkeypatch.setattr(si, "PART", 25)  # also when it takes several parts
+    complete(conn)
+    after = conn.execute(stored).fetchall()
+    assert {"onemore", "other"} <= index(conn) and "word3" not in index(conn)
+    new = set(after) - set(before)
+    assert len(new) == 2 and len(after) == len(before) and min(m for _, m in new) <= edited  # the edited one's, and the last
+
+
+@needs_db
+def test_a_deleted_message_takes_out_the_passages_that_it_is_in(archive, conn):
+    at = [archive.say(archive.with_ben, archive.ben, n, day=50, text=f"word{n}") for n in range(120)]
+    build_sessions(conn, archive.with_ben, 3)
+    complete(conn)
+    spans = conn.execute("SELECT id, first_message_id, last_message_id FROM passages").fetchall()
+    for gone in ([at[0]], [at[8], at[9]], at[30:52], [at[119]]):
+        conn.execute("DELETE FROM messages WHERE id = ANY(%s)", (gone,))
+        spans = [s for s in spans if not any(s[1] <= m <= s[2] for m in gone)]
+        assert sorted(r[0] for r in conn.execute("SELECT id FROM passages")) == sorted(s[0] for s in spans)
+    conn.commit()
+    nothing_that_may_not(conn)
+
+
+@needs_db
+def test_a_message_of_any_length_is_indexed_as_far_as_it_is_read(archive, conn):
+    """More different words than Postgres takes at once: it can't stop the job, nor what comes after it."""
+    many = " ".join(f"{n:06x}{'q' * 20}" for n in range(60_000))
+    pairs = "".join(chr(0x20000 + n * 7919 % 40_000) for n in range(300_000))
+    for n, text in enumerate((many, pairs, "\ufdfb\u0628" * 200_000, "after")):
+        archive.say(archive.with_ada, archive.ada, n, day=60, text=text)
+    build_sessions(conn, archive.with_ada, 3)
+    si.build(conn)
+    found = index(conn)
+    assert not si.due(conn) and {"after", "000000" + "q" * 20, pairs[:2]} <= found and f"{59_999:06x}{'q' * 20}" not in found
 
 
 @needs_db
@@ -735,8 +969,7 @@ def test_no_other_role_reads_the_index(conn):
 
 
 @needs_db
-def test_postgres_keeps_no_samples_of_words_for_its_planning(archive, conn):
-    """They stay until it takes new ones, long after a word was deleted."""
+def test_no_planner_statistics_on_the_columns_of_words(archive, conn):
     complete(conn)
     for table in ("passages", "search_words", "search_words_due"):
         conn.execute(f"ANALYZE {table}")

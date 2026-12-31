@@ -35,7 +35,7 @@ CREATE TABLE passage_sessions (
 
 -- Every different word, and in how many passages it is: for how rare it is, and for its other spellings. No link to anyone.
 CREATE TABLE search_words (
-    word     text PRIMARY KEY,
+    word     text COLLATE "C" PRIMARY KEY,  -- compared by its bytes: a language's own order is slow, and changes with the system
     passages bigint NOT NULL
 ) WITH (fillfactor = 70);  -- so that a new count finds room beside the old one, and no index is written for it
 
@@ -47,8 +47,7 @@ CREATE TABLE search_words_due (
     counts bigint[] NOT NULL  -- all above 0, or all below
 );
 
--- Postgres keeps samples of what a column holds, for planning, and renews them now and then only: a word that was deleted
--- would stay in them until then. So none are kept of words.
+-- No planner statistics on the columns of words: the search doesn't need them.
 ALTER TABLE passages ALTER words SET STATISTICS 0;
 ALTER TABLE search_words ALTER word SET STATISTICS 0;
 ALTER TABLE search_words_due ALTER words SET STATISTICS 0;
@@ -72,7 +71,7 @@ BEGIN
     INSERT INTO search_words_due (words, counts)
     SELECT array_agg(word), array_agg(n) FROM (
         SELECT word, CASE TG_OP WHEN 'DELETE' THEN -count(*) ELSE count(*) END AS n
-          FROM changed, unnest(tsvector_to_array(changed.words)) AS word GROUP BY word) t
+          FROM changed, unnest(tsvector_to_array(changed.words) COLLATE "C") AS word GROUP BY word) t
     HAVING count(*) > 0;
     RETURN NULL;
 END $$;
@@ -89,8 +88,8 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('tealeaves.search_words', 0));  -- one after the other
     WITH due AS (DELETE FROM search_words_due RETURNING words, counts)
     SELECT array_agg(word), array_agg(n) INTO these, more FROM (
-        SELECT word, sum(n)::bigint AS n FROM due, unnest(due.words, due.counts) AS u(word, n) GROUP BY word HAVING sum(n) <> 0) t;
-    MERGE INTO search_words s USING unnest(these, more) AS d(word, n) ON s.word = d.word
+        SELECT word, sum(n)::bigint AS n FROM due, unnest(due.words COLLATE "C", due.counts) AS u(word, n) GROUP BY word HAVING sum(n) <> 0) t;
+    MERGE INTO search_words s USING unnest(these, more) AS d(word, n) ON s.word = d.word COLLATE "C"
         WHEN MATCHED AND s.passages + d.n <= 0 THEN DELETE
         WHEN MATCHED THEN UPDATE SET passages = s.passages + d.n
         WHEN NOT MATCHED AND d.n > 0 THEN INSERT (word, passages) VALUES (d.word, d.n);
@@ -110,49 +109,49 @@ CREATE CONSTRAINT TRIGGER search_words_left AFTER INSERT ON search_words_due DEF
 
 -- ---------- what goes at once
 
--- The job holds this lock alone while it reads some conversations and stores their passages. Whatever takes something out
--- of the index waits for that, at most a second or so, and then finds those passages too; and the job waits for it to end.
+-- One lock for all: the job holds it while it reads some conversations and stores their passages, and whatever takes
+-- something out of the index holds it from then until its transaction ends. So nothing is stored that was just taken out,
+-- and no two of them wait for each other's rows. When each takes it: chats.hold_words.
 CREATE FUNCTION search_index_hold() RETURNS void LANGUAGE sql AS
-$$ SELECT pg_advisory_xact_lock_shared(hashtextextended('tealeaves.search_index', 0)) $$;
+$$ SELECT pg_advisory_xact_lock(hashtextextended('tealeaves.search_index', 0)) $$;
 
--- The passages that have one message in them, and the note that its conversation is indexed. Conversations of one chat
--- never overlap, and one whose messages change loses all its passages below, so the message is in this one's or in none.
-CREATE FUNCTION search_index_drop(chat bigint, at timestamptz, message bigint) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE its bigint;
+-- The note goes that the conversations with these messages are indexed, and with passages_too each passage that has one of
+-- them. Conversations of one chat never overlap, and a passage lies within its own, so it is looked for in one only.
+CREATE FUNCTION search_index_out(chats bigint[], ats timestamptz[], messages bigint[], passages_too boolean) RETURNS void
+LANGUAGE plpgsql AS $$
 BEGIN
-    SELECT id INTO its FROM sessions WHERE chat_id = chat AND started_at <= at ORDER BY started_at DESC LIMIT 1;
-    DELETE FROM passages WHERE session_id = its AND (started_at, first_message_id) <= (at, message)
-                           AND (ended_at, last_message_id) >= (at, message);
-    DELETE FROM passage_sessions WHERE session_id = its;
-END $$;
-
--- Messages that were deleted: the same for many at once.
-CREATE FUNCTION search_index_messages_gone() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM gone) THEN
-        RETURN NULL;
-    END IF;
     PERFORM search_index_hold();
     WITH hit AS MATERIALIZED (
-        SELECT s.id AS session_id, g.sent_at, g.id FROM gone g CROSS JOIN LATERAL (
-            SELECT id FROM sessions WHERE chat_id = g.chat_id AND started_at <= g.sent_at ORDER BY started_at DESC LIMIT 1) s),
-    noted AS (DELETE FROM passage_sessions WHERE session_id IN (SELECT session_id FROM hit))
-    DELETE FROM passages p USING hit h WHERE p.session_id = h.session_id
-       AND (p.started_at, p.first_message_id) <= (h.sent_at, h.id) AND (p.ended_at, p.last_message_id) >= (h.sent_at, h.id);
+        SELECT s.id AS session_id, g.at, g.message FROM unnest(chats, ats, messages) AS g(chat, at, message) CROSS JOIN LATERAL (
+            SELECT id FROM sessions WHERE chat_id = g.chat AND started_at <= g.at ORDER BY started_at DESC LIMIT 1) s),
+    noted AS (DELETE FROM passage_sessions WHERE session_id IN (SELECT session_id FROM hit)),
+    -- In the order of time: a passage's start, the messages, a passage's end. The messages counted by its end and not yet
+    -- by its start are in it. Looking at each passage for each message would take the square of a long conversation.
+    line AS (
+        SELECT session_id, at, message, 1 AS kind, NULL::bigint AS passage FROM hit WHERE passages_too
+        UNION ALL
+        SELECT p.session_id, e.at, e.message, e.kind, p.id FROM passages p CROSS JOIN LATERAL (
+            VALUES (p.started_at, p.first_message_id, 0), (p.ended_at, p.last_message_id, 2)) e(at, message, kind)
+         WHERE passages_too AND p.session_id IN (SELECT session_id FROM hit)),
+    counted AS (
+        SELECT passage, count(*) FILTER (WHERE kind = 1) OVER (PARTITION BY session_id ORDER BY at, message, kind) AS n FROM line)
+    DELETE FROM passages WHERE id IN (SELECT passage FROM counted WHERE passage IS NOT NULL GROUP BY passage HAVING max(n) > min(n));
+END $$;
+
+CREATE FUNCTION search_index_messages_gone() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM gone) THEN
+        PERFORM search_index_out(array_agg(chat_id), array_agg(sent_at), array_agg(id), true) FROM gone;
+    END IF;
     RETURN NULL;
 END $$;
 CREATE TRIGGER search_index_messages_gone AFTER DELETE ON messages REFERENCING OLD TABLE AS gone
     FOR EACH STATEMENT EXECUTE FUNCTION search_index_messages_gone();
 
--- A message that was edited. Done as the transaction ends, so that a long import holds nothing until then that someone who
--- keeps a person out, or the job, would have to wait for.
+-- A message that was edited. Done as the transaction ends, so that a long import doesn't hold the lock until then.
 CREATE FUNCTION search_index_message_edited() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM search_index_hold();
-    PERFORM search_index_drop(OLD.chat_id, OLD.sent_at, OLD.id);
-    IF (OLD.sent_at, OLD.chat_id) IS DISTINCT FROM (NEW.sent_at, NEW.chat_id) THEN
-        PERFORM search_index_drop(NEW.chat_id, NEW.sent_at, NEW.id);
-    END IF;
+    PERFORM search_index_out(ARRAY[OLD.chat_id, NEW.chat_id], ARRAY[OLD.sent_at, NEW.sent_at], ARRAY[OLD.id, NEW.id], true);
     RETURN NULL;
 END $$;
 CREATE CONSTRAINT TRIGGER search_index_message_edited AFTER UPDATE OF body, media_type, sent_at, chat_id ON messages
@@ -165,8 +164,7 @@ CREATE FUNCTION search_index_sender_changed() RETURNS trigger LANGUAGE plpgsql A
 BEGIN
     IF EXISTS (SELECT 1 FROM persons WHERE id IN (OLD.sender_person_id, NEW.sender_person_id)
                   AND (excluded OR forgotten_at IS NOT NULL)) THEN
-        PERFORM search_index_hold();
-        PERFORM search_index_drop(OLD.chat_id, OLD.sent_at, OLD.id);
+        PERFORM search_index_out(ARRAY[OLD.chat_id], ARRAY[OLD.sent_at], ARRAY[OLD.id], true);
     END IF;
     RETURN NULL;
 END $$;
@@ -174,11 +172,13 @@ CREATE TRIGGER search_index_sender_changed AFTER UPDATE OF sender_person_id ON m
     FOR EACH ROW WHEN (OLD.sender_person_id IS DISTINCT FROM NEW.sender_person_id)
     EXECUTE FUNCTION search_index_sender_changed();
 
--- A conversation that was grouped anew. One that is gone takes its passages with it by the foreign key.
+-- A conversation that was grouped anew. What it still has keeps its passages, and the job looks at each of them again: what
+-- changed in a message took them out already. One that is gone takes its passages with it by the foreign key.
 CREATE FUNCTION search_index_session_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM search_index_hold();
-    DELETE FROM passages WHERE session_id = NEW.id;
+    DELETE FROM passages WHERE session_id = NEW.id
+       AND (chat_id <> NEW.chat_id OR started_at < NEW.started_at OR ended_at > NEW.ended_at);
     DELETE FROM passage_sessions WHERE session_id = NEW.id;
     RETURN NULL;
 END $$;
@@ -187,20 +187,23 @@ CREATE TRIGGER search_index_session_changed AFTER UPDATE OF content_hash, starte
                        (NEW.content_hash, NEW.started_at, NEW.ended_at, NEW.chat_id))
     EXECUTE FUNCTION search_index_session_changed();
 
--- A chat that may not be searched any more: the rule of eligible.CONVERSATION.
+-- A chat that may not be searched any more: the rule of eligible.CONVERSATION. As the transaction ends, as an import can
+-- change its chat first and then store messages in it for minutes.
 CREATE FUNCTION search_index_chat_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.excluded OR NEW.skipped_reason IS NOT NULL OR NEW.deleted_at IS NOT NULL OR EXISTS (
-           SELECT 1 FROM persons WHERE id = NEW.counterpart_person_id AND (excluded OR forgotten_at IS NOT NULL)) THEN
+    IF EXISTS (SELECT 1 FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                WHERE ch.id = NEW.id AND (ch.excluded OR ch.skipped_reason IS NOT NULL OR ch.deleted_at IS NOT NULL
+                                          OR p.excluded OR p.forgotten_at IS NOT NULL)) THEN
         PERFORM search_index_hold();
         DELETE FROM passages WHERE chat_id = NEW.id;
         DELETE FROM passage_sessions WHERE session_id IN (SELECT id FROM sessions WHERE chat_id = NEW.id);
     END IF;
     RETURN NULL;
 END $$;
-CREATE TRIGGER search_index_chat_changed AFTER UPDATE OF excluded, skipped_reason, deleted_at, counterpart_person_id ON chats
-    FOR EACH ROW WHEN ((OLD.excluded, OLD.skipped_reason, OLD.deleted_at, OLD.counterpart_person_id) IS DISTINCT FROM
-                       (NEW.excluded, NEW.skipped_reason, NEW.deleted_at, NEW.counterpart_person_id))
+CREATE CONSTRAINT TRIGGER search_index_chat_changed AFTER UPDATE OF excluded, skipped_reason, deleted_at, counterpart_person_id ON chats
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    WHEN ((OLD.excluded, OLD.skipped_reason, OLD.deleted_at, OLD.counterpart_person_id) IS DISTINCT FROM
+          (NEW.excluded, NEW.skipped_reason, NEW.deleted_at, NEW.counterpart_person_id))
     EXECUTE FUNCTION search_index_chat_changed();
 
 -- Someone who is kept out now: their one-to-one chats go, and in groups each passage with a message of theirs. Someone
@@ -214,14 +217,9 @@ BEGIN
         DELETE FROM passage_sessions WHERE session_id IN (
             SELECT s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE ch.counterpart_person_id = NEW.id);
     END IF;
-    WITH hit AS MATERIALIZED (
-        SELECT s.id AS session_id, m.sent_at, m.id FROM messages m JOIN chats ch ON ch.id = m.chat_id
-          CROSS JOIN LATERAL (SELECT id FROM sessions WHERE chat_id = m.chat_id AND started_at <= m.sent_at
-                               ORDER BY started_at DESC LIMIT 1) s
-         WHERE m.sender_person_id = NEW.id AND ch.counterpart_person_id IS DISTINCT FROM NEW.id),
-    noted AS (DELETE FROM passage_sessions WHERE session_id IN (SELECT session_id FROM hit))
-    DELETE FROM passages p USING hit h WHERE away AND p.session_id = h.session_id
-       AND (p.started_at, p.first_message_id) <= (h.sent_at, h.id) AND (p.ended_at, p.last_message_id) >= (h.sent_at, h.id);
+    PERFORM search_index_out(array_agg(m.chat_id), array_agg(m.sent_at), array_agg(m.id), away)
+       FROM messages m JOIN chats ch ON ch.id = m.chat_id
+      WHERE m.sender_person_id = NEW.id AND ch.counterpart_person_id IS DISTINCT FROM NEW.id;
     RETURN NULL;
 END $$;
 CREATE TRIGGER search_index_person_changed AFTER UPDATE OF excluded, forgotten_at ON persons

@@ -10,10 +10,14 @@ import hashlib
 import logging
 from datetime import timedelta
 
+from .. import chats
+
 log = logging.getLogger(__name__)
 
 
 def build_sessions(conn, chat_id: int, gap_hours: float) -> dict:
+    if conn.execute("SELECT EXISTS (SELECT 1 FROM sessions WHERE chat_id = %s)", (chat_id,)).fetchone()[0]:
+        chats.hold_words(conn)  # what changes below changes the index of words too. Before it reads what it goes by
     rows = conn.execute(
         """SELECT id, sent_at, sender_person_id, is_me, coalesce(extract(epoch FROM edited_at), 0)
            FROM messages WHERE chat_id = %s AND coalesce(media_type, '') <> 'service'

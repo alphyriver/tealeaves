@@ -214,6 +214,7 @@ def chats_new_chats(answer: str = Form(...)):
 def include_person(pid: int, place: CameFrom):
     """Let someone you kept out back in, from the list of people kept out."""
     with db.tx() as conn:
+        chat_store.hold_words(conn)
         row = conn.execute("""UPDATE persons SET excluded = false WHERE id = %s AND forgotten_at IS NULL
                               RETURNING display_name""", (pid,)).fetchone()
         if row:
@@ -306,12 +307,14 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         limit = int(c.get("filters.group_size_limit") or 50)
+        chat_store.hold_people(conn)
         conn.execute(
             """UPDATE chats SET member_count = %s, member_count_source = 'confirmed', size_confirm_needed = false,
                       skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s
                                             WHEN skipped_reason LIKE 'group\\_size>%%' THEN NULL
                                             ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
+        chat_store.hold_words(conn)
         jobs.enqueue(conn, "rollups", {}, priority=30)
         search_index.queue(conn)
     return _chats_back(place)
