@@ -1,5 +1,8 @@
-"""The demo's data for tests, made once in a run and copied from then on: making it takes 15 to 20 seconds, and some 27 tests
-start from it (#671)."""
+"""The demo's data for tests, made once in each process that runs tests and copied from then on: making it takes 15 to
+20 seconds, and some 27 tests start from it (#671)."""
+import os
+
+import pytest
 from psycopg import sql
 
 KEYS = ("pseudonym.key", "session.key")
@@ -50,7 +53,10 @@ def fill(conn, secrets) -> dict:
     if _made:
         put_back(conn, _made["stored"])
     else:
-        ids = demo.seed()
+        with pytest.MonkeyPatch.context() as own:  # not with the settings of the test that comes first: the others get the same data
+            for name in [n for n in os.environ if n.startswith("TEALEAVES__") or n == "TEALEAVES_CONFIG"]:
+                own.delenv(name)
+            ids = demo.seed()
         _made.update(ids=ids, keys=keys, stored=stored(conn))
         conn.commit()
     return _made["ids"]
