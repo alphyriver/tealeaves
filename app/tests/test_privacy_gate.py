@@ -591,7 +591,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     assert "Names caught on your own chats Not yet. Not measured yet" in page
     assert "Name model Not yet. Off. Train it, set TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true in .env and run docker compose --profile names up -d." in page
     assert "Your own model Not yet. The app can't tell where it runs" in page
-    assert "Until it can, your own model reads stand-ins only and the extra check doesn't run. List it in the model gateway" in page
+    assert "Until it can, your own model reads stand-ins only. What it reads gets the check for capitalised words, but not the extra check. List it in the model gateway" in page
     _all_good(monkeypatch)
     gate._forget_place()
     monkeypatch.setattr("tealeaves.api.pages.requests.gate.status", lambda conn, c: {"open": True, "checks": [

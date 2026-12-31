@@ -1866,7 +1866,7 @@ def _topics_run(conn, pid, meanwhile=None, topics_max=1, route="outside", **scop
     ctx.c = _cfg(analysis__topics_max=topics_max, analysis__routes={"topics": route})
     asked = []
 
-    def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=(), holds=None):
+    def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=(), holds=None, small=False):
         asked.append(schema or "topics")
         if meanwhile:
             meanwhile()

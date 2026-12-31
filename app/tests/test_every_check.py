@@ -87,7 +87,7 @@ def _outside(conn, system="Mark what is said by Self."):
     job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 's') RETURNING id"
                        ).fetchone()[0]
     ctx = llm_jobs.Ctx(conn, c, Model(), job_id=job)
-    ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user: None})()
+    ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user, **k: None})()
     return ctx, lambda text: ctx.run("session_summary", system, text, [])
 
 
