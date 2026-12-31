@@ -4,8 +4,8 @@
 
 On each page of e2e/screenshots.py, in light and dark, on a desktop and a phone: axe-core's rules for WCAG 2.2 A and AA
 and its best practices, among them contrast, labels and the size of what is pressed. On top of those, that nothing is
-wider than the screen at six widths, also with a wider font than this computer's, nor on a phone with text at 200%, where
-all text has grown and the name at the top stays clear of the Menu button, that every table has a name, and that Tab reaches every control, each with a
+wider than the screen at six widths, also with a wider font than this computer's, nor on a phone with text at 150 and 200%, where
+no text is crushed beside something else, all of it has grown and the name at the top stays clear of the Menu button, that every table has a name, and that Tab reaches every control, each with a
 ring around it and in view. Prints each check, writes accessibility.md, and fails if a check does.
 
 axe.min.js is in the axe-core package on npm; .github/workflows/screenshots.yml says which version, and checks its hash.
@@ -22,6 +22,7 @@ from e2e.screenshots import TEXT_SIZE, WIDTHS, arrange, pages, prepare, start
 # Common phones, and 640 px: a desktop page at 200% zoom. 320 px is the narrowest WCAG asks for (1.4.10), and a desktop
 # at 400%.
 NARROW = (320, 360, 375, 390, 412, 640)
+ENLARGED = ("150%", "200%")  # the sizes that text is set to on the phone's width and the narrowest, 200% last
 
 AXE = """async () => (await axe.run(document, {resultTypes: ['violations'], runOnly: {type: 'tag',
     values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']}})).violations
@@ -51,6 +52,31 @@ STILL_SMALL = """() => window.sizes.filter(([e, size]) => parseFloat(getComputed
 # A tag on two lines or more, the lines closer than they can be read: one line is under twice the text's size, padding and all.
 CRAMPED = """() => [...document.querySelectorAll('.tag')].filter((t) => { const css = getComputedStyle(t), size = parseFloat(css.fontSize);
   return t.clientHeight > 2.3 * size && parseFloat(css.lineHeight) < 1.25 * size; }).map((t) => t.outerHTML.slice(0, 80))"""
+
+# Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page, more than a
+# few words in a column narrower than six of their letters are tall, and text that runs out of its own column. Left out are code
+# and addresses, which break anywhere, and words with hyphens of their own.
+CRUSHED = """() => { const main = document.querySelector('main'), css = getComputedStyle(main), out = new Map(), range = document.createRange();
+  const room = main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  const say = (e, why) => out.has(e) || out.set(e, `${why}: ${e.outerHTML.slice(0, 90)}`);
+  const texts = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) { const node = texts.currentNode, own = node.parentElement, look = getComputedStyle(own);
+    if (!node.data.trim() || !own.checkVisibility() || look.hyphens === 'auto'
+      || own.closest('code, pre, svg, option, select, textarea, script, .visually-hidden, [aria-hidden=true]')) continue;
+    let column = own;
+    while (getComputedStyle(column).display.startsWith('inline') && column !== main) column = column.parentElement;
+    const box = column.getBoundingClientRect(), size = parseFloat(look.fontSize);
+    if (!box.width) continue;
+    if (column.textContent.trim().length > 40 && box.width < 6 * size && box.width < room / 2) say(column, `${Math.round(box.width)} px wide`);
+    range.selectNodeContents(node);
+    const right = Math.max(...[...range.getClientRects()].map((r) => r.right));
+    if (right > box.right + 1.5 && getComputedStyle(column).overflowX === 'visible') say(column, `${Math.round(right - box.right)} px outside`);
+    for (const m of node.data.matchAll(/(?<![^\\s("“‘–])\\p{L}{3,14}(?![^\\s.,;:!?)"”’–…])/gu)) {
+      range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
+      const parts = [...range.getClientRects()].filter((r) => r.width);
+      if (new Set(parts.map((r) => Math.round(r.top))).size > 1 && parts.reduce((all, r) => all + r.width, 0) < room - 2) say(own, `"${m[0]}" in pieces`);
+    } }
+  return [...out.values()]; }"""
 
 # The name at the top and the Menu button, each as it is drawn: how far they overlap, or null while they don't. True when one isn't there.
 TOUCHING = """() => { const [name, button] = ['.menu .wordmark', '.menu summary'].map((s) => document.querySelector(s).getBoundingClientRect());
@@ -138,7 +164,7 @@ class Accessibility(Checks):
 
     def one_page(self, name: str, path: str, setup: dict, session: str | None) -> None:
         self.where = name
-        found, wide, nameless, wider, uneven, enlarged, small, cramped = [], {}, [], {}, [], None, [], []
+        found, wide, nameless, wider, uneven, enlarged, crushed, small, cramped = [], {}, [], {}, [], {}, {}, [], []
         for width in WIDTHS:
             p = self.open(width, path, setup, session)
             found += [f"{width}, {f}" for f in self.rules(p)]
@@ -146,10 +172,22 @@ class Accessibility(Checks):
             uneven += [f"{width}: {u}" for u in p.evaluate(UNEVEN)]
             if width == "desktop":
                 keys = self.tabbing(p)
+                for w, size in ((1280, "200%"), (768, "150%")):
+                    p.set_viewport_size({"width": w, "height": 900})
+                    p.evaluate(TEXT_SIZE, size)
+                    print("WIDTH", name, w, size, p.evaluate(TOO_WIDE), flush=True)
+                p.evaluate(TEXT_SIZE, "")
+                p.set_viewport_size({"width": 1280, "height": 900})
             else:
                 p.evaluate(SIZES)
-                p.evaluate(TEXT_SIZE, "200%")
-                enlarged, small, cramped = p.evaluate(TOO_WIDE), p.evaluate(STILL_SMALL), p.evaluate(CRAMPED)
+                for size in ENLARGED:
+                    p.evaluate(TEXT_SIZE, size)
+                    for w in (WIDTHS["phone"][0], NARROW[0]):
+                        p.set_viewport_size({"width": w, "height": WIDTHS["phone"][1]})
+                        for seen, look in ((enlarged, TOO_WIDE), (crushed, CRUSHED)):
+                            if over := p.evaluate(look):
+                                seen[f"{w} px, {size}"] = over[:6]
+                small, cramped = p.evaluate(STILL_SMALL), p.evaluate(CRAMPED)
                 p.evaluate(TEXT_SIZE, "")
             for font, past in (("own", wide), ("wider", wider)):
                 if font == "wider" and not p.evaluate(WIDER):
@@ -163,7 +201,8 @@ class Accessibility(Checks):
         self.check("axe finds nothing, in light and dark, on a desktop and a phone", found == [], found[:8])
         self.check("nothing is wider than the screen, from 320 px", wide == {}, wide)
         self.check("nor with a font a tenth wider", wider == {}, wider)
-        self.check("nor on a phone with text at 200%", enlarged is None, enlarged)
+        self.check("nor on a phone with text at 150 and 200%", enlarged == {}, enlarged)
+        self.check("where no text is crushed beside something", crushed == {}, crushed)
         self.check("where all text grows with it", small == [], [len(small), *small[:4]])
         self.check("and a tag on two lines can be read", cramped == [], cramped[:4])
         self.check("page numbers are as wide as their list", uneven == [], uneven[:4])
@@ -187,6 +226,7 @@ class Accessibility(Checks):
         p.wait_for_function("document.getElementById('menu').open", timeout=5000)
         self.check("the menu opens again when a phone page gets room for it", p.locator(".menu ol a").first.is_visible())
         p.context.close()
+
     def the_header(self) -> None:
         """The name and the Menu button beside each other, at the ordinary size and with text at 200% (#660)."""
         self.where = "every page"

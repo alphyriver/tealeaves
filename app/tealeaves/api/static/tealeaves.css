@@ -55,7 +55,7 @@ body { margin: 0; overflow-wrap: break-word;  /* a long name or address breaks b
 .menu a.entry:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
 .menu summary { display: none; }
 
-main { padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem; min-width: 0; border-left: 1px solid var(--vein); }
+main { container: page / inline-size; padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem; min-width: 0; border-left: 1px solid var(--vein); }
 main > * { max-width: var(--measure); }
 main > .pg { max-width: var(--page); }  /* page numbers are as wide as their list (#384) */
 main > .transcript + .pg { max-width: var(--measure); }
@@ -154,7 +154,7 @@ label { cursor: pointer; }
 .register .controls { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
 .profile .standfirst { font: 1.4375rem/1.6 var(--serif); font-variation-settings: "opsz" 24; margin: 1.375rem 0 0.75rem; }
 .profile .standfirst b { font-weight: 600; }
-.traits { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.25rem 2rem; margin: 0 0 1rem; }
+.traits { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); gap: 0.25rem 2rem; margin: 0 0 1rem; }
 .trait { display: flex; justify-content: space-between; border-bottom: 1px dotted var(--vein); padding: 0.3rem 0; font-family: var(--serif); }
 .trait .score { font: 0.85rem var(--sans); color: var(--ink-soft); }
 .loops { list-style: none; padding: 0; }
@@ -350,7 +350,7 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .register .strip .controls { margin-left: auto; }
 .register:not(table) { border-top: 1px solid var(--ink); }
 .register .drift { grid-column: 1; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--hojicha); font-weight: 600; }
-.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(10.625rem, 1fr)); border-top: 1px solid var(--ink); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10.625rem, 100%), 1fr)); border-top: 1px solid var(--ink); }
 .steps li { padding: 0.85rem 1rem 1rem 0.75rem; border-right: 1px dotted var(--vein); }
 .steps li.busy { background: var(--paper-deep); }
 .steps .stepno { font-size: 0.8rem; color: var(--ink-soft); margin: 0; }
@@ -1139,3 +1139,57 @@ td.pick { width: 3rem; padding-right: 0; }
 .demo-route ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
 .demo-route li { padding: 0.2rem 0; }
 .tag.example { border-style: dashed; vertical-align: 1px; white-space: nowrap; }
+
+/* Enlarged text (#660). A page's width is counted in its text's own size here, so these hold for a phone with text at 150%
+   or more and never at the ordinary size: 320 px are 17.5rem of page then. What stands beside something goes under it. */
+@container page (max-width: 17rem) {
+  .attention, .ask, .register li, .register li:has(.strip), .lifelog li, .transcript li, .settings .kv, .settings .facts dl,
+  .masthead:has(> .avatar), .checkcounts > label { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .register .controls, .register .strip { grid-column: 1; grid-row: auto; }
+  .register .strip { justify-self: stretch; }
+  .settings .facts dl { gap: 0; }
+  .settings .facts dd { margin-bottom: 0.4rem; }
+  /* a person of a list: the box and the picture on a line of their own */
+  .register li:has(> .avatar), .register.picks li:has(> .avatar) { grid-template-columns: 48px minmax(0, 1fr); }
+  .register li > .avatar { grid-column: 1; grid-row: auto; }
+  .register.picks li > .avatar { grid-column: 2; }
+  .register.picks li > .box { grid-column: 1; grid-row: auto; }
+  .register li > .avatar ~ .who, .register li > .avatar ~ .about, .register li > .avatar ~ .drift, .register li > .avatar ~ .strip,
+  .register.picks li > .avatar ~ .who, .register.picks li > .avatar ~ .about, .register.picks li > .avatar ~ .drift,
+  .register.picks li > .avatar ~ .strip { grid-column: 1 / -1; }
+  /* a fact's value under its name */
+  table.facts, table.facts tbody, table.facts tr, table.facts th, table.facts td { display: block; width: auto; }
+  table.facts th { padding: 0.5rem 0 0; border: 0; }
+  table.facts td { padding: 0 0 0.5rem; }
+  /* a row's action under the row */
+  table:has(td.acts) tr, table.sent tr { grid-template-columns: minmax(0, 1fr); }
+  table:has(td.acts) td.acts, .chatlist.picks td.acts, table:has(td.acts):not(.chatlist) td.acts { flex-flow: row wrap; justify-content: flex-start;
+    align-items: center; grid-column: 1 / -1; grid-row: auto; align-self: start; margin-top: 0.3rem; text-align: left; }
+  table.sent td.tagged { grid-column: 1; grid-row: auto; }
+  .chatlist.picks tr { grid-template-columns: 44px minmax(0, 1fr); }
+  .chatlist.picks td.acts { grid-column: 2; }
+  .chatlist .acts > .muted { max-width: none; }
+  .chatlist .pulls .switch { flex-direction: row; gap: 0.6rem; }
+  .settings table.accounts td.acts form { flex-direction: row; flex-wrap: wrap; }
+  .chatlist .acts, .chatlist .kind, .chatlist .when, .token-table td:nth-child(2), .token-table .acts, .everyone-table .acts, table.runs td.acts,
+  td.when, .sent .when, .asked .state { white-space: normal; }
+  .revoke form { margin-left: 0; }
+}
+@container page (max-width: 11rem) {  /* twice the size on a phone: a picture, a number and a box stand over their words */
+  td.name:has(> .avatar), table:has(td.acts) td.name:has(> .avatar), table.stacks td.name:has(> .avatar) { padding-left: 0; }
+  td.name > .avatar, table.stacks td.name > .avatar { position: static; display: flex; margin-bottom: 0.25rem; }
+  .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: 0; }
+  .chatlist.picks tr, table.stacks.picks tr, .numbered li { grid-template-columns: minmax(0, 1fr); }
+  .chatlist.picks td, .chatlist.picks td.pick, .chatlist.picks td.acts, table.stacks.picks td, table.stacks.picks td.pick { grid-column: 1; grid-row: auto; }
+}
+@media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
+  @container page (max-width: 24rem) {
+    table { display: block; overflow-x: auto; }
+    .attention, .ask, .register li, .register li:has(.strip), .register li:has(> .avatar), .register.picks li:has(> .avatar), .lifelog li,
+    .asked li, .ov-row, .ov-who, .ov-who li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+    .register .controls, .register .strip, .register li > :is(.avatar, .box), .register.picks li > :is(.avatar, .box),
+    .register li > .avatar ~ :is(.who, .about, .drift, .strip), .register.picks li > .avatar ~ :is(.who, .about, .drift, .strip) { grid-column: 1; grid-row: auto; }
+    .register .strip { justify-self: stretch; }
+    button, a.button-link { white-space: normal; }
+  }
+}
