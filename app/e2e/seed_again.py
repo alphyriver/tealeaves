@@ -8,6 +8,7 @@ from psycopg import sql
 SEED: dict = {}  # {table: (its columns, its rows as COPY writes them)}, and {"": where each sequence stood}
 
 NOTE = """
+DROP SCHEMA IF EXISTS e2e CASCADE;  -- of an earlier run on this database, with its triggers
 CREATE SCHEMA e2e;
 CREATE TABLE e2e.written (name text PRIMARY KEY);
 CREATE FUNCTION e2e.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -34,7 +35,7 @@ def seed_again() -> list[str]:
                 conn.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
                 with conn.cursor().copy(_copy(table, columns, "FROM STDIN")) as copy:
                     copy.write(rows)
-            conn.execute("DELETE FROM e2e.written")
+            conn.execute("DELETE FROM e2e.written WHERE name = ANY(%s)", (changed,))  # not one that the server noted just now
         for sequence, last in SEED[""].items():  # also one that a write which failed has moved on
             conn.execute("SELECT setval(%s::regclass, %s, %s)", (sql.Identifier(sequence).as_string(conn), last or 1, last is not None))
         return changed

@@ -73,6 +73,18 @@ def test_the_next_row_gets_the_number_it_would_have_got(conn, seed):
     assert add() == 4
 
 
+@needs_db
+def test_another_run_on_the_same_database_keeps_the_seed_it_finds(conn, seed):
+    again.SEED.clear()
+    conn.execute("INSERT INTO settings (key, value) VALUES ('c', '3')")
+    conn.commit()
+    now = _all(conn)
+    assert again.seed_again() == [] == again.seed_again()
+    conn.execute("DELETE FROM settings")
+    conn.commit()
+    assert again.seed_again() == ["settings"] and _all(conn) == now
+
+
 def test_a_page_says_at_which_widths_it_has_a_picture():
     """The pages themselves need the seed, so this reads the file."""
     import re

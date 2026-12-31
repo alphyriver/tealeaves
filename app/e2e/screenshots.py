@@ -4,7 +4,7 @@
 
 Runs the web app in this process on the demo seed (tealeaves/demo.py), with Telegram stood in for, so the signed-in and
 signed-out Telegram states can both be shown. Fails if a page answers with an error or logs a script error. Writes one
-PNG per page and width, and index.md listing them with any page wider than the phone screen.
+PNG per page and width (unless another page's shows the same), and index.md listing them with any page wider than the phone screen.
 """
 from __future__ import annotations
 
@@ -782,8 +782,7 @@ def _mcp_port(port: str | None) -> None:
 
 def _no_model(on: bool) -> None:
     """An install that never had a language model (#586), with an export that said who you are: everything a model made is
-    deleted, and the worker's records are those of one that finds no model server. Nothing brings that back, so the pages
-    with it come last."""
+    deleted, and the worker's records are those of one that finds no model server."""
     if not on:
         return
     from tealeaves import config as cfg, db, health
@@ -886,7 +885,8 @@ def _person_id(name: str) -> int:
 
 
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
-    """(name, path, setup): every page, plus the states 0.6.1 changed."""
+    """(name, path, setup): every page, plus the states 0.6.1 changed. "pictures" in a setup: the widths at which the page has a
+    picture, where another page's shows the same at the other one."""
     from tealeaves.metrics import push
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     little = _person_id("Hannah Lee")  # someone with little on their page (#225)
