@@ -81,11 +81,11 @@ def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
                         "can't tell where that model runs. If it is outside your network, what it read can't be called "
                         "back from here."))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
-        out.append(Left("outside", "What was already sent to an outside model, with stand-ins in place of names. It "
+        out.append(Left("outside", "What was already sent to an outside model, with stand-ins for the names the app found. It "
                                    "can't be called back from here."))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'mcp'"):
-        out.append(Left("apps", "What a connected AI client already read, with stand-ins in place of names. It can't be "
-                                "called back from here."))
+        out.append(Left("apps", "What a connected AI client already read, with stand-ins for the names the app found. It "
+                                "can't be called back from here."))
     if person or people:
         who = "them" if person else "the people deleted with this chat"
         out.append(Left("mentions", f"Other people's messages that mention {who}, and what was made from those messages."))

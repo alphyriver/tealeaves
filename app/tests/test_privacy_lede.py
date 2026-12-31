@@ -58,7 +58,7 @@ def test_send_without_asking_and_stand_ins_are_said_plainly(conn, key):
 
 
 HOME_ASK = "It also answers your questions on Ask, which never go to an outside model."
-AWAY = "so it reads your chats, and your questions on Ask, with stand-ins in place of real names."
+AWAY = "so it reads your chats, and your questions on Ask, with stand-ins for the names the app finds."
 WAITS = ("Text for your own model doesn't wait for every check, only for the name finder and the name model to work where they "
          "are switched on. A name that the app doesn't know can be missed.")
 
@@ -89,9 +89,11 @@ def test_the_checks_page_says_what_your_own_model_reads_and_where(conn, key, mon
     ("lan", "Your own model answers on your network from the conversation summaries, and names the conversations it used. "
             "Nothing is sent to an outside model."),
     ("outside", "Your own model answers from the conversation summaries, and names the conversations it used. It counts as "
-                "outside your network, so it reads your question and the summaries with stand-ins in place of real names."),
+                "outside your network, so it reads your question and the summaries with stand-ins for the names the "
+                "app finds, and one can be missed."),
     ("unknown", "Your own model answers from the conversation summaries, and names the conversations it used. The app can't "
-                "tell where it runs, so it reads your question and the summaries with stand-ins in place of real names.")])
+                "tell where it runs, so it reads your question and the summaries with stand-ins for the names the "
+                "app finds, and one can be missed.")])
 def test_the_ask_page_says_where_a_question_goes(conn, key, monkeypatch, place, says):
     from tealeaves.privacy import gate
     monkeypatch.setattr(gate, "reader_place", lambda c: place)
@@ -126,3 +128,23 @@ def test_the_demo_says_that_no_model_reads(conn, key, monkeypatch):
 def test_the_mcp_link_says_it_reloads():
     page = (TEMPLATES / "apps.html").read_text()
     assert ">Reload to check again</a>" in page and "Check again now" not in page
+
+
+# ---------- no promise that the checks can't keep (#643) ----------
+
+def test_nothing_says_that_no_name_ever_goes_out():
+    """The checks can miss a name, so no text of the app or the docs says that an outside model or an app never gets one."""
+    app = pathlib.Path(__file__).parents[1]
+    texts = [*(app / "tealeaves").rglob("*.html"), *(app / "tealeaves").rglob("*.py"), app.parent / "README.md",
+             *(p for p in (app.parent / "docs").rglob("*.md") if "history" not in p.parts)]
+    promise = re.compile(r"stand-ins[^.]{0,30},?\s+(?:and\s+)?never\s+(?:real\s+)?names\b|stand-ins[^.]{0,20}\s+in\s+place\s+of\s+(?:every\s+)?names?\b")
+    says = {p.name for p in texts if promise.search(re.sub(r'"\s*\n\s*f?"', "", p.read_text()))}
+    assert not says
+
+
+@needs_db
+@pytest.mark.parametrize("path", ["/apps", "/requests/checks"])
+def test_the_short_line_links_to_what_can_be_missed(conn, key, path):
+    assert "/docs/reference/privacy.md#known-limits" in _page(path)
+    docs = pathlib.Path(__file__).parents[2] / "docs" / "reference" / "privacy.md"
+    assert "\n### Known limits\n" in docs.read_text()

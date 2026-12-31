@@ -368,8 +368,7 @@ def test_a_place_that_isnt_known_makes_none_again_by_itself(conn, gateway, chat,
     monkeypatch.setattr(gate, "reader_surely_outside", lambda c: False)
     said = _words(_client().post("/settings/models/again").text)
     assert "The app can't tell where your own model runs, so it reads stand-ins for the names the app finds, and " \
-        "one can be missed. If that is outside your " \
-           "network, each request can cost money." in said
+           "one can be missed. If that is outside your network, each request can cost money." in said
     assert "Keep the summaries as they are" in _page("/status")
     conn.execute("UPDATE findings SET model = 'local-reader+stand-ins' WHERE id > (SELECT min(id) FROM findings)")
     conn.commit()
