@@ -8,7 +8,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, telegram_account as tg
+from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, search_index, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import chats_page, demo_off
@@ -114,11 +114,14 @@ def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
     if row:
         pid = row[2] if row[1] == "telegram" else None
         if choice == "out":
-            chat_store.keep_out(conn, row[0])
+            if not chat_store.keep_out(conn, row[0]):
+                return False
         elif row[3]:
             chat_store.let_in(conn, row[0])
-    elif choice == "out" and chat_store.keep_out_unstored(conn, pid) is None:
-        return False
+    elif choice == "out":
+        made = chat_store.keep_out_unstored(conn, pid)
+        if made is None or not chat_store.keep_out(conn, made):
+            return False
     if pid is not None and choice != "in":  # including a chat again leaves its switch as it was
         found = conn.execute("SELECT 1 FROM telegram_dialogs WHERE platform_chat_id = %s", (pid,)).fetchone()
         if found:
@@ -140,14 +143,16 @@ def _choose_picked(conn, c, choice: str, keys: list[str]) -> dict:
     if choice == "night":
         done = [r for r in found if r["switch"]]
     elif choice == "in":
-        for r in out:
-            chat_store.let_in(conn, r["id"])
+        chat_store.let_in_all(conn, [r["id"] for r in out])
     elif choice == "out":
-        for r in found:
-            if r["id"] is None:
-                chat_store.keep_out_unstored(conn, r["pid"])
-            else:
-                chat_store.keep_out(conn, r["id"])
+        # First those without a row, as an import that is storing one of them for the first time is waited for
+        ids = {r["key"]: r["id"] for r in found if r["id"] is not None}
+        for r in sorted((r for r in found if r["id"] is None), key=lambda r: r["pid"]):
+            ids[r["key"]] = chat_store.keep_out_unstored(conn, r["pid"])
+        now_out = set(chat_store.keep_out_all(conn, [i for i in ids.values() if i is not None]))
+        done = [r for r in found if ids[r["key"]] in now_out]
+        lost += len(found) - len(done)
+        found = done
     if choice != "in":
         tg.set_pull(conn, [r["pid"] for r in done if r["pullable"]], choice == "night",
                     c.get("import.platforms.telegram.selection") or "ask")
@@ -214,10 +219,12 @@ def chats_new_chats(answer: str = Form(...)):
 def include_person(pid: int, place: CameFrom):
     """Let someone you kept out back in, from the list of people kept out."""
     with db.tx() as conn:
+        chat_store.hold_words(conn)
         row = conn.execute("""UPDATE persons SET excluded = false WHERE id = %s AND forgotten_at IS NULL
                               RETURNING display_name""", (pid,)).fetchone()
         if row:
             jobs.enqueue(conn, "rollups", {}, priority=30)
+            search_index.queue(conn)
     return _chats_back(place | {"show": "out"}, msg="Included again. " + readiness.figures("The figures count them from the next update.") if row else "That person can't be included again.")
 
 
@@ -305,11 +312,14 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         limit = int(c.get("filters.group_size_limit") or 50)
+        chat_store.hold_people(conn)
         conn.execute(
             """UPDATE chats SET member_count = %s, member_count_source = 'confirmed', size_confirm_needed = false,
                       skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s
                                             WHEN skipped_reason LIKE 'group\\_size>%%' THEN NULL
                                             ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
+        chat_store.hold_words(conn)
         jobs.enqueue(conn, "rollups", {}, priority=30)
+        search_index.queue(conn)
     return _chats_back(place)

@@ -274,6 +274,8 @@ def merge_selected_now(id: list[str] = Form([]), keep: int = Form(0), name: str 
     except (LookupError, ValueError):  # someone changed since the page was drawn: nothing is merged, look again
         return RedirectResponse("/people/merge?" + urlencode({"id": ids, "back": back, "changed": 1}, doseq=True),
                                 status_code=303)
+    except chat_store.Busy:
+        return RedirectResponse("/people?error=" + quote_plus(chat_store.NOT_MERGED), status_code=303)
     left = push.forget_people(c, res["gone"], "the merged people's old figures")
     return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]], msg=left.strip()), status_code=303)
 
@@ -551,6 +553,9 @@ def merge_people(pid: int, other: int, name: str = Form("")):
             res = people_merge.merge_all(conn, (keep, gone), keep, name or None)
         except (LookupError, ValueError):
             return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
+        except chat_store.Busy:
+            conn.rollback()
+            return _go(f"/people/{pid}/merge?error=" + quote_plus(chat_store.NOT_MERGED), "/people")
     left = push.forget_people(c, [gone], "the merged person's old figures")
     again = f"Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
     msg = f"Merged into {res['name']}. {readiness.figures(again)}"

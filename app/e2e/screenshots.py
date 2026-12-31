@@ -21,11 +21,16 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import clock
+from . import clock, opened
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
 OTHER_KEY: list[str] = []  # the stand-in of the find that _other_key saved
+
+# Text at twice its size (#646), as someone sets it in a browser: the page keeps its width and rem grows. True once
+# the page is drawn that way, or drawn as before when there is no size.
+TEXT_SIZE = """(size) => { document.documentElement.style.fontSize = size;
+  return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(true)))); }"""
 
 
 def _secrets(folder: Path) -> None:
@@ -1166,6 +1171,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("sign-in-wrong", "/sign-in?error=wrong", {"session": None}),
         ("signed-out", "/sign-in?out=1", {"session": None, "oidc": True}),
         ("signed-out-banner", "/people", {"banner": True}),
+        ("people-large-text", "/people", {"text": "200%"}),  # as someone sets it in a browser (#660)
+        ("sign-in-large-text", "/sign-in", {"session": None, "text": "200%"}),
+        ("settings-models-large-text", "/settings/models", {"models": "test-failed", "text": "200%"}),
         ("waiting", "/waiting", {"session": "waiting"}),
         ("settings-signin", "/settings/signin", {"oidc": True}),
         ("settings-signin-dark", "/settings/signin", {"oidc": True, "dark": True}),
@@ -1282,7 +1290,9 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
 
 
 def arrange(page, setup: dict) -> None:
-    """What a reader did on the page before it is shown: rows selected, a fold opened, a form sent."""
+    """What a reader did on the page before it is shown: rows selected, a fold opened, a form sent, the text enlarged."""
+    if setup.get("text"):
+        page.evaluate(TEXT_SIZE, setup["text"])
     if setup.get("banner"):  # the session ended while the page was open (session.js)
         page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
     for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
@@ -1302,7 +1312,7 @@ def arrange(page, setup: dict) -> None:
         page.fill(field, value)
     if setup.get("press"):  # a form sent, for the page that comes back
         page.click(setup["press"])
-        page.wait_for_load_state("networkidle")
+        opened.settle(page)
 
 
 def shoot(page, path: Path, part: tuple[str, int] | None = None) -> None:
@@ -1352,20 +1362,20 @@ def main(argv=None) -> int:
                 if who:
                     context.add_cookies([{"name": "tl_session", "value": sessions[who],
                                           "url": f"http://127.0.0.1:{port}"}])
-                page = context.new_page()
+                page = opened.follow(context.new_page())
                 errors = []
                 page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
                 if not {"answers", "press"} & setup.keys():  # the browser logs a refusal, here asked for, as an error of its own
                     page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
-                res = page.goto(f"http://127.0.0.1:{port}{path}", wait_until="networkidle")
+                res = opened.go(page, f"http://127.0.0.1:{port}{path}")
                 status = res.status if res else 0
                 arrange(page, setup)
                 if status != setup.get("answers", 200):
                     problems.append(f"{name} ({width_name}): HTTP {status}")
-                problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 shoot(page, out / file, setup.get("part"))
+                problems += [f"{name} ({width_name}): {e}" for e in errors]
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()
