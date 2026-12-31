@@ -75,18 +75,18 @@ def test_direct_chat_html(tmp_path):
     assert by_id["105"].sender_name == "Bob Lim" and by_id["105"].media_type == "sticker"
 
 
-def test_group_chat_uses_me_names(tmp_path):
-    chats, me_id = telegram_html.parse_html_export(_write(tmp_path / "g", {"messages.html": GROUP}), TZ, ["Bob  Lim"])
-    assert chats[0].kind == "group" and chats[0].member_count == 3
-    assert me_id == "name:Bob Lim"
+def test_a_group_shows_nobody_as_you(tmp_path):
+    chats, others = telegram_html.parse_html_export(_write(tmp_path / "g", {"messages.html": GROUP}), TZ)
+    assert chats[0].kind == "group" and chats[0].member_count == 3 and others == []
 
 
-def test_full_account_html_infers_owner_from_direct_chats(tmp_path):
+def test_full_account_html_shows_the_other_sender_of_direct_chats(tmp_path):
     root = tmp_path / "Export"
     _write(root / "chats" / "chat_001", {"messages.html": DIRECT_P1})
     _write(root / "chats" / "chat_002", {"messages.html": GROUP})
-    chats, me_id = telegram_html.parse_html_export(root, TZ)
-    assert sorted(c.kind for c in chats) == ["direct", "group"] and me_id == "name:Bob Lim"
+    chats, others = telegram_html.parse_html_export(root, TZ)
+    direct = next(c for c in chats if c.kind == "direct")
+    assert sorted(c.kind for c in chats) == ["direct", "group"] and others == [(direct.title, "Bob Lim")]
 
 
 def _zip(path: Path, files: dict[str, bytes]) -> Path:

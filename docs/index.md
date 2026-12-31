@@ -57,6 +57,7 @@ You should see "Export saved." The importer picks the file up within a minute.
 Open **Chats** and select the import under **Recent imports**. When it is done, the page should show how many
 messages were added and, under **Who you are**, your own name.
 If that part is missing, nobody was recognised as you yet: upload a chat in which you wrote too.
+A later export from another account doesn't change who you are: its page [asks](guides/importing.md#an-export-from-another-account).
 [Someone else was taken as you](guides/importing.md#if-someone-else-was-taken-as-you) says what to do if it is another name.
 
 ## Step 8: Open the person

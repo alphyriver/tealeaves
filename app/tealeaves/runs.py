@@ -558,6 +558,8 @@ def person_route(conn, job: str, pid: int) -> str | None:
     if not row:
         return None
     cfg.upgrade_old_names(row[0])  # a run from before #203 names the outside route by its old value
+    if (on := cfg.get_path(row[0], "analysis.outside.enabled")) is not None:
+        cfg.set_path(row[0], "analysis.outside.enabled", bool(on))  # until #657, any value such as 1 or a text was a yes
     return cfg.route(cfg.Config(row[0]), job)
 
 

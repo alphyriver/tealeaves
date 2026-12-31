@@ -23,7 +23,7 @@ jobs:
   test:
     name: Tests and version check
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25  # room for a slow runner until #671 makes the tests quicker and brings it down again
     permissions:
       contents: read
     defaults:

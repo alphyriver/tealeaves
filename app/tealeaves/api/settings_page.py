@@ -228,6 +228,16 @@ def submitted(f: Field, form: Any) -> str | None:
     return raw
 
 
+def to_save(c: cfg.Config, f: Field, val: Any, now: Any, form: Any) -> bool:
+    """Whether to save what a page held for a control. For a switch that lets chats in, only when it was changed on that page, or
+    couldn't be read there: a page that was open since before config.yaml changed would undo that (#655). One that doesn't say
+    how the box was shown can only make such a switch stricter then."""
+    shown = form.get(f"{f.key}.shown") if f.key in cfg.KEEPS_OUT else None
+    if shown:
+        return shown == "unread" or val != (shown == "on")
+    return not val if unread(c, f) else val != now
+
+
 def words(f: Field, value: Any) -> str:
     """A stored value in the words the page uses for it."""
     if f.kind == "bool":
@@ -257,11 +267,25 @@ def current(c: cfg.Config, f: Field) -> Any:
     if f.key.removeprefix("analysis.routes.") in cfg.CHECK_JOB_TYPES:
         return "mcp" if c.get(f.key) == "mcp" else "none"  # unset, or anything else, is off
     v = c.get(f.key)
-    if f.kind == "bool" and f.key in cfg.KEEPS_OUT:  # one that can't be read isn't ticked, and saving the page leaves it (#647)
-        return v is True
+    if f.kind == "bool" and f.key in cfg.KEEPS_OUT:  # one that can't be read isn't ticked (#647)
+        return v is True and not unread(c, f)
     if f.key == "anonymiser.dates":
         return "relative" if v == "relative" else "exact"
     return v
+
+
+def unread(c: cfg.Config, f: Field) -> cfg.Unread | None:
+    """What stops imports because of this switch: its value or its name can't be read. Its box is shown unticked, and saving
+    the page stores that, as nothing else on it would (#655)."""
+    return next((u for u in c.unread if f.key == u.looks_like or f.key in u.keys), None) if f.kind == "bool" else None
+
+
+def unread_elsewhere(c: cfg.Config) -> bool:
+    """Whether anything stops imports that no row of Importing says, such as a filters: that is there twice."""
+    here = {f.key for f in FIELDS.values() if unread(c, f)}
+    if misread(c.get("filters.history_from")):
+        here.add("filters.history_from")
+    return any(({u.looks_like} if u.looks_like else set(u.keys)) - here for u in c.unread)
 
 
 def misread(start_date: Any) -> bool:
@@ -463,7 +487,7 @@ def changed_here(c: cfg.Config, yaml: dict, sources: dict, section: Section) -> 
     from it. A key the server's environment sets isn't listed: the environment wins over both."""
     base = cfg.Config(yaml)
     return {f.key: current(base, f) for row in section.rows for f in row.fields
-            if sources.get(f.key) == "ui" and f.key not in c.env and current(base, f) != current(c, f)}
+            if sources.get(f.key) == "ui" and f.key not in c.env and not unread(c, f) and current(base, f) != current(c, f)}
 
 
 def names_gone(c: cfg.Config, changes: dict[str, Any]) -> list[str]:

@@ -19,7 +19,7 @@ import json
 import logging
 import re
 
-from . import chats, config as cfg, db, follow_ups, jobs, photos
+from . import ask, chats, config as cfg, db, follow_ups, jobs, photos
 from .privacy import own_names
 
 log = logging.getLogger(__name__)
@@ -188,24 +188,27 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
     return {"kept": keep, "gone": gone, "messages": moved, "name": kept_name, "rebuild": tracked}
 
 
-def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dict | None:
+def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: str = "sure") -> dict | None:
     """Your own account id, once known, belongs to you. If an earlier import made it someone else (an export
     without the owner's id, before me.telegram_user_id was set), that person was you all along: their messages
-    become yours (is_me), their handles, names, life events and the follow-ups you saved move to you, and the person is deleted.
+    become yours (is_me), their handles, names, life events and the follow-ups you saved move to you, and the person is deleted,
+    with your questions about them on Ask.
 
     The conversations those messages sit in had you as someone else, so their summaries are deleted and the
-    chats are queued to be grouped and summarised again; the counted figures are rebuilt. Returns what moved,
+    chats are queued to be grouped and summarised again; the counted figures are rebuilt. how: by what the id is known to
+    be yours (handles.yours, own_accounts.py). Each message that moves keeps the handle it became yours by, and so does each
+    handle of theirs, as a merged person has several: for taking all of it back later (#547). Returns what moved,
     or None when there was nothing to claim (no such handle, already yours, or a forgotten person's)."""
-    row = conn.execute("SELECT person_id FROM handles WHERE platform = %s AND platform_user_id = %s",
+    row = conn.execute("SELECT person_id, id FROM handles WHERE platform = %s AND platform_user_id = %s",
                        (platform, platform_user_id)).fetchone()
     if row is None or row[0] == me:
         return None
-    gone = row[0]
+    gone, handle = row
     g = _person(conn, gone)
     if g is None or g[7] is not None:  # a forgotten person's handle stays theirs: nothing of it may come back
         log.warning("your account id belongs to a forgotten person; left as it is")
         return None
-    p = {"me": me, "g": gone}
+    p = {"me": me, "g": gone, "h": handle, "how": how}
 
     chat_ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT chat_id FROM messages WHERE sender_person_id = %(g)s ORDER BY chat_id", p).fetchall()]
@@ -218,7 +221,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dic
         conn.execute("DELETE FROM embeddings WHERE scope = 'session' AND ref_id = ANY(%s)", (session_ids,))
 
     moved = conn.execute(
-        "UPDATE messages SET sender_person_id = %(me)s, is_me = true WHERE sender_person_id = %(g)s", p).rowcount
+        "UPDATE messages SET sender_person_id = %(me)s, is_me = true, sent_as = %(h)s WHERE sender_person_id = %(g)s", p).rowcount
     conn.execute(
         """INSERT INTO chat_members (chat_id, person_id, first_seen, last_seen)
            SELECT chat_id, %(me)s, first_seen, last_seen FROM chat_members WHERE person_id = %(g)s
@@ -226,7 +229,8 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dic
                first_seen = LEAST(chat_members.first_seen, EXCLUDED.first_seen),
                last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""", p)
     conn.execute("DELETE FROM findings WHERE person_id = %(g)s AND kind = ANY(%(r)s)", p | {"r": list(_REBUILT)})
-    for sql in ("UPDATE handles SET person_id = %(me)s WHERE person_id = %(g)s",
+    ask.forget_person(conn, gone, [])
+    for sql in ("UPDATE handles SET person_id = %(me)s, yours = %(how)s, came_with = %(h)s WHERE person_id = %(g)s",
                 "UPDATE chats SET counterpart_person_id = %(me)s WHERE counterpart_person_id = %(g)s",
                 "DELETE FROM chat_members WHERE person_id = %(g)s",
                 """UPDATE sessions SET initiator_person_id = %(me)s, initiator_is_me = true

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups, models, readiness, words as vocab
+from .. import check_status, db, eligible, follow_ups, models, own_accounts, readiness, words as vocab
 from .. import telegram_account as tg
 from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
@@ -65,6 +65,12 @@ def waiting(conn, c, now: datetime) -> list[dict]:
         rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to the outside model "
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
                      "href": "/requests#waiting", "action": "Review requests", "primary": True})
+    if asked := own_accounts.open_questions(conn):  # your figures leave their messages out until you answer (#550)
+        one = asked[0]["name"] if len(asked) == 1 else None
+        rows.append({"key": "whose", "text": f"{len(asked):,} senders in exports you uploaded may be you." if not one else
+                     f"{asked[0]['called']} wrote in an export you uploaded, and that is one of your names. Is that you?" if asked[0]["in_group"] else
+                     f"An export you uploaded is from {one}. Is that also you?",
+                     "href": f"/import/whose/{asked[0]['id']}" if one else "/import#whose", "action": "Answer"})
     return rows
 
 

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tealeaves import config as cfg
+from tealeaves import own_accounts
 from tealeaves.importers import telegram_html as th
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -137,11 +138,13 @@ def test_an_export_with_no_pages_is_refused(tmp_path):
         th.parse_html_export(tmp_path, TZ)
 
 
-def test_owner_from_me_names_only_when_that_name_spoke(tmp_path):
-    root = _write(tmp_path / "club", {"messages.html": GROUP})
-    assert th.parse_html_export(root, TZ, ["Nobody Here", " Bo  Tan "])[1] == "name:Bo Tan"
-    assert th.parse_html_export(root, TZ, ["Nobody Here"])[1] is None
-    assert th.parse_html_export(root, TZ)[1] is None
+@needs_db
+@pytest.mark.parametrize("names, yours", [(["Nobody Here", " Bo  Tan "], ["name:Bo Tan"]), (["Nobody Here"], []), ([], [])])
+def test_owner_from_me_names_only_when_that_name_spoke(conn, tmp_path, names, yours):
+    c = cfg.Config.load(conn)
+    c.data["me"]["names"] = names
+    th.import_dir(conn, _write(tmp_path / "club", {"messages.html": GROUP}), c)
+    assert [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE yours = 'sure'")] == yours
 
 
 def test_export_hash_covers_every_page_and_its_place(tmp_path):
@@ -191,8 +194,11 @@ def test_an_html_group_without_your_name_is_imported_with_no_owner(conn, tmp_pat
     conn.commit()
     (root / "messages2.html").write_text(_page("Book club", _msg(310, "Ana Lee", "see you")))
     res = th.import_dir(conn, root, cfg.Config.load(conn))
-    assert res["owner_known"] and res["messages_new"] == 1
+    assert not res["owner_known"] and res["messages_new"] == 1  # a contact can have your name, so its page asks (#550)
+    conn.commit()
+    asked, = own_accounts.open_questions(conn)
     # Ana Lee is you: the messages stored before the setting become yours too (people_merge.claim_own_handle)
+    own_accounts.say_yes(conn, cfg.Config.load(conn), asked["id"], asked["shown"])
     assert sorted(r[0] for r in conn.execute("SELECT platform_message_id FROM messages WHERE is_me")) == \
         ["301", "304", "310"]
 

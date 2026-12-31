@@ -11,7 +11,8 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import auth, config as cfg, db, logs, runs, schedules, telegram_account as tg
+from ... import auth, chats as chat_store, config as cfg, db, logs, own_accounts, runs, schedules, telegram_account as tg
+from ...metrics import push
 from .. import import_report, overview, settings_page
 from .shared import _page_of, _paged, render
 from .status import _day_and_time, _problems
@@ -72,9 +73,45 @@ def one_import(request: Request, iid: int):
             return RedirectResponse("/import/history", status_code=303)
         i = found[0]
         r = import_report.view(conn, i["report"], cfg.tz(cfg.Config.load(conn)), i["source"] == "api")
-    return render(request, "import_one.html", i=i, r=r, took=runs.took(i["started_at"], i["finished_at"]),
+        asked = import_report.asked(conn, i["report"])
+        added = import_report.chats_of(conn, iid) if asked and asked["answer"] == "no" and not asked["in_group"] else None
+    return render(request, "import_one.html", i=i, r=r, asked=asked, added=added, took=runs.took(i["started_at"], i["finished_at"]),
                   stopped=(i["error"] or "").startswith("interrupted"), rows=import_report.SAME_NAME_ROWS,
                   already=max(0, i["messages_seen"] - i["messages_new"] - i["messages_updated"]))
+
+
+@router.get("/import/whose/{handle}", response_class=HTMLResponse)
+def whose_export(request: Request, handle: int):
+    """The question whether a sender is you (#550) on a page of its own, with what a yes joins and what goes with it."""
+    with db.tx() as conn:
+        q, iid = own_accounts.question(conn, handle), own_accounts.import_of(conn, handle)
+    if q is None or q["answer"] == "yes":
+        return RedirectResponse(f"/import/history/{iid}" if iid else "/import", status_code=303)
+    return render(request, "import_whose.html", q=q, iid=iid)
+
+
+@router.post("/import/whose/{handle}")
+def whose_export_is(handle: int, answer: str = Form(""), shown: str = Form("")):
+    """Your answer. A yes that takes more than this export's messages along is asked once more, on the page that says what,
+    and again when that has changed since the page was opened (shown)."""
+    joined, page = None, f"/import/whose/{handle}"
+    try:
+        with db.tx() as conn:
+            c = cfg.Config.load(conn)
+            q, iid = own_accounts.question(conn, handle), own_accounts.import_of(conn, handle)
+            back = f"/import/history/{iid}" if iid else "/import"
+            if q is None or q["answer"] == "yes" or answer not in ("yes", "no"):
+                return RedirectResponse(back, status_code=303)
+            if answer == "yes":
+                joined = own_accounts.say_yes(conn, c, handle, shown)
+            else:
+                own_accounts.say_no(conn, handle)
+    except own_accounts.Changed:  # the page says it as it is now
+        return RedirectResponse(page + ("?changed=1" if shown else ""), status_code=303)
+    except chat_store.Busy:
+        return RedirectResponse(f"{page}?{urlencode({'error': own_accounts.BUSY})}", status_code=303)
+    left = push.forget_people(c, [joined["gone"]], "that person's old figures") if joined else ""
+    return RedirectResponse(back + (f"?{urlencode({'msg': left.strip()})}" if left else ""), status_code=303)
 
 
 @router.get("/import/history/{iid}/names", response_class=HTMLResponse)
@@ -108,12 +145,13 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
         found = _problems(conn, tz)
         paused, unread = [p for p in found if p["kind"] in ("signed_out", "flood")], [p for p in found if p["kind"] == "unread"]
         pull_waiting = _pull_waiting(conn)
+        asked = own_accounts.open_questions(conn)
     nightly, next_pull = bool(c.get("import.platforms.telegram.api_pull")), schedules.next_pull(c, now)
     return render(request, "import.html", creds=tg.api_credentials() is not None, keys=tg.api_keys(), step=step,
                   account=account,
                   running=running, pulled=pulled, nightly=nightly, daily=settings_page.daily_time(schedules.pull_schedule(c)),
                   schedule=schedules.pull_schedule(c), next_pull=next_pull and schedules.when(next_pull, now), picked=picked, listed=listed, paused=paused, unread=unread,
-                  new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
+                  new_chats=new_chats, asked=asked, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 
 
 def _own_name_learned(conn, path: Path, suffix: str) -> bool:
