@@ -6,7 +6,8 @@
 # chat (e2e/switches.py, #343), and what a screen reader, a keyboard and a narrow phone need (e2e/accessibility.py, #163).
 # The docs website gets the same look, and may ask no other site for anything (e2e/docs_site.py, #380).
 # Each page starts from the demo's seed (e2e/seed_again.py), and e2e/alone.py checks that the order makes no difference (#597).
-# They run side by side (#461). The job Page screenshots passes when all of them did: the ruleset for main asks for it.
+# They run side by side (#461), those with the most pages in two shares (#597), and a pull request that changes only docs gets
+# the docs website's check alone. The job Page screenshots passes when all of them did: the ruleset for main asks for it.
 # Each run also commits PNGs to the repository tealeaves-screenshots, so a pull request can show them inline with links by
 # commit, and a clone of this repository doesn't download them (#436). The folder main has every picture. The folder pr-<N>,
 # or the branch's name, has only those that differ from main's, with a README that shows both side by side; the run's summary
@@ -26,12 +27,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  what:
+    name: What to look at
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      parts: ${{ steps.what.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2   # a pull request's merge commit and the commit of main it is on
+
+      - name: Only the docs, when a pull request changes nothing else
+        id: what
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          parts='["pictures-1", "pictures-2", "accessibility-1", "accessibility-2", "motion", "behaviour", "docs"]'
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)   # a file moved into docs is gone from where it was
+            if [ -n "$changed" ] && ! grep -qvE '^(docs/.*|[^/]*\.md)$' <<< "$changed"; then parts='["docs"]'; fi
+          fi
+          echo "parts=$parts" | tee -a "$GITHUB_OUTPUT"
+
   parts:
     name: "Browser: ${{ matrix.part }}"
+    needs: what
     strategy:
       fail-fast: false   # so one run shows everything there is to fix
       matrix:
-        part: [pictures, accessibility, behaviour, docs]
+        # <check>-<n> is the nth of two shares of its pages (#597). Save the screenshots needs the lists of both.
+        part: ${{ fromJSON(needs.what.outputs.parts) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -67,30 +96,31 @@ jobs:
       - name: Install the package and Playwright's Chromium
         run: |
           python -m pip install ".[e2e]"
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps --only-shell chromium
 
       - name: Take the screenshots
-        if: matrix.part == 'pictures'
+        if: startsWith(matrix.part, 'pictures-')
         env:
           EVENT: ${{ github.event_name }}
+          PART: ${{ matrix.part }}
         run: |
           # Which commit of main these pages have in them, to say so when main's own pictures are of another one. Written
           # first, as pictures are also saved when a page has a problem and this step fails.
           mkdir -p screenshots
           if [ "$EVENT" = pull_request ]; then git cat-file -p HEAD | awk '$1 == "parent" { print $2; exit }'
           elif [ "$GITHUB_REF" = refs/heads/main ]; then echo "$GITHUB_SHA"; fi > screenshots/main-commit.txt
-          python -m e2e.screenshots --out screenshots
+          python -m e2e.screenshots --out screenshots --share "${PART##*-}/2"
 
       - name: Check signing in with the password, and signing out
         if: matrix.part == 'behaviour'
         run: python -m e2e.sign_in --out screenshots
 
       - name: Check what moves on the pages, and that reduced motion stops it
-        if: ${{ !cancelled() && matrix.part == 'behaviour' }}  # also after one before it failed
+        if: matrix.part == 'motion'   # by itself, as it waits for pages that refresh
         run: python -m e2e.motion --out screenshots
 
       - name: Check selecting people and acting on them
-        if: ${{ !cancelled() && matrix.part == 'behaviour' }}
+        if: ${{ !cancelled() && matrix.part == 'behaviour' }}  # also after one before it failed
         run: python -m e2e.selection --out screenshots
 
       - name: Check the switch that pulls a chat, and the bar for several
@@ -102,7 +132,7 @@ jobs:
         run: python -m e2e.onpage --out screenshots
 
       - name: Get axe-core, the accessibility rules the next check runs in each page
-        if: matrix.part == 'accessibility'
+        if: startsWith(matrix.part, 'accessibility-')
         working-directory: ${{ runner.temp }}
         run: |
           npm pack --silent axe-core@4.14.1
@@ -110,8 +140,10 @@ jobs:
           tar -xzf axe-core-4.14.1.tgz package/axe.min.js
 
       - name: Check every page for screen readers, the keyboard and narrow phones
-        if: matrix.part == 'accessibility'
-        run: python -m e2e.accessibility --axe "$RUNNER_TEMP/package/axe.min.js" --out screenshots
+        if: startsWith(matrix.part, 'accessibility-')
+        env:
+          PART: ${{ matrix.part }}
+        run: python -m e2e.accessibility --axe "$RUNNER_TEMP/package/axe.min.js" --out screenshots --share "${PART##*-}/2"
 
       - name: Check that no page depends on the ones before it   # without a browser; here, as this part is the shortest
         if: matrix.part == 'docs'
@@ -132,16 +164,16 @@ jobs:
           python -m e2e.docs_site --site ../site --out screenshots
 
       - name: Keep main's picture where only a shade nobody can see differs
-        if: ${{ !cancelled() && matrix.part != 'accessibility' }}   # which takes no pictures
+        if: ${{ !cancelled() && !startsWith(matrix.part, 'accessibility-') }}   # which takes no pictures
         continue-on-error: true   # it only tidies: no page is wrong when it can't
         run: python -m e2e.unchanged --out screenshots
 
       - name: List them in the job summary   # folded, as the job that saves them lists the ones that changed
-        if: ${{ !cancelled() && matrix.part == 'pictures' }}
+        if: ${{ !cancelled() && startsWith(matrix.part, 'pictures-') }}
         run: |
-          [ -f screenshots/index.md ] || exit 0
+          [ -n "$(ls screenshots/index-*.md 2>/dev/null)" ] || exit 0
           { printf '<details><summary>Every page this run took a picture of</summary>\n\n'
-            cat screenshots/index.md
+            cat screenshots/index-*.md
             printf '\n</details>\n'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the screenshots
@@ -170,7 +202,7 @@ jobs:
   # A job of its own that installs nothing, so the packages the jobs above run never see the key.
   save:
     name: Save the screenshots
-    needs: parts
+    needs: [what, parts]
     if: "!cancelled() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -188,9 +220,18 @@ jobs:
           DEPLOY_KEY: ${{ secrets.SCREENSHOTS_DEPLOY_KEY }}   # writes to that repository only
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.ref_name }}
+          PARTS: ${{ needs.what.outputs.parts }}
         run: |
-          # The folder is replaced whole, so without the pictures' own part (its list is index.md) it stays as it was.
-          [ -f screenshots/index.md ] || exit 0
+          # Each share of a check's pages has a list of its own, index-1-of-2.md. Once all are there, they become index.md.
+          for check in index accessibility; do
+            lists=(screenshots/"$check"-*-of-*.md)
+            of=${lists[0]##*-of-}
+            if [ "${#lists[@]}" = "${of%.md}" ]; then cat "${lists[@]}" > "screenshots/$check.md"; fi
+            rm -f "${lists[@]}"
+          done
+          # The folder is replaced whole, so without all of the pages' pictures (their list is index.md) it stays as it was,
+          # but where only the docs website was looked at.
+          [ -f screenshots/index.md ] || { [ "$PARTS" = '["docs"]' ] && [ -f screenshots/docs-site.md ]; } || exit 0
           if [ -z "$DEPLOY_KEY" ]; then   # Dependabot's runs get no secrets; the artifact above has the pictures
             echo "No key for the screenshots repository, so these weren't committed there." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -223,6 +264,7 @@ jobs:
           for list in motion.md selection.md switches.md docs-site.md; do
             [ -f "screenshots/$list" ] || early="A check stopped before it had taken its pictures, so some may be missing here."
           done
+          [ -f screenshots/index.md ] || early="Only docs changed, so only the docs website's pictures were taken."
           # Without the other folders' files, which take over a minute to fetch: another run would push meanwhile.
           for try in 1 2 3 4 5; do
             rm -rf "$work" && git clone -q --depth 1 --filter=blob:none --no-checkout --branch main "$remote" "$work"
