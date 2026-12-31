@@ -102,7 +102,7 @@ The menu of the website, and the lists in `docs/README.md`, go by what a reader 
 place in the menu without a new address.
 
 The website opens on the quick start. `exclude_docs` in `zensical.toml` keeps `docs/README.md` out of it, as both would have the front
-address, so the strict build fails on a link to that page. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
+address, and `developer/history/`, which the search would show beside today's pages. The strict build fails on a link to either. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
 
 Ten rules for a page:
 
