@@ -27,6 +27,11 @@ WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
 OTHER_KEY: list[str] = []  # the stand-in of the find that _other_key saved
 
+# Text at twice its size (#646), as someone sets it in a browser: the page keeps its width and rem grows. True once
+# the page is drawn that way, or drawn as before when there is no size.
+TEXT_SIZE = """(size) => { document.documentElement.style.fontSize = size;
+  return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(true)))); }"""
+
 
 def _secrets(folder: Path) -> None:
     from cryptography.fernet import Fernet
@@ -1166,6 +1171,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("sign-in-wrong", "/sign-in?error=wrong", {"session": None}),
         ("signed-out", "/sign-in?out=1", {"session": None, "oidc": True}),
         ("signed-out-banner", "/people", {"banner": True}),
+        ("people-large-text", "/people", {"text": "200%"}),  # as someone sets it in a browser (#660)
+        ("sign-in-large-text", "/sign-in", {"session": None, "text": "200%"}),
+        ("settings-models-large-text", "/settings/models", {"models": "test-failed", "text": "200%"}),
         ("waiting", "/waiting", {"session": "waiting"}),
         ("settings-signin", "/settings/signin", {"oidc": True}),
         ("settings-signin-dark", "/settings/signin", {"oidc": True, "dark": True}),
@@ -1282,7 +1290,9 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
 
 
 def arrange(page, setup: dict) -> None:
-    """What a reader did on the page before it is shown: rows selected, a fold opened, a form sent."""
+    """What a reader did on the page before it is shown: rows selected, a fold opened, a form sent, the text enlarged."""
+    if setup.get("text"):
+        page.evaluate(TEXT_SIZE, setup["text"])
     if setup.get("banner"):  # the session ended while the page was open (session.js)
         page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
     for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
