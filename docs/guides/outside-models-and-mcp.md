@@ -6,8 +6,8 @@ Everything runs on your own hardware until you set up one of the ways out on thi
 2. **An AI client asks tealeaves questions** through the MCP server.
 3. **A reviewing model checks your local model's work**, also through the MCP server.
 
-In all three, names and identifiers are replaced by stand-ins such as `Person_017` before anything leaves, and what left is
-listed on the Requests page. A stand-in hides who, not what: a detailed enough story can still point to a person. Read
+In all three, the names and identifiers that the app finds are replaced by stand-ins such as `Person_017` before anything leaves,
+and what left is listed on the Requests page. One [can be missed](../reference/privacy.md#known-limits). A stand-in hides who, not what: a detailed enough story can still point to a person. Read
 [privacy](../reference/privacy.md) before you turn one on.
 
 Free text, such as a conversation or a summary, goes out only while every privacy check passes. That needs the

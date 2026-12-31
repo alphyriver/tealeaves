@@ -19,7 +19,7 @@ Telegram, or by uploading an export of one chat.</p>
 {% if r.pid %}<li><a href="/people/{{ r.pid }}">Open a person: {{ r.name }}</a></li>
 <li><a href="/conversations/{{ r.sid }}">Read the conversation a follow-up came from</a></li>{% endif %}
 {% if r.run %}<li><a href="/runs/{{ r.run }}">See how a reading was made</a></li>{% endif %}
-<li><a href="{{ source().url|replace('/tree/', '/blob/') if '/tree/' in source().url else source().url ~ '/blob/main' }}/docs/install/requirements.md" rel="noreferrer">See what a real install needs</a></li>
+<li><a href="{{ docs('install/requirements.md') }}" rel="noreferrer">See what a real install needs</a></li>
 </ol>
 </section>
 {% endif %}

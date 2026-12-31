@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_notice.html" import notice %}{% from "_sent.html" import sent_table %}{% from "_pager.html" import pager, same_rows %}{% from "_kind_tick.html" import kind_tick %}{% block title %}Requests{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}
-<p class="lede">What is waiting for your OK, and what was sent to an outside model or a connected app. Anything sent there uses stand-ins such as Person_001 in place of names.</p>
+<p class="lede">What is waiting for your OK, and what was sent to an outside model or a connected app. Anything sent there uses stand-ins such as Person_001 for the names the app finds, and one can be missed.</p>
 
 {% macro raise_budget() %}<a class="button-link" href="/settings/sharing#budget">Raise the budget</a>{% endmacro %}
 {% if budget and budget.never %}{% set many = budget.never.total > 1 %}{% call notice(('Some requests are' if many else 'A request is') ~ " larger than the whole outside model budget.", budget.never.kinds ~ (' need up to about ' if many else ' needs about ') ~ '{:,}'.format(budget.never.tokens) ~ " tokens, and the budget is " ~ '{:,}'.format(budget.budget) ~ " a month, so a new month doesn't help. Nothing is sent until you raise the budget to at least that, or set the job to your own model.", '', 'budget-never') %}{{ raise_budget() }}{% endcall %}{% endif %}
