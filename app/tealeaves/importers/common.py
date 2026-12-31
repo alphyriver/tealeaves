@@ -169,6 +169,7 @@ class PersonResolver:
         self.cache: dict[str, int] = {}
         self.added: set[int] = set()  # people this import met for the first time
         self.own: dict[str, int] = {}  # your handles, by platform id
+        self.named: set[str] = set()   # whose name was looked at
         self.ask = ask
         if me_platform_id:
             if claim:  # that person was you
@@ -216,6 +217,10 @@ class PersonResolver:
     def resolve(self, platform_user_id: str | None, name: str | None) -> int | None:
         """The person with this id, who is added when there is none: only for a chat that is stored."""
         found = self.known(platform_user_id)
+        if found is not None and name and name.strip() and platform_user_id not in self.named:
+            self.named.add(platform_user_id)  # stored when no name was known, as one that was taken for you (not_me.py)
+            self.conn.execute("UPDATE persons SET display_name = %s WHERE id = %s AND display_name = %s",
+                              (name.strip(), found, f"Unknown {platform_user_id}"))
         if found is not None or not platform_user_id:
             return found
         display = (name or "").strip() or f"Unknown {platform_user_id}"

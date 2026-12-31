@@ -290,7 +290,7 @@ def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str,
     top = next(iter(ours), None) or next((n for n, _ in votes.most_common(1)), None)
     if top is not None and forgotten(top):
         top = None
-    if top and not knows and not refused(top) and not theirs(top):
+    if top and not knows and not refused(top) and not theirs(top) and not own_accounts.may_be_refused(conn, [top]):
         return f"name:{top}", own_accounts.GUESS, None, False, False
     seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {ch.title for ch in chats if ch.kind == "direct"}
     as_typed = {own_accounts.folded(n) for n in typed}

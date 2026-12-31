@@ -141,12 +141,16 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
     the messages that both have were sent at the same moments. With none in common, only yours goes on in a chat from before,
     unless its messages can't be of the same account (_meets), and an export that doesn't say whose it is goes into the chat
     there is. Anything else is a chat of its own. Without a message to compare, nothing is noted of a chat that has some."""
+    if kind != "saved":  # someone's Saved Messages have their own id, as your chat with them does: a row without a message only says they were skipped
+        conn.execute("""DELETE FROM chats ch WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind = 'saved'
+                          AND skipped_reason = 'saved_messages' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)""", (platform, chat_id))
     rows = conn.execute(
         """SELECT ch.id, ch.platform_chat_id, ch.account, h.person_id = %(me)s, ch.skipped_reason IS NOT DISTINCT FROM %(other)s,
                   h.platform_user_id LIKE 'name:%%'
            FROM chats ch LEFT JOIN handles h ON h.id = ch.account
            WHERE ch.platform = %(p)s AND split_part(ch.platform_chat_id, '@', 1) = %(c)s AND ch.deleted_at IS NULL
-           ORDER BY ch.platform_chat_id <> %(c)s, ch.id""", {"me": me, "other": OTHER, "p": platform, "c": chat_id}).fetchall()
+             AND (ch.kind = 'saved') = %(saved)s
+           ORDER BY ch.platform_chat_id <> %(c)s, ch.id""", {"saved": kind == "saved", "me": me, "other": OTHER, "p": platform, "c": chat_id}).fetchall()
     if shared_numbers and kind not in ("direct", "bot", "saved"):
         return Place(next((r[0] for r in rows if r[1] == chat_id), None), chat_id)
     ends = ends or _ends(sent)
@@ -241,6 +245,15 @@ def settle(conn, me: int | None, chat_ids, let_in: bool = False) -> list[int]:
             _, reason, changed = note(conn, cid, None, me, let_in)
             counts += [] if reason else changed
     return counts
+
+
+def take_plain_id(conn, chat_ids) -> None:
+    """Of these chats, the first of each whose account isn't known gets the plain Telegram id where no chat has it any more, as if
+    the one it stood back for had never been there (not_me.py)."""
+    for cid in sorted(chat_ids):
+        conn.execute("""UPDATE chats ch SET platform_chat_id = split_part(ch.platform_chat_id, '@', 1)
+                        WHERE ch.id = %s AND ch.account IS NULL AND ch.deleted_at IS NULL AND ch.platform_chat_id LIKE '%%@%%'
+                          AND NOT EXISTS (SELECT 1 FROM chats o WHERE o.platform = ch.platform AND o.platform_chat_id = split_part(ch.platform_chat_id, '@', 1))""", (cid,))
 
 
 def now_yours(conn, me: int, handles) -> list[int]:

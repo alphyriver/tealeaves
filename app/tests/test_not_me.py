@@ -5,6 +5,7 @@ import os
 import re
 
 import pytest
+from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 from test_whose_export import (ARI, KAI, NAMES, ROBIN, SAM, _answer, _chat, _full, _handle, _one, _text, _web, _yes,  # noqa: F401
                                cleaned, load)
@@ -196,7 +197,8 @@ def test_what_was_read_with_them_as_you_goes_and_is_made_again(conn, load):  # n
     conn.execute("DELETE FROM jobs")
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    for says in ("the topics, suggested follow-ups and readings of Ari Stone and your own profile", "1 question on Ask", "The picture kept as yours"):
+    for says in ("So is your own profile.", "The topics, suggested follow-ups and readings of Ari Stone, as nothing that counts is left", "1 question on Ask",
+                 "The picture kept as yours"):
         assert says in page, says
     _back(conn, "user33")
     assert sorted(r[0] for r in conn.execute("SELECT id FROM findings")) == sorted(stays)
@@ -205,7 +207,7 @@ def test_what_was_read_with_them_as_you_goes_and_is_made_again(conn, load):  # n
     queued = {(kind, scope.get("person_id")) for kind, scope in conn.execute("SELECT type, scope FROM jobs")}
     robin = _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'")
     assert {("post_import", None), ("rollups", None), ("self_profile", None), ("person_labels", ari), ("person_labels", robin)} <= queued
-    assert _one(conn, "SELECT count(*) FROM jobs WHERE type = 'post_import' AND scope->'chat_ids' @> to_jsonb((SELECT chat_id FROM sessions WHERE id = %s))", with_robin) == 1
+    assert _one(conn, "SELECT count(*) FROM jobs WHERE type = 'post_import' AND scope->'chat_ids' @> to_jsonb((SELECT id FROM chats WHERE platform_chat_id = '33'))") == 1
 
 
 def test_their_name_stays_replaced_and_isnt_yours_any_more(conn, load, cleaned):  # noqa: F811
@@ -270,10 +272,10 @@ def test_messages_from_before_that_say_nothing_stay_yours(conn, load):  # noqa: 
     conn.execute("UPDATE messages SET sent_as = NULL")
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    # In a one-to-one chat of Robin's own account with someone else, only Robin can have written them, and in yours only you
-    assert "2 messages count as written by Robin Vale" in page and "7 messages of yours from before tealeaves 0.14.0" in page
+    mine = _one(conn, "SELECT count(*) FROM messages WHERE is_me")
+    assert "No message is known to be from Robin Vale" in page and f"{mine} messages of yours from before tealeaves 0.14.0" in page
     _back(conn, "user33")
-    assert _one(conn, "SELECT count(*) FROM messages WHERE is_me") == 8
+    assert _one(conn, "SELECT count(*) FROM messages WHERE is_me") == mine
 
 
 @pytest.mark.parametrize("sure", ["yes", "signed in", "typed"])
@@ -319,3 +321,171 @@ def test_a_read_only_account_sees_no_button(conn, load, monkeypatch):  # noqa: F
     handle = _handle(conn, "user11")[0]
     for path in (f"/settings/account/not-me/{handle}", "/settings/account"):
         assert "not-me" not in _web().get(path).text.split("<main")[-1], path
+
+
+def _chats(conn):
+    """(Telegram id, whose, kind, why it doesn't count, with whom) of each chat."""
+    rows = conn.execute("""SELECT split_part(ch.platform_chat_id, '@', 1), h.platform_user_id, ch.kind, ch.skipped_reason, p.display_name FROM chats ch
+                           LEFT JOIN handles h ON h.id = ch.account LEFT JOIN persons p ON p.id = ch.counterpart_person_id ORDER BY 1, 2""").fetchall()
+    conn.commit()
+    return rows
+
+
+def test_your_chat_with_them_isnt_taken_for_their_saved_messages(conn, load):  # noqa: F811
+    """Saved Messages have the id of their owner, and so has your chat with them."""
+    from tealeaves.privacy import forget
+    friend = _full(ROBIN, _chat(ROBIN, [ROBIN, ROBIN], "saved_messages"), _chat(ARI, [ROBIN, ARI]))
+    load(friend)
+    load(_full(SAM, _chat(KAI, [SAM, KAI]), _chat(ROBIN, [SAM, ROBIN, SAM], first=10)), telegram_user_id=SAM)
+    assert ("33", "user11", "direct", None) in [c[:4] for c in _chats(conn)]
+    _back(conn, "user33")
+    assert ("33", "user11", "direct", None, "Robin Vale") in _chats(conn)
+    forget.forget(conn, _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'"))
+    assert _one(conn, "SELECT count(*) FROM chats WHERE title = 'Robin Vale' OR platform_chat_id = '33'") == 0
+
+
+def test_a_chat_that_went_into_their_saved_messages_is_put_right(conn, load):  # noqa: F811
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    load(_full(SAM, _chat(KAI, [SAM, KAI]), _chat(ROBIN, [SAM, ROBIN, SAM], first=10)), telegram_user_id=SAM)
+    conn.execute("UPDATE chats SET kind = 'saved' WHERE platform_chat_id = '33'")  # as an import before did it
+    conn.commit()
+    assert "Your one-to-one chat with Robin Vale is with them again" in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    _back(conn, "user33")
+    assert ("33", "user11", "direct", None, "Robin Vale") in _chats(conn)
+
+
+@pytest.mark.parametrize("first, then", [(_chat(ARI, [ROBIN, ARI]), (KAI, [ROBIN, KAI])), ((ARI, [ROBIN, ARI]), _chat(KAI, [ROBIN, KAI])),
+                                         ((ARI, [ROBIN, ARI]), _full(ROBIN, _chat(KAI, [ROBIN, KAI])))], ids=["then html", "then one chat", "then full"])
+def test_an_export_of_another_kind_asks(conn, load, first, then):  # noqa: F811
+    """A no is on an id or a name, and the other kind of export knows them by the other."""
+    load(first)
+    _back(conn, "name:Robin Vale" if isinstance(first, tuple) else "user33")
+    load(then)
+    assert _one(conn, "SELECT count(*) FROM messages WHERE is_me") == 0
+    assert "Is Robin Vale also you?" in _text("/import")
+
+
+def _odd(chat):
+    """The same numbers, sent at other moments: another account's copy."""
+    messages = [{**m, "date": f"2026-12-01T09:{10 + 3 * n:02d}:{17 + 5 * n:02d}"} for n, m in enumerate(chat["messages"])]
+    return {**chat, "messages": messages}
+
+
+def test_a_group_that_stood_back_for_theirs_counts_again(conn, load):  # noqa: F811
+    """An export of one group doesn't say whose it is, so it didn't count beside the copy of the account that was you."""
+    load(_group(SAM, KAI, SAM, first=9))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), _odd(_group(ROBIN, SAM, ROBIN, first=9))))
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    _join(conn, "user11")
+    assert [c[1:4] for c in _chats(conn) if c[0] == "700"] == [("user33", "group", None), (None, "group", "other_account")]
+    assert "Book club counts again, as it stood back for the same chat of Robin Vale" in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    _back(conn, "user33")
+    assert [c[1:4] for c in _chats(conn) if c[0] == "700"] == [("user33", "group", "other_account"), (None, "group", None)]
+    assert _one(conn, "SELECT platform_chat_id FROM chats WHERE kind = 'group' AND skipped_reason IS NULL") == "700"
+
+
+def test_with_nobody_known_any_more_the_rest_counts_as_it_would_have(conn, load):  # noqa: F811
+    load(_chat(ARI, [ROBIN, ARI]))
+    load(_chat(ROBIN, [SAM, ROBIN, SAM]))  # your own chat with the friend whose export came first
+    assert ("33", "user11", "direct", "other_account") in [c[:4] for c in _chats(conn)]
+    _back(conn, "user33")
+    assert ("33", "user11", "direct", None, "Robin Vale") in _chats(conn) and ("44", "user33", "direct", "other_account", "Ari Stone") in _chats(conn)
+
+
+def test_your_own_chat_that_their_export_went_into_stays_yours(conn, load):  # noqa: F811
+    load(YOURS)
+    conn.execute("UPDATE chats SET account = NULL")
+    conn.execute("UPDATE messages SET sent_as = NULL")  # as 0.13 stored them
+    conn.commit()
+    load(THEIRS)
+    _join(conn, "user33")
+    load(_full(ROBIN, _chat(KAI, [ROBIN, KAI, ROBIN], first=30)))
+    assert ("22", "user33", "direct", None, "Kai Moreau") in _chats(conn)
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert "Robin Vale's own chats (Ari Stone and Sam Orlo) stop counting" in page
+    _back(conn, "user33")
+    assert ("22", None, "direct", None, "Kai Moreau") in _chats(conn)
+    assert _one(conn, """SELECT array_agg(p.display_name ORDER BY m.id) FROM messages m JOIN chats ch ON ch.id = m.chat_id JOIN persons p ON p.id = m.sender_person_id
+                         WHERE ch.platform_chat_id = '22' AND NOT m.is_me""") == ["Kai Moreau", "Robin Vale", "Kai Moreau", "Robin Vale"]
+
+
+def test_a_summary_that_is_being_written_isnt_kept(conn, load):  # noqa: F811
+    """Its conversation is made anew, so what the model read with them as you has nowhere to go."""
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    _here(conn)
+    old = _one(conn, "SELECT s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE ch.platform_chat_id = '33'")
+    kai = _one(conn, "SELECT s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE ch.platform_chat_id = '22'")
+    _back(conn, "user33")
+    _here(conn)
+    assert not _one(conn, "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = %s)", old) and _one(conn, "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = %s)", kai)
+    with pytest.raises(ForeignKeyViolation):
+        _finding(conn, "summary", None, old)
+    conn.rollback()
+
+
+def test_a_name_that_wasnt_known_is_learned(conn, load, cleaned):  # noqa: F811
+    load(_chat(ARI, [ROBIN, ARI]), telegram_user_id=ROBIN)  # typed wrongly, so nothing was guessed
+    _back(conn, "user33")
+    assert _one(conn, "SELECT count(*) FROM persons WHERE display_name = 'Unknown user33'") == 1
+    load(_full(SAM, _chat(ROBIN, [ROBIN, SAM, ROBIN])))
+    assert re.fullmatch(r"(Person_\d+) and \1 came to Self\.", cleaned("Robin Vale and Vale came to Sam Orlo."))
+    assert _one(conn, "SELECT count(*) FROM persons WHERE display_name = 'Robin Vale'") == 1
+
+
+def test_your_chat_with_them_says_their_name(conn, load):  # noqa: F811
+    load(_chat(ARI, [ROBIN, ARI]), telegram_user_id=ROBIN)
+    load(_chat(ROBIN, [ROBIN, SAM]))
+    c = cfg.Config.load(conn)
+    assert not_me.preview(conn, c, _handle(conn, "user33")[0])["name"] == "Robin Vale"
+
+
+@pytest.mark.parametrize("given", ["signed in", "typed"])
+def test_a_whole_export_taken_for_yours_is_asked_about_when_you_give_your_account(conn, load, given):  # noqa: F811
+    """Right away, before anything of your account is stored, but not after a yes to another account: both can be yours."""
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    ask = "Is Robin Vale (Telegram id 33) also you?"
+    assert ask not in _text("/import")
+    load(YOURS)
+    _join(conn, "user11")
+    assert ask not in _text("/import")
+    if given == "typed":
+        cfg.set_ui_setting(conn, "me.telegram_user_id", 77)
+    else:
+        conn.execute("INSERT INTO telegram_account (id, user_id, display_name) VALUES (1, 77, 'Sam O') ON CONFLICT (id) DO UPDATE SET user_id = 77")
+    conn.commit()
+    assert ask in _text("/import") and f"before it knew you as {'Telegram id 77' if given == 'typed' else 'Sam O (Telegram id 77)'}" in _text("/import")
+
+
+def test_the_page_names_the_rest_that_goes(conn, load):  # noqa: F811
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    _here(conn)
+    ari = _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user44'")
+    chat, session = conn.execute("SELECT ch.id, s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE ch.counterpart_person_id = %s", (ari,)).fetchone()
+    label = _finding(conn, "label", ari, None, [session])
+    batch = conn.execute("INSERT INTO check_batches (kind, purpose, title) VALUES ('traits', 'labels', 't') RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO check_items (batch_id, position, person_ids, finding_id, subject) VALUES (%s, 1, %s, %s, 'how they write'), (%s, 2, %s, %s, 'again')",
+                 (batch, [ari], label, batch, [ari], label))
+    conn.execute("""INSERT INTO follow_ups (person_id, chat_id, text, owner, kind, state, found_by, checked_to) VALUES (%s, %s, 'Call Ari', 'me', 'promise', 'kept', 'you', now())""", (ari, chat))
+    conn.commit()
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert "2 answers or open questions in Checks" in page and "1 follow-up that you kept from Robin Vale's chats isn't listed any more" in page
+    assert "nor whether you kept them out" in page
+    conn.execute("DELETE FROM jobs")
+    _back(conn, "user33")
+    assert _one(conn, "SELECT count(*) FROM check_items") == 0
+    assert not _one(conn, "SELECT count(*) FROM jobs WHERE scope->>'person_id' = %s", str(db.me_person_id(conn)))
+
+
+def test_two_ids_that_are_you_are_named_once(conn, load):  # noqa: F811
+    load((KAI, [SAM, KAI]))
+    load((ARI, [ROBIN, ARI]))
+    load(_full(ROBIN, _chat(KAI, [ROBIN, KAI])))
+    a, b = (_one(conn, "SELECT person_id FROM handles WHERE platform_user_id = %s", u) for u in ("name:Robin Vale", "user33"))
+    people_merge.merge(conn, b, a)
+    conn.commit()
+    _join(conn, "user33")
+    assert ["Robin Vale (Telegram id 33)"] in [y["called"] for y in not_me.yours(conn, cfg.Config.load(conn))]

@@ -83,9 +83,11 @@ before anything does:
 - Its messages go back to whoever sent them, and so does your one-to-one chat with them.
 - The chats of that account stay on the Chats page as "Not yours", and nothing counts or reads them.
 - Summaries and figures that were made with them as you are made again. Answers on Ask that read those conversations are deleted.
-- No later export makes them you, or asks about them. If you were wrong, the same list has the way back.
+- No later export makes them you by itself. One of another kind can still ask once, as an HTML export knows them by name and a
+    JSON export by their Telegram id. If you were wrong, the same list has the way back.
 
-What you had added to a contact before they became you, such as notes and a tag, doesn't come back.
+What you had added to a contact before they became you, such as notes and a tag, doesn't come back, nor whether
+you kept them out.
 
 An account you signed in with, or one that is in your settings, has to be taken out there first. When you sign in or add your
 Telegram user id after an export was read, tealeaves asks by itself about a sender it had taken for you before.

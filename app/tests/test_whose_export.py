@@ -158,7 +158,7 @@ def test_a_contact_keeps_everything_when_their_export_is_uploaded(conn, load, th
     assert r.headers["location"] == f"/import/whose/{q['id']}" and _mine(conn) == before
     said = _text(r.headers["location"])
     assert "2 messages from Robin Vale count as yours, 1 of them from other imports" in said
-    assert "with your notes, the tag and tracking. This can't be undone" in said
+    assert "with your notes, the tag and tracking. You can take Robin Vale back later" in said
     r = _yes(conn, q["id"])
     assert r.headers["location"] == f"/import/history/{iid}" and _handle(conn, uid)[1:] == (True, "sure")
     assert _one(conn, "SELECT count(*) FROM persons WHERE id = %s", pid) == 0 and _mine(conn).count(uid) == 2
@@ -490,7 +490,7 @@ def test_a_yes_names_the_rest_that_goes(conn, load):
     said = _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
     assert "Robin Vale is kept out now. These messages would be read and counted like your others." in said
     assert "Telegram id 77 becomes yours too, as Robin Vale is known by it here." in said
-    assert "with their picture and the list of who was merged into them. This can't be undone" in said
+    assert "with their picture and the list of who was merged into them. You can take Robin Vale back later" in said
 
 
 @pytest.mark.parametrize("then", ["notes", "other notes", "merge", "a silent one", "question", "nickname"])
