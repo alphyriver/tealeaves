@@ -21,7 +21,6 @@ from tealeaves.privacy import anonymiser as an  # noqa: E402
 
 SIGNS = ["-", " ", "_", "--", "__", " - ", "_ ", "  "]
 EVERY_SIGN = [sign for first, others in an._SIGNS.items() for sign in first + others]
-LINE_BREAK = set("\n" + an._SIGNS["\n"])
 
 
 @pytest.fixture()
@@ -194,8 +193,7 @@ def test_every_sign_in_a_text(conn, nobody, stored):
             text = f"ok rose{run}hill ok"
             assert a.known_left(text) and name_left(text, [stored]), ascii(run)
             said[ascii(run)] = text
-            here = "".join(ch if ch in LINE_BREAK else " " for ch in run).strip(" ")
-            wanted[ascii(run)] = "ok {0}{1}{0} ok".format(tok, run) if here else f"ok {tok} ok"
+            wanted[ascii(run)] = "ok {0}{1}{0} ok".format(tok, run) if "\n" in run else f"ok {tok} ok"
     assert a.pseudonymise(said, "mcp:summaries", every_check=True).payload == wanted
     for cleaned in wanted.values():
         assert not a.known_left(cleaned) and not name_left(cleaned, [stored])
@@ -230,6 +228,14 @@ def test_a_name_that_shows_nothing_is_none(conn, nobody, name):
     a = nobody()
     text = f"ok ok-ok\n\n{name} ok"
     assert not a.known_left(text) and not name_left(text, [name]) and a.clean_text(text, False)[0] == text
+
+
+def test_a_line_break_in_a_name_leaves_one_label_for_each_speaker(conn, nobody):
+    a_name = _person(conn, "7\u2029민준")
+    a = nobody()
+    text = "[Day 3 Sun 18:00] 7\u2029민준: ok\n[Day 3 Sun 18:01] Self: hi"
+    cleaned = a.clean_text(text, False)[0]
+    assert cleaned == text.replace("7\u2029민준", a.person_token(a_name)) and an.structure_kept(text, cleaned)
 
 
 def test_a_name_on_two_lines_leaves_the_lines(conn, nobody):
@@ -277,7 +283,7 @@ def test_a_saved_find_is_found_again_as_it_was_written(conn, keys, monkeypatch, 
         again = later.clean_text(text, False)[0]
         assert not later.known_left(again) and not set(find.split()) & set(again.split()), ascii(find)
         tok = an.TOKEN_RE.search(first).group(0)
-        assert again.count(tok) == (2 if LINE_BREAK & set(find) else 1)
+        assert again == f"ok ({tok}) ok"
         assert later.token_for("person", find, "presidio") == tok
         assert not later.known_left("grace, mark, 9123-4567, 9123 4567, Grace")
     assert later.clean_text("pellix quorl", False)[0] != "pellix quorl"
@@ -290,6 +296,121 @@ def test_a_find_that_is_not_saved_is_found_again_too(conn, keys, monkeypatch, ga
         a.token_for("person", find, "presidio")
     a._names = None
     assert all(a.known_left(f"ok ({find}) ok") for find in FINDS) and not a.known_left("grace, mark, 9123-4567")
+
+
+def test_a_find_of_everyday_words_with_another_sign_leaves_the_words(conn, nobody):
+    a = nobody()
+    will, inn, rose = (a.token_for("person", find, "presidio") for find in ("I\u2014Will", "In\u200bThe\u200bSky", "Rose\u2013Garden"))
+    a._names = None
+    for text in ("i will go", "I will go", "in the sky", "a rose garden", "I\nwill"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert a.clean_text("I\u2014Will, i-will, met I Will, @I\u2014Will; In\u200bThe\u200bSky, In The Sky; rose\u2014garden, Rose Garden", False)[0] == \
+        f"{will}, {will}, met {will}, @{will}; {inn}, {inn}; {rose}, {rose}"
+
+
+def test_a_find_that_can_be_a_name_is_found_with_any_sign(conn, nobody):
+    a = nobody()
+    finds = ("Grace\u2014Lee", "An\u2014Lee", "Rose\u2014Hope", "I-Will", "Pellix\u2014Will", "Hope-Garden\ufe0f")
+    toks = [a.token_for("person", find, "presidio") for find in finds]
+    a._names = None
+    assert a.clean_text("grace lee, an lee, rose hope, i will, pellix will, hope garden", False)[0] == ", ".join(toks)
+    tok = a.token_for("person", "Rose\u2014the\u2014Garden", "presidio")
+    a._names = None
+    assert a.clean_text("Rose the Garden, ROSE_THE_GARDEN, rose the garden", False)[0] == f"{tok}, {tok}, rose the garden"
+    # One that the usual signs, or none, would make an everyday word is that find only as it is written
+    tok = a.token_for("person", "gr\u00adace", "presidio")
+    a._names = None
+    assert a.clean_text("gr\u00adace, grace", False)[0] == f"{tok}, grace"
+
+
+# ---------- signs that don't show inside a word ----------
+
+@pytest.mark.parametrize("sign", ["\u00ad", *an._SIGNS["\u00ad"]], ids=ascii)
+def test_a_sign_that_does_not_show_inside_a_word(conn, nobody, sign):
+    ids = [_person(conn, "Vexmar Quill", username="vex_quorl"), _person(conn, "김민준"), _person(conn, "Вера-Нель"), _person(conn, "美玲玲"),
+           _person(conn, "Do-Aa Kim"), _person(conn, f"Pel{sign}lix")]
+    a = nobody()
+    find = a.token_for("person", "Toviq", "presidio")
+    a._names = None
+    vex, min_jun, vera, mei, doaa, pellix = map(a.person_token, ids)
+    assert a.clean_text(f"민{sign}준이", False)[0] == f"{min_jun}이"
+    said = {f"ok vex{sign}mar ok": f"ok {vex} ok", f"V{sign * 2}E{sign}XMAR{sign} Qu{sign}ill": vex, f"@vex{sign}_quo{sign}rl, zoé": f"{vex}, zoé",
+            f"민{sign}준": min_jun, f"ве{sign}ра не{sign}ль": vera, f"美玲{sign}玲": mei, f"do a{sign}a": doaa, "pellix": pellix, f"p{sign}ellix": pellix,
+            f"to{sign}viq": find, nfd(f"é vex{sign}mar"): f"é {vex}"}
+    for text, out in said.items():
+        cleaned = a.clean_text(text, False)[0]
+        assert a.known_left(text) and cleaned.rstrip(sign) == out, ascii(text)
+        assert not a.known_left(cleaned)
+    assert name_left(f"ok ve{sign}xmar", ["Vexmar"]) and not name_left(f"ok ve{sign}xmarin", ["Vexmar"])
+    assert not a.known_left(f"vex{sign}mart, a{sign}bout, tov{sign}i")
+
+
+# ---------- a dot between the words of a name ----------
+
+@pytest.mark.parametrize("dot", list(".\u00b7\u2022\u2024\u2027\u2219\u22c5\u30fb\uff0e\uff65"), ids=ascii)
+def test_a_dot_between_the_words_of_a_name(conn, nobody, dot):
+    ids = [_person(conn, "Rose Hill"), _person(conn, f"Pellix{dot}Quorl"), _person(conn, "Вера Нель"), _person(conn, "J. Orvex"), _person(conn, "マリア ヴェクス")]
+    a = nobody()
+    rose, pellix, vera, orvex, maria = map(a.person_token, ids)
+    said = {f"ok rose{dot}hill ok": f"ok {rose} ok", f"Rose{dot}Hill": rose, "pellix quorl": pellix, f"PELLIX{dot}QUORL": pellix, f"вера{dot}нель": vera,
+            f"j{dot}orvex": orvex, f"マリア{dot}ヴェクス": maria}
+    for text, out in said.items():
+        assert a.known_left(text) and a.clean_text(text, False)[0] == out, ascii(text)
+    assert name_left(f"rose{dot}hill", ["Rose Hill"]) and name_left("rose hill", [f"Rose{dot}Hill"])
+
+
+def test_a_dot_that_ends_a_sentence_or_is_in_a_number(conn, nobody):
+    _person(conn, "Pellix", nicknames=["Rose Hill", "Block 12", "A.I", "Vex 3 5"], username="call_me")
+    a = nobody()
+    for text in ("a rose. Hill walks", "rose .. hill", "block.12", "such a. I went", "a i", "vex 3.5"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert not a.known_left("call.me")
+    assert a.known_left("the A.I said")
+
+
+# ---------- the patterns and the towns ----------
+
+@pytest.fixture()
+def region(nobody):
+    a = nobody()
+    a.loc = an.locale(("sg",))
+    return a
+
+
+@pytest.mark.parametrize("sign", an._SIGNS["-"], ids=ascii)
+def test_every_dash_in_a_number(region, sign):
+    for text, out in {f"ok 9123{sign}4567 ok": "ok [PHONE] ok", f"+44{sign}20{sign}7946{sign}0958": "[PHONE]", f"at #12{sign}345": "at [ADDRESS]",
+                      f"on 12{sign}05{sign}2024": "on [DATE]", f"ana{sign}vex@vexmail.example": "[EMAIL]", f"vex{sign}quorl.com": "[URL]"}.items():
+        assert region.clean_text(text, False)[0] == out, ascii(text)
+    for text in (f"2020{sign}2024", f"10{sign}12 people", f"3{sign}4"):
+        assert region.clean_text(text, False)[0] == text
+
+
+@pytest.mark.parametrize("text,out", [
+    ("\uff19\uff11\uff12\uff13\uff14\uff15\uff16\uff17", "[PHONE]"), ("\uff0b44 20 7946 0958", "[PHONE]"), ("91\u200b23\u00ad4567", "[PHONE]"),
+    ("a\u200bna\uff20vexmail.example", "[EMAIL]"), ("https\uff1a\uff0f\uff0fvex.example", "[URL]"), ("S1234\u20605 67D", "S1234\u20605 67D"),
+    ("S1234\u2060567D", "[ID]"), ("56\u200b0123", "[POSTCODE]"), ("12\u2044 05", "12\u2044 05"), ("12\u204405\u20442024", "[DATE]"),
+    ("Person_002\u2011Person_003", "Person_002\u2011Person_003"), ("Self\u20119123\u20114567", "Self\u2011[PHONE]"),
+    ("[Day 3 Sun 18:00] Self: 9123\u20134567", "[Day 3 Sun 18:00] Self: [PHONE]"),
+])
+def test_signs_that_a_pattern_does_not_have(region, text, out):
+    assert region.clean_text(text, False)[0] == out
+
+
+def test_a_town_with_other_signs(conn, region):
+    out = region.clean_text("toa payoh, Toa-Payoh, TOA_PAYOH, toa\u2011payoh, Toa\u200bPayoh, toa  payoh; bis\u200bhan, \uff3fBishan", False)[0]
+    first, second = out.split("; ")
+    second = second.replace("\uff3f ", "").replace("\uff3f", "")
+    assert len(set(first.split(", "))) == 1 and len(set(second.split(", "))) == 1 and len(set(an.TOKEN_RE.findall(out))) == 2
+    assert region.clean_text("east.coast, toapayoh", False)[0] == "east.coast, toapayoh"
+
+
+def test_a_town_that_another_check_finds_too_is_saved_as_a_town(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    a = _anon(conn, monkeypatch, presidio=("Toa-Payoh", "Toa-Payoh Vexpark"), model=("Toa-Payoh",), sweep=())
+    a.loc = an.locale(("sg",))
+    out = a.clean_text("in Toa-Payoh, toa payoh; Toa-Payoh Vexpark", False)[0]
+    assert "Vexpark" not in out and conn.execute("SELECT count(*) FROM pseudonyms WHERE source = 'town'").fetchone()[0] == 1
+    assert len(set(out.split(";")[0].removeprefix("in ").split(", "))) == 1
 
 
 # ---------- of two people, the one whose name is written so ----------
@@ -448,10 +569,10 @@ def test_a_contact_named_like_a_number_is_replaced(conn, nobody):
 
 # ---------- how fast ----------
 
-@pytest.mark.parametrize("name", ["Ana - Hill", "- Hill", "Hill -", "Ana -- - Hill", "- -", "Ana\u200bHill"])
+@pytest.mark.parametrize("name", ["Ana - Hill", "- Hill", "Hill -", "Ana -- - Hill", "- -", "Ana\u200bHill", "Ana Hill", "A.Hill"])
 def test_a_long_row_of_signs_takes_no_longer(name):
     start = time.perf_counter()
-    for row in ("-" * 60_000, " " * 60_000, "- " * 30_000, "_-" * 30_000, "\u200b" * 60_000, "\n" * 60_000, "\u2013\u00a0" * 30_000,
+    for row in ("-" * 60_000, " " * 60_000, "- " * 30_000, "_-" * 30_000, "\u200b" * 60_000, "\n" * 60_000, "\u2013\u00a0" * 30_000, "." * 60_000, "\u200b." * 30_000,
                 "".join(EVERY_SIGN) * 400):
         assert len(an.as_stored(row + "x" + row)) < 130_000
         for text in (f"hill, ana{row}x", f"hill ana {row}hil"):
@@ -461,7 +582,7 @@ def test_a_long_row_of_signs_takes_no_longer(name):
     assert name_left("Ana" + "-" * 60_000 + "Hill", ["Ana - Hill"])
 
 
-@pytest.mark.parametrize("part", ["[", "]", "<", ">", "[]", "_", "\n", ": ", " \n", "[A_B] ", "KIPP> ", "Sun 18:00] ", "[Self] ", "-\u200b", "So I "])
+@pytest.mark.parametrize("part", ["[", "]", "<", ">", "[]", "_", "\n", ": ", " \n", "[A_B] ", "KIPP> ", "Sun 18:00] ", "[Self] ", "-\u200b", "So I ", "a\u200bn", "9\u2013", "An.", "\uff0d\uff11"])
 def test_a_long_find_and_many_everyday_words_take_no_longer(conn, nobody, part):
     _person(conn, "So-I Kimmo", nicknames=["Ana - Hill"])
     a, text = nobody(), "KIPP " + part * (60_000 // len(part)) + "KIPP"
@@ -470,6 +591,7 @@ def test_a_long_find_and_many_everyday_words_take_no_longer(conn, nobody, part):
     an._around_structure(text, 0, len(text), [m.span() for m in an.TOKEN_RE.finditer(text)])
     an.re.search(an._any_stand_in(text[:an.SWEEP_CHARS]), an.signs_read(text))  # an answer quotes no more than was read
     a.known_left(text)
+    a._fixed_spans(text)
     name_left(text, ["Ana - Hill"])
     assert time.perf_counter() - start < 15  # a second or less, but for CI, where coverage makes it ten times that
 
