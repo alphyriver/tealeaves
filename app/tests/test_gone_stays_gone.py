@@ -410,6 +410,39 @@ def test_a_page_that_waits_too_long_for_an_import_says_so_and_deletes_nothing(co
 
 
 @needs_db
+def test_a_merge_waits_for_an_import_and_says_so_when_it_takes_too_long(conn, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP, (BEN, "Ben Orlo")))
+    ids = [_ana(conn), _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = %s", f"user{BEN}")]
+    keep, web = people_merge.keeper(conn, ids), TestClient(app)
+    chats.hold_people(conn)  # as an import has them, in the middle of a chat
+    for path in (f"/people/{ids[0]}/merge/{ids[1]}", "/people/merge"):
+        assert "nothing was merged. Try again in a few minutes" in web.post(path, data={"id": ids, "keep": keep}).text, path
+    conn.rollback()
+    assert _one(conn, "SELECT count(*) FROM persons WHERE id = ANY(%s)", ids) == 2
+
+
+@needs_db
+def test_an_import_that_finds_you_among_the_others_waits_for_the_other_import(conn, tmp_path):
+    """Your account's messages become yours, in rows that the other import may be changing right now."""
+    from tealeaves.importers import common
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    ana, c = _ana(conn), cfg.Config.load(conn)
+    iid = common.start_import(conn, "telegram", "desktop_json", None, None)
+    conn.commit()
+    chats.hold_people(conn)  # the other one, in the middle of a chat
+    thread, errors = _elsewhere(lambda other: common.write_chats(other, "telegram", "desktop_json", [], f"user{ANA}", iid, c))
+    thread.join(0.7)
+    assert thread.is_alive() and _one(conn, "SELECT count(*) FROM messages WHERE sender_person_id = %s", ana)
+    conn.commit()
+    thread.join(20)
+    assert not thread.is_alive() and not errors
+    assert _one(conn, "SELECT count(*) FROM persons WHERE id = %s", ana) == 0
+
+
+@needs_db
 def test_who_you_are_is_checked_again_when_the_import_ends(conn, tmp_path, monkeypatch):
     """The chat that shows who you are is stored, then its person is forgotten while the next one is read."""
     for broken in (False, True):

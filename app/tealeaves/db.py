@@ -75,6 +75,8 @@ def migrate() -> list[str]:
                 if f.name in done:
                     continue
                 log.info("applying migration %s", f.name)
+                if f.name == TRIGRAMS_FROM:
+                    need_trigrams(conn)
                 conn.execute(f.read_text())
                 conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (f.name,))
                 applied.append(f.name)
@@ -100,6 +102,32 @@ def migrate() -> list[str]:
         finally:
             conn.execute("SELECT pg_advisory_unlock(424242)")
     return applied
+
+
+TRIGRAMS_FROM = "065_search_index.sql"
+
+
+def need_trigrams(conn) -> None:
+    """The extension that finds the other spellings of a word (#295). It comes with Postgres and the app's own image has it,
+    but a database elsewhere may not, or may not let the app make it. Then the app can't start, and its log says what to do:
+    an error's own text isn't logged. Nothing of the update is applied until then."""
+    try:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+        conn.execute("SELECT 'word'::text % 'word'")
+    except (psycopg.errors.FeatureNotSupported, psycopg.errors.UndefinedFile):
+        log.error("tealeaves needs the Postgres extension pg_trgm, and this server doesn't have it. It comes with Postgres, on "
+                  "some systems in a package called postgresql-contrib. Install that on the server and start tealeaves again. "
+                  "Nothing was changed")
+        raise
+    except psycopg.errors.InsufficientPrivilege:
+        name, user = conn.info.dbname, conn.info.user
+        log.error("tealeaves needs the Postgres extension pg_trgm, and the user %s may not make it. Run CREATE EXTENSION pg_trgm; "
+                  "in the database %s as its owner or as a superuser, and start tealeaves again. Nothing was changed", user, name)
+        raise
+    except psycopg.errors.UndefinedFunction:
+        log.error("tealeaves needs the Postgres extension pg_trgm. This database has it in a schema where tealeaves doesn't look. "
+                  "Run ALTER EXTENSION pg_trgm SET SCHEMA public; as its owner, and start tealeaves again. Nothing was changed")
+        raise
 
 
 SETUP_LIST = "setup_list"  # in app state: open or closed (readiness.py)
