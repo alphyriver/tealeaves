@@ -5,8 +5,9 @@ same contact arriving through the Telegram pull or a JSON export (a numeric id) 
 Merging moves everything from one person onto the other and deletes the emptied one.
 
 What moves: their handles (so later imports from either source land on the kept person), messages, chats,
-group memberships, conversation summaries, life events, saved follow-ups and pseudonyms (both names stay anonymised), and their
-profile picture when the kept person has none (an excluded person keeps none).
+group memberships, conversation summaries, life events, saved follow-ups, questions on Ask with their answers and pseudonyms (both
+names stay anonymised), and their profile picture when the kept person has none (an excluded person keeps none).
+tests/test_merge_people.py has the list of every table with a person in it, and what a merge does with each.
 What is rebuilt: the profile made from summaries (topics, labels, open loops) and the counted figures, since
 both were worked out for each person separately. What the owner decided about a follow-up (#289) holds: it moves, and is
 linked to the same message in the other copy of a chat too, so that a run doesn't suggest it again from there.
@@ -28,6 +29,8 @@ log = logging.getLogger(__name__)
 # for the person kept. Summaries belong to one conversation each and simply move.
 _REBUILT = ("topic", "label", "open_loop")
 _REBUILD_JOBS = ("open_loops", "topics", "person_labels")
+# Tables that list the people a row is about: what Forget and Keep out find such a row by.
+_LISTS = ("check_items", "outbound_pending", "outside_answers")
 
 
 def _person(conn, pid: int):
@@ -74,7 +77,23 @@ def preview(conn, *pids: int) -> dict | None:
     return {"keep": about(keep), "gone": [about(p) for p in ids if p != keep],
             "names": list(dict.fromkeys(rows[p][1] for p in (keep, *ids))),
             "decided": follow_ups.decided(conn, [p for p in ids if p != keep]),
-            "rebuild": any(r[5] for r in rows.values()), "excluded": any(r[6] for r in rows.values())}
+            **_goes(conn, keep, [p for p in ids if p != keep], excluded := any(r[6] for r in rows.values())),
+            "rebuild": any(r[5] for r in rows.values()) and not excluded, "excluded": excluded}
+
+
+def _goes(conn, keep: int, gone: list[int], excluded: bool) -> dict:
+    """What the merge takes away and doesn't make again, for the confirmation page: "profile" whether there are topics, labels or
+    suggestions to go, which only a tracked person gets again, "pictures" whose picture goes (every one, when the merged
+    person stays kept out: excluded), and "figures" whether an earlier run's figures do."""
+    people = [keep, *gone]
+    pictures = dict(conn.execute("""SELECT p.id, p.display_name FROM person_photos ph JOIN persons p ON p.id = ph.person_id
+                                    WHERE p.id = ANY(%s)""", (people,)).fetchall())
+    stays = None if excluded else next((p for p in people if p in pictures), None)
+    return {"profile": conn.execute("SELECT EXISTS (SELECT 1 FROM findings WHERE person_id = ANY(%s) AND kind = ANY(%s))",
+                                    (gone, list(_REBUILT))).fetchone()[0],
+            "pictures": [pictures[p] for p in people if p in pictures and p != stays],
+            "figures": conn.execute("SELECT EXISTS (SELECT 1 FROM metric_rollups_history WHERE person_id = ANY(%s))",
+                                    (gone,)).fetchone()[0]}
 
 
 CHATS_NAMED = 3  # of each entry, on the confirmation page
@@ -158,6 +177,7 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
                 "UPDATE reactions SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE annotations SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE follow_ups SET person_id = %(k)s WHERE person_id = %(g)s",
+                "UPDATE questions SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE person_merges SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE pseudonyms SET person_id = %(k)s WHERE person_id = %(g)s",
                 "DELETE FROM metric_rollups WHERE person_id IN (%(k)s, %(g)s)",
@@ -166,6 +186,10 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(gs)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, p | {"gs": str(gone)})
+    for table in _LISTS:
+        conn.execute(f"""UPDATE {table} SET person_ids = CASE WHEN %(k)s = ANY(person_ids) THEN array_remove(person_ids, %(g)s)
+                                                              ELSE array_replace(person_ids, %(g)s, %(k)s) END
+                         WHERE %(g)s = ANY(person_ids)""", p)
 
     photos.move(conn, gone, keep)
 
