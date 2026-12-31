@@ -244,18 +244,27 @@ def _first_owner(conn, chats: list[ParsedChat], said: str | None) -> Owner:
     """Who you are where tealeaves knows nobody yet: the export's account, or else the sender its one-to-one chats show. A
     sender whom an earlier import stored as another person is left as they are: only an export or a setting that names you
     may join two people into one, and the page asks first where something you added hangs on that person. Someone you said isn't
-    you isn't taken, and the import's page says so, nor is someone you forgot."""
+    you isn't taken, and the import's page says so, nor is someone you forgot. Where the name is all that says it may be someone
+    you forgot, as an HTML export has no ids, the page asks."""
     uid, chat = (said, None) if said is not None else one_to_one_owner(chats) or (None, None)
     if uid is None or own_accounts.refused(conn, uid):
         return Owner(ask=uid)
     if said is not None:
         if is_forgotten(conn, "telegram", said):
             return Owner(forgotten=True)
-        return Owner(ask=said) if own_accounts.has_yours_on_it(conn, said) else Owner(said, own_accounts.EXPORT)
+        return Owner(ask=said) if own_accounts.has_yours_on_it(conn, said) or _name_forgotten(conn, chats, said) else Owner(said, own_accounts.EXPORT)
     taken = {r[0] for r in conn.execute(
         "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
         ([uid, suppression_key("telegram", uid)],))}
-    return Owner(apart=uid in taken) if taken else Owner(uid, own_accounts.GUESS, chat)
+    if taken:
+        return Owner(apart=uid in taken)
+    return Owner(ask=uid) if _name_forgotten(conn, chats, uid) else Owner(uid, own_accounts.GUESS, chat)
+
+
+def _name_forgotten(conn, chats: list[ParsedChat], uid: str) -> bool:
+    """Whether this sender has a name here that you forgot someone by, whom only HTML exports had."""
+    names = {" ".join(m.sender_name.split()) for ch in chats for m in ch.messages if m.sender_platform_id == uid and m.sender_name}
+    return any(is_forgotten(conn, "telegram", f"name:{n}") for n in names)
 
 
 def import_file(conn, path: Path, c: cfg.Config) -> dict:

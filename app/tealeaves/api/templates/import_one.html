@@ -69,6 +69,7 @@
 {% if r and r.owner %}<section data-key="owner">
 <h2>Your messages</h2>
 <p class="prose">{% if r.owner == 'apart' %}Your messages in this export are under a separate person here, not under you, because an earlier import stored them that way.
+{%- elif r.owner == 'forgotten' and i.source == 'desktop_html' %}Someone you forgot wrote in this export, so tealeaves doesn't take them as you, and leaves out what they wrote. If that was you, enter your Telegram user id under <a href="/settings/account#telegram_id">Your Telegram account</a>, then upload a JSON export.
 {%- elif r.owner == 'forgotten' %}This export is from someone you forgot, so tealeaves doesn't take them as you, and leaves out what they wrote. If that was you, enter your Telegram user id under <a href="/settings/account#telegram_id">Your Telegram account</a>, then upload a newer export.
 {%- else %}This export doesn't say who you are, so tealeaves couldn't tell which of its messages are yours.{% endif %}
 {% if r.owner == 'forgotten' %}

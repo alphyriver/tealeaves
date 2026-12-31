@@ -53,7 +53,7 @@ def names(conn, c: cfg.Config) -> set[str]:
     yours = sure_ids(conn, c) | (stored := handles(conn))
     found = [n.removeprefix("name:") for n in stored if n.startswith("name:")]
     found += [r[0] for r in conn.execute(
-        """SELECT value FROM own_names WHERE kind = 'name' AND 'user' || user_id = ANY(%(ids)s)
+        """SELECT value FROM own_names WHERE kind = 'name' AND 'user' || abs(user_id) = ANY(%(ids)s)
            UNION SELECT display_name FROM telegram_account WHERE id = 1 AND 'user' || user_id = ANY(%(ids)s)
            UNION SELECT report->'owner_guess'->>'name' FROM imports WHERE report->'owner_guess'->>'id' = ANY(%(ids)s)""",
         {"ids": list(yours)})]

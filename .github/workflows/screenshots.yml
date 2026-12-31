@@ -5,6 +5,7 @@
 # the pages (e2e/motion.py, #229), selecting people and acting on them (e2e/selection.py, #227), the switch that pulls a
 # chat (e2e/switches.py, #343), and what a screen reader, a keyboard and a narrow phone need (e2e/accessibility.py, #163).
 # The docs website gets the same look, and may ask no other site for anything (e2e/docs_site.py, #380).
+# Each page starts from the demo's seed (e2e/seed_again.py), and e2e/alone.py checks that the order makes no difference (#597).
 # They run side by side (#461). The job Page screenshots passes when all of them did: the ruleset for main asks for it.
 # Each run also commits PNGs to the repository tealeaves-screenshots, so a pull request can show them inline with links by
 # commit, and a clone of this repository doesn't download them (#436). The folder main has every picture. The folder pr-<N>,
@@ -112,8 +113,12 @@ jobs:
         if: matrix.part == 'accessibility'
         run: python -m e2e.accessibility --axe "$RUNNER_TEMP/package/axe.min.js" --out screenshots
 
-      - name: Check the docs website, and that it asks no other site for anything
+      - name: Check that no page depends on the ones before it   # without a browser; here, as this part is the shortest
         if: matrix.part == 'docs'
+        run: python -m e2e.alone
+
+      - name: Check the docs website, and that it asks no other site for anything
+        if: ${{ !cancelled() && matrix.part == 'docs' }}
         run: |
           python -m venv "$RUNNER_TEMP/docs"   # apart from the app, whose packages have other versions
           "$RUNNER_TEMP/docs/bin/pip" install --quiet --require-hashes -r requirements/docs.txt
