@@ -2,11 +2,15 @@
    The page then stops refreshing, loses most of its colour (its figures aren't current any more), and says so at the
    top, with a link that comes back to this page after signing in. live.js sends "tl:signed-out" too. */
 (() => {
+  // The last search that this tab keeps (search.js, #295)
+  function forgetSearch() { try { sessionStorage.removeItem("tl-search"); } catch { /* it kept none */ } }
+  document.addEventListener("submit", (e) => { if (e.target.matches(".sign-out")) forgetSearch(); });
   let shown = false;
   function signedOut() {
     if (shown) return;
     shown = true;
     document.body.classList.add("signed-out");
+    forgetSearch();
     // A switch saves as it is pressed, and nothing is saved from here on (#343).
     document.querySelectorAll("[role=switch]").forEach((el) => { el.checked = el.defaultChecked; el.disabled = true; });
     const bar = document.createElement("div");

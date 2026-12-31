@@ -18,7 +18,7 @@ from pathlib import Path
 from psycopg import sql
 
 from . import config as cfg
-from . import db, demo_conversations, follow_ups, runs, schedules, synth
+from . import db, demo_conversations, follow_ups, runs, schedules, search_index, synth
 from .analysis.sessions import build_sessions
 from .analysis.stats import STATS_VERSION, rebuild_rollups
 from .importers import telegram_desktop
@@ -170,6 +170,7 @@ def seed(today: date | None = None) -> dict:
             photos.save(conn, people[name][0], n, demo_picture(*colours))
         for (chat_id,) in conn.execute("SELECT id FROM chats WHERE deleted_at IS NULL AND NOT excluded").fetchall():
             build_sessions(conn, chat_id, 3)
+        search_index.build(conn)  # no worker runs in the demo (#295)
         _demo_scores(conn)
         # Two counts of the messages, the first pinned as a baseline, as after a model switch. Values words (#94) are
         # counted with a made-up demo list standing in for the Personal Values Dictionary, which isn't in the repository.

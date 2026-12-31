@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% from "_search.html" import box with context %}{% from "_conversation.html" import read_it %}{% block title %}Search{% endblock %}
+{% macro n(number, one, more) %}{{ '{:,}'.format(number) }} {{ one if number == 1 else more }}{% endmacro %}
+{% macro result(c) %}{% set day = c.started_at.strftime('%-d %b %Y') %}<li>
+<h3><a href="{{ '/people/' ~ c.person_id if c.person_id else '/chats/' ~ c.chat_id ~ '#conversations' }}">{{ c.who or 'A chat without a name' }}</a> <span class="when">{{ day }}</span></h3>
+<ol class="transcript">
+{% for m in c.messages %}<li class="{{ 'me' if m.me }}"><span class="at">{{ m.sent_at.strftime('%H:%M') }}</span>
+<span class="who">{{ 'You' if m.me else (m.who or 'Unknown') }}</span>
+<span class="text">{% for text, found in m.parts %}{% if found %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</span></li>
+{% endfor %}</ol>
+<p class="acts">{{ read_it(c.id, c.started_at, c.best) }}{% if c.person_id and not read_only %} <a class="fu-new" href="/follow-ups/new?message={{ c.best }}">Follow up<span class="visually-hidden"> on the conversation with {{ c.who }} from {{ day }}</span></a>{% endif %}</p>
+</li>{% endmacro %}
+{% macro listed(found) %}{% set fit = found.conversations|selectattr('fits')|list %}{% set close = found.conversations|rejectattr('fits')|list %}
+{% if fit %}
+{% if found.fitting is none %}<p class="key">The {{ fit|length }} that fit best. More words narrow it down.</p>
+{% elif found.fitting > fit|length %}<p class="key">The {{ fit|length }} that fit best, of {{ '{:,}'.format(found.fitting) }}. More words narrow it down.</p>{% endif %}
+<ol class="found">{% for c in fit %}{{ result(c) }}{% endfor %}</ol>
+{% endif %}
+{% if close %}<p class="{{ 'only-some' if fit else 'nothing' }}">{{ 'These have only some of the words:' if fit else 'Nothing has these words. The closest are:' }}</p>
+<ol class="found">{% for c in close %}{{ result(c) }}{% endfor %}</ol>
+{% elif not fit %}<p class="nothing">Nothing has these words.</p>{% endif %}
+{% endmacro %}
+{% block body %}
+{% set read_only = request.state.account and request.state.account.access == 'user' %}
+<div id="search"{% if lists %} data-searched{% endif %}>
+{% if problem %}<p class="bad" role="alert">{{ problem }}</p>{% endif %}
+{% if covered.messages or covered.coming or covered.chats_out %}
+{{ box('Words you remember', typed, people, chosen) }}
+<p class="key covered">{% if covered.ready < covered.messages %}Only {{ '{:,}'.format(covered.ready) }} of {{ n(covered.messages, 'message is', 'messages are') }} ready so far.{% if not is_demo() %} <a href="/status">See Status</a>{% endif %}
+{%- elif lists %}Searched all {{ n(covered.messages, 'message', 'messages') }}.
+{%- else %}{{ n(covered.messages, 'message', 'messages') }} can be searched.{% endif %}
+{%- if covered.coming %} More are coming in.{% endif %}
+{%- if covered.chats_out or covered.people_out %} Left out: {% if covered.chats_out %}{{ n(covered.chats_out, 'chat', 'chats') }}{% endif %}{{ ' and ' if covered.chats_out and covered.people_out }}{% if covered.people_out %}{{ n(covered.people_out, 'person', 'people') }}{% endif %}.{% endif %}</p>
+{% if lists %}
+{% if 'theirs' in lists %}
+<section aria-labelledby="with-them"><h2 id="with-them">With {{ name }}</h2>{{ listed(lists.theirs) }}</section>
+<section aria-labelledby="with-others"><h2 id="with-others">Also found with other people</h2>{{ listed(lists.others) }}</section>
+{% else %}<section aria-labelledby="with-anyone"><h2 id="with-anyone">Conversations</h2>{{ listed(lists.others) }}</section>{% endif %}
+{% endif %}
+{% else %}
+<p class="lede">No messages have come in yet.</p>
+<p><a class="button-link" href="/import">Import chats</a></p>
+{% endif %}
+</div>
+<script src="{{ asset('search.js') }}" defer></script>
+{% endblock %}

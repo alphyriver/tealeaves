@@ -5,8 +5,8 @@ found together. The database keeps the words of each passage, and every differen
 Left out: service messages, those without text, chats that may not be searched (eligible.CONVERSATION), and in groups
 the messages of people you keep out. Names of people don't go in, as they would be wrong after a rename or a merge.
 
-words() makes the words of a message, and is to make those of what is searched for. Spelling and word forms are for the
-search, not for the index.
+words() makes the words of a message and of what is searched for (search.py). Spelling and word forms are for the search, not
+for the index.
 
 The job index_passages (build) works in parts, each a transaction of its own, so that one that stops goes on where it was.
 What must leave the index goes by triggers (migration 065), in the transaction that deletes, edits or keeps out.
@@ -22,7 +22,7 @@ from psycopg import errors
 
 from . import chats, db, eligible, jobs
 
-VERSION = 1       # of words() and split(): a new one has every conversation indexed again
+VERSION = 2       # of indexed() and split(): a new one has every conversation indexed again
 MESSAGES = 10     # in a passage at most
 CHARACTERS = 700  # in a passage about; a longer message is one by itself
 SHARED = 2        # messages that a passage has in common with the one before it
@@ -49,9 +49,14 @@ _PAIRS = ("\u0e01-\u0e3a\u0e40-\u0e4e\u0e50-\u0e59\u0e81-\u0eff"           # Tha
           "\u1100-\u11ff\u3131-\u318e\ua960-\ua97f\uac00-\ud7ff")          # Korean
 # Accents, on Latin, Greek and Cyrillic letters only: on others a mark makes another letter
 _ACCENTS = re.compile("(?<=[a-z\u00df-\u024f\u0370-\u052f])[\u0300-\u036f\u0483-\u0487\u1dc0-\u1dff]+")
-# Letters that are one with their stroke or joined, which Unicode doesn't take apart. And what shows nothing: the joiner,
+# Vowel signs, which people who write Arabic, Persian or Hebrew put in or leave out, and the line that only makes an Arabic word
+# longer. The hamza and the madda (0653 to 0655) stay, as they make another letter.
+_SIGNS = re.compile("[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u0640\u064b-\u0652\u0656-\u065f\u0670"
+                    "\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed\u0897-\u089f\u08ca-\u08e1\u08e3-\u08ff]+")
+_GAP = re.compile(f"(?<=[{_PAIRS}])\u200b(?=[{_PAIRS}])")  # shows where a line may end, in Khmer above all
+# Letters that are one with their stroke or joined, which Unicode doesn't take apart. And what shows nothing: the joiners,
 # the soft hyphen and the signs that choose a variant of a letter.
-_PLAIN = {ord(a): b for a, b in {"ø": "o", "ł": "l", "đ": "d", "ħ": "h", "ı": "i", "æ": "ae", "œ": "oe", "\u200d": None,
+_PLAIN = {ord(a): b for a, b in {"ø": "o", "ł": "l", "đ": "d", "ħ": "h", "ı": "i", "æ": "ae", "œ": "oe", "\u200c": None, "\u200d": None,
                                  "\u00ad": None, "\u2060": None}.items()} | dict.fromkeys([*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)])
 _ASCII = re.compile("[a-z0-9]+")
 _NOT = re.compile("n['\u2019]t(?![a-z])")  # don't is typed as dont too
@@ -66,22 +71,53 @@ def _runs() -> re.Pattern:
 
 
 def _plain(text: str) -> str:
-    """Lower case, compatibility forms made equal, and without accents."""
+    """Lower case, compatibility forms made equal, and without accents and vowel signs."""
     apart = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", text).casefold())
-    return unicodedata.normalize("NFC", _ACCENTS.sub("", apart)).translate(_PLAIN)
+    return _GAP.sub("", unicodedata.normalize("NFC", _SIGNS.sub("", _ACCENTS.sub("", apart))).translate(_PLAIN))
+
+
+def runs(text: str) -> list[tuple[str, str]]:
+    """The words of a text in their order, each as ("", word) or, in a script that is indexed as pairs, (all its letters in
+    a row, "")."""
+    if text.isascii():
+        return [("", w[:LONGEST]) for w in _ASCII.findall(_NOT.sub("nt", text.lower()))]
+    return [(run, word[:LONGEST]) for run, word in _runs().findall(_NOT.sub("nt", _plain(text)))]
+
+
+def pairs(run: str) -> list[str]:
+    return [run[i:i + 2] for i in range(len(run) - 1)] or [run]
 
 
 def words(text: str) -> list[str]:
     """The words of a message, or of what is searched for, in their order: "Café Zoë" gives cafe and zoe, 周末爬山 gives
     周末, 末爬 and 爬山."""
-    if text.isascii():
-        return [w[:LONGEST] for w in _ASCII.findall(_NOT.sub("nt", text.lower()))]
+    return [w for run, word in runs(text) for w in ([word] if word else pairs(run))]
+
+
+def indexed(text: str) -> set[str]:
+    """The words that a message is found by. What the Persian joiner holds together is one word, as someone who leaves the joiner
+    out writes it, and its parts are words too, as when a space stands there."""
+    return {*words(text), *(words(text.replace("\u200c", " ")) if "\u200c" in text else ())}
+
+
+@lru_cache(maxsize=1)
+def _written() -> re.Pattern:
+    """A word as it stands in a message, with the signs and the joiners that its plain form is without."""
+    marks = "".join(c for c in map(chr, range(0x300, 0x1F000)) if unicodedata.category(c)[0] == "M")
+    hidden = "\u00ad\u200b\u200c\u200d\u2060\ufe00-\ufe0f\U000e0100-\U000e01ef"
+    return re.compile(f"[{_PAIRS}](?:[{hidden}]*[{_PAIRS}])*|(?:(?![{_PAIRS}])[^\\W_])"
+                      f"(?:(?![{_PAIRS}])[^\\W_]|[{marks}{hidden}\u0640]|(?<=[nN])['\u2019](?=[tT](?![a-zA-Z])))*")
+
+
+def places(text: str) -> list[tuple[int, int, str]]:
+    """Where each of the words of a message stands in it, as (start, end, word), to mark what was found."""
     out = []
-    for run, word in _runs().findall(_NOT.sub("nt", _plain(text))):
-        if word or len(run) == 1:
-            out.append((word or run)[:LONGEST])
+    for m in _written().finditer(text):
+        found, (start, end) = words(m[0]), m.span()
+        if len(found) > 1 and len(found) == end - start - 1:
+            out += [(start + n, start + n + 2, w) for n, w in enumerate(found)]
         else:
-            out.extend(run[i:i + 2] for i in range(len(run) - 1))
+            out += [(start, end, w) for w in found]
     return out
 
 
@@ -221,7 +257,7 @@ def _part(conn, ids: list[int]) -> tuple[int, int]:
         if cut == n:
             first = messages[spans.pop()[0]]  # the last passage may take in what comes next
             goes_on = (first[1], first[0])
-        made = [words(m[2]) for m in messages]
+        made = [indexed(m[2]) for m in messages]
         out += [(chat_id, sid, messages[a][0], messages[b - 1][0], messages[a][1], messages[b - 1][1], b - a,
                  {w for ws in made[a:b] for w in ws}) for a, b in spans]
         looked.append((sid, *(found[n][4:6] if found[n][3] else (None, None)), *goes_on))
