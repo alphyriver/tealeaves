@@ -197,7 +197,7 @@ def test_what_was_read_with_them_as_you_goes_and_is_made_again(conn, load):  # n
     conn.execute("DELETE FROM jobs")
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    for says in ("So is your own profile.", "The topics, suggested follow-ups and readings of Ari Stone, as nothing that counts is left", "1 question on Ask",
+    for says in ("written again, and the figures are counted again. So is your own profile.", "The topics, suggested follow-ups and readings of Ari Stone, as nothing that counts is left", "1 question on Ask",
                  "The picture kept as yours"):
         assert says in page, says
     _back(conn, "user33")
@@ -378,7 +378,7 @@ def test_a_group_that_stood_back_for_theirs_counts_again(conn, load):  # noqa: F
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     _join(conn, "user11")
     assert [c[1:4] for c in _chats(conn) if c[0] == "700"] == [("user33", "group", None), (None, "group", "other_account")]
-    assert "Book club counts again, as it stood back for the same chat of Robin Vale" in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert "Book club counts from now on. It was left out while Robin Vale was you." in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     _back(conn, "user33")
     assert [c[1:4] for c in _chats(conn) if c[0] == "700"] == [("user33", "group", "other_account"), (None, "group", None)]
     assert _one(conn, "SELECT platform_chat_id FROM chats WHERE kind = 'group' AND skipped_reason IS NULL") == "700"
@@ -489,3 +489,101 @@ def test_two_ids_that_are_you_are_named_once(conn, load):  # noqa: F811
     conn.commit()
     _join(conn, "user33")
     assert ["Robin Vale (Telegram id 33)"] in [y["called"] for y in not_me.yours(conn, cfg.Config.load(conn))]
+
+
+@pytest.mark.parametrize("out", [False, True])
+def test_a_chat_in_the_row_of_saved_messages_isnt_stored_twice(conn, load, out):  # noqa: F811
+    from tealeaves import chats
+    mine = _full(SAM, _chat(KAI, [SAM, KAI]), _chat(ROBIN, [SAM, ROBIN, SAM], first=10))
+    load(mine, telegram_user_id=SAM)
+    conn.execute("UPDATE chats SET kind = 'saved' WHERE platform_chat_id = '33'")
+    if out:
+        chats.keep_out(conn, _one(conn, "SELECT id FROM chats WHERE platform_chat_id = '33'"))
+    conn.commit()
+    load(_full(SAM, _chat(KAI, [SAM, KAI]), _chat(ROBIN, [SAM, ROBIN, SAM, SAM], first=10)), telegram_user_id=SAM)
+    assert [c for c in _chats(conn) if c[0] == "33"] == [("33", "user11", "direct", "excluded" if out else None, "Robin Vale")]
+
+
+def test_saved_messages_have_one_row(conn, load):  # noqa: F811
+    """Also where a chat with you, of the account that was taken for you, has your id."""
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(SAM, [ROBIN, SAM])))
+    for n in range(3):
+        load(_full(SAM, _chat(SAM, [SAM], "saved_messages"), _chat(KAI, [SAM, KAI] + [SAM] * n)), telegram_user_id=SAM)
+    assert _one(conn, "SELECT count(*) FROM chats WHERE split_part(platform_chat_id, '@', 1) = '11'") == 2
+
+
+@pytest.mark.parametrize("how", ["keep out", "delete"])
+def test_a_group_you_kept_out_stays_out(conn, load, how):  # noqa: F811
+    from tealeaves import chats
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), _group(ROBIN, SAM, ARI, first=5)))
+    load(_full(SAM, _chat(KAI, [SAM, KAI]), _group(SAM, ROBIN, first=20)))
+    _join(conn, "user11")
+    load(_full(SAM, _chat(KAI, [SAM, KAI, SAM]), _group(SAM, ROBIN, SAM, first=20)))
+    copy = "SELECT ch.id FROM chats ch JOIN handles h ON h.id = ch.account WHERE ch.kind = 'group' AND h.platform_user_id = "
+    conn.execute(f"UPDATE chats SET skipped_reason = 'second_copy' WHERE id = ({copy} 'user11')")
+    theirs = _one(conn, f"{copy} 'user33'")
+    chats.keep_out(conn, theirs) if how == "keep out" else chats.delete(conn, theirs)
+    conn.commit()
+    assert "Book club" not in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}").split("from now on")[0].split("What changes")[1].split("stop")[-1]
+    _back(conn, "user33")
+    assert _one(conn, "SELECT count(*) FROM chats WHERE kind = 'group' AND skipped_reason IS NULL") == 0
+    assert _one(conn, f"SELECT excluded FROM chats WHERE id = ({copy} 'user11')")
+
+
+def test_one_copy_of_a_group_counts_afterwards(conn, load):  # noqa: F811
+    """Yours, and not also one whose export didn't say whose it was."""
+    kais = _odd(_group(KAI, SAM, KAI, first=9))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), _group(ROBIN, SAM, ROBIN, first=9)))
+    load(kais)
+    load(_full(SAM, _chat(KAI, [SAM, KAI]), {**kais, "messages": [{**m, "id": m["id"] + 100} for m in kais["messages"]]}))
+    _join(conn, "user11")
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert page.count("Book club counts from now on") == 1
+    _back(conn, "user33")
+    assert [c[1] for c in _chats(conn) if c[2] == "group" and c[3] is None] == ["user11"]
+
+
+def test_the_page_says_what_counts_with_nobody_known(conn, load):  # noqa: F811
+    load(_chat(ARI, [ROBIN, ARI]))
+    load(_chat(ROBIN, [SAM, ROBIN, SAM]))
+    _here(conn)
+    _finding(conn, "self_profile", None, None, [_one(conn, "SELECT min(id) FROM sessions")])
+    conn.commit()
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    for says in ("Robin Vale counts from now on. It was left out while Robin Vale was you.", "Your one-to-one chat with Robin Vale is with them again",
+                 "What is deleted Your own profile, until tealeaves knows you."):
+        assert says in page, says
+
+
+def test_later_messages_are_read_again_for_a_kept_follow_up(conn, load):  # noqa: F811
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    me = db.me_person_id(conn)
+    chat, first, last = conn.execute("""SELECT ch.id, min(m.id), max(m.id) FROM chats ch JOIN messages m ON m.chat_id = ch.id
+                                        WHERE ch.platform_chat_id = '33' GROUP BY 1""").fetchone()
+    kept = conn.execute("""INSERT INTO follow_ups (person_id, chat_id, text, owner, kind, state, found_by, checked_to)
+                           VALUES (%s, %s, 'Bring the book', 'me', 'promise', 'kept', 'model', now()) RETURNING id""", (me, chat)).fetchone()[0]
+    conn.execute("INSERT INTO follow_up_messages (follow_up_id, message_id, role, says) VALUES (%s, %s, 'source', NULL), (%s, %s, 'later', 'done')",
+                 (kept, first, kept, last))
+    conn.execute("INSERT INTO follow_up_reads VALUES (%s, %s)", (kept, last))
+    conn.execute("INSERT INTO follow_up_read_to (follow_up_id, chat_id, read_id) VALUES (%s, %s, %s)", (kept, chat, last))
+    conn.commit()
+    assert "1 follow-up that you kept from messages of Robin Vale. Look whether the next step is still yours." in _text(
+        f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    _back(conn, "user33")
+    robin = _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'")
+    assert conn.execute("SELECT person_id, state FROM follow_ups").fetchall() == [(robin, "kept")]
+    assert conn.execute("SELECT role FROM follow_up_messages").fetchall() == [("source",)]
+    assert _one(conn, "SELECT (SELECT count(*) FROM follow_up_reads) + (SELECT count(*) FROM follow_up_read_to)") == 0
+
+
+def test_a_name_you_typed_leaves_the_question(conn, load):  # noqa: F811
+    load((ARI, [ROBIN, ARI]))
+    load((KAI, [SAM, KAI]))
+    c = cfg.Config.load(conn)
+    assert not not_me.in_doubt(conn, c)
+    _join(conn, "name:Sam Orlo")
+    for typed in ([], ["Sam Orlo"]):
+        c.data["me"]["names"] = typed
+        assert [y["called"] for y in not_me.in_doubt(conn, c)] == [["Robin Vale"]]

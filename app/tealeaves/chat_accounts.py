@@ -141,7 +141,10 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
     the messages that both have were sent at the same moments. With none in common, only yours goes on in a chat from before,
     unless its messages can't be of the same account (_meets), and an export that doesn't say whose it is goes into the chat
     there is. Anything else is a chat of its own. Without a message to compare, nothing is noted of a chat that has some."""
-    if kind != "saved":  # someone's Saved Messages have their own id, as your chat with them does: a row without a message only says they were skipped
+    if kind != "saved":  # someone's Saved Messages have their own id, as your chat with them does. Before, that could go into their
+        # row, which has someone on the other side since. A row without a message only says that they were skipped
+        conn.execute("""UPDATE chats SET kind = %s WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind = 'saved'
+                          AND counterpart_person_id IS NOT NULL""", (kind, platform, chat_id))
         conn.execute("""DELETE FROM chats ch WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind = 'saved'
                           AND skipped_reason = 'saved_messages' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)""", (platform, chat_id))
     rows = conn.execute(
@@ -167,7 +170,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
                 conflict.append((r, some))
         if same is None:
             clash = {r[0] for r, _ in conflict}
-            left = [r for r in open_to if r[0] not in clash and not r[4] and "@" not in r[1]]
+            left = [r for r in open_to if r[0] not in clash and not r[4] and ("@" not in r[1] or kind == "saved")]
             if whose.yours:
                 same = next((r for r in left if r[2] is None or whose.by_name and r[3]), None)
             elif not whose.known:

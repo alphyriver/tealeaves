@@ -99,7 +99,7 @@ def in_doubt(conn, c: cfg.Config) -> list[dict]:
     # One you signed in with or typed says it before anything of it is stored
     given = [y for y in listed if y["why_not"] in (SIGNED_IN, SETTING)] + [
         {"handles": [(0, uid)], "called": [_called(conn, uid)]} for uid in sorted(own_accounts.sure_ids(conn, c) - here)]
-    said = given + [y for y in listed if y["how"] == own_accounts.SURE and not y["why_not"]]
+    said = given + [y for y in listed if y["why_not"] == NAME or y["how"] == own_accounts.SURE and not y["why_not"]]
     out = []
     for y in open_to:
         sure = said if y["how"] == own_accounts.GUESS else given
@@ -171,12 +171,26 @@ def _look(conn, handles: list[tuple[int, str]], me: int) -> dict:
             "chats": sorted({*wrote, *mine, *with_them})}
 
 
-# The chats o that stood back for one of these, which counted as yours: another copy of a small group, or one whose
-# export didn't say whose it was
-_STOOD_BACK = f"""SELECT DISTINCT o.id, o.title FROM chats o JOIN chats ch ON ch.id = ANY(%s) AND ch.platform = o.platform AND ch.kind = o.kind
-                    AND split_part(ch.platform_chat_id, '@', 1) = split_part(o.platform_chat_id, '@', 1)
-                  WHERE NOT o.id = ANY(%s) AND o.deleted_at IS NULL
-                    AND (o.skipped_reason = '{chat_accounts.SECOND}' OR o.skipped_reason = '{chat_accounts.OTHER}' AND o.account IS NULL) ORDER BY o.id"""
+def _stood_back(conn, at: dict, handles: list[tuple[int, str]], me: int) -> tuple[list[int], list[int]]:
+    """The chats that may count once theirs don't: another copy of a small group, or one whose export didn't say whose it was
+    where you have no copy, and with nobody known to be you any more, those of accounts that nothing is asked about. Then
+    those that stay out, as you kept the copy that counted out."""
+    h = [n for n, _ in handles]
+    rows = conn.execute(
+        """SELECT o.id, bool_or(ch.excluded), o.account IS NULL, bool_or(EXISTS (
+                    SELECT 1 FROM chats y JOIN handles yh ON yh.id = y.account WHERE y.platform = o.platform AND y.kind = o.kind AND y.deleted_at IS NULL
+                      AND split_part(y.platform_chat_id, '@', 1) = split_part(o.platform_chat_id, '@', 1) AND yh.person_id = %s AND NOT yh.id = ANY(%s)))
+           FROM chats o JOIN chats ch ON ch.id = ANY(%s) AND ch.platform = o.platform AND ch.kind = o.kind
+             AND split_part(ch.platform_chat_id, '@', 1) = split_part(o.platform_chat_id, '@', 1)
+           WHERE NOT o.id = ANY(%s) AND o.deleted_at IS NULL AND (o.skipped_reason = %s OR o.skipped_reason = %s AND o.account IS NULL)
+           GROUP BY o.id ORDER BY o.id""", (me, h, at["own"], at["own"], chat_accounts.SECOND, chat_accounts.OTHER)).fetchall()
+    rows = [r for r in rows if not (r[2] and r[3])]
+    back = [r[0] for r in rows if not r[1]]
+    if not conn.execute("SELECT EXISTS (SELECT 1 FROM handles WHERE person_id = %s AND NOT id = ANY(%s))", (me, h)).fetchone()[0]:
+        back += [r[0] for r in conn.execute(
+            """SELECT ch.id FROM chats ch JOIN handles h ON h.id = ch.account WHERE ch.skipped_reason = %s AND NOT h.id = ANY(%s)
+                 AND coalesce(h.yours, '') NOT IN ('ask', 'no') ORDER BY ch.id""", (chat_accounts.OTHER, h))]
+    return back, [r[0] for r in rows if r[1]]
 
 
 def _direct_ids(uid: str) -> list[str]:
@@ -213,7 +227,8 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
     titles = {i: (title or "a chat without a name", kind, counts) for i, title, kind, counts in conn.execute(
         "SELECT id, title, kind, skipped_reason IS NULL FROM chats ch WHERE id = ANY(%s) AND deleted_at IS NULL", (at["chats"],))}
     readings, people = _read_by(conn, at)
-    stop = [i for i in at["own"] if i in titles and titles[i][2]]
+    stop, back = [i for i in at["own"] if i in titles and titles[i][2]], _stood_back(conn, at, handles, me)[0]
+    counting = [i for i in at["chats"] if i in titles and i not in at["own"] and (titles[i][2] or i in back)]
     again = {r[0] for r in conn.execute("""SELECT p.display_name FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id
                                            WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.id = ANY(%s)""", (stop,))}
     stays = [n for n in conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
@@ -225,15 +240,18 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
         return conn.execute(f"SELECT count(*) FROM {sql}", p).fetchone()[0]
 
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
-            "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(titles[i][2] for i in at["with"] if i in titles),
-            "back": [title or "a chat without a name" for _, title in conn.execute(_STOOD_BACK, (at["own"], at["own"]))],
+            "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
+            "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
+            "again": bool(counting),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
-            "profile": any(kind == "self_profile" for kind in readings.values()),
+            "profile": any(kind == "self_profile" for kind in readings.values()), "you_stay": count("handles WHERE person_id = %(me)s AND NOT id = ANY(%(h)s)") > 0,
             "questions": count("questions WHERE read_session_ids && %(s)s::bigint[]"),
             "checks": count("check_items WHERE session_id = ANY(%(s)s) OR finding_id = ANY(%(f)s)"),
             "requests": count("outbound_pending WHERE status = 'pending' AND session_ids && %(s)s::bigint[]"),
             "follow_ups": count("follow_ups WHERE chat_id = ANY(%(stop)s) AND state IN ('kept', 'snoozed')"),
-            "picture": _picture(conn, handles, me), "nicknames": stays,
+            "kept": count("""follow_ups u WHERE u.state IN ('kept', 'snoozed') AND NOT u.chat_id = ANY(%(stop)s) AND EXISTS (
+                             SELECT 1 FROM follow_up_messages l JOIN messages m ON m.id = l.message_id WHERE l.follow_up_id = u.id AND l.role = 'source' AND """ + _THEIRS + ")"),
+            "picture": _picture(conn, handles, me), "signed_in": count("telegram_account WHERE id = 1 AND user_id IS NOT NULL") > 0, "nicknames": stays,
             "joined": conn.execute("SELECT bool_or(came_with IS NOT NULL) FROM handles WHERE id = ANY(%(h)s)", p).fetchone()[0],
             "unknown": count("messages WHERE sender_person_id = %(me)s AND sent_as IS NULL")}
     return out | goes | {"shown": hashlib.sha256(json.dumps([out["called"], goes, at["chats"]]).encode()).hexdigest()[:32]}
@@ -302,6 +320,11 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     them = conn.execute("INSERT INTO persons (display_name, nicknames) VALUES (%s, %s) RETURNING id", (name, others)).fetchone()[0]
     p["them"] = them
     moved = conn.execute(f"UPDATE messages m SET sender_person_id = %(them)s, is_me = false, sent_as = NULL WHERE m.chat_id = ANY(%(chats)s) AND {_THEIRS}", p).rowcount
+    # What a model said of later messages, by who wrote them, and that it read them: it reads them again
+    conn.execute("DELETE FROM follow_up_messages l USING messages m WHERE m.id = l.message_id AND m.chat_id = ANY(%(chats)s) AND l.role = 'later'", p)
+    conn.execute("DELETE FROM follow_up_reads r USING messages m WHERE m.id = r.message_id AND m.chat_id = ANY(%(chats)s)", p)
+    conn.execute("DELETE FROM follow_up_read_to WHERE chat_id = ANY(%(chats)s)", p)
+    back, stay_out = _stood_back(conn, at, handles, me)
     conn.execute("UPDATE handles SET person_id = %(them)s, yours = 'no', came_with = NULL WHERE id = ANY(%(h)s)", p)
     conn.execute("UPDATE chats SET counterpart_person_id = %s, kind = 'direct' WHERE id = ANY(%s)", (them, at["with"]))
     conn.execute("""UPDATE chats ch SET account = (SELECT m.sent_as FROM messages m WHERE m.chat_id = ch.id AND m.is_me GROUP BY 1
@@ -321,11 +344,9 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
                  "WHERE id = %s", (list(leaves), me))
 
     # The chats of their account don't count any more, and what stood back for them may, as if they had never been yours
-    back = [r[0] for r in conn.execute(_STOOD_BACK, (at["own"], at["own"]))]
     chat_accounts.settle(conn, me, at["own"])
+    conn.execute("UPDATE chats SET excluded = true, skipped_reason = 'excluded' WHERE id = ANY(%s)", (stay_out,))
     chat_accounts.take_plain_id(conn, [*at["mine"], *back])
-    if not chat_accounts.is_known(conn, me):  # so nobody else is known to be someone else either
-        back += [r[0] for r in conn.execute("SELECT id FROM chats WHERE skipped_reason = %s AND account IS NOT NULL ORDER BY id", (chat_accounts.OTHER,))]
     counts = chat_accounts.settle(conn, me, {*at["mine"], *back})
     again = sorted({*at["chats"], *counts})
     if again:

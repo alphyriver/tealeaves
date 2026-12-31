@@ -15,21 +15,24 @@
 <li>{% if q.messages %}{{ n(q.messages, 'message') }} {{ 'counts' if q.messages == 1 else 'count' }} as written by {{ q.name }}, not by you{% if q.elsewhere %}{{ ', all in ' if q.only_elsewhere and q.messages > 1 else ', in ' if q.only_elsewhere else ', also in ' }}{{ both(q.elsewhere) }}{% endif %}.{% else %}No message is known to be from {{ q.name }}, so none changes.{% endif %}</li>
 {% if q.with %}<li>{{ 'Your one-to-one chat' if q.with == 1 else 'Your one-to-one chats' }} with {{ q.name }} {{ 'is' if q.with == 1 else 'are' }} with them again, and not with yourself.</li>{% endif %}
 {% if q.stop %}<li>{{ q.name }}'s own {{ 'chat' if q.stop|length == 1 else 'chats' }} ({{ both(q.stop) }}) {{ 'stops' if q.stop|length == 1 else 'stop' }} counting, and nothing reads {{ 'it' if q.stop|length == 1 else 'them' }}. {{ 'It stays' if q.stop|length == 1 else 'They stay' }} on the Chats page as not yours, where you can delete {{ 'it' if q.stop|length == 1 else 'them' }}.</li>{% endif %}
-{% if q.back %}<li>{{ both(q.back) }} {{ 'counts' if q.back|length == 1 else 'count' }} again, as {{ 'it' if q.back|length == 1 else 'they' }} stood back for the same chat of {{ q.name }}.</li>{% endif %}
+{% if q.back %}<li>The chat{{ 's' if q.back|length != 1 }} {{ both(q.back) }} {{ 'counts' if q.back|length == 1 else 'count' }} from now on. {{ 'It was' if q.back|length == 1 else 'They were' }} left out while {{ q.name }} was you.</li>{% endif %}
 {% if q.follow_ups %}<li>{{ n(q.follow_ups, 'follow-up') }} that you kept from {{ q.name }}'s chats {{ "isn't" if q.follow_ups == 1 else "aren't" }} listed any more.</li>{% endif %}
-<li>Summaries of the conversations with these messages are written again, and the figures are counted again.{% if q.people or q.profile %} So {{ 'are' if q.people else 'is' }} {% if q.people %}the topics, suggested follow-ups and readings of {{ both(q.people) }}{% endif %}{{ ' and ' if q.people and q.profile }}{% if q.profile %}your own profile{% endif %}.{% endif %}</li>
+<li>{% if q.again %}Summaries of the conversations with these messages are written again, and the figures are counted again.{% if q.people or q.profile and q.you_stay %} So {{ 'are' if q.people else 'is' }} {% if q.people %}the topics, suggested follow-ups and readings of {{ both(q.people) }}{% endif %}{{ ' and ' if q.people and q.profile and q.you_stay }}{% if q.profile and q.you_stay %}your own profile{% endif %}.{% endif %}
+{%- else %}The figures are counted again{% if q.profile and q.you_stay %}, and your own profile is written again{% endif %}.{% endif %}</li>
 </ul>
-{% if q.people_gone or q.questions or q.checks or q.requests or q.picture %}<h2>What is deleted</h2>
+{% if q.people_gone or q.profile and not q.you_stay or q.questions or q.checks or q.requests or q.picture %}<h2>What is deleted</h2>
 <ul class="prose" data-key="goes">
 {% if q.people_gone %}<li>The topics, suggested follow-ups and readings of {{ both(q.people_gone) }}, as nothing that counts is left to make them from.</li>{% endif %}
+{% if q.profile and not q.you_stay %}<li>Your own profile, until tealeaves knows you.</li>{% endif %}
 {% if q.questions %}<li>{{ n(q.questions, 'question') }} on Ask, with {{ 'its answer, which' if q.questions == 1 else 'their answers, which' }} read these conversations.</li>{% endif %}
 {% if q.checks %}<li>{{ '{:,}'.format(q.checks) }} {{ 'answer or open question' if q.checks == 1 else 'answers or open questions' }} in Checks about these conversations.</li>{% endif %}
 {% if q.requests %}<li>{{ n(q.requests, 'request') }} waiting for your approval, made from these conversations.</li>{% endif %}
-{% if q.picture %}<li>The picture kept as yours, as it can be theirs. The next Telegram pull brings yours back.</li>{% endif %}
+{% if q.picture %}<li>The picture kept as yours, as it can be theirs. {% if q.signed_in %}The next Telegram pull brings yours back.{% endif %}</li>{% endif %}
 </ul>{% endif %}
-{% if q.joined or q.nicknames or q.unknown %}<h2>What stays as it is</h2>
+{% if q.joined or q.kept or q.nicknames or q.unknown %}<h2>What stays as it is</h2>
 <ul class="prose" data-key="stays">
 {% if q.joined %}<li>{{ q.name }} was a person of their own here before. Notes, a tag and tracking they had then don't come back, nor whether you kept them out. Life events that became yours stay yours.</li>{% endif %}
+{% if q.kept %}<li>{{ n(q.kept, 'follow-up') }} that you kept from messages of {{ q.name }}. Look whether the next step is still yours.</li>{% endif %}
 {% if q.nicknames %}<li>Your nicknames {{ both(q.nicknames) }}, as nothing says whether one came from {{ q.name }}.</li>{% endif %}
 {% if q.unknown %}<li>{{ n(q.unknown, 'message') }} of yours from before tealeaves 0.14.0. Nothing says which of your accounts {{ 'it was' if q.unknown == 1 else 'they were' }} sent from, so {{ 'it stays' if q.unknown == 1 else 'they stay' }} yours.</li>{% endif %}
 </ul>{% endif %}
