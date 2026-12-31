@@ -263,6 +263,7 @@ def test_a_pull_stops_before_it_asks_telegram_for_anything(conn, config_yaml, mo
 # ------------------------------------------------------------------------------------------- the hint in Settings, and names that let more in (#655)
 
 BOTS = "filters.include_bots"
+UNREAD = 'data-savebar="unread">'
 ELSEWHERE = "Nothing is imported, because a setting can't be read. Status says what to correct."
 IN_SETTINGS = "Bots: {} in config.yaml can't be read, so nothing is imported. Save the box as you want it, or correct the file."
 
@@ -282,8 +283,10 @@ def test_settings_says_that_a_switch_cant_be_read_and_saves_the_box_as_it_is(con
     client = _client()
     page = client.get("/settings/importing").text
     assert IN_SETTINGS.format(named) in _text(page) and not _bots(page) and _text(page).count("can't be read") == 1
+    assert UNREAD in page  # Save works before anything on the page changes
     saved = client.post("/settings/importing", data={"filters.group_size_limit": "50"})
     assert "Saved." in _text(saved.text) and "can't be read" not in _text(saved.text) and not _bots(saved.text)
+    assert UNREAD not in saved.text and "data-savebar>" in saved.text
     conn.rollback()
     c = cfg.Config.load(conn)
     assert not c.unread and c[BOTS] is False
@@ -314,7 +317,8 @@ def test_a_switch_that_can_be_read_is_left_alone(conn, config_yaml):
 def test_a_switch_in_the_environment_is_corrected_there(conn, config_yaml, monkeypatch):
     monkeypatch.setenv(cfg.env_name(BOTS), "never")
     client = _client()
-    text = _text(client.get("/settings/importing").text)
+    text = _text((page := client.get("/settings/importing").text))
+    assert UNREAD not in page  # a save of this page corrects nothing
     assert (f"Bots: {cfg.env_name(BOTS)}=never in the server's environment can't be read, so nothing is imported. Status has the "
             "line to correct.") in text
     client.post("/settings/importing", data={"filters.group_size_limit": "50"})

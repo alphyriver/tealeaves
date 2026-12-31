@@ -127,7 +127,7 @@
 
 {% if signin_page %}{% include "_settings_signin.html" %}
 {% elif sec.id == 'models' %}{% include "_settings_models.html" %}
-{% else %}<form method="post" action="/settings/{{ sec.id }}" data-savebar>
+{% else %}<form method="post" action="/settings/{{ sec.id }}" data-savebar{{ '="unread"'|safe if unread.keys()|reject('in', env)|list }}>
 {% for r in sec.rows if not r.less and not r.outside %}{{ row(r) }}
 {% if r.id == 'outside' %}{# CSS shows one or the other by the choice above, so it works without scripts and before a save. #}
 {% set hidden = sec.rows|selectattr('outside')|list %}
