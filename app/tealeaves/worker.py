@@ -233,14 +233,19 @@ def _reconnect(conn, tries: int):
 
 def _put_back(conn, job_id: int, attempts: int, e: Exception) -> None:
     """The job a lost connection interrupted goes back to pending (or fails after its tries), so it doesn't stay
-    marked running until the worker restarts. Best effort: if the database is still away, a restart takes it back."""
+    marked running until the worker restarts. Best effort: if the database is still away, a restart takes it back. Not one
+    that another worker took up meanwhile, or it would run twice (#511)."""
     try:
+        if not jobs.still_runs(conn, job_id, attempts):
+            conn.commit()
+            return
         jobs.fail(conn, job_id, attempts, f"the connection to the database was lost during this job: {logs.what(e)}")
         conn.commit()
     except Exception as again:
         log.warning("could not put job %s back after the database came back: %s", job_id, logs.what(again))
 
 
+READER_LOOK_SECONDS = 60
 SETTLE_FOR = 600  # seconds after its start that the worker looks for the stack's own VictoriaMetrics, which may start later
 
 
@@ -269,6 +274,26 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
         ran += outcome == "ran"
     conn.close()
     return ran
+
+
+def _look_at_reader(conn, c) -> None:
+    """Record where your own model runs, for the web app and the MCP server (#102), and which model it is (#457)."""
+    gate.record_place(conn, c)
+    conn.commit()  # the servers can take a while to answer the next question
+    gate.record_reader(conn, c)
+    conn.commit()
+
+
+def watch_reader(stop: threading.Event) -> None:
+    """The worker's thread for that, once a minute: the MCP server goes by it, and would refuse free text once it is old,
+    as during a long import if only the queue looked between two jobs (#511). Each time is a new look."""
+    while not stop.is_set():
+        try:
+            with db.tx() as conn:
+                _look_at_reader(conn, cfg.Config.load(conn))
+        except Exception as e:  # the database restarting, say: the next look starts over
+            log.warning("could not look where your own model runs: %s", logs.what(e))
+        stop.wait(READER_LOOK_SECONDS)
 
 
 def _queue_ungrouped(conn, c) -> None:
@@ -331,10 +356,10 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
-        gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        if once:  # otherwise watch_reader does it, also while a long job runs here
+            _look_at_reader(conn, c)
         if (n := rebuild.write_from_names(conn, c)):
             log.info("summaries in %s chats are written again from names", n)
-        gate.record_reader(conn, c)  # and which model it is (#457)
         models.record(conn, c)  # which model each name goes to, for the Models page (#391)
         conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own
         model_test.after_change(conn, c)  # a new or changed model is tested once (#392)
@@ -378,6 +403,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     except Exception as e:  # the job couldn't be recorded (the database went): loop() puts it back once reconnected
         e.tealeaves_job = (job_id, attempts)
         raise
+    jobs.let_go(conn, job_id)
     return "ran"
 
 
@@ -441,7 +467,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
     except PlaceUnsaid as e:  # the gateway is there, only slow to say where the model runs: only this job waits (#480)
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
-        jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        jobs.wait_for_gateway(conn, job_id, str(e), health.RETRY_SECONDS, answered=bool(llm.answered))
         health.only_slow(conn, llm.answered)
         conn.commit()
         log.warning("[%s] %s job %s waits: %s", queue, job_type, job_id, e)
@@ -488,6 +514,28 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
         llm.http.close()
 
 
+def _keep_lock(lock, state: dict):
+    """The worker's lock, taken again when the database dropped the connection that held it (#511): without it Status says
+    that no worker runs. When another worker has it by then, both share the queue, and this one goes on asking. Whoever
+    gets it takes back the jobs of a worker that is gone, never one that is running (jobs.recover_stale)."""
+    if jobs.has_worker_lock(lock):
+        return lock
+    lock = None
+    try:
+        if (lock := jobs.take_worker_lock()) is None:
+            if not state["without"]:
+                log.warning("another worker took the lock while this one was without the database; sharing the jobs with it")
+                state["without"] = True
+            return None
+        state["without"] = False
+        with db.tx() as conn:
+            n = jobs.recover_stale(conn, None)
+        log.info("this worker has the lock%s", f", and took back {n} job(s) of one that stopped" if n else "")
+    except Exception as e:  # the database is still away: the next look, in a few seconds, tries again
+        log.debug("could not take the worker's lock: %s", logs.what(e))
+    return lock
+
+
 def main(once: bool = False) -> None:
     gate.PROCESS = "worker"
     db.wait_for_db()
@@ -523,13 +571,16 @@ def main(once: bool = False) -> None:
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
     threads.append(threading.Thread(target=model_download.watch, args=(stop,), daemon=True, name="worker-models"))
+    threads.append(threading.Thread(target=watch_reader, args=(stop,), daemon=True, name="worker-reader"))
     if slots > 1:
         log.info("%s model jobs at once (analysis.model_slots)", slots)
     for t in threads:
         t.start()
+    lock_state = {"without": lock is None}
     try:
         while all(t.is_alive() for t in threads):
             time.sleep(5)
+            lock = _keep_lock(lock, lock_state)
     except KeyboardInterrupt:
         stop.set()
         return

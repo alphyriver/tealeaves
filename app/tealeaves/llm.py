@@ -28,6 +28,17 @@ ROUTES_TIMEOUT = 15        # for the gateway's list of models, which can be slow
 ROUTES_AGAIN_TIMEOUT = 3   # and once it was slower than that: the same client doesn't wait as long again
 
 
+def _loads(r: httpx.Response) -> bool:
+    """Whether a model server says that it is still loading, as llama-server does with a 503 and "Loading model" in JSON. A
+    proxy in front of one that is stopped answers 503 too, in words of its own, and waiting for that is in vain (#511)."""
+    if r.status_code != 503:
+        return False
+    try:
+        return "loading" in json.dumps(r.json()).lower()
+    except ValueError:
+        return False
+
+
 class LLMError(RuntimeError):
     """A model call that failed. status is the gateway's HTTP status when it answered with one, so a caller can say
     what happened without quoting the gateway's reply (#64). The message is kept and logged, so it is always in the app's
@@ -388,7 +399,8 @@ class LLM:
 
     def _ask_tokenize(self, root: str, body: dict, headers: dict) -> httpx.Response | None:
         """The model server's answer to a count, or None when it left your network while it was waited for. One that is
-        down is noticed at once, as it takes no connection; one that took it, or says 503 while it loads, is waited for."""
+        down is noticed at once, as it takes no connection, or as a proxy before it says so; one that took it, or says that it
+        is loading the model, is waited for."""
         from .privacy import gate
 
         until = time.monotonic() + (TOKENIZE_SECONDS if root in _NEVER_WOKE else TOKENIZE_WAKE_SECONDS)
@@ -400,7 +412,7 @@ class LLM:
             except httpx.ReadTimeout:
                 _NEVER_WOKE.add(root)
                 raise
-            if r.status_code != 503:
+            if not _loads(r):
                 return r
             if time.monotonic() + TOKENIZE_AGAIN_SECONDS >= until:
                 _NEVER_WOKE.add(root)
