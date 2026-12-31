@@ -53,30 +53,41 @@ STILL_SMALL = """() => window.sizes.filter(([e, size]) => parseFloat(getComputed
 CRAMPED = """() => [...document.querySelectorAll('.tag')].filter((t) => { const css = getComputedStyle(t), size = parseFloat(css.fontSize);
   return t.clientHeight > 2.3 * size && parseFloat(css.lineHeight) < 1.25 * size; }).map((t) => t.outerHTML.slice(0, 80))"""
 
-# Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page, more than a
-# few words in a column narrower than six of their letters are tall, and text that runs out of its own column. Left out are code
-# and addresses, which break anywhere, and words with hyphens of their own.
+# Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page, more than
+# three lines in a column narrower than six of their letters are tall, and words that run out of their own column. Left out are
+# code and addresses, which break anywhere, and words with hyphens of their own.
 CRUSHED = """() => { const main = document.querySelector('main'), css = getComputedStyle(main), out = new Map(), range = document.createRange();
   const room = main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
   const say = (e, why) => out.has(e) || out.set(e, `${why}: ${e.outerHTML.slice(0, 90)}`);
+  const lines = (rects) => new Set(rects.map((r) => Math.round(r.top))).size;
   const texts = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
   while (texts.nextNode()) { const node = texts.currentNode, own = node.parentElement, look = getComputedStyle(own);
     if (!node.data.trim() || !own.checkVisibility() || look.hyphens === 'auto'
       || own.closest('code, pre, svg, option, select, textarea, script, .visually-hidden, [aria-hidden=true]')) continue;
     let column = own;
     while (getComputedStyle(column).display.startsWith('inline') && column !== main) column = column.parentElement;
-    const box = column.getBoundingClientRect(), size = parseFloat(look.fontSize);
-    if (!box.width) continue;
-    if (column.textContent.trim().length > 40 && box.width < 6 * size && box.width < room / 2) say(column, `${Math.round(box.width)} px wide`);
-    range.selectNodeContents(node);
-    const right = Math.max(...[...range.getClientRects()].map((r) => r.right));
-    if (right > box.right + 1.5 && getComputedStyle(column).overflowX === 'visible') say(column, `${Math.round(right - box.right)} px outside`);
-    for (const m of node.data.matchAll(/(?<![^\\s("“‘–])\\p{L}{3,14}(?![^\\s.,;:!?)"”’–…])/gu)) {
+    const box = column.getBoundingClientRect(), size = parseFloat(look.fontSize), all = [];
+    if (box.width < 2) continue;  // kept for a screen reader alone
+    for (const m of node.data.matchAll(/\\S+/g)) {
       range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
-      const parts = [...range.getClientRects()].filter((r) => r.width);
-      if (new Set(parts.map((r) => Math.round(r.top))).size > 1 && parts.reduce((all, r) => all + r.width, 0) < room - 2) say(own, `"${m[0]}" in pieces`);
-    } }
+      const parts = [...range.getClientRects()].filter((r) => r.width), right = Math.max(...parts.map((r) => r.right));
+      all.push(...parts);
+      if (right > box.right + 1.5 && getComputedStyle(column).overflowX === 'visible') say(column, `${Math.round(right - box.right)} px outside`);
+      if (/^["(“‘]*\\p{L}{3,14}[.,;:!?)"”’…]*$/u.test(m[0]) && lines(parts) > 1 && parts.reduce((sum, r) => sum + r.width, 0) < room - 2)
+        say(own, `${m[0]} in pieces`);
+    }
+    if (lines(all) > 3 && box.width < Math.min(6 * size, room / 2)) say(column, `${Math.round(box.width)} px wide`); }
   return [...out.values()]; }"""
+
+# only for now
+TEMP_CSS = (Path(__file__).parent / "main.css").read_text()
+TEMP_MAIN = """(css) => { window.theirs = new CSSStyleSheet();
+  window.theirs.replaceSync(css.replace(/url\\((['"]?)(?!data:|http|\\/)/g, 'url($1/static/')); }"""
+TEMP_WIDE = """async (main) => { document.querySelector('link[rel=stylesheet][href*=tealeaves]').disabled = main;
+  document.adoptedStyleSheets = main ? [window.theirs] : [];
+  await document.fonts.ready; const clipped = (e) => { while ((e = e.parentElement) && e !== document.body) if (getComputedStyle(e).overflowX !== 'visible') return true; return false; };
+  return [document.scrollingElement.scrollWidth, ...[...document.querySelectorAll('body *')].filter((e) =>
+    e.getBoundingClientRect().right > innerWidth + 1 && !clipped(e)).slice(0, 5).map((e) => e.outerHTML.slice(0, 70))]; }"""
 
 # The name at the top and the Menu button, each as it is drawn: how far they overlap, or null while they don't. True when one isn't there.
 TOUCHING = """() => { const [name, button] = ['.menu .wordmark', '.menu summary'].map((s) => document.querySelector(s).getBoundingClientRect());
@@ -172,10 +183,16 @@ class Accessibility(Checks):
             uneven += [f"{width}: {u}" for u in p.evaluate(UNEVEN)]
             if width == "desktop":
                 keys = self.tabbing(p)
-                for w, size in ((1280, "200%"), (768, "150%")):
+                p.evaluate(TEMP_MAIN, TEMP_CSS)
+                for w, size in ((1280, "200%"), (1024, "150%"), (1024, "200%"), (768, "150%"), (768, "200%")):
                     p.set_viewport_size({"width": w, "height": 900})
                     p.evaluate(TEXT_SIZE, size)
-                    print("WIDTH", name, w, size, p.evaluate(TOO_WIDE), flush=True)
+                    mine, theirs = p.evaluate(TEMP_WIDE, False), p.evaluate(TEMP_WIDE, True)
+                    if mine[0] > w or theirs[0] > w:
+                        print("WIDTH", name, w, size, mine[0], theirs[0], mine[1:], flush=True)
+                    p.evaluate(TEMP_WIDE, False)
+                    if w > 1000 and (over := p.evaluate(CRUSHED)):
+                        print("DESK", name, w, size, over[:5], flush=True)
                 p.evaluate(TEXT_SIZE, "")
                 p.set_viewport_size({"width": 1280, "height": 900})
             else:

@@ -1143,7 +1143,7 @@ td.pick { width: 3rem; padding-right: 0; }
 /* Enlarged text (#660). A page's width is counted in its text's own size here, so these hold for a phone with text at 150%
    or more and never at the ordinary size: 320 px are 17.5rem of page then. What stands beside something goes under it. */
 @container page (max-width: 17rem) {
-  .attention, .ask, .register li, .register li:has(.strip), .lifelog li, .transcript li, .settings .kv, .settings .facts dl,
+  .attention, .ask, .register li, .register li:has(.strip), .lifelog li:not(:has(form)), .transcript li, .settings .kv, .settings .facts dl,
   .masthead:has(> .avatar), .checkcounts > label { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .register .controls, .register .strip { grid-column: 1; grid-row: auto; }
   .register .strip { justify-self: stretch; }
@@ -1174,6 +1174,13 @@ td.pick { width: 3rem; padding-right: 0; }
   .chatlist .acts, .chatlist .kind, .chatlist .when, .token-table td:nth-child(2), .token-table .acts, .everyone-table .acts, table.runs td.acts,
   td.when, .sent .when, .asked .state { white-space: normal; }
   .revoke form { margin-left: 0; }
+  /* a check's state under its name */
+  table.privacy-table:not(.phone-rows), table.privacy-table:not(.phone-rows) > tbody { display: block; }
+  table.privacy-table:not(.phone-rows) tr:not(:has(> td)) { display: none; }
+  table.privacy-table:not(.phone-rows) tr { display: block; padding: 0.7rem 0; border-bottom: 1px solid var(--vein); }
+  table.privacy-table:not(.phone-rows) td { display: block; border: 0; padding: 0; }
+  .privacy-table .size, .sent .size { white-space: normal; }
+  main button, main a.button-link { white-space: normal; }
 }
 @container page (max-width: 11rem) {  /* twice the size on a phone: a picture, a number and a box stand over their words */
   td.name:has(> .avatar), table:has(td.acts) td.name:has(> .avatar), table.stacks td.name:has(> .avatar) { padding-left: 0; }
@@ -1181,11 +1188,19 @@ td.pick { width: 3rem; padding-right: 0; }
   .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: 0; }
   .chatlist.picks tr, table.stacks.picks tr, .numbered li { grid-template-columns: minmax(0, 1fr); }
   .chatlist.picks td, .chatlist.picks td.pick, .chatlist.picks td.acts, table.stacks.picks td, table.stacks.picks td.pick { grid-column: 1; grid-row: auto; }
+  /* and a panel, a step or a list has its words from edge to edge, so that the long ones stay whole */
+  .card, .note, .notice, .firstrun, .fu-later, .settings .role .switched { padding-inline: 0.4rem; }
+  .notice .title, .firstrun .title { font-size: 1.1rem; }
+  .steps li { padding-inline: 0; border-right: 0; }
+  main :is(ul, ol):not([class]) { padding-left: 0; list-style-position: inside; }
+  .setup li { padding-left: 0; }
+  .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
+  .named-tag code { overflow-wrap: anywhere; }
 }
 @media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
   @container page (max-width: 24rem) {
     table { display: block; overflow-x: auto; }
-    .attention, .ask, .register li, .register li:has(.strip), .register li:has(> .avatar), .register.picks li:has(> .avatar), .lifelog li,
+    .attention, .ask, .register li, .register li:has(.strip), .register li:has(> .avatar), .register.picks li:has(> .avatar), .lifelog li:not(:has(form)),
     .asked li, .ov-row, .ov-who, .ov-who li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
     .register .controls, .register .strip, .register li > :is(.avatar, .box), .register.picks li > :is(.avatar, .box),
     .register li > .avatar ~ :is(.who, .about, .drift, .strip), .register.picks li > .avatar ~ :is(.who, .about, .drift, .strip) { grid-column: 1; grid-row: auto; }
