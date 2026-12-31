@@ -1183,8 +1183,10 @@ td.pick { width: 3rem; padding-right: 0; }
   table.privacy-table:not(.phone-rows) td { display: block; border: 0; padding: 0; }
   .privacy-table .size, .sent .size { white-space: normal; }
   main button, main a.button-link { white-space: normal; }
-  table.tie-cues { display: block; position: relative; overflow-x: auto; }
-  table.tie-cues td { overflow-wrap: normal; }
+  /* three columns that no longer fit scroll in a box of their own, with their words whole */
+  table.tie-cues, table.wording { display: block; position: relative; overflow-x: auto; }
+  :is(table.tie-cues, table.wording) :is(th, td) { hyphens: manual; overflow-wrap: normal; }
+  :is(table.tie-cues, table.wording) th:first-child { width: auto; min-width: 6.5em; }
 }
 @container page (max-width: 11rem) {  /* twice the size on a phone: a picture, a number and a box stand over their words */
   td.name:has(> .avatar), table:has(td.acts) td.name:has(> .avatar), table.stacks td.name:has(> .avatar) { padding-left: 0; }
@@ -1197,9 +1199,14 @@ td.pick { width: 3rem; padding-right: 0; }
   .loops li { padding-left: 1.1rem; }
   .steps li { padding-inline: 0; border-right: 0; }
   main :is(ul, ol):not([class], .setup > *), .settings .role .switched ul { padding-left: 0; list-style-position: inside; }
+  .setup ol { padding-left: 1.1rem; }
   .setup li { padding-left: 0; }
+  .balance .sides { grid-template-columns: minmax(0, 1fr); }
+  .balance .sides span:nth-child(n) { padding: 0; }
+  .balance .sides span:first-child { text-align: left; }
+  .balance .sides span:last-child { text-align: right; }
   .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
-  .named-tag code, main label > span, .choice label, .sides span { overflow-wrap: anywhere; }
+  .named-tag code, main label > span, .choice label, .crumb, .sides span { overflow-wrap: anywhere; }
   main :is(button, a.button-link):not(.link) { padding-inline: 0.3rem; }
   .recover-tried input { min-width: 0; max-width: 100%; }
   main :is(button, a.button-link, label, .tag) { max-width: 100%; }  /* so that a long name in one breaks */
