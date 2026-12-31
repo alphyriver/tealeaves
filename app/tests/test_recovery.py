@@ -2,7 +2,7 @@
 Postgres (DATABASE_URL, see conftest.py)."""
 import os
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from html import unescape
 
 import pytest
@@ -244,7 +244,7 @@ def test_the_page_lists_both_and_records_a_try(conn, secrets):
     assert "can't see what you keep elsewhere" in unescape(page)
     assert "everything can be recovered" not in page
 
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     done = client.post("/status/recovery/tried", data={"on": (today - timedelta(days=2)).isoformat()})
     assert "Saved." in done.text and "You last tried a restore on" in done.text
     old = client.post("/status/recovery/tried", data={"on": (today - timedelta(days=250)).isoformat()})
