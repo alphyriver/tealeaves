@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import difflib
 import functools
 import json
 import logging
@@ -554,8 +555,13 @@ def _open(dotted: str) -> bool:
 def unknown_keys(data: dict) -> list[str]:
     """The keys in a config.yaml (after upgrade_old_names) that tealeaves doesn't read: a misspelling, or a key
     retired so long ago that it is no longer read as its new name, or a key written with dots as one name (#647)."""
+    return sorted(key for key, _ in _not_read(data))
+
+
+def _not_read(data: dict) -> list[tuple[str, Any]]:
+    """unknown_keys, each with its value."""
     known = public_keys()
-    out: list[str] = []
+    out: list[tuple[str, Any]] = []
 
     def walk(d: dict, prefix: str) -> None:
         for k, v in d.items():
@@ -565,10 +571,10 @@ def unknown_keys(data: dict) -> list[str]:
             if "." not in str(k) and isinstance(v, dict) and v and any(p.startswith(f"{key}.") for p in known):
                 walk(v, key + ".")
             else:
-                out.append(key)
+                out.append((key, v))
 
     walk(data or {}, "")
-    return sorted(out)
+    return out
 
 
 def _file() -> dict:
@@ -881,7 +887,7 @@ def _is_switch(value: Any) -> bool:
 # What keeps chats and messages out: the key -> (whether a value can be read, one that can, what a name that tealeaves
 # doesn't read has in it when it was meant to be this key). Nothing is imported while one can't be read, as going on
 # without it would bring in what is meant to stay out (#639, #640, #647). The last is None for a key whose default lets
-# nothing more in, so that a misspelled name is only logged.
+# nothing more in: a misspelled name is only logged, unless it asks for less than the value that is used (_outdone, #655).
 A_DAY = "2020-01-01"
 KEEPS_OUT = {
     "filters.exclude": (_is_chat_list, {"chats": [1234, 5678]}, re.compile(r"exclu|(^|\.)chats$|^filters$", re.I)),
@@ -1005,11 +1011,13 @@ def _take_care(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[st
 @dataclass(frozen=True)
 class Unread:
     """What config.yaml or a variable has of KEEPS_OUT that can't be read. set_as is how it stands there, without the value
-    of an exclude list, as people write names in one. example is how to write it, and short is that in one line."""
+    of an exclude list, as people write names in one. example is how to write it, and short is that in one line. keys has
+    each setting it is about, with how that one stands there."""
     set_as: str
     example: str
     short: str
     in_env: bool = False
+    keys: dict[str, str] = field(default_factory=dict)
 
     @property
     def under(self) -> str:
@@ -1069,25 +1077,64 @@ def _misplaced(key: str, file: dict, env: EnvSettings, unknown: list[str]) -> di
     return {path: v for path, v in out.items() if v} | {n: None for n in env.unknown if meant.search(_env_key(n))}
 
 
+def _looks_like(name: str, key: str) -> bool:
+    """Whether a name that nothing reads was meant to be key: the last part of it is key's, but for a letter or two, what
+    stands before it, or the include_ of a switch."""
+    last, want = name.lower().replace("-", "_").rpartition(".")[2], key.rpartition(".")[2]
+    short = want.removeprefix("include_")
+    return last.endswith(want) or last in (short, short[:-1]) or difflib.SequenceMatcher(None, last, want).ratio() > 0.85
+
+
+def _asks_for_less(key: str, value: Any, used: Any) -> bool:
+    """Whether a value would let fewer chats in than the one that is used, or can't be read, so that nobody can tell."""
+    lets_in = (True,) if KEEPS_OUT[key][0] is _is_switch else ("all_except", "all")  # more than the default does
+    if value is None or value == "" or used not in lets_in:
+        return False
+    return value not in lets_in or lets_in.index(value) < lets_in.index(used)
+
+
+def _outdone(key: str, used: Any, not_read: list[tuple[str, Any]], env: EnvSettings) -> dict[str, Any]:
+    """The names that nothing reads, {name: value}, that were meant to be key and ask for less than the value that is used:
+    include_bot: false beside include_bots: true, which would let in what the first was meant to keep out (#655)."""
+    out = {}
+    for name, value in not_read:
+        inside = flatten(value, f"{name}.") if isinstance(value, dict) else {name: value}
+        out |= {path: v for path, v in inside.items() if _looks_like(path, key) and _asks_for_less(key, v, used)}
+    for name in env.unknown:
+        value: Any = os.environ[name]
+        with contextlib.suppress(*NOT_READ):
+            value = read_yaml(value)
+        if _looks_like(_env_key(name), key) and _asks_for_less(key, value, used):
+            out[name] = value
+    return out
+
+
 def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unread]:
     """What can't be read of KEEPS_OUT. file is what load_yaml gave, before what is saved and the environment were set in data."""
     out: list[Unread] = []
     in_file: list[str] = []
     right_file: dict = {}
-    unknown, several = unknown_keys(file), more_than_once()
+    keys_in_file: dict[str, str] = {}
+    not_read, several = _not_read(file), more_than_once()
+    unknown = [name for name, _ in not_read]
     for key, (_, example, meant) in KEEPS_OUT.items():
         with_value = key != "filters.exclude"
         found = _wrong_values(key, file, data, env)
-        if not found and key not in saved and not any(_under(k, key) for k in env.names):
+        by_env = any(_under(k, key) for k in env.names)
+        if not found and key not in saved and not by_env:
             if meant:
                 found = _misplaced(key, file, env, unknown)
             elif key in several and "filters (there more than once)" not in in_file:  # an earlier one could keep more out
                 found = {key: None}
+        if not found and not meant:  # a value from Settings or a variable wins over config.yaml, but over no other variable
+            found = _outdone(key, get_path(data, key), [] if key in saved or by_env else not_read, env)
         for name in [n for n in found if n.startswith(ENV_PREFIX)]:
             del found[name]
             chats = name == env_name("filters.exclude.chats")
             right = env_line("filters.exclude.chats", example["chats"]) if chats else env_line(key, example)
-            out.append(Unread(f"{name}={os.environ[name][:60]}" if with_value else name, right, right, in_env=True))
+            set_as = f"{name}={os.environ[name][:60]}" if with_value else name
+            out.append(Unread(set_as, right, right, in_env=True, keys={key: set_as}))
+        here = len(in_file)
         for name, value in found.items():
             if name in several or any(isinstance(v, Repeated) for v in (value, *(value.values() if isinstance(value, dict) else ()))):
                 name += " (there more than once)"
@@ -1096,9 +1143,10 @@ def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unrea
             in_file.append(name)
         if found:
             set_path(right_file, key, example)
+            keys_in_file[key] = " and ".join(in_file[here:])
     if in_file:  # one example for all of them, as a second filters: in the file would undo the first
         out.insert(0, Unread(" and ".join(dict.fromkeys(in_file)), _block(right_file),
-                             "\n".join(_in_line({top: tree}) for top, tree in right_file.items())))
+                             "\n".join(_in_line({top: tree}) for top, tree in right_file.items()), keys=keys_in_file))
     return out
 
 

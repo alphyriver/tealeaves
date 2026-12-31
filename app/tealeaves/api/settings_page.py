@@ -257,11 +257,17 @@ def current(c: cfg.Config, f: Field) -> Any:
     if f.key.removeprefix("analysis.routes.") in cfg.CHECK_JOB_TYPES:
         return "mcp" if c.get(f.key) == "mcp" else "none"  # unset, or anything else, is off
     v = c.get(f.key)
-    if f.kind == "bool" and f.key in cfg.KEEPS_OUT:  # one that can't be read isn't ticked, and saving the page leaves it (#647)
-        return v is True
+    if f.kind == "bool" and f.key in cfg.KEEPS_OUT:  # one that can't be read isn't ticked (#647)
+        return v is True and not unread(c, f)
     if f.key == "anonymiser.dates":
         return "relative" if v == "relative" else "exact"
     return v
+
+
+def unread(c: cfg.Config, f: Field) -> cfg.Unread | None:
+    """What stops imports because of this switch: its value or its name can't be read. Its box is shown unticked, and saving
+    the page stores that, as nothing else on it would (#655)."""
+    return next((u for u in c.unread if f.key in u.keys), None) if f.kind == "bool" else None
 
 
 def misread(start_date: Any) -> bool:

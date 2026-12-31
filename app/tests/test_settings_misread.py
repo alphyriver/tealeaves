@@ -11,7 +11,7 @@ import json
 import pytest
 import yaml
 
-from tealeaves import config as cfg, importer_service as svc, telegram_account as tg
+from tealeaves import config as cfg, importer_service as svc, runs, telegram_account as tg
 
 from test_settings_that_keep_out import _client, _text, _unread, config_yaml, needs_db  # noqa: F401
 
@@ -204,10 +204,13 @@ def test_saving_settings_doesnt_turn_on_what_cant_be_read(conn, config_yaml):
     client = _client()
     box = re.search(r'<input[^>]*name="filters\.include_bots"[^>]*>', client.get("/settings/importing").text)[0]
     assert "checked" not in box
+    client.post("/settings/analysis", data={"analysis.rollup_history_runs": "5"})  # another section says nothing of the box
+    conn.rollback()
+    assert cfg.Config.load(conn).unread
     client.post("/settings/importing", data={"filters.group_size_limit": "60"})
     conn.rollback()
     c = cfg.Config.load(conn)
-    assert c["filters.group_size_limit"] == 60 and c.unread and c["filters.include_bots"] == "false"
+    assert c["filters.group_size_limit"] == 60 and c["filters.include_bots"] is False
     client.post("/settings/importing", data={"filters.group_size_limit": "60", "filters.include_bots": "on"})
     conn.rollback()
     c = cfg.Config.load(conn)
@@ -255,3 +258,133 @@ def test_a_pull_stops_before_it_asks_telegram_for_anything(conn, config_yaml, mo
         asyncio.run(telegram_api.pull(conn, cfg.Config.load(conn)))
     conn.rollback()
     assert conn.execute("SELECT count(*) FROM imports").fetchone()[0] == 0
+
+
+# ------------------------------------------------------------------------------------------- the hint in Settings, and names that let more in (#655)
+
+BOTS = "filters.include_bots"
+IN_SETTINGS = "Bots: {} in config.yaml can't be read, so nothing is imported. Save the box as you want it, or correct the file."
+
+
+def _bots(page: str) -> bool:
+    """Whether the box is ticked."""
+    import re
+    return "checked" in re.search(r'<input[^>]*name="filters\.include_bots"[^>]*>', page)[0]
+
+
+@needs_db
+@pytest.mark.parametrize("text, named", [
+    ("filters: {include_bots: 'false'}\n", f"{BOTS}: 'false'"), ("filters: {include_bots: 'true'}\n", f"{BOTS}: 'true'"),
+    ("filters: {include_bots: false, include_bots: true}\n", f"{BOTS} (there more than once)"),
+    ("filters: {include_bots: true, include_bot: false}\n", "filters.include_bot: false")])
+def test_settings_says_that_a_switch_cant_be_read_and_saves_the_box_as_it_is(conn, config_yaml, text, named):
+    config_yaml(text)
+    client = _client()
+    page = client.get("/settings/importing").text
+    assert IN_SETTINGS.format(named) in _text(page) and not _bots(page) and _text(page).count("can't be read") == 1
+    saved = client.post("/settings/importing", data={"filters.group_size_limit": "50"})
+    assert "Saved." in _text(saved.text) and "can't be read" not in _text(saved.text) and not _bots(saved.text)
+    conn.rollback()
+    c = cfg.Config.load(conn)
+    assert not c.unread and c[BOTS] is False
+
+
+@needs_db
+def test_a_switch_that_can_be_read_is_left_alone(conn, config_yaml):
+    config_yaml("filters: {include_bots: false, include_channels: 'false'}\n")
+    client = _client()
+    client.post("/settings/importing", data={"filters.group_size_limit": "50"})
+    conn.rollback()
+    assert [k for k, in conn.execute("SELECT key FROM settings WHERE source = 'ui'")] == ["filters.include_channels"]
+
+
+@needs_db
+def test_a_switch_in_the_environment_is_corrected_there(conn, config_yaml, monkeypatch):
+    monkeypatch.setenv(cfg.env_name(BOTS), "never")
+    client = _client()
+    text = _text(client.get("/settings/importing").text)
+    assert (f"Bots: {cfg.env_name(BOTS)}=never in the server's environment can't be read, so nothing is imported. Status has the "
+            "line to correct.") in text
+    client.post("/settings/importing", data={"filters.group_size_limit": "50"})
+    conn.rollback()
+    assert cfg.Config.load(conn).unread
+    # a misspelled name of a variable, which can keep out what is ticked here
+    monkeypatch.delenv(cfg.env_name(BOTS))
+    monkeypatch.setenv(BOT := "TEALEAVES__FILTERS__INCLUDE_BOT", "false")
+    cfg.set_ui_setting(conn, BOTS, True)
+    conn.commit()
+    page = client.get("/settings/importing").text
+    assert (f"Bots: {BOT}=false in the server's environment can't be read, so nothing is imported. Correct that line, or save the "
+            "box unticked.") in _text(page) and not _bots(page)
+    client.post("/settings/importing", data={"filters.group_size_limit": "50"})
+    conn.rollback()
+    assert not cfg.Config.load(conn).unread
+
+
+@pytest.mark.parametrize("text, variables, named", [
+    ("filters: {include_bots: true}\n", {"FILTERS__INCLUDE_BOT": "false"}, "TEALEAVES__FILTERS__INCLUDE_BOT=false"),
+    ("filters: {include_bots: true}\n", {"FILTERS__BOTS": "no"}, "TEALEAVES__FILTERS__BOTS=no"),
+    ("filters: {include_bots: true}\n", {"INCLUDE_BOTS": "'false'"}, "TEALEAVES__INCLUDE_BOTS='false'"),
+    ("filters: {include_bots: true}\n", {"FILTERS_INCLUDE_BOTS": "{a"}, "TEALEAVES__FILTERS_INCLUDE_BOTS={a"),
+    ("filters: {include_channels: true, include_chanels: false}\n", {}, "filters.include_chanels: false"),
+    ("filters: {include_saved_messages: true, saved-messages: false}\n", {}, "filters.saved-messages: false"),
+    ("filters: {include_bots: true}\ninclude_bots: false\n", {}, "include_bots: false"),
+    ("filters: {include_bots: true}\nfilter: {include_bots: false}\n", {}, "filter.include_bots: false"),
+    ("filters: {include_bots: true}\nfilters.include_bots: false\n", {}, f"{BOTS}: false"),
+    (_selection("all_except") + f"{KEY}: only\n", {}, f"{KEY}: only"),
+    ("import: {platforms: {telegram: {selection: all_except, selction: ask}}}\n", {}, "import.platforms.telegram.selction: ask"),
+    ("import: {platforms: {telegram: {selection: all}, telegram.selection: all_except}}\n", {}, f"{KEY}: all_except"),
+    ("", {"IMPORT__PLATFORMS__TELEGRAM__SELECTION": "all_except", "IMPORT__SELECTION": "only"}, "TEALEAVES__IMPORT__SELECTION=only"),
+    ("", {"FILTERS__INCLUDE_BOTS": "true", "FILTERS__INCLUDE_BOT": "false"}, "TEALEAVES__FILTERS__INCLUDE_BOT=false")])
+def test_a_misspelled_name_that_asks_for_less_stops_imports(config_yaml, monkeypatch, text, variables, named):
+    config_yaml(text)
+    for name, value in variables.items():
+        monkeypatch.setenv(cfg.ENV_PREFIX + name, value)
+    assert _unread() == [named]
+
+
+@pytest.mark.parametrize("text, variables", [
+    ("filters: {include_bot: false}\n", {}), ("filters: {include_bot: true}\n", {}), ("filters: {include_bots: false, include_bot: true}\n", {}),
+    ("filters: {include_bots: true, include_bot: true}\n", {}), ("filters: {include_bots: true, include_bot: }\n", {}),
+    ("filters: {include_bots: true, include_chanels: false}\n", {}), ("filters: {include_bots: true, collection: false}\n", {}),
+    ("filters: {include_bots: true}\n", {"FILTERS__INCLUDE_BOT": "true"}), ("filters: {include_bots: true}\n", {"FILTERS__INCLUDE_BOT": " "}),
+    ("filters: {include_bot: false}\n", {"FILTERS__INCLUDE_BOTS": "true"}),  # which wins over the whole file
+    (_selection("only") + f"{KEY}: ask\n", {}), (_selection("ask") + f"{KEY}: only\n", {}), (_selection("all_except") + f"{KEY}: all\n", {})])
+def test_a_misspelled_name_that_lets_nothing_more_in_is_only_logged(config_yaml, monkeypatch, text, variables):
+    config_yaml(text)
+    for name, value in variables.items():
+        monkeypatch.setenv(cfg.ENV_PREFIX + name, value)
+    assert _unread() == []
+
+
+@needs_db
+def test_a_value_saved_in_settings_wins_over_a_misspelled_line_of_the_file(conn, config_yaml):
+    config_yaml("filters: {include_bots: true, include_bot: false}\n")
+    assert _unread(conn) == ["filters.include_bot: false"]
+    cfg.set_ui_setting(conn, BOTS, True)
+    assert _unread(conn) == [] and cfg.Config.load(conn)[BOTS] is True
+
+
+# ------------------------------------------------------------------------------------------- what a page says of a value (#655)
+
+@needs_db
+@pytest.mark.parametrize("text, key, saved, differs", [
+    ("analysis: {own_model_reads: standins}\n", "analysis.own_model_reads", "stand_ins", False),
+    ("analysis: {own_model_reads: standins}\n", "analysis.own_model_reads", "names", True),
+    ("anonymiser: {dates: relatve}\n", "anonymiser.dates", "exact", True), ("anonymiser: {dates: relatve}\n", "anonymiser.dates", "relative", False)])
+def test_what_differs_from_the_file_goes_by_how_the_file_is_read(conn, config_yaml, text, key, saved, differs):
+    config_yaml(text)
+    cfg.set_ui_setting(conn, key, saved)
+    conn.commit()
+    assert ("Changed here" in _text(_client().get("/settings/sharing").text)) is differs
+
+
+@needs_db
+@pytest.mark.parametrize("recorded, route", [
+    (True, "outside"), (1, "outside"), ("yes", "outside"), ("false", "outside"), (False, "local"), (0, "local"), ("", "local"), (None, "outside")])
+def test_an_old_run_is_read_as_it_was_then(conn, recorded, route):
+    """Until #657 any value but an empty one switched the outside model on, and the run that recorded it used that model."""
+    config = {"analysis": {"outside": {"enabled": recorded}, "routes": {"open_loops": "outside"}}}
+    conn.execute("""INSERT INTO analysis_runs (kind, status, started_at, code_version, config_hash, config, result)
+                    VALUES ('open_loops', 'done', now(), 'test', 'test', %s, %s)""", (json.dumps(config), json.dumps({"person_id": 7})))
+    assert runs.person_route(conn, "open_loops", 7) == route
