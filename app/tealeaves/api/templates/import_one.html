@@ -47,7 +47,8 @@
 {%- if g.kind == 'saved' %} your Saved Messages.
 {%- elif g.title %} your chat with {{ g.title }}, as the other sender there.
 {%- else %} a chat that isn't here any more.{% endif %}</p>
-<p class="prose">Not you? Then this export was someone else's. Deleting its chats removes their messages, but that sender stays counted as you. For now only <a href="{{ docs('guides/importing.md#if-someone-else-was-taken-as-you') }}" rel="noreferrer">starting again with an empty database</a> undoes that.</p>
+{% if g.handle and not g.yours %}<p class="prose">You said since that this isn't you, so that sender is someone else here.</p>
+{% elif g.handle and can_edit %}<p class="prose">Not you? Then this export was someone else's. <a href="/settings/account/not-me/{{ g.handle }}">Take it back</a>, and its messages go back to whoever sent them.</p>{% endif %}
 </section>{% endif %}
 
 {% if asked %}{% set q = asked %}<section data-key="whose" id="whose">

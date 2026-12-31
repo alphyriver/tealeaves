@@ -11,7 +11,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import auth, chats as chat_store, config as cfg, db, logs, own_accounts, runs, schedules, telegram_account as tg
+from ... import auth, chats as chat_store, config as cfg, db, logs, not_me, own_accounts, runs, schedules, telegram_account as tg
 from ...metrics import push
 from .. import import_report, overview, settings_page
 from .shared import _page_of, _paged, render
@@ -145,13 +145,13 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
         found = _problems(conn, tz)
         paused, unread = [p for p in found if p["kind"] in ("signed_out", "flood")], [p for p in found if p["kind"] == "unread"]
         pull_waiting = _pull_waiting(conn)
-        asked = own_accounts.open_questions(conn)
+        asked, doubted = own_accounts.open_questions(conn), not_me.in_doubt(conn, c)
     nightly, next_pull = bool(c.get("import.platforms.telegram.api_pull")), schedules.next_pull(c, now)
     return render(request, "import.html", creds=tg.api_credentials() is not None, keys=tg.api_keys(), step=step,
                   account=account,
                   running=running, pulled=pulled, nightly=nightly, daily=settings_page.daily_time(schedules.pull_schedule(c)),
                   schedule=schedules.pull_schedule(c), next_pull=next_pull and schedules.when(next_pull, now), picked=picked, listed=listed, paused=paused, unread=unread,
-                  new_chats=new_chats, asked=asked, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
+                  new_chats=new_chats, asked=asked, doubted=doubted, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 
 
 def _own_name_learned(conn, path: Path, suffix: str) -> bool:

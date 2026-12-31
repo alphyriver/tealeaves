@@ -161,6 +161,12 @@ def open_questions(conn) -> list[dict]:
     return [q for i in ids if (q := question(conn, i)) and q["answer"] == "ask"]
 
 
+def refused_ones(conn) -> list[dict]:
+    """The senders you said aren't you, the oldest first."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM handles WHERE platform = 'telegram' AND yours = 'no' ORDER BY id")]
+    return [q for i in ids if (q := question(conn, i)) and q["answer"] == "no"]
+
+
 def import_of(conn, handle: int) -> int | None:
     """The newest import that asked about this handle, before those where they only wrote in a group: its page lists the chats."""
     row = conn.execute("""SELECT id FROM imports WHERE report->>'asked' = %s

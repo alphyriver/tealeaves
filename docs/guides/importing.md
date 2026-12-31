@@ -43,7 +43,7 @@ own, so it asks "Is Sam you?" instead, with their name.
     so do [the chats of that account](#two-accounts-with-the-same-contact). Their
     entry on the People page goes. If more than this export hangs on it, such as notes, an earlier chat or questions on Ask, a page
     first says what goes, and asks again if that changes while it is open.
-    A yes can't be undone yet.
+    If that was wrong, [take them back](#if-someone-else-was-taken-as-you).
 - **No, it's someone else's** leaves them as they are, and no later export with the same Telegram id asks about them again while
     they are here. An HTML export has only names, so it can still ask once, and a no to that one covers the name. Where the
     export is theirs, the import's page then lists the chats it added messages to. One that also holds messages from your other imports,
@@ -76,21 +76,21 @@ stops counting. To put it right for good, delete the mixed chat, without "Keep i
 
 ### If someone else was taken as you
 
-This happens when the first export uploaded was someone else's. Deleting its chats removes their messages, but the sender
-stays counted as you, also in later imports. Nothing on the pages undoes that yet. On a new install, start again with an
-empty database.
+This happens when the first export uploaded was someone else's, or after a yes that should have been a no. **Settings, Account** lists
+the accounts and names that count as you. Press **This isn't me** beside the wrong one. The page then says what changes,
+before anything does:
 
-> **This deletes everything in the database**, settings and accounts made on the pages included.
+- Its messages go back to whoever sent them, and so does your one-to-one chat with them.
+- The chats of that account stay on the Chats page as "Not yours", and nothing counts or reads them.
+- Summaries and figures that were made with them as you are made again. Answers on Ask that read those conversations are deleted.
+- No later export makes them you, or asks about them. If you were wrong, the same list has the way back.
 
-```bash
-docker compose stop api worker importer mcp backup   # and grafana, if it runs
-docker compose exec -T postgres dropdb -U tealeaves tealeaves
-docker compose exec -T postgres createdb -U tealeaves tealeaves
-docker compose up -d
-```
+What you had added to a contact before they became you, such as notes and a tag, doesn't come back.
 
-Then upload your own export. On an install with more in it, [restore a backup](backups.md#restoring) from before that
-upload instead.
+An account you signed in with, or one that is in your settings, has to be taken out there first. When you sign in or add your
+Telegram user id after an export was read, tealeaves asks by itself about a sender it had taken for you before.
+
+Messages from before 0.14.0 don't always say which account sent them. Those stay yours, and the page says how many there are.
 
 **HTML exports** work too, with less detail. They carry no ids for people, only names, so someone who also comes in through
 JSON or a pull can show up as two people, and edits aren't recorded. In a one-to-one chat the app works out which name is

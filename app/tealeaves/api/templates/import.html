@@ -2,6 +2,10 @@
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Two ways to bring chats in: connect Telegram once for nightly pulls, or upload an export. Then <a href="/chats">choose which chats are pulled</a>.</p>
 {{ problems(unread) }}
+{% for y in doubted %}<div class="notice" role="status" data-key="doubt-{{ y.id }}"><p class="title">Is {{ y.called[0] }} also you?</p>
+<p>tealeaves took them for you from an export, before it knew you as {{ y.surely }}. Their messages count as yours.</p>
+{% if not (request.state.account and request.state.account.access == 'user') %}<div class="whose"><form method="post" action="/settings/account/me/{{ y.id }}" data-once><input type="hidden" name="back" value="import"><button>Yes, that's me too</button></form>
+<a class="button-link" href="/settings/account/not-me/{{ y.id }}">No, this isn't me</a></div>{% endif %}</div>{% endfor %}
 {% if asked %}<div id="whose">{% for q in asked %}<div class="notice" role="status" data-key="whose-{{ q.id }}"><p class="title">Is {{ q.name }} also you?</p>
 <p>{{ which(q) }}</p>
 {% if not (request.state.account and request.state.account.access == 'user') %}{{ answers(q) }}{% endif %}</div>{% endfor %}</div>{% endif %}

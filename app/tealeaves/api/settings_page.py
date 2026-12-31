@@ -71,6 +71,9 @@ SECTIONS = [
             "Messages from this account count as yours. An export of a single chat doesn't say which account is "
             "yours, so it needs your Telegram user id here.",
             [Field("me.telegram_user_id", "telegram_id", "Telegram user id")]),
+        Row("yours", "Accounts and names that count as you",
+            "What is sent from these counts as your messages. If one isn't you, take it back: its messages go back to whoever "
+            "sent them."),
         Row("signin", "Sign-in", "Accounts that may open tealeaves, and the sign-in methods."),
     ]),
     Section("importing", "Importing", "What tealeaves reads, from which chats and how far back.", [

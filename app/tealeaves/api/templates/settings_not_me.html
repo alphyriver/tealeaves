@@ -1,0 +1,37 @@
+{% extends "base.html" %}{% block title %}Isn't {{ q.name }} you?{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/settings/account#yours">Account</a></p>{% endblock %}
+{% macro n(v, one) %}{{ "{:,}".format(v) }} {{ one }}{{ 's' if v != 1 }}{% endmacro %}
+{% macro both(names) %}{{ names[:3]|join(', ') if names|length > 3 else names[:-1]|join(', ') ~ ' and ' ~ names[-1] if names|length > 1 else names[0] }}{{ ' and ' ~ (names|length - 3) ~ ' more' if names|length > 3 }}{% endmacro %}
+{% block body %}
+{% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
+{% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+{% if q.why_not %}<p class="lede">{% if q.why_not == 'signed in' %}You signed in to Telegram as {{ q.called|join(' and ') }}, so it counts as you.{% elif q.why_not == 'setting' %}{{ q.called|join(' and ') }} is in your settings, so it counts as you.{% else %}{{ q.called|join(' and ') }} is one of the names in your settings, so it counts as you.{% endif %}</p>
+<p class="prose">If it isn't you, {% if q.why_not == 'signed in' %}<a href="/import#telegram">log out of Telegram</a>{% else %}<a href="/settings/account#{{ 'telegram_id' if q.why_not == 'setting' else 'names' }}">take it out there</a>{% endif %} first, and come back here.</p>
+{% else %}
+{% if request.query_params.get("changed") and can_edit %}<p class="bad" role="alert">What this does changed since you opened the page, so nothing was saved. Look at the list again.</p>{% endif %}
+<p class="lede">{{ both(q.called) }} count{{ 's' if q.called|length == 1 }} as you now. After this, {{ q.name }} is someone else: a person of their own, whom no later export makes you.</p>
+<h2>What changes</h2>
+<ul class="prose" data-key="changes">
+<li>{% if q.messages %}{{ n(q.messages, 'message') }} {{ 'counts' if q.messages == 1 else 'count' }} as written by {{ q.name }}, not by you{% if q.groups %}, also in {{ both(q.groups) }}{% endif %}.{% else %}No message is known to be from {{ q.name }}, so none changes.{% endif %}</li>
+{% if q.with %}<li>{{ 'Your one-to-one chat' if q.with == 1 else 'Your one-to-one chats' }} with {{ q.name }} {{ 'is' if q.with == 1 else 'are' }} with them again, and not with yourself.</li>{% endif %}
+{% if q.stop %}<li>{{ q.name }}'s own {{ 'chat' if q.stop|length == 1 else 'chats' }} ({{ both(q.stop) }}) {{ 'stops' if q.stop|length == 1 else 'stop' }} counting, and nothing reads {{ 'it' if q.stop|length == 1 else 'them' }}. {{ 'It stays' if q.stop|length == 1 else 'They stay' }} on the Chats page as not yours, where you can delete {{ 'it' if q.stop|length == 1 else 'them' }}.</li>{% endif %}
+<li>Summaries of the conversations with these messages are written again, and the figures are counted again.{% if q.people or q.profile %} So {{ 'are' if q.people else 'is' }} {% if q.people %}the topics, suggested follow-ups and readings of {{ both(q.people) }}{% endif %}{{ ' and ' if q.people and q.profile }}{% if q.profile %}your own profile{% endif %}.{% endif %}</li>
+</ul>
+{% if q.questions or q.checks or q.requests or q.picture %}<h2>What is deleted</h2>
+<ul class="prose" data-key="goes">
+{% if q.questions %}<li>{{ n(q.questions, 'question') }} on Ask, with {{ 'its answer, which' if q.questions == 1 else 'their answers, which' }} read these conversations.</li>{% endif %}
+{% if q.checks %}<li>{{ n(q.checks, 'answer or open question') }} in Checks about these conversations.</li>{% endif %}
+{% if q.requests %}<li>{{ n(q.requests, 'request') }} waiting for your approval, made from these conversations.</li>{% endif %}
+{% if q.picture %}<li>The picture kept as yours, as it can be theirs. The next Telegram pull brings yours back.</li>{% endif %}
+</ul>{% endif %}
+{% if q.joined or q.nicknames or q.unknown %}<h2>What stays as it is</h2>
+<ul class="prose" data-key="stays">
+{% if q.joined %}<li>{{ q.name }} was a person of their own here before. Notes, a tag and tracking they had then don't come back, and life events that became yours stay yours.</li>{% endif %}
+{% if q.nicknames %}<li>Your nicknames {{ both(q.nicknames) }}, as nothing says whether one came from {{ q.name }}.</li>{% endif %}
+{% if q.unknown %}<li>{{ n(q.unknown, 'message') }} of yours from before tealeaves 0.14.0. Nothing says which of your accounts {{ 'it was' if q.unknown == 1 else 'they were' }} sent from, so {{ 'it stays' if q.unknown == 1 else 'they stay' }} yours.</li>{% endif %}
+</ul>{% endif %}
+<p class="prose">If it turns out to be you after all, you can say so later under Settings, Account.</p>
+{% if can_edit %}<form method="post" action="/settings/account/not-me/{{ q.id }}" data-once><input type="hidden" name="shown" value="{{ q.shown }}">
+<button class="danger">This isn't me</button> <a href="/settings/account#yours">Cancel</a></form>{% endif %}
+{% endif %}
+{% endblock %}

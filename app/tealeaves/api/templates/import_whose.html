@@ -17,7 +17,7 @@
 {% if q.saved %}<li>Life events and follow-ups saved with {{ q.name }} become yours.</li>{% endif %}
 <li>Summaries of the conversations with these messages are written again, and the figures are counted again.</li>
 {% if q.questions %}<li>{{ n(q.questions, 'question') }} about {{ q.name }} on Ask {{ 'is' if q.questions == 1 else 'are' }} deleted, with {{ 'its answer' if q.questions == 1 else 'their answers' }}.</li>{% endif %}
-<li>The entry of {{ q.name }} on the People page is deleted{% if q.lost %}, with {{ q.lost[:-1]|join(', ') ~ ' and ' ~ q.lost[-1] if q.lost|length > 1 else q.lost[0] }}{% endif %}. This can't be undone: the way back is a backup from before.</li>
+<li>The entry of {{ q.name }} on the People page is deleted{% if q.lost %}, with {{ q.lost[:-1]|join(', ') ~ ' and ' ~ q.lost[-1] if q.lost|length > 1 else q.lost[0] }}{% endif %}. You can take {{ q.name }} back later under Settings, Account, but what is deleted here doesn't come back: only a backup from before has it.</li>
 </ul>
 <h2>If it isn't</h2>
 <p class="prose">{{ q.name }} stays someone else. {{ no_more(q) }}</p>
