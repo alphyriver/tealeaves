@@ -5,8 +5,9 @@
 On each page of e2e/screenshots.py, in light and dark, on a desktop and a phone: axe-core's rules for WCAG 2.2 A and AA
 and its best practices, among them contrast, labels and the size of what is pressed. On top of those, that nothing is
 wider than the screen at six widths, also with a wider font than this computer's, nor on a phone with text at 150 and 200%, where
-no text is crushed beside something else, all of it has grown and the name at the top stays clear of the Menu button, that every table has a name, and that Tab reaches every control, each with a
-ring around it and in view. Prints each check, writes accessibility.md, and fails if a check does.
+no text is crushed beside something else, all of it has grown and the name at the top stays clear of the Menu button, that every
+table has a name, and that Tab reaches every control, each with a ring around it and in view. Prints each check, writes
+accessibility.md, and fails if a check does.
 
 axe.min.js is in the axe-core package on npm; .github/workflows/screenshots.yml says which version, and checks its hash.
 """
@@ -29,9 +30,12 @@ AXE = """async () => (await axe.run(document, {resultTypes: ['violations'], runO
   .map((v) => `${v.id} on ${v.nodes.length}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}`)"""
 
 # The widest thing past the edge is what to look at first; what scrolls in a box of its own is not past it.
-TOO_WIDE = """() => document.scrollingElement.scrollWidth <= innerWidth ? null : [document.scrollingElement.scrollWidth,
-  ...[...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
-    .slice(-3).map((e) => e.outerHTML.slice(0, 80))]"""
+TOO_WIDE = """() => { const scrolls = (e) => { while ((e = e.parentElement) && e !== document.body)
+    if (getComputedStyle(e).overflowX !== 'visible') return true;
+    return false; };
+  return document.scrollingElement.scrollWidth <= innerWidth ? null : [document.scrollingElement.scrollWidth,
+    ...[...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1 && !scrolls(e))
+      .slice(-3).map((e) => e.outerHTML.slice(0, 80))]; }"""
 
 # This computer's own font drawn a tenth wider, as the pages use whichever font a system has and some are wider (#407).
 # True once it is in use.
@@ -53,9 +57,9 @@ STILL_SMALL = """() => window.sizes.filter(([e, size]) => parseFloat(getComputed
 CRAMPED = """() => [...document.querySelectorAll('.tag')].filter((t) => { const css = getComputedStyle(t), size = parseFloat(css.fontSize);
   return t.clientHeight > 2.3 * size && parseFloat(css.lineHeight) < 1.25 * size; }).map((t) => t.outerHTML.slice(0, 80))"""
 
-# Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page with room to spare, more than
-# three lines in a column narrower than six of their letters are tall, and words that run out of their own column. Left out are
-# code and addresses, which break anywhere, and words with hyphens of their own.
+# Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page with room
+# to spare, more than three lines in a column narrower than six of their letters are tall, and words that run out of their own
+# column. Left out are code and addresses, which break anywhere, and words with hyphens of their own.
 CRUSHED = """() => { const main = document.querySelector('main'), css = getComputedStyle(main), out = new Map(), range = document.createRange();
   const room = main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
   const say = (e, why) => out.has(e) || out.set(e, `${why}: ${e.outerHTML.slice(0, 90)}`);
@@ -78,16 +82,6 @@ CRUSHED = """() => { const main = document.querySelector('main'), css = getCompu
     }
     if (lines(all) > 3 && box.width < Math.min(6 * size, room / 2)) say(column, `${Math.round(box.width)} px wide`); }
   return [...out.values()]; }"""
-
-# only for now
-TEMP_CSS = (Path(__file__).parent / "main.css").read_text()
-TEMP_MAIN = """(css) => { window.theirs = new CSSStyleSheet();
-  window.theirs.replaceSync(css.replace(/url\\((['"]?)(?!data:|http|\\/)/g, 'url($1/static/')); }"""
-TEMP_WIDE = """async (main) => { document.querySelector('link[rel=stylesheet][href*=tealeaves]').disabled = main;
-  document.adoptedStyleSheets = main ? [window.theirs] : [];
-  await document.fonts.ready; const clipped = (e) => { while ((e = e.parentElement) && e !== document.body) if (getComputedStyle(e).overflowX !== 'visible') return true; return false; };
-  return [document.scrollingElement.scrollWidth, ...[...document.querySelectorAll('body *')].filter((e) =>
-    e.getBoundingClientRect().right > innerWidth + 1 && !clipped(e)).slice(0, 5).map((e) => e.outerHTML.slice(0, 70))]; }"""
 
 # The name at the top and the Menu button, each as it is drawn: how far they overlap, or null while they don't. True when one isn't there.
 TOUCHING = """() => { const [name, button] = ['.menu .wordmark', '.menu summary'].map((s) => document.querySelector(s).getBoundingClientRect());
@@ -183,18 +177,6 @@ class Accessibility(Checks):
             uneven += [f"{width}: {u}" for u in p.evaluate(UNEVEN)]
             if width == "desktop":
                 keys = self.tabbing(p)
-                p.evaluate(TEMP_MAIN, TEMP_CSS)
-                for w, size in ((1280, "200%"), (1024, "150%"), (1024, "200%"), (768, "150%"), (768, "200%")):
-                    p.set_viewport_size({"width": w, "height": 900})
-                    p.evaluate(TEXT_SIZE, size)
-                    mine, theirs = p.evaluate(TEMP_WIDE, False), p.evaluate(TEMP_WIDE, True)
-                    if mine[0] > w or theirs[0] > w:
-                        print("WIDTH", name, w, size, mine[0], theirs[0], mine[1:], flush=True)
-                    p.evaluate(TEMP_WIDE, False)
-                    if w > 1000 and (over := p.evaluate(CRUSHED)):
-                        print("DESK", name, w, size, over[:5], flush=True)
-                p.evaluate(TEXT_SIZE, "")
-                p.set_viewport_size({"width": 1280, "height": 900})
             else:
                 p.evaluate(SIZES)
                 for size in ENLARGED:

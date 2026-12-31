@@ -73,6 +73,17 @@ def test_the_header_and_a_wrapped_tag_keep_their_distance_when_text_is_enlarged(
     assert re.search(r"\np > \.tag \{[^}]*white-space: normal; line-height: calc\(1em \+ 0\.25rem\);", css)
 
 
+def test_rows_change_for_enlarged_text_alone():
+    """What stands beside something goes under it by the width of the page in its text's own size, so at the ordinary size
+    nothing moves from 320 px on, nor from 761 px, where the menu stands beside the page (#660)."""
+    css = _css()
+    phone, twice, wide = (float(w) * 16 for w in re.findall(r"@container page \(max-width: ([\d.]+)rem\)", css))
+    assert twice < phone < 320 - 2 * 20
+    assert re.search(r"@media \(min-width: 761px\) \{[^\n]*\n  @container page", css) and wide < 761 - 15 * 16 - 2 * 0.04 * 761 - 1
+    assert "container: page / inline-size; padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem;" in css
+    assert "display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh;" in css
+
+
 def test_dates_and_long_names_break_where_they_should():
     css = _css()
     assert re.search(r"td\.when \{[^}]*white-space: nowrap", css)

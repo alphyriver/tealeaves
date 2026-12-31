@@ -1193,12 +1193,12 @@ td.pick { width: 3rem; padding-right: 0; }
   /* and a panel, a step or a list has its words from edge to edge, so that the long ones stay whole */
   .card, .note, .notice, .firstrun, .fu-later, .settings .role .switched { padding-inline: 0.3rem; }
   .loops li { padding-left: 1.1rem; }
-  .notice .title, .firstrun .title { font-size: 1.1rem; }
   .steps li { padding-inline: 0; border-right: 0; }
   main :is(ul, ol):not([class]), .settings .role .switched ul { padding-left: 0; list-style-position: inside; }
   .setup li { padding-left: 0; }
   .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
-  .named-tag code, main button, main label > span { overflow-wrap: anywhere; }
+  .named-tag code, main label > span { overflow-wrap: anywhere; }
+  main :is(button, a.button-link, label, .tag) { max-width: 100%; }  /* so that a long name in one breaks */
 }
 @media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
   @container page (max-width: 27rem) {
