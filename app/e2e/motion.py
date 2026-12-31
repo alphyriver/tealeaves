@@ -13,6 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from e2e import opened
 from e2e.screenshots import WIDTHS, start
 
 # Every animation and transition that starts, and whether this page came in through a view transition. Chromium keeps
@@ -77,14 +78,14 @@ class Checks:
         c = self.browser.new_context(viewport={"width": w, "height": h}, **context)
         c.add_cookies([{"name": "tl_session", "value": self.session, "url": f"http://127.0.0.1:{self.port}"}])
         c.add_init_script(RECORD)
-        p = c.new_page()
+        p = opened.follow(c.new_page(), scripts=context.get("java_script_enabled", True))
         p.on("pageerror", lambda e: self.check("no script error", False, e))
         if path:
             self.go(p, path)
         return p
 
     def go(self, p, path: str) -> None:
-        p.goto(f"http://127.0.0.1:{self.port}{path}", wait_until="networkidle")
+        opened.go(p, f"http://127.0.0.1:{self.port}{path}")
 
     def until(self, p, true: str) -> None:
         """Waits for a page, in steps from here: the pages' own script-src 'self' stops wait_for_function."""
@@ -109,6 +110,7 @@ class Checks:
     def loading(self, width: str) -> None:
         for path in ("/", "/status", "/people", self.person, "/chats", "/findings", "/checks", "/settings/account", "/settings/sharing", "/requests", "/apps"):
             p = self.page(width, path)
+            p.wait_for_timeout(500)  # for what would start late
             moved = p.evaluate("[...moved, ...folds]")
             self.check(f"nothing moves as {path if path != self.person else 'a person page'} loads", moved == [], moved)
             p.context.close()
@@ -137,6 +139,7 @@ class Checks:
 
     def saved(self, width: str, still: bool) -> None:
         p = self.page(width, "/people?msg=Saved.", reduced_motion="reduce" if still else "no-preference")
+        p.wait_for_timeout(500)  # until it is there, and for what would start late
         moved = [m["what"] for m in p.evaluate("moved")]
         self.check("Saved " + ("shows at once" if still else "fades in"), moved == ([] if still else ["appear"]), moved)
         self.check("Saved stays", p.locator("p.ok").is_visible()
