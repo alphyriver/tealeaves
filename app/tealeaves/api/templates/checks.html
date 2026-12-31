@@ -3,7 +3,7 @@
 {% block body %}
 {% set error = error or request.query_params.get('error') %}
 <p class="lede">The reviewing model checks the local model's work through the MCP server: it judges two versions of the same thing
-without knowing which is which, labels conversations and rates people, each time with stand-ins in place of every name.
+without knowing which is which, labels conversations and rates people, each time with stand-ins for the names the app finds.
 You approve the first request of each kind before anything is sent, and nothing else here leaves this server.
 <a href="/requests/sent">See what was sent</a></p>
 {{ examples("The checks and answers here came with the demo.") }}
@@ -41,7 +41,7 @@ You approve the first request of each kind before anything is sent, and nothing 
 {% if result.verdict %}<p class="{{ 'ok' if result.passed else 'bad' }}">{{ result.wins }} of {{ result.decided }} pairs told apart{% if result.share is not none %} ({{ pct(result.share) }}){% endif %}: {{ result.verdict }}. That many or more would happen by chance {{ result.chance }}.</p>
 {% else %}<p class="key">{{ batch.rule.note or 'This check has no pass mark: it is one piece of the decision.' }}</p>{% endif %}
 {% if a.notes or b.notes %}<p class="key">{{ a.label }}: {{ a.notes }}. {{ b.label }}: {{ b.notes }}.</p>{% endif %}
-{% if reviewer_models %}<p class="key" data-key="reviewer-labels">Judged by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the conversation with stand-ins in place of every name, and each pair twice with the summaries swapped; two different picks count as About the same.</p>{% endif %}
+{% if reviewer_models %}<p class="key" data-key="reviewer-labels">Judged by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the conversation with stand-ins for the names the app finds, and each pair twice with the summaries swapped; two different picks count as About the same.</p>{% endif %}
 {% if judged %}<details class="folded" data-key="judged-pairs"><summary>Show every pair, with each version named ({{ judged|length }})</summary>
 {% for p in judged %}<h3>Pair {{ p.position }}: {{ p.subject }}</h3>
 <div class="checkpair">
@@ -69,9 +69,9 @@ You approve the first request of each kind before anything is sent, and nothing 
 <h2>The reviewing model's labels so far</h2>
 <p class="prose">On average, per conversation: {% for key, label in session_fields %}{{ label|lower }} {{ '%.1f'|format(result.means[key]) }}{{ ', ' if not loop.last }}{% endfor %}. The reviewing model found a disagreement in {{ result.disagreements }} of {{ batch.done }}.</p>
 {% endif %}
-{% if result and batch.kind == 'traits' and reviewer_models %}<p class="key" data-key="reviewer-labels">Rated by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the same conversation summaries the local model read, with stand-ins in place of every name and without the local model's sample of messages.</p>
-{% elif result and batch.kind == 'politeness' and reviewer_models %}<p class="key" data-key="reviewer-labels">Rated by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the conversation with stand-ins in place of every name.</p>
-{% elif result and batch.kind != 'pairs' and reviewer_models %}<p class="key" data-key="reviewer-labels">Labelled by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the conversation with stand-ins in place of every name. Models are scored against these.</p>{% endif %}
+{% if result and batch.kind == 'traits' and reviewer_models %}<p class="key" data-key="reviewer-labels">Rated by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the same conversation summaries the local model read, with stand-ins for the names the app finds and without the local model's sample of messages.</p>
+{% elif result and batch.kind == 'politeness' and reviewer_models %}<p class="key" data-key="reviewer-labels">Rated by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the conversation with stand-ins for the names the app finds.</p>
+{% elif result and batch.kind != 'pairs' and reviewer_models %}<p class="key" data-key="reviewer-labels">Labelled by the reviewing model through the MCP server ({{ reviewer_models|join(', ') }}, as it reported itself), from the conversation with stand-ins for the names the app finds. Models are scored against these.</p>{% endif %}
 </section>
 {% endif %}
 

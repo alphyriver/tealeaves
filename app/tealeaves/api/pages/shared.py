@@ -52,7 +52,13 @@ def source() -> dict:
     return {"version": __version__, "url": f"{SOURCE_URL}/tree/{commit}" if known else SOURCE_URL}
 
 
-templates.env.globals["source"] = source
+def docs(page: str) -> str:
+    """The address of a page of the docs, as they were in the running version when that is known."""
+    url = source()["url"]
+    return f"{url.replace('/tree/', '/blob/') if '/tree/' in url else url + '/blob/main'}/docs/{page}"
+
+
+templates.env.globals.update(source=source, docs=docs)
 
 
 def highlight(text: str) -> Markup:
