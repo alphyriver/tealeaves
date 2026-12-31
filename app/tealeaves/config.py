@@ -717,9 +717,12 @@ def take_compose_settings(environ=None) -> None:
     environ = os.environ if environ is None else environ
     for m in re.finditer(r"^((?:TEALEAVES|LLM)_[A-Z0-9_]+)=(.*(?:\n(?!(?:TEALEAVES|LLM)_[A-Z0-9_]+=).*)*)",
                          environ.get(COMPOSE_SETTINGS) or "", re.M):
-        key = _env_key(m[1])
-        if m[2].strip() or (_retired_as(key) or key) not in CAREFUL:  # an empty one of those is as if it weren't there
-            environ[m[1]] = m[2].strip()
+        key, value = _env_key(m[1]), m[2].strip()
+        if not value and (_retired_as(key) or key) in CAREFUL:
+            value = m[2].partition("\n")[0]  # spaces alone stay, which from_env looks at
+            if not value:  # an empty one of those is as if it weren't there
+                continue
+        environ[m[1]] = value
 
 
 def from_env(environ=None) -> EnvSettings:
@@ -737,15 +740,23 @@ def from_env(environ=None) -> EnvSettings:
                 continue
             dotted = new
         if dotted not in known and not any(dotted.startswith(f"{o}.") for o in known if _open(o)):
-            out.unknown.append(name)
+            if raw.strip() and (under := [key for key in CAREFUL if _under(key, dotted)]):
+                for key in under:  # a value in place of a map, which none of them can take; one set by its own name wins
+                    out.values.setdefault(key, [raw])
+                    out.names.setdefault(key, name)
+            else:
+                out.unknown.append(name)
             continue
         try:
             value = _env_value(dotted, raw)
         except ValueError as e:
             out.problems.append(f"{name} {e}")
             continue
-        if dotted in CAREFUL and (value is None or not str(value).strip()):  # not there: what is set elsewhere holds
-            continue
+        if dotted in CAREFUL:
+            if re.fullmatch(r"['\"\s]+", raw):  # quotes or spaces alone can't be read
+                value = raw
+            elif value is None or value == "":  # not there: what is set elsewhere holds
+                continue
         if dotted.startswith("analysis.routes.") and value == _OLD_ROUTE:
             out.retired.append(f"{name}={_OLD_ROUTE} (now outside)")
             value = "outside"
@@ -893,6 +904,14 @@ def _is_whole(value: Any) -> bool:
     return type(value) is int and value > 0 or isinstance(value, str) and bool(re.fullmatch("[1-9][0-9]{0,17}", value))
 
 
+def _tokens(value: Any) -> int | None:
+    """The limit that a value comes to, also written as 500000.0 or '500_000', or None when that is not 1 or more."""
+    with contextlib.suppress(TypeError, ValueError, OverflowError):
+        if not isinstance(value, bool) and (n := int(value)) > 0:
+            return n
+    return None
+
+
 def _take_care(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[str]:
     """Set each key of CAREFUL that can't be read, or that config.yaml has more than once, to its careful choice, and say
     which line to correct. An empty one is unset, which no line is said for. file is as for _unread."""
@@ -902,8 +921,9 @@ def _take_care(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[st
         if choices is BUDGET:
             if name == key and _is_whole(value):
                 set_path(data, key, value := int(value))
-            # a lower limit that is set as well stays
-            careful = min(careful, *(int(v) for v in (careful, saved.get(key), get_path(file, key)) if _is_whole(v)))
+            # a lower limit that is set stays, in whichever way it is written
+            limits = (value if name == key else None, saved.get(key), get_path(file, key))
+            careful = min(careful, *(_tokens(v) or careful for v in limits))
         twice = None if key in saved or key in env.names else _there_twice(key)
         if twice:
             set_path(data, key, careful)
@@ -1080,7 +1100,10 @@ def _as_yaml(value: Any) -> str:
 
 def _in_quotes(value: Any) -> str:
     """A value in one line, with quotes around a text that would be another value without them, such as 'false' or an empty one."""
-    return " ".join(yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).removesuffix("\n...\n").split())
+    try:
+        return " ".join(yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).removesuffix("\n...\n").split())
+    except ValueError:  # Python writes no number of more than 4300 digits, such as a long 0xfff
+        return "(a number that is too long)"
 
 
 def env_line(key: str, value: Any) -> str:

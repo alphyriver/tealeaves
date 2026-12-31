@@ -135,7 +135,7 @@ def test_only_true_itself_switches_sending_on():
 
 
 @pytest.mark.parametrize("key", cfg.CAREFUL)
-@pytest.mark.parametrize("empty", ["", "  ", "null"])
+@pytest.mark.parametrize("empty", ["", "null"])
 def test_an_empty_variable_leaves_what_is_set_elsewhere(config_yaml, monkeypatch, key, empty):
     if empty == "null" and isinstance(cfg.get_path(cfg.DEFAULTS, key), str):
         pytest.skip("a key whose default is text takes the word as it is")
@@ -154,6 +154,43 @@ def test_an_empty_variable_from_compose_leaves_the_one_in_env():
     assert environ[cfg.env_name(ENABLED)] == "false" and environ[cfg.env_name("storage.photos")] == ""
 
 
+@pytest.mark.parametrize("key", cfg.CAREFUL)
+@pytest.mark.parametrize("written", ["  ", "''", '""', "' '", " '' "])
+def test_a_variable_with_only_quotes_or_spaces_counts_as_the_careful_choice(config_yaml, monkeypatch, key, written):
+    choices, careful = cfg.CAREFUL[key]
+    config_yaml(_lines(key, str(3000000 if key == BUDGET else next(v for v in choices if v != careful)).lower()))
+    monkeypatch.setenv(cfg.env_name(key), written)
+    c = cfg.Config.load()
+    (said,) = c.careful
+    assert c[key] == careful and said.startswith(f"{cfg.env_name(key)}={written} in the environment can't be read")
+
+
+def test_a_variable_from_compose_with_only_spaces_is_kept_as_it_is():
+    environ = {cfg.env_name(ASKS): "never", cfg.COMPOSE_SETTINGS: f"{cfg.env_name(ASKS)}=  \n\n{cfg.env_name(ENABLED)}=\n\n"}
+    cfg.take_compose_settings(environ)
+    assert environ[cfg.env_name(ASKS)] == "  " and cfg.env_name(ENABLED) not in environ
+
+
+@pytest.mark.parametrize("group", ["analysis.outside", "analysis.claude", "analysis"])
+@pytest.mark.parametrize("written", ["false", "never", "1000", "''"])
+def test_a_variable_named_after_a_group(config_yaml, monkeypatch, group, written):
+    config_yaml(ROUTED + "  outside: {enabled: true, require_preview: never}\n")
+    monkeypatch.setenv(name := cfg.env_name(group), written)
+    c = cfg.Config.load()
+    assert (c[ENABLED], c[ASKS], c[BUDGET]) == (False, "always", 2_000_000) and not cfg.from_env().unknown
+    assert c.careful[0].startswith(f"{name}={written} in the environment can't be read, so {ENABLED} counts as false.")
+    monkeypatch.setenv(cfg.env_name(ENABLED), "true")  # one set by its own name wins
+    c = cfg.Config.load()
+    assert cfg.outside_enabled(c) and c[ASKS] == "always"
+
+
+def test_an_empty_variable_named_after_a_group_changes_nothing(config_yaml, monkeypatch):
+    config_yaml(ROUTED)
+    monkeypatch.setenv(name := cfg.env_name("analysis.outside"), "")
+    c = cfg.Config.load()
+    assert cfg.outside_enabled(c) and c.careful == [] and cfg.from_env().unknown == [name]
+
+
 def test_an_empty_variable_beside_its_older_name(monkeypatch):
     monkeypatch.setenv(cfg.env_name(ENABLED), "")
     monkeypatch.setenv("TEALEAVES__ANALYSIS__CLAUDE__ENABLED", "false")
@@ -165,6 +202,23 @@ def test_a_lower_limit_stays_beside_a_variable_that_cant_be_read(config_yaml, mo
     monkeypatch.setenv(cfg.env_name(BUDGET), "many")
     c = cfg.Config.load()
     assert c[BUDGET] == 1000 and "counts as 1000. It takes a whole number, and 0 is no limit." in c.careful[0]
+
+
+@pytest.mark.parametrize("written, limit", [
+    ("500000.0", 500_000), ("'500_000'", 500_000), ("' 500000 '", 500_000), ("'+500000'", 500_000), ("'0500'", 500),
+    ("1000.7", 1000), ("3000000.0", 2_000_000), ("'3_000_000'", 2_000_000), ("true", 2_000_000), ("5e5", 2_000_000),
+    ("abc", 2_000_000), (".inf", 2_000_000), ("-.inf", 2_000_000), (".nan", 2_000_000), ("2020-01-01", 2_000_000),
+    pytest.param(f"'{'9' * 5000}'", 2_000_000, id="long"),
+    pytest.param(f"0x{'f' * 5000}", 2_000_000, id="long hex")])
+def test_a_lower_limit_stays_in_whichever_way_it_is_written(config_yaml, monkeypatch, written, limit):
+    config_yaml(_lines(BUDGET, written))
+    c = cfg.Config.load()
+    (said,) = c.careful
+    assert c[BUDGET] == limit and type(c[BUDGET]) is int and f"counts as {limit}. It takes a whole number" in said
+    config_yaml(_lines(BUDGET, 3000000))
+    monkeypatch.setenv(cfg.env_name(BUDGET), written)
+    c = cfg.Config.load()
+    assert c[BUDGET] == limit and len(c.careful) == 1
 
 
 @pytest.mark.parametrize("key", cfg.CAREFUL)

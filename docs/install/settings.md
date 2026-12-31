@@ -34,8 +34,9 @@ line in `.env` too:
     `import.platforms.telegram.api_pull` take only the values listed for them, and a switch only `true` or `false`, without quotes in
     `config.yaml`. Any other value counts as the careful choice, such as `always` for `require_preview`, and the log and the
     Status page name the line to correct. So does a setting that is in `config.yaml` twice, or in a map that is there twice.
-    For `analysis.outside.monthly_token_budget`, that is the default limit, or a lower one that is set as well. An empty
-    variable for one of these settings counts as not there.
+    For `analysis.outside.monthly_token_budget`, that is the default limit, or a lower one that is set, also when it is
+    written as `500000.0`. An empty variable for one of these settings counts as not there, but one with only spaces or quotes in it
+    can't be read, and neither can one that is named after a group of them.
 - In `config.yaml`, each part of a name goes on a line of its own, indented under the one before. `analysis.session_gap_hours: 4` as
     one name sets nothing, and of a name that is there twice only the last is read. The log names both.
 - For the settings it has a control for, the Settings page shows the line with the value now, under Details. Server lists the
