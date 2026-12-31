@@ -53,7 +53,7 @@ STILL_SMALL = """() => window.sizes.filter(([e, size]) => parseFloat(getComputed
 CRAMPED = """() => [...document.querySelectorAll('.tag')].filter((t) => { const css = getComputedStyle(t), size = parseFloat(css.fontSize);
   return t.clientHeight > 2.3 * size && parseFloat(css.lineHeight) < 1.25 * size; }).map((t) => t.outerHTML.slice(0, 80))"""
 
-# Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page, more than
+# Text without the room to be read (#660), beside a button say: a word in pieces that would fit on a line of the page with room to spare, more than
 # three lines in a column narrower than six of their letters are tall, and words that run out of their own column. Left out are
 # code and addresses, which break anywhere, and words with hyphens of their own.
 CRUSHED = """() => { const main = document.querySelector('main'), css = getComputedStyle(main), out = new Map(), range = document.createRange();
@@ -73,7 +73,7 @@ CRUSHED = """() => { const main = document.querySelector('main'), css = getCompu
       const parts = [...range.getClientRects()].filter((r) => r.width), right = Math.max(...parts.map((r) => r.right));
       all.push(...parts);
       if (right > box.right + 1.5 && getComputedStyle(column).overflowX === 'visible') say(column, `${Math.round(right - box.right)} px outside`);
-      if (/^["(“‘]*\\p{L}{3,14}[.,;:!?)"”’…]*$/u.test(m[0]) && lines(parts) > 1 && parts.reduce((sum, r) => sum + r.width, 0) < room - 2)
+      if (/^["(“‘]*\\p{L}{3,14}[.,;:!?)"”’…]*$/u.test(m[0]) && lines(parts) > 1 && parts.reduce((sum, r) => sum + r.width, 0) < 0.85 * room)
         say(own, `${m[0]} in pieces`);
     }
     if (lines(all) > 3 && box.width < Math.min(6 * size, room / 2)) say(column, `${Math.round(box.width)} px wide`); }

@@ -1181,6 +1181,8 @@ td.pick { width: 3rem; padding-right: 0; }
   table.privacy-table:not(.phone-rows) td { display: block; border: 0; padding: 0; }
   .privacy-table .size, .sent .size { white-space: normal; }
   main button, main a.button-link { white-space: normal; }
+  table.tie-cues { display: block; table-layout: auto; position: relative; overflow-x: auto; }
+  table.tie-cues td { overflow-wrap: normal; }
 }
 @container page (max-width: 11rem) {  /* twice the size on a phone: a picture, a number and a box stand over their words */
   td.name:has(> .avatar), table:has(td.acts) td.name:has(> .avatar), table.stacks td.name:has(> .avatar) { padding-left: 0; }
@@ -1189,22 +1191,27 @@ td.pick { width: 3rem; padding-right: 0; }
   .chatlist.picks tr, table.stacks.picks tr, .numbered li { grid-template-columns: minmax(0, 1fr); }
   .chatlist.picks td, .chatlist.picks td.pick, .chatlist.picks td.acts, table.stacks.picks td, table.stacks.picks td.pick { grid-column: 1; grid-row: auto; }
   /* and a panel, a step or a list has its words from edge to edge, so that the long ones stay whole */
-  .card, .note, .notice, .firstrun, .fu-later, .settings .role .switched { padding-inline: 0.4rem; }
+  .card, .note, .notice, .firstrun, .fu-later, .settings .role .switched { padding-inline: 0.3rem; }
+  .loops li { padding-left: 1.1rem; }
   .notice .title, .firstrun .title { font-size: 1.1rem; }
   .steps li { padding-inline: 0; border-right: 0; }
-  main :is(ul, ol):not([class]) { padding-left: 0; list-style-position: inside; }
+  main :is(ul, ol):not([class]), .settings .role .switched ul { padding-left: 0; list-style-position: inside; }
   .setup li { padding-left: 0; }
   .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
-  .named-tag code { overflow-wrap: anywhere; }
+  .named-tag code, main button, main label > span { overflow-wrap: anywhere; }
 }
 @media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
-  @container page (max-width: 24rem) {
-    table { display: block; overflow-x: auto; }
+  @container page (max-width: 27rem) {
+    table { display: block; position: relative; overflow-x: auto; }  /* relative, so that what it hides for a screen reader scrolls with it */
     .attention, .ask, .register li, .register li:has(.strip), .register li:has(> .avatar), .register.picks li:has(> .avatar), .lifelog li:not(:has(form)),
-    .asked li, .ov-row, .ov-who, .ov-who li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+    .asked li, .transcript li, .ov-row, .ov-who, .ov-who li, .settings .set { grid-template-columns: minmax(0, 1fr); justify-items: start; }
     .register .controls, .register .strip, .register li > :is(.avatar, .box), .register.picks li > :is(.avatar, .box),
     .register li > .avatar ~ :is(.who, .about, .drift, .strip), .register.picks li > .avatar ~ :is(.who, .about, .drift, .strip) { grid-column: 1; grid-row: auto; }
-    .register .strip { justify-self: stretch; }
+    .register .strip, .settings .set > * { justify-self: stretch; }
+    .settings .sections { flex: 1 1 100%; }
+    .settings .section { flex-basis: 100%; }
+    .find { min-width: 0; max-width: 100%; }
+    .find select, .find input { min-width: 0; }
     button, a.button-link { white-space: normal; }
   }
 }
