@@ -37,8 +37,8 @@ lower coverage than CI. CI uses Python 3.12, the Dockerfile's version.
 
 ## Screenshots and browser checks
 
-Screenshots of every page on the demo seed (invented people only), at 1280px and 390px wide, as the Screenshots
-workflow takes them for each pull request. They also empty the database:
+Screenshots of every page on the demo seed (invented people only), at 1280px and 390px wide unless
+another page's picture shows the same, as the Screenshots workflow takes them for each pull request. They also empty the database:
 
 ```bash
 pip install -e ".[e2e]" && python -m playwright install --with-deps chromium
@@ -48,7 +48,13 @@ python -m e2e.screenshots --out screenshots
 The workflow saves only the pictures that differ from `main`'s, so a page that didn't change has to give the same picture
 each time. `e2e/clock.py` holds the clock still for that: the app and its database are at one moment for the whole run. What
 else differs by chance on a page, such as a random value or an order that isn't settled, needs a fixed stand-in in
-`e2e/screenshots.py`. A few pixels that are a shade lighter on another machine don't count (`e2e/unchanged.py`). A page that is listed as changed on pull requests that never touched it is the sign of one.
+`e2e/screenshots.py`. A page that is listed as changed on pull requests that never touched it is the sign of one. A few pixels that are a shade lighter on another machine don't count (`e2e/unchanged.py`).
+
+Each page starts from the demo's seed again, whatever the page before it changed (`e2e/seed_again.py`). To check that no page depends on the ones before it, this asks the server for all of them in two orders. It needs no browser, takes about a minute and empties the database too:
+
+```bash
+python -m e2e.alone
+```
 
 The four pictures in the README are parts of such pages, from the demo: they are in `docs/assets/`. When one of those pages
 changes, copy the workflow's `readme-<name>-desktop.png` over `<name>-light.png`, and `readme-<name>-dark-desktop.png` over

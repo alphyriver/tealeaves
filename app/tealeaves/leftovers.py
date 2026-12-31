@@ -61,12 +61,12 @@ def _in_inbox(inbox: Path) -> bool:
 
 def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[str] = ()) -> list[Left]:
     """What can stay after a chat is deleted, with people if some are found only there, or after a person is forgotten. asked:
-    the names of accounts deleted with it that may be yours."""
+    the names deleted with it that may be yours."""
     out = []
     if asked:
-        out.append(Left("asked", f"{' and '.join(asked)}, as {'a name' if len(asked) == 1 else 'names'} replaced before text goes out. An "
-                                 "export is from that account, and you haven't said whether it is yours. If it isn't, say so on "
-                                 "Import first: then the name goes too."))
+        out.append(Left("asked", f"{' and '.join(asked)}, as {'a name' if len(asked) == 1 else 'names'} replaced before text goes out. Import "
+                                 "still asks whether that is you, so answer there first: after a no, the name goes too. Once this chat "
+                                 "is deleted, uploading the same file again may not bring the question back."))
     if _any(conn, f"SELECT 1 FROM backups WHERE status = 'running' OR {schedules.BACKED_UP}"):  # one being made has it already
         out.append(Left("backups", "Backups made before now. Restoring one brings all of this back.",
                         "If you restore a backup made before now, do this again."))
