@@ -6,9 +6,9 @@
 Anyone else is turned away.</p>
 {% else %}<p class="key">Who may open tealeaves. Accounts from single sign-on wait here until an admin lets them in as an
 admin, or as a user, who can read every page and change nothing but how many rows their lists show.</p>{% endif %}
-<table class="accounts" aria-label="Accounts"><thead><tr><th scope="col">Account</th><th scope="col">Signs in with</th>
-<th scope="col">Access</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
-<tbody>{% for a in s.accounts %}<tr>
+<table class="accounts" aria-label="Accounts"><tr><th scope="col">Account</th><th scope="col">Signs in with</th>
+<th scope="col">Access</th><th scope="col"><span class="visually-hidden">Change</span></th></tr>
+{% for a in s.accounts %}<tr>
 <th scope="row">{{ a.username }}{% if a.id == s.me.id %} <span class="key">(you)</span>{% endif %}</th>
 <td>{{ 'The admin password' if a.provider == 'builtin' else 'Single sign-on' }}</td>
 <td>{% if a.provider == 'builtin' %}Admin{{ ', turned off' if not o.builtin_enabled }}
@@ -20,7 +20,7 @@ admin, or as a user, who can read every page and change nothing but how many row
 {% if a.access != 'admin' %}<button class="primary" name="action" value="admin">Make admin</button>{% endif %}
 {% if a.access != 'user' and a.id != s.me.id %}<button name="action" value="user">Make user</button>{% endif %}
 {% if a.access != 'turned_away' and a.id != s.me.id %}<button class="link" name="action" value="turn_away">Turn away</button>{% endif %}
-</form>{% endif %}</td></tr>{% endfor %}</tbody></table>
+</form>{% endif %}</td></tr>{% endfor %}</table>
 <p class="key">On the server: <code>tealeaves auth accounts</code> lists them and <code>tealeaves auth make-admin NAME</code> lets one in.</p>
 
 <h3 class="less" id="sso">Single sign-on</h3>
