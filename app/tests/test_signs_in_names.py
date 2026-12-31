@@ -1,22 +1,27 @@
 """Between the words of a name any signs are read as any others, on every way out, and what comes with that (#651, #652).
 Made-up names only, each known to one check alone. Needs DATABASE_URL (see conftest.py)."""
 import os
+import sys
 import time
+import unicodedata
 
 import pytest
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
-from test_beside_other_scripts import _person  # noqa: E402
+from test_beside_other_scripts import Finds, _person  # noqa: E402
 from test_check_jobs import keys  # noqa: E402, F401 - a fixture
 from test_labels import _anon, _out  # noqa: E402
 from test_names_as_written import nfd  # noqa: E402
 
 from tealeaves import config as cfg  # noqa: E402
+from tealeaves.analysis.llm_jobs import _norm  # noqa: E402
 from tealeaves.check_jobs import name_left  # noqa: E402
 from tealeaves.privacy import anonymiser as an  # noqa: E402
 
 SIGNS = ["-", " ", "_", "--", "__", " - ", "_ ", "  "]
+EVERY_SIGN = [sign for first, others in an._SIGNS.items() for sign in first + others]
+LINE_BREAK = set("\n" + an._SIGNS["\n"])
 
 
 @pytest.fixture()
@@ -73,13 +78,55 @@ def test_a_name_that_is_also_a_saved_find(conn, nobody):
 
 
 @pytest.mark.parametrize("name,text", [
-    ("zorb_2024", "back in 2024"), ("unknown_user", "an unknown user"), ("In-A Kimmo", "live in a flat"), ("In_A Kimmo", "live in a flat"),
+    ("zorb_2024", "back in 2024"), ("unknown_user", "an unknown user"), ("Unknown_User", "An Unknown User"), ("In-A Kimmo", "live in a flat"), ("In_A Kimmo", "live in a flat"),
 ])
 def test_words_that_say_nothing_about_who_stay(conn, nobody, name, text):
     pid = _person(conn, name)
     a = nobody()
     assert not a.known_left(text) and a.clean_text(text, False)[0] == text
     assert a.clean_text(f"ok {name}", False)[0] == f"ok {a.person_token(pid)}"
+
+
+def test_a_contact_written_like_the_placeholder_holds_nothing_back():
+    assert not name_left("an unknown user", ["unknown_user"]) and not name_left("Unknown User", ["unknown_user "])
+    assert all(name_left(f"ask {form}", ["unknown_user"]) for form in ("unknown_user", "UNKNOWN-USER", "@unknown_user"))
+    assert name_left("an unknown user", ["Unknown_User Vex", "unknown-user"])
+
+
+@pytest.mark.parametrize("name", ["Do-A Lee", "do-a lee", "DO-A Lee"])
+def test_a_part_of_everyday_words_counts_with_its_capitals(conn, nobody, name):
+    pid = _person(conn, name)
+    a = nobody()
+    tok = a.person_token(pid)
+    for text in ("Do A said", "met Do A, ok", "Do\u00a0A", "Do  A", "Do_A", "do-a", "met Do\u2011A", "met Do A, é", nfd("é Do A")):
+        assert a.known_left(text), text
+        assert not a.known_left(a.clean_text(text, False)[0]) and tok in a.clean_text(text, False)[0], text
+    for text in ("do a", "Do a favour", "so do a flip", "to do\na list", "Do Able", "UnDo A"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+
+
+def test_such_a_part_beside_a_low_line(conn, nobody):
+    pid = _person(conn, "So-7_Kimmo")
+    a = nobody()
+    assert a.clean_text("so-7, So\u20117, met So 7, so 7", False)[0] == "{0}, {0}, met {0}, so 7".format(a.person_token(pid))
+
+
+def test_a_capital_that_says_nothing(conn, nobody):
+    pid, _other = _person(conn, "So-I Kimmo"), _person(conn, "A-12 Vexlo")
+    a = nobody()
+    tok = a.person_token(pid)
+    for text in ("So I went", "ok. So I went", "and so I went", "A 12 year old", "[Day 3 Sun 18:00] Self: So I went", "ok\nSo I went"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert a.clean_text("I met So I there, so-i", False)[0] == f"I met {tok} there, {tok}"
+    assert a.known_left("we met A 12 there")
+
+
+def test_a_nickname_that_only_looks_like_the_placeholder(conn, nobody):
+    pid, other = _person(conn, "Pellix", nicknames=["Unknown\u00a0Vexlor"]), _person(conn, "Unknown\u3164Quorl")
+    _person(conn, "Unknown\u00a0Tovi")
+    a = nobody()
+    assert a.clean_text("Unknown\u00a0Vexlor, unknown\u3164quorl, unknown tovi", False)[0] == \
+        f"{a.person_token(pid)}, {a.person_token(other)}, unknown tovi"
 
 
 def test_what_a_low_line_was_part_of_still_counts(conn, nobody):
@@ -123,6 +170,126 @@ def test_a_name_of_signs_alone(conn, nobody):
     _person(conn, "- -")
     a = nobody()
     assert a.known_left("ok ---- ok") and not a.known_left("ok -- ok, a-b")
+
+
+# ---------- every sign on the list ----------
+
+def test_every_space_and_dash_is_on_the_list():
+    every = {ch for ch in map(chr, range(sys.maxunicode + 1)) if unicodedata.category(ch) in ("Zs", "Zl", "Zp", "Pd", "Pc") or ch.isspace()}
+    assert every <= set(EVERY_SIGN) and len(EVERY_SIGN) == len(set(EVERY_SIGN))
+    for sign in EVERY_SIGN:  # no letter of a word, but for the fillers of Hangul, which show as a blank
+        assert not sign.isalnum() or "FILLER" in unicodedata.name(sign), ascii(sign)
+    text = "".join(EVERY_SIGN)
+    assert all(len(read) == len(text) for read in (an.signs_read(text), an.readings(text)[an.AS_IT_IS]))
+
+
+@pytest.mark.parametrize("stored", ["Rose Hill", "Rose-Hill", "Rose_Hill"])
+def test_every_sign_in_a_text(conn, nobody, stored):
+    pid = _person(conn, stored)
+    a = nobody()
+    tok = a.person_token(pid)
+    said, wanted = {}, {}
+    for sign in EVERY_SIGN:
+        for run in (sign, f" {sign}", f"{sign}-{sign}"):
+            text = f"ok rose{run}hill ok"
+            assert a.known_left(text) and name_left(text, [stored]), ascii(run)
+            said[ascii(run)] = text
+            here = "".join(ch if ch in LINE_BREAK else " " for ch in run).strip(" ")
+            wanted[ascii(run)] = "ok {0}{1}{0} ok".format(tok, run) if here else f"ok {tok} ok"
+    assert a.pseudonymise(said, "mcp:summaries", every_check=True).payload == wanted
+    for cleaned in wanted.values():
+        assert not a.known_left(cleaned) and not name_left(cleaned, [stored])
+
+
+@pytest.mark.parametrize("sign", EVERY_SIGN, ids=ascii)
+def test_every_sign_in_a_stored_name(sign):
+    unseen = sign in an._BLANK
+    for name in (f"Rose{sign}Hill", f"{sign}Rose{sign} Hill" if unseen else f"Rose{sign} Hill"):
+        for text in ("rose hill", "ROSE-HILL", "rose_hill", f"rose{sign}hill"):
+            assert name_left(f"ok{sign}{text}{sign}ok", [name]), (ascii(name), ascii(text))
+    assert not name_left("rose or hill", [f"Rose{sign}Hill"])
+
+
+def test_every_sign_in_what_the_app_knows(conn, nobody):
+    ids = [_person(conn, "Mira\u2011Jo Orvex", nicknames=["Sunny\u2013Day", "\u2060Zubby\u200b"]), _person(conn, "Quorl\u00a0Vexley"),
+           _person(conn, "Pellix", username="call_me")]
+    a = nobody()
+    find = a.token_for("person", "Tovi\u202fQuill", "presidio")
+    a._names = None
+    mira, quorl, user = map(a.person_token, ids)
+    assert a.clean_text("mira jo orvex, mira\u2014jo; sunny day; zubby; vexley; tovi-quill", False)[0] == \
+        f"{mira}, {mira}; {mira}; {mira}; {quorl}; {find}"
+    assert a.token_for("person", "Tovi\u00a0Quill", "presidio") == find
+    # A username goes on being read without a space in it
+    assert a.clean_text("call\u2011me, call\u2060_me, call me, call\u00a0me", False)[0] == f"{user}, {user}, call me, call\u00a0me"
+
+
+@pytest.mark.parametrize("name", ["\u3164", "\u2060\u200b", "\u2800 \u3164"])
+def test_a_name_that_shows_nothing_is_none(conn, nobody, name):
+    _person(conn, name, nicknames=[name])
+    a = nobody()
+    text = f"ok ok-ok\n\n{name} ok"
+    assert not a.known_left(text) and not name_left(text, [name]) and a.clean_text(text, False)[0] == text
+
+
+def test_a_name_on_two_lines_leaves_the_lines(conn, nobody):
+    pid = _person(conn, "Will May Orvex")
+    a = nobody()
+    tok = a.person_token(pid)
+    assert a.clean_text("- will\n- may\r\n\r\nok will may\norvex", False)[0] == f"- {tok}\n- {tok}\r\n\r\nok {tok}\n{tok}"
+
+
+def test_an_answer_of_the_extra_check_with_other_signs(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    a = _anon(conn, monkeypatch, presidio=(), model=(), sweep=("Pellix Quorl", "Zub-Vexlo"))
+    a._sweep_finds = lambda text: [{"text": "Pellix Quorl", "kind": "person"}, {"text": "Zub-Vexlo", "kind": "person"}]
+    out = a.clean_text("Pellix\u00a0Quorl, Zub\u2011Vexlo, Zub Vexlo, Pellix\nQuorl", True)[0]
+    one, two = out.split(", ")[:2]
+    assert "Pellix" not in out and "Zub\u2011" not in out and out.count("\n") == 1 and one != two
+
+
+def test_a_quote_with_other_signs_is_still_in_the_message(conn, nobody):
+    _person(conn, "Rose Hill")
+    a = nobody()
+    for sign in EVERY_SIGN:
+        if sign == "_" or sign in an._SIGNS["_"] + "\u115f\u1160\u3164\uffa0":
+            continue
+        cleaned = a.clean_text(f"so rose{sign}hill said well{sign}known things", False)[0]
+        quote = an.signs_read(cleaned).replace("\xad", " ")
+        assert _norm(quote) in _norm(cleaned), ascii(sign)
+
+
+# ---------- a saved find in a later text ----------
+
+FINDS = ["9123\u20134567", "9123\u20114567", "020\u20117946\u20110958", "4111\u20111111\u20111111\u20111111", "S123\u20114567", "Pellix\u2028Quorl",
+         "Pellix\u2029Quorl", "Pellix\x85Quorl", "Pellix\x1cQuorl", "Grace\ufe0f", "Mark\u200b", "\u200bGrace", "Grace\u3164", "Pellix\u2011Quorl"]
+
+
+@pytest.mark.parametrize("check", ["presidio", "model", "sweep"])
+def test_a_saved_find_is_found_again_as_it_was_written(conn, keys, monkeypatch, gate_open, check):  # noqa: F811
+    nothing = {"presidio": (), "model": (), "sweep": ()}
+    for find in FINDS:
+        conn.execute("DELETE FROM pseudonyms")
+        conn.commit()
+        text = f"ok ({find}) ok"
+        first = _anon(conn, monkeypatch, **nothing | {check: (find,)}).clean_text(text, True)[0]
+        later = _anon(conn, monkeypatch, **nothing)
+        assert later.known_left(text), ascii(find)
+        again = later.clean_text(text, False)[0]
+        assert not later.known_left(again) and not set(find.split()) & set(again.split()), ascii(find)
+        tok = an.TOKEN_RE.search(first).group(0)
+        assert again.count(tok) == (2 if LINE_BREAK & set(find) else 1)
+        assert later.token_for("person", find, "presidio") == tok
+        assert not later.known_left("grace, mark, 9123-4567, 9123 4567, Grace")
+    assert later.clean_text("pellix quorl", False)[0] != "pellix quorl"
+
+
+def test_a_find_that_is_not_saved_is_found_again_too(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    monkeypatch.setattr(an, "_PRESIDIO", {"engine": None})
+    a = an.Anonymiser(conn, cfg.Config(cfg.DEFAULTS), saves=False, name_detector=None)
+    for find in FINDS:
+        a.token_for("person", find, "presidio")
+    a._names = None
+    assert all(a.known_left(f"ok ({find}) ok") for find in FINDS) and not a.known_left("grace, mark, 9123-4567")
 
 
 # ---------- of two people, the one whose name is written so ----------
@@ -182,11 +349,58 @@ def test_of_two_saved_finds_the_one_that_is_written_so(conn, nobody):
     ("[PELLIX]: KIPP\nZUB", "PELLIX]: KIPP\nZUB", "[[NAME]]: [NAME]\n[NAME]"),
     ("the PELLIX Sun 18:00 [KIPP]", "PELLIX Sun 18:00 [KIPP", "the [NAME] Sun 18:00 [[NAME]]"),
     ("ok [PELLIX](KIPP, ok", "PELLIX](KIPP,", "ok [[NAME]]([NAME], ok"),
+    ("ok <PELLIX> KIPP ok", "PELLIX> KIPP", "ok <[NAME]> [NAME] ok"),
+    ("<PELLIX>", "<PELLIX>", "<[NAME]>"),
+    ("PELLIX\nKIPP ok", "PELLIX\nKIPP", "[NAME]\n[NAME] ok"),
+    ("PELLIX\r\n\r\nKIPP ok", "PELLIX\r\n\r\nKIPP", "[NAME]\r\n\r\n[NAME] ok"),
+    ("PELLIX: KIPP", "PELLIX: KIPP", "[NAME]: [NAME]"),
+    ("KIPP sent <photo> ok", "KIPP sent <photo>", "[NAME] <photo> ok"),
+    ("<voice_message> KIPP", "<voice_message> KIPP", "<voice_message> [NAME]"),
+    ("[Day 3 Sun 18:00] KIPP ok", "[Day 3 Sun 18:00] KIPP", "[Day 3 Sun 18:00] [NAME] ok"),
+    ("[Day 3 Sun 18:00] KIPP ok", "Sun 18:00] KIPP", "[Day 3 Sun 18:00] [NAME] ok"),
+    ("PELLIX\n[Day 3 Sun 18:00] KIPP ok", "PELLIX\n[Day 3 Sun 18:00] KIPP", "[NAME]\n[Day 3 Sun 18:00] [NAME] ok"),
+    ("[Person_902] KIPP ok", "[Person_902] KIPP", "[Person_902] [NAME] ok"),
+    ("[Person_902] KIPP ok", "902] KIPP", "[Person_902] [NAME] ok"),
+    ("[Self] KIPP ok", "[Self] KIPP", "[Self] [NAME] ok"),
+    ("PELLIX [NAME_1] KIPP ok", "PELLIX [NAME_1] KIPP", "[NAME] [NAME_1] [NAME] ok"),
+    ("Person_902 KIPP, Self", "Person_902 KIPP, Self", "Person_902 [NAME], Self"),
+    ("Person_902's KIPP ok", "Person_902's KIPP", "Person_902's [NAME] ok"),
+    ("Person_902 and the Self", "Person_902 and the Self", "Person_902 and the Self"),
 ])
 def test_a_find_that_reaches_past_a_bracket(conn, keys, monkeypatch, gate_open, check, text, find, out):  # noqa: F811
     a = _anon(conn, monkeypatch, **{"presidio": (), "model": (), "sweep": (), check: (find,)})
     assert a.clean_text(text, True)[0] == out
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'town'").fetchone()[0] == 0  # none is saved
+
+
+@pytest.mark.parametrize("check", ["presidio", "model", "sweep"])
+def test_a_part_that_is_a_find_itself_has_its_own_stand_in(conn, keys, monkeypatch, gate_open, check):  # noqa: F811
+    _person(conn, "Vexmar Quill")
+    a = _anon(conn, monkeypatch, **{"presidio": (), "model": (), "sweep": (), check: ("Pellix\nok", "Pellix", "Quill: Zubb", "Tovi> Kipp")})
+    vex = a.clean_text("Vexmar", False)[0]
+    out = a.pseudonymise(["Pellix\nok then Pellix said", "Tovi> Kipp", "Quill: Zubb"], "local:test", sweep=True).payload
+    pellix = an.TOKEN_RE.search(out[0]).group(0)
+    beside = "Zubb" if check == "sweep" else "[NAME]"  # the extra check is shown the stand-in, and finds nothing with it
+    assert out == [f"{pellix}\nok then {pellix} said", "[NAME]> [NAME]", f"{vex}: {beside}"]
+    assert _anon(conn, monkeypatch, (), (), ()).clean_text("Pellix", False)[0] == pellix
+
+
+def test_a_part_that_another_text_has_as_a_find(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    a = _anon(conn, monkeypatch, presidio=(), model=(), sweep=())
+    a.name_detector = Finds("Pellix\nok")
+    ask = a.name_detector.find
+    a.name_detector.find = lambda texts: [[(0, 6, 0.9)] if t == "Pellix came" else ask([t])[0] for t in texts]
+    one, two = a.pseudonymise(["Pellix\nok", "Pellix came"], "local:test", sweep=False).payload
+    assert two == one.replace("\nok", " came") and an._STAND_IN.match(two)
+
+
+@pytest.mark.parametrize("check", ["presidio", "model", "sweep"])
+@pytest.mark.parametrize("who", ["Unknown 12345", "Unknown user12345", "Unknown"])
+def test_a_sender_without_a_name_keeps_the_label(conn, keys, monkeypatch, gate_open, check, who):  # noqa: F811
+    text = f"[Day 3 Sun 18:00] {who}: the\n[Day 3 Sun 18:01] {who}: KIPP"
+    a = _anon(conn, monkeypatch, **{"presidio": (), "model": (), "sweep": (), check: (f"{who}: the", f"{who}: KIPP")})
+    out = a.clean_text(text, True)[0]
+    assert out == text.replace("KIPP", "[NAME]") and an.structure_kept(text, out)
 
 
 def test_a_header_that_the_app_wrote_is_kept(conn, keys, monkeypatch, gate_open):  # noqa: F811
@@ -234,12 +448,37 @@ def test_a_contact_named_like_a_number_is_replaced(conn, nobody):
 
 # ---------- how fast ----------
 
-@pytest.mark.parametrize("name", ["Ana - Hill", "- Hill", "Hill -", "Ana -- - Hill", "- -"])
+@pytest.mark.parametrize("name", ["Ana - Hill", "- Hill", "Hill -", "Ana -- - Hill", "- -", "Ana\u200bHill"])
 def test_a_long_row_of_signs_takes_no_longer(name):
     start = time.perf_counter()
-    for row in ("-" * 60_000, " " * 60_000, "- " * 30_000, "_-" * 30_000):
+    for row in ("-" * 60_000, " " * 60_000, "- " * 30_000, "_-" * 30_000, "\u200b" * 60_000, "\n" * 60_000, "\u2013\u00a0" * 30_000,
+                "".join(EVERY_SIGN) * 400):
+        assert len(an.as_stored(row + "x" + row)) < 130_000
         for text in (f"hill, ana{row}x", f"hill ana {row}hil"):
             list(an.name_finder(name).find(an.readings(text)))
     assert not name_left("Person_002 " * 20_000, ["Person"])
     assert time.perf_counter() - start < 5
     assert name_left("Ana" + "-" * 60_000 + "Hill", ["Ana - Hill"])
+
+
+@pytest.mark.parametrize("part", ["[", "]", "<", ">", "[]", "_", "\n", ": ", " \n", "[A_B] ", "KIPP> ", "Sun 18:00] ", "[Self] ", "-\u200b", "So I "])
+def test_a_long_find_and_many_everyday_words_take_no_longer(conn, nobody, part):
+    _person(conn, "So-I Kimmo", nicknames=["Ana - Hill"])
+    a, text = nobody(), "KIPP " + part * (60_000 // len(part)) + "KIPP"
+    a._known_names()
+    start = time.perf_counter()
+    an._around_structure(text, 0, len(text), [m.span() for m in an.TOKEN_RE.finditer(text)])
+    an.re.search(an._any_stand_in(text[:an.SWEEP_CHARS]), an.signs_read(text))  # an answer quotes no more than was read
+    a.known_left(text)
+    name_left(text, ["Ana - Hill"])
+    assert time.perf_counter() - start < 15  # a second or less, but for CI, where coverage makes it ten times that
+
+
+@pytest.mark.parametrize("text,finds", [("So I met So I ", ()), ("rose\nhill\n", ()), ("KIPP\nPELLIX ok ", ("KIPP\nPELLIX",))])
+def test_many_names_in_a_text_take_no_longer(conn, keys, monkeypatch, gate_open, text, finds):  # noqa: F811
+    _person(conn, "So-I Kimmo"), _person(conn, "Rose Hill")
+    a = _anon(conn, monkeypatch, presidio=(), model=finds, sweep=())
+    a._known_names()
+    start = time.perf_counter()
+    cleaned = a.clean_text(text * 6000, False)[0]
+    assert time.perf_counter() - start < 10 and cleaned != text * 6000  # half a second or less, but for CI

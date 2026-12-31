@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from tealeaves import check_status as cs
-from test_run_pins import seeded  # noqa: F401 - the demo seed, as a fixture
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 

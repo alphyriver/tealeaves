@@ -7,7 +7,7 @@ import re
 import pytest
 
 from test_overview import _ana, _client, _flat, _loop
-from test_run_pins import needs_db, seeded  # noqa: F401 - the demo seed, as a fixture
+from test_run_pins import needs_db
 
 ORDER = ["left-off", "follow-ups", "recent", "together", "topics", "patterns", "readings"]
 

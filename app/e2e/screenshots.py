@@ -98,13 +98,13 @@ def _serve(port: int):
     raise SystemExit("the web app did not start")
 
 
-def _mcp_url(url: str | None, port: int) -> None:
-    """mcp.internal_url (#17) in the run's config.yaml, or no config.yaml at all."""
+def _config_yaml(url: str | None, port: int, text: str) -> None:
+    """The run's config.yaml, with mcp.internal_url (#17) or a text of its own, or none at all."""
     p = Path(os.environ["TEALEAVES_CONFIG"])
     if p.parent != Path(os.environ["SECRETS_DIR"]):
         return  # a config.yaml given from outside: never written here
-    if url:
-        p.write_text(f"mcp:\n  internal_url: {f'http://127.0.0.1:{port}' if url == 'self' else url}\n")
+    if url or text:
+        p.write_text(text or f"mcp:\n  internal_url: {f'http://127.0.0.1:{port}' if url == 'self' else url}\n")
     elif p.exists():
         p.unlink()
 
@@ -1137,6 +1137,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status-nothing-imported", "/status", {"env": CANT_BE_READ}),
         ("import-nothing-imported", "/import", {"env": CANT_BE_READ}),
         ("settings-importing-date-unread", "/settings/importing", {"env": CANT_BE_READ}),
+        ("settings-importing-switch-unread", "/settings/importing", {"yaml": "filters: {include_channels: 'false', include_bots: true}\n",
+                                                                     "env": {"TEALEAVES__FILTERS__INCLUDE_BOT": "false"}}),  # (#655)
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
         ("apps-revoke", "/apps", {"open": ".revoke > summary"}),
@@ -1237,7 +1239,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     TELEGRAM["state"] = setup.get("telegram", "logged_in")
     TELEGRAM["keys"] = setup.get("telegram_keys")
     _heartbeat(setup.get("heartbeat", 0.2))
-    _mcp_url(setup.get("mcp_url"), port)
+    _config_yaml(setup.get("mcp_url"), port, setup.get("yaml", ""))
     _backup(setup.get("backup", "ok"))
     _server_token(setup.get("server_token", True))
     _other_key(setup.get("other_key", False))
