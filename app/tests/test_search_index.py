@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from tealeaves import chats, config as cfg, db, eligible, jobs, people_actions, people_merge, readiness, search_index as si
+from tealeaves import chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, people_merge, readiness, search_index as si
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.api.pages import chats as chats_pages
 from tealeaves.importers import common
@@ -145,6 +145,18 @@ def complete(conn) -> None:
     si.build(conn)
     assert not si.due(conn) and index(conn) == may_be_searched(conn)
     assert conn.execute("SELECT count(*) FROM search_words_due").fetchone()[0] == 0
+
+
+def as_from_nothing(conn) -> None:
+    """The index, brought up to date by the changes there were, is the one that the job makes of the same messages anew."""
+    complete(conn)
+    held = "SELECT session_id, first_message_id, last_message_id, message_count, started_at, ended_at, words::text FROM passages ORDER BY 1, 2, 3"
+    counts = "SELECT word, passages FROM search_words ORDER BY word"
+    before = conn.execute(held).fetchall(), conn.execute(counts).fetchall()
+    conn.execute("TRUNCATE passages, passage_sessions, search_words, search_words_due")
+    conn.commit()
+    complete(conn)
+    assert (conn.execute(held).fetchall(), conn.execute(counts).fetchall()) == before
 
 
 def edit(a):
@@ -560,8 +572,9 @@ def test_an_import_with_someones_new_message_and_an_edit_lets_them_be_kept_out(a
     nothing_that_may_not(conn)
 
 
-def _import(a, chat_ids, edits=True):
-    """An import of these chats, one after the other, each with a new title. edits: every message was edited since."""
+def _import(a, chat_ids, edits=True, **who):
+    """An import of these chats, one after the other, each with a new title. edits: every message was edited since. who: whose
+    it is, or whom it asks about, as write_chats takes them."""
     c = cfg.Config.load(a.conn)
     iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
     a.conn.commit()
@@ -578,7 +591,7 @@ def _import(a, chat_ids, edits=True):
                                JOIN persons p ON p.id = m.sender_person_id WHERE chat_id = %s ORDER BY m.sent_at DESC, m.id DESC""", (chat,))]
         parsed.append(one)
     a.conn.commit()
-    stats = common.write_chats(a.conn, "telegram", "desktop_json", parsed, None, iid, c)
+    stats = common.write_chats(a.conn, "telegram", "desktop_json", parsed, who.pop("me", None), iid, c, **who)
     common.queue_post_import(a.conn, iid, stats)
     common.finish_import(a.conn, iid, stats, "done")
 
@@ -725,15 +738,94 @@ def _merge(a):
     people_merge.merge_all(a.conn, (a.ada, a.ben), people_merge.keeper(a.conn, [a.ada, a.ben]))
 
 
-def _claim(a):
-    chats.hold_people(a.conn, alone=True)
-    people_merge.claim_own_handle(a.conn, "telegram", f"user{a.ben}", a.me)
+def _ask_about(a, who):
+    """An import asked whether they are you."""
+    return a.conn.execute("UPDATE handles SET yours = 'ask' WHERE platform_user_id = %s RETURNING id", (f"user{who}",)).fetchone()[0]
+
+
+def _handle(a, who):
+    return a.conn.execute("SELECT id FROM handles WHERE platform_user_id = %s", (f"user{who}",)).fetchone()
+
+
+def _yes(a):
+    """Ben is you, said on the question's page, and once more where what goes along changed since."""
+    for _ in range(5):
+        handle = _handle(a, a.ben)
+        q = handle and own_accounts.question(a.conn, handle[0])
+        a.conn.commit()
+        try:
+            return q and own_accounts.say_yes(a.conn, cfg.Config.load(a.conn), handle[0], q.get("shown", ""))
+        except own_accounts.Changed:
+            a.conn.rollback()
+
+
+def _no(a):
+    if handle := _handle(a, a.ben):
+        own_accounts.say_no(a.conn, handle[0])
+
+
+@needs_db
+@pytest.mark.parametrize("kept_out", [False, True])
+@pytest.mark.parametrize("by", ["yes", "import of your other account"])
+def test_who_turns_out_to_be_you_is_in_the_index_as_you(archive, conn, by, kept_out):
+    """An account that becomes yours takes its messages along, also those that were out because you kept that person out."""
+    theirs = _gone(archive, "ben")
+    _ask_about(archive, archive.ben)
+    if kept_out:
+        people_actions.act(conn, "exclude", [archive.ben])
+    complete(conn)
+    assert theirs <= index(conn) if not kept_out else not theirs & index(conn)
+    if by == "yes":
+        assert _yes(archive)["gone"] == archive.ben
+    else:  # not edited since: their words stay the same
+        _import(archive, _all_chats(archive), edits=False, me=f"user{archive.ben}", how="export")
+    conn.commit()
+    assert conn.execute("SELECT count(*) FROM messages WHERE sender_person_id = %s AND is_me AND sent_as IS NOT NULL", (archive.me,)).fetchone()[0]
+    nothing_that_may_not(conn)
+    for chat in _all_chats(archive):  # as post_import does, which both queue
+        build_sessions(conn, chat, 3)
+    as_from_nothing(conn)
+    assert theirs <= index(conn)
+
+
+@needs_db
+def test_a_no_leaves_the_index_as_it_is(archive, conn):
+    _ask_about(archive, archive.ben)
+    people_actions.act(conn, "exclude", [archive.ben])
+    complete(conn)
+    before = index(conn)
+    _no(archive)
+    conn.commit()
+    assert index(conn) == before and not si.due(conn)
+    as_from_nothing(conn)
+
+
+@needs_db
+def test_a_yes_and_keeping_them_out_do_not_wait_for_each_other(archive, conn):
+    """Keep out has the index and wants their row."""
+    _ask_about(archive, archive.ben)
+    complete(conn)
+    chats.hold_words(conn)
+
+    def yes(own):
+        a = object.__new__(Archive)
+        a.__dict__ = {**archive.__dict__, "conn": own}
+        return _yes(a)
+    one = _in_thread(yes)
+    with db.connect(autocommit=True) as looks:
+        assert _waits_for(looks, si.LOCK)
+    assert people_actions.act(conn, "exclude", [archive.ben])["changed"] == [archive.ben]
+    conn.commit()
+    _ended(*one)
+    nothing_that_may_not(conn)
 
 
 AT_ONCE = {
-    "import": lambda a: _import(a, _all_chats(a)[::-1]), "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
+    "import that asks": lambda a: _import(a, _all_chats(a)[::-1], ask=f"user{a.ben}"),
+    "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),
+    "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
     "delete": lambda a: chats.delete(a.conn, a.group), "keep people out": lambda a: people_actions.act(a.conn, "exclude", [a.ben, a.ada]), "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
-    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "claim": _claim}
+    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no}
 
 
 @needs_db
@@ -742,6 +834,8 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
     """Each pair at once, with a pause after every statement and every passage, so that they do overlap."""
     if "include" in (one, two) or "merge" in (one, two):  # one of the two is kept out, which makes them touch the index
         conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (archive.ben,))
+    if {"yes", "no"} & {one, two}:
+        _ask_about(archive, archive.ben)
     if "let chats in" in (one, two):
         chats.keep_out_all(conn, [archive.group, archive.with_ada])
     conn.commit()
@@ -780,7 +874,7 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
     conn.commit()
     for chat in (archive.with_ada, archive.with_ben, archive.group):
         build_sessions(conn, chat, 3)
-    complete(conn)
+    as_from_nothing(conn)
 
 
 # ---------------------------------------------------------------- the job itself
