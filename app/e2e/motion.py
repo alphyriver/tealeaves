@@ -298,10 +298,10 @@ class Checks:
         for chats, _ in views.values():  # noted as each refresh settles: the next one takes the marks away again
             chats.evaluate("""() => { window.marked = []; document.addEventListener('htmx:afterSettle', () =>
                 window.marked.push(...%s.filter((row) => row[1] || row[2]))); }""" % listed)
-        for p in shots.values():  # stopped 90 ms into the refresh that brings the new import, for a picture
-            p.evaluate("""() => document.addEventListener('htmx:afterSettle', () => {
-                const stop = %s; if (document.querySelector('#imports .arrived')) { stop(90); window.stopped = true; }
-            })""" % STOP_AT)
+        for p in shots.values():  # stopped 90 ms into the refresh that brings the new import, for a picture, and refreshed no more
+            p.evaluate("""() => { document.addEventListener('htmx:afterSettle', () => {
+                const stop = %s; if (document.querySelector('#imports .arrived')) { stop(90); window.stopped = true; } });
+                document.addEventListener('htmx:beforeRequest', (e) => { if (window.stopped) e.preventDefault(); }); }""" % STOP_AT)
         wait(change)
         for chats, _ in views.values():
             self.until(chats, f"marked.some((row) => row[0] === {made['import']})")

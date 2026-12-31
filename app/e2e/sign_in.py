@@ -40,9 +40,9 @@ class SignIn(Checks):
                    and p.get_by_label("Password").count() == 1, (said.status, p.url))
         self.go(p, "/sign-in?next=/people")
         said = self.fill(p, PASSWORD)
-        opened = urlsplit(p.url).path == "/people"
-        self.check("the right one opens the page asked for", said.status == 303 and opened, (said.status, p.url))
-        if opened:
+        got_in = urlsplit(p.url).path == "/people"
+        self.check("the right one opens the page asked for", said.status == 303 and got_in, (said.status, p.url))
+        if got_in:
             if width == "phone":
                 p.get_by_text("Menu", exact=True).click()
             p.get_by_role("button", name="Sign out").click()
