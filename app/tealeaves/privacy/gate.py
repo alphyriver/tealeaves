@@ -220,11 +220,14 @@ def _keep(conn, key: str, place: str, base: str, alias: str, sure: bool = True) 
     # Earlier rules said outside of one whose address isn't shown too, so while it still isn't, that isn't known
     before = _surely_outside(old) or (old.get("place") in OUTSIDE and old.get("rules") != PLACE_RULES and sure)
     if (before or (sure and place in OUTSIDE)) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
-            and (key != EMBED_KEY or _embedded_before(conn, old)):
+            and (key != EMBED_KEY or cfg.get_state(conn, SEARCH_MAYBE_KEY) or _embedded_before(conn, old)):
         cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
     new = {"place": place, "base_url": base, "alias": alias, "sure": sure, "rules": PLACE_RULES}
-    if place == "lan" and alias in (maybe := cfg.get_state(conn, MAYBE_KEYS[key]) or {}):
-        cfg.set_state(conn, MAYBE_KEYS[key], {k: v for k, v in maybe.items() if k != alias})
+    if place == "lan" and (maybe := cfg.get_state(conn, MAYBE_KEYS[key]) or {}):
+        # That the embedding model was seen at home counts whatever it is called, as _was_lan does
+        left = {k: v for k, v in maybe.items() if key == PLACE_KEY and k != alias}
+        if left != maybe:
+            cfg.set_state(conn, MAYBE_KEYS[key], left)
     if any(old.get(k) != v for k, v in new.items()) or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
         if (key == PLACE_KEY and place == "unknown") or (key == EMBED_KEY and place not in ("lan", *OUTSIDE)):
             _note_maybe_outside(conn, key, old, alias)
@@ -499,14 +502,13 @@ def may_have_read(conn, c) -> list[str]:
     """Which models may have read names at an outside address: own, your own model, and search, the embedding model."""
     from .. import config as cfg
 
-    rec, embed = cfg.get_state(conn, PLACE_KEY) or {}, cfg.get_state(conn, EMBED_KEY) or {}
+    rec = cfg.get_state(conn, PLACE_KEY) or {}
     own = rec.get("place") in OUTSIDE or bool(cfg.get_state(conn, MAYBE_OUTSIDE_KEY))
     if not own:
         place = reader_place(c)
         own = place == "outside" or (place == "unknown" and bool(rec) and _may_have_read_names(conn, rec, _whose(c)[1]))
-    search = bool(cfg.get_state(conn, SEARCH_MAYBE_KEY)) or (bool(rec or embed) and _embedding_unknown(conn, c)
-                                                             and _embedded_before(conn, embed))
-    return ["own"] * own + ["search"] * search
+    # By the note alone, which the worker makes as it looks: most often it finds the model at home a moment after an update
+    return ["own"] * own + ["search"] * bool(cfg.get_state(conn, SEARCH_MAYBE_KEY))
 
 
 def names_ready(conn, c) -> bool:
@@ -597,13 +599,15 @@ def require_on_network(c, alias: str, timeout: float = 3) -> None:
 def record_embedding(conn, c) -> str | None:
     """The worker's part (#408): record where the embedding model runs, for the pages. None, and nothing written, when
     the gateway doesn't answer. It gets more time while something waits for the answer (note_skipped), or a gateway that is
-    always slow would hold that for good though the model can be used (#565)."""
+    always slow would hold that for good though the model can be used (#565). And while the answer would end that the model
+    may have read names (#572)."""
     from .. import config as cfg
     from ..llm import ModelServerDown, ROUTES_TIMEOUT, embed_alias
 
     alias = embed_alias(c)
     try:
-        place = network_place(c, alias, ROUTES_TIMEOUT if cfg.get_state(conn, SKIPPED_KEY) else 3)
+        place = network_place(c, alias, ROUTES_TIMEOUT if cfg.get_state(conn, SKIPPED_KEY) or cfg.get_state(
+            conn, SEARCH_MAYBE_KEY) or _embedded_before(conn, cfg.get_state(conn, EMBED_KEY) or {}) else 3)
     except ModelServerDown:
         if _embedding_unknown(conn, c):
             _note_maybe_outside(conn, EMBED_KEY, cfg.get_state(conn, EMBED_KEY) or {}, alias)

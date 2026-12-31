@@ -609,7 +609,8 @@ def test_a_search_model_whose_place_isnt_known_may_have_read_names_too(conn, mon
     home, away = (_route("local-embed", "openai/y", api_base=at) for at in (HOME, AWAY))
     assert now(said) == ""  # nothing was indexed
     _indexed(conn)
-    cfg.set_state(conn, gate.EMBED_KEY, {**(cfg.get_state(conn, gate.EMBED_KEY) or {}), "at": 0})  # it looks again
+    cfg.set_state(conn, gate.EMBED_KEY, {**(cfg.get_state(conn, gate.EMBED_KEY) or {}), "at": 0})
+    assert gate.were_outside(conn, c) is None  # not before the worker looks: it may well be at home
     assert now(said).startswith("What the search model may have read at an outside address, which can include names.")
     conn.execute("DELETE FROM embeddings")
     assert "may have read" in now(said) and "may have read" in now(None)
@@ -619,17 +620,35 @@ def test_a_search_model_whose_place_isnt_known_may_have_read_names_too(conn, mon
 
 
 @needs_db
-@pytest.mark.parametrize("before, been", [("unknown", "did"), ("lan", "did")])
-def test_a_search_model_found_outside_did_read_them(conn, monkeypatch, before, been):
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize("before", ["unknown", "lan"])
+def test_a_search_model_found_outside_did_read_them(conn, monkeypatch, before, gone):
     c = _cfg()
     cfg.set_state(conn, gate.EMBED_KEY, {"place": before, "base_url": c.get("llm.base_url"), "alias": "local-embed", "at": 0})
     _indexed(conn)
     says = _gateway(monkeypatch, 403)
     gate.record_embedding(conn, c)
     assert gate.were_outside(conn, c) == "may"
+    if gone:
+        conn.execute("DELETE FROM embeddings")
     says[0] = _route("local-embed", "openai/y", api_base=AWAY)
     gate.record_embedding(conn, c)
-    assert gate.were_outside(conn, c) == been
+    assert gate.were_outside(conn, c) == "did"
+
+
+@needs_db
+def test_the_line_of_the_search_model_ends_under_another_name_and_with_a_slow_gateway(conn, monkeypatch):
+    c = _cfg()
+    says = _gateway(monkeypatch, 403)
+    _indexed(conn)
+    gate.record_embedding(conn, c)
+    assert cfg.get_state(conn, gate.SEARCH_MAYBE_KEY)
+    waits, real = [], gate.network_place
+    monkeypatch.setattr(gate, "network_place", lambda c, alias, timeout=3: (waits.append(timeout), real(c, alias, timeout))[1])
+    says[0] = _route("my-embed", "openai/y", api_base=HOME)
+    renamed = _cfg(analysis__models__embed="my-embed")
+    assert [gate.record_embedding(conn, renamed) for _ in range(2)] == ["lan", "lan"]
+    assert waits == [llm_mod.ROUTES_TIMEOUT, 3] and not cfg.get_state(conn, gate.SEARCH_MAYBE_KEY)
 
 
 @needs_db
