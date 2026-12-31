@@ -34,6 +34,16 @@ docker compose up -d
 
 `reindexdb` reads every table and writes every index again, so it takes a while on a large database. `template0` takes no connections and records no version, so it needs nothing.
 
+## A Postgres of your own
+
+tealeaves needs two extensions, `vector` (pgvector) and `pg_trgm`. The tealeaves image has both. On another Postgres, `pg_trgm` comes with the server, on some systems in a package called `postgresql-contrib`. The app makes the extensions when it starts. If its user may not, it stops, and its log says what to run:
+
+```sql
+CREATE EXTENSION pg_trgm;
+```
+
+Run it in the tealeaves database as its owner or a superuser, then start tealeaves again. Nothing is changed until then.
+
 ## Checking the image
 
 `app/tools/check_postgres_image.sh` starts the image with the container flags of a hardened deploy: as a new install, on its own data, and on Postgres 16 data, which must stop it. CI runs it on every pull request, before the backup and restore drill. Run it from `app/` with docker and the app installed.

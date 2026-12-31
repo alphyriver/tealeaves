@@ -2,8 +2,8 @@
 # The backup and restore drill (#4, docs/guides/backups.md) on synthetic data, for CI and for trying before relying on
 # the backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
-# the row counts and the vector index; restores it again on a second, empty server, as on a new machine (#276), and
-# checks the dashboards' access, signing in, the counts and an import there; checks that old copies are pruned and that
+# the row counts and the vector index, and that the index of words isn't in it; restores it again on a second, empty server, as on a new machine (#276), and
+# checks the dashboards' access, signing in, the counts and an import there, and that the index of words is made again; checks that old copies are pruned and that
 # a backup by hand works after a nightly one; then checks that a night whose file can't be put in place, whose folder
 # can't be written, without a key, or with a post-quantum key, is recorded as failed and leaves the copies as they were. Needs docker and the app installed (pip install ".[test]"). Run from the app
 # folder. PG_IMAGE skips the build.
@@ -55,6 +55,26 @@ with db.connect() as c:
         c.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('message', %s, 'check', %s)", (i, vec))
     c.commit()
 PY
+# The index of the words in messages (#295): made here, left out of the backup, and made again after a restore.
+index_words() {  # $1: the database's address
+  DATABASE_URL=$1 python3 -c 'from tealeaves import db, search_index
+with db.connect() as c: search_index.build(c)'
+}
+words() {  # $1: a command that runs SQL, $2: database
+  "$1" "$2" "SELECT (SELECT count(*) FROM passages), (SELECT count(*) FROM passage_sessions), (SELECT count(*) FROM search_words),
+                    (SELECT coalesce(sum(passages), 0) FROM search_words), (SELECT count(*) FROM search_words_due)"
+}
+python3 - <<'PY'
+from tealeaves import db
+from tealeaves.analysis.sessions import build_sessions
+with db.connect() as c:
+    for (i,) in c.execute("SELECT id FROM chats ORDER BY id").fetchall():
+        build_sessions(c, i, 3)
+    c.commit()
+PY
+index_words "$DATABASE_URL"
+WORDS=$(words psql_db tealeaves); echo "$WORDS"
+[ "${WORDS%%|*}" -gt 0 ] || { echo "the index of words wasn't made"; exit 1; }
 counts() {  # $1: database
   psql_db "$1" "SELECT (SELECT count(*) FROM persons), (SELECT count(*) FROM chats), (SELECT count(*) FROM messages),
                        (SELECT count(*) FROM embeddings), (SELECT count(*) FROM schema_migrations)"
@@ -88,6 +108,7 @@ docker run --rm -v "$WORK:/work" --entrypoint age "$PG_IMAGE" -d -i /work/key.tx
   | docker exec -i "$RUN-db" pg_restore -U tealeaves -d tealeaves_restore --exit-on-error
 AFTER=$(counts tealeaves_restore); echo "$AFTER"
 [ "$BEFORE" = "$AFTER" ] || { echo "the restored data differs"; exit 1; }
+[ "$(words psql_db tealeaves_restore)" = "0|0|0|0|0" ] || { echo "the backup holds the index of words"; exit 1; }
 [ -n "$(psql_db tealeaves_restore "SET enable_seqscan = off;
   SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
   || { echo "the vector index gave no answer after the restore"; exit 1; }
@@ -119,6 +140,9 @@ APPLIED=$(DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -c 'from teale
 [ -z "$APPLIED" ] || { echo "the restored database still had migrations to apply: $APPLIED"; exit 1; }
 [ "$(psql_new tealeaves "SELECT count(*) FROM backups WHERE status = 'running'")" = 0 ] \
   || { echo "the restored database still says that the backup it came from is running"; exit 1; }
+[ "$(words psql_new tealeaves)" = "0|0|0|0|0" ] || { echo "the backup holds the index of words"; exit 1; }
+index_words "$NEW_URL"
+[ "$(words psql_new tealeaves)" = "$WORDS" ] || { echo "the index of words made again after the restore differs"; exit 1; }
 as_grafana() {  # through the published port, where Postgres asks for the password (inside the container it doesn't)
   PORT2=$PORT2 PWFILE=$WORK/secrets/grafana_db_password python3 - "$1" <<'PY'
 import os
@@ -138,6 +162,8 @@ SEEN=$(as_grafana "SELECT count(*) FROM persons" || true)   # the view grafana.p
   || { echo "the dashboards' role can't read the counts on the new server"; exit 1; }
 [ "$(as_grafana "SELECT count(body) FROM public.messages")" = refused ] \
   || { echo "the dashboards' role can read message text on the new server"; exit 1; }
+[ "$(as_grafana "SELECT count(*) FROM public.search_words")" = refused ] \
+  || { echo "the dashboards' role can read the index of words on the new server"; exit 1; }
 DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets MESSAGES=$(cut -d'|' -f3 <<<"$NEW") python3 - <<'PY'
 import os
 from fastapi.testclient import TestClient
