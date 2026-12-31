@@ -86,7 +86,7 @@ def hold_rows(conn, chat_ids) -> None:
     conn.execute("SELECT 1 FROM chats WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (list(chat_ids),))
 
 
-def _requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
+def requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
     """After chats are kept out or let back in, the figures are counted again. For a direct chat its person's open
     loops, topics and labels are worked out again too, from the chats that count now (#237): through their summaries,
     which queue those jobs when they end. Once for all of them, so that the jobs are queued in the order everyone has."""
@@ -117,7 +117,7 @@ def keep_out_all(conn, chat_ids) -> list[int]:
         """UPDATE chats SET excluded = true, skipped_reason = 'excluded'
            WHERE id = ANY(%s) AND deleted_at IS NULL AND NOT excluded RETURNING id""", (list(chat_ids),))]
     if changed:
-        _requeue(conn, changed)
+        requeue(conn, changed)
     return [r[0] for r in conn.execute("SELECT id FROM chats WHERE id = ANY(%s) AND deleted_at IS NULL", (list(chat_ids),))]
 
 
@@ -168,7 +168,7 @@ def let_in_all(conn, chat_ids) -> list[int]:
            WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
     chat_accounts.settle(conn, db.me_person_id(conn), changed, let_in=True)  # someone else's still doesn't count
     if changed:
-        _requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
+        requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
     return changed
 
 
@@ -313,7 +313,9 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     if reason != "forgotten" and kind in ("direct", "bot") and forget.is_forgotten(conn, platform, f"user{chat_accounts.telegram_id(platform_chat_id)}"):
         forget.hash_chat_ids(conn, {(platform, chat_accounts.telegram_id(platform_chat_id))})
     if kind == "group":  # another account's copy of it may count now
-        chat_accounts.settle(conn, db.me_person_id(conn), chat_accounts.copies(conn, platform, platform_chat_id))
+        if chat_accounts.settle(conn, db.me_person_id(conn), chat_accounts.copies(conn, platform, platform_chat_id)):
+            jobs.enqueue(conn, "classify", {}, priority=20)
+            search_index.queue(conn)
 
     if people:
         own_names.forget_accounts(conn, people, but_asked=True)  # from an export of their account (#550): no foreign key takes them

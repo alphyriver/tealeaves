@@ -11,10 +11,10 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from tealeaves import chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, people_merge, readiness, search_index as si
+from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, people_merge, readiness, search_index as si
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.api.pages import chats as chats_pages
-from tealeaves.importers import common
+from tealeaves.importers import common, telegram_api
 from tealeaves.privacy import forget
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -822,10 +822,28 @@ def test_a_yes_and_keeping_them_out_do_not_wait_for_each_other(archive, conn):
     nothing_that_may_not(conn)
 
 
+def _looks(a):
+    """What a pull does before it fetches a chat, where it finds that the stored one is another account's."""
+    me = db.me_person_id(a.conn)
+    a.conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'user999998') ON CONFLICT DO NOTHING", (me,))
+    a.conn.commit()
+    whose = chat_accounts.Whose(own_accounts.handle(a.conn, "user999998"), True, True)
+    for chat, kind in ((777, "group"), (a.ada, "direct")):
+        base = common.ParsedChat(platform_chat_id=str(chat), kind=kind, title="A chat", member_count=None, member_count_source="api")
+        some = dict(a.conn.execute("SELECT platform_message_id, sent_at FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.platform_chat_id = %s "
+                                   "ORDER BY m.id LIMIT 4", (str(chat),)).fetchall())
+        a.conn.commit()
+        for i in list(some)[1:]:
+            some[i] += timedelta(seconds=37)
+        telegram_api._decide(a.conn, base, whose, some, None)
+        a.conn.commit()
+
+
 STRANGER = "user999999"
 AT_ONCE = {
     "import of someone else's account": lambda a: _import(a, _all_chats(a)[::-1], me="user999998", account=STRANGER, later=37),
     "import that shows whose a chat is": lambda a: _import(a, _all_chats(a), me="user999998", account=STRANGER),
+    "pull that looks whose chats they are": _looks,
     "import of your own copy": lambda a: _import(a, _all_chats(a), me="user999998", account="user999998", later=37),
     "import that asks": lambda a: _import(a, _all_chats(a)[::-1], ask=f"user{a.ben}"),
     "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),

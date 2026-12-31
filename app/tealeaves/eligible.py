@@ -37,7 +37,10 @@ def rests_on_left_out(sessions: str, person: str) -> str:
                     AND EXISTS (SELECT 1 FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                                 WHERE ch.kind = 'direct' AND NOT {CONVERSATION}
                                   AND ({person} IS NULL OR ch.counterpart_person_id = {person})
-                                  AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id))))"""
+                                  AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)
+                                  -- a chat that isn't yours was read only if it counted once, and has a summary
+                                  AND ({YOURS} OR EXISTS (SELECT 1 FROM findings sf JOIN sessions s ON s.id = sf.session_id
+                                                          WHERE s.chat_id = ch.id AND sf.kind = 'summary')))))"""
 
 
 def session_ids(source: str) -> str:

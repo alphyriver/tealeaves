@@ -369,32 +369,45 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
     some of its numbers: another account's were sent at other moments (#668)."""
     from telethon.errors import FloodWaitError
 
-    pid, me = base.platform_chat_id, db.me_person_id(conn)
+    pid = base.platform_chat_id
     whose = chat_accounts.Whose(account, True, True)
-    unsure = conn.execute(
+    unsure = [r[0] for r in conn.execute(
         """SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %(c)s AND account IS NULL
              AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM chats WHERE platform = 'telegram' AND account = %(a)s
                                                        AND split_part(platform_chat_id, '@', 1) = %(c)s AND deleted_at IS NULL)""",
-        {"c": pid, "a": account}).fetchall()
+        {"c": pid, "a": account})]
     numbers = [] if base.shared_numbers else [r[0] for r in conn.execute(
         """SELECT n FROM (SELECT platform_message_id::int AS n, row_number() OVER (PARTITION BY chat_id ORDER BY platform_message_id::int DESC) AS nth,
                                  count(*) OVER (PARTITION BY chat_id) AS every
                           FROM messages WHERE chat_id = ANY(%s)) m
            WHERE nth <= %s OR nth %% greatest(every / %s, 1) = 0 GROUP BY n ORDER BY n""",
-        ([r[0] for r in unsure], PEEK // 3, PEEK // 3))][-100:]
+        (unsure, PEEK // 3, PEEK // 3))][-100:]
     conn.commit()  # nothing is held while Telegram answers
-    sent = {}
+    sent, span = {}, None
     while numbers:
         try:
             sent = {str(m.id): m.date for m in await client.get_messages(ent, ids=numbers) if m}
+            if not sent and (oldest := [m for m in await client.get_messages(ent, limit=1, reverse=True) if m]):
+                span = (oldest[0].date, datetime.now(timezone.utc))
             break
         except FloodWaitError as e:
             await _wait_out_flood(conn, e.seconds)
+    place = _decide(conn, base, whose, sent, span)
+    conn.commit()
+    return place
+
+
+def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, span: tuple | None) -> chat_accounts.Place:
+    """What an import does as it stores a chat (common.write_chats), before there is a message to store."""
+    pid = base.platform_chat_id
     chat_store.hold_people(conn)
     chat_store.hold(conn, "telegram", pid)
+    chat_store.hold_rows(conn, [r[0] for r in conn.execute(
+        "SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %s", (pid,))])
     chat_store.hold_words(conn)  # what doesn't count any more leaves the index of words
-    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, me, sent)
-    conn.commit()
+    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, db.me_person_id(conn), sent, span=span)
+    if place.changed:
+        chat_store.requeue(conn, place.changed, classify=True)
     return place
 
 

@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 ME, ROBIN, ARI, WORK, KIM = 11, 33, 44, 55, 66
 NAMES = {ME: "Sam Orlo", ROBIN: "Robin Vale", ARI: "Ari Lind", WORK: "Sam at Work", KIM: "Kim Sato"}
-CLUB = 900
+CLUB, LARGE = 900, 901
 START = datetime(2026, 11, 2, 9, tzinfo=timezone.utc)
 
 
@@ -402,7 +402,7 @@ def pull(conn, monkeypatch):
     """Pull as an account whose chats these are: {contact or group: its messages as an export has them}. Returns the
     numbers of messages it looked up, and from where it read each chat."""
     import telethon
-    from telethon.tl.types import Chat, User
+    from telethon.tl.types import Channel, Chat, User
 
     from tealeaves.importers import telegram_api
 
@@ -436,9 +436,12 @@ def pull(conn, monkeypatch):
             async def iter_dialogs(self):
                 for cid in chats:
                     yield SimpleNamespace(date=START, entity=User(id=cid, first_name=NAMES[cid], is_self=False, bot=False) if cid in NAMES
+                                          else Channel(id=cid, title="Large club", photo=None, date=None, megagroup=True, participants_count=9) if cid == LARGE
                                           else Chat(id=cid, title="Book club", photo=None, participants_count=3, date=None, version=1))
 
-            async def get_messages(self, entity, ids):
+            async def get_messages(self, entity, ids=None, limit=None, reverse=False):
+                if ids is None:
+                    return [message(m) for m in chats[entity.id][:limit]]
                 looked.extend(ids)
                 by_id = {m["id"]: message(m) for m in chats[entity.id]}
                 return [by_id.get(i) for i in ids]
@@ -501,6 +504,128 @@ def test_a_pull_of_another_account_of_yours(conn, load, pull):
     conn.commit()
     _, read, rep = pull(WORK, {ARI: _msgs((WORK, ARI), [*WORKS, "one more"], day=2), CLUB: _club(WORK, 12)["messages"]})
     assert read == {ARI: 3} and rep["not_pulled"] == {"deleted": 1}
+
+
+def test_a_pull_goes_on_in_a_large_group(conn, pull):
+    large = _msgs((ME, ROBIN, KIM), ["one", "two", "three"])
+    assert pull(ME, {LARGE: large})[1] == {LARGE: 0}
+    assert pull(ME, {LARGE: large})[1] == {LARGE: 3}  # not from its first message again, each night
+    assert _stored(conn, LARGE) == {("?", None): ["one", "two", "three"]}
+
+
+def _strangers(conn, load, first):
+    """Robin's messages with Ari in a chat from before, under numbers that yours never had."""
+    load(robins | {"messages": _msgs((ROBIN, ARI), ROBINS, first=first, day=1)}, me_setting=None)
+    conn.execute("UPDATE messages SET is_me = false, sender_person_id = NULL WHERE is_me")
+    conn.execute("DELETE FROM handles WHERE platform_user_id = %s", (f"user{ROBIN}",))
+    _as_before(conn)
+    load(_full(ME))
+
+
+def test_a_pull_misses_nothing_where_the_chat_from_before_has_other_numbers(conn, load, pull):
+    _strangers(conn, load, 1000)
+    yours = [*mine["messages"], *_msgs((ME, ARI), ["later"], first=5, day=2)]
+    looked, read, _ = pull(ME, {ARI: yours})
+    assert looked and read == {ARI: 0}
+    assert _stored(conn) == {("?", None): ROBINS, (ME, None): [*MINE, "later"]}
+
+
+def test_an_export_that_covers_the_time_doesnt_go_into_a_chat_with_other_numbers(conn, load):
+    _strangers(conn, load, 1000)
+    load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ME, ARI), ["later"], first=5, day=2)])))
+    assert _stored(conn) == {("?", None): ROBINS, (ME, None): [*MINE, "later"]}
+
+
+def test_a_pull_goes_on_in_your_chat_after_you_cleared_it_in_telegram(conn, load, pull):
+    load(_full(ME, mine))
+    _as_before(conn)
+    looked, read, _ = pull(ME, {ARI: _msgs((ME, ARI), ["a new start"], first=90, day=8)})
+    assert looked == [1, 2, 3, 4] and read == {ARI: 4} and _stored(conn) == {(ME, None): [*MINE, "a new start"]}
+
+
+# ---------------------------------------------------------------- what a chat counts as stays right
+
+def test_an_account_doesnt_start_to_count_when_the_size_of_groups_changes(conn, load):
+    load(_full(ME))
+    load(_full(ROBIN, club := _club(ROBIN, 11)))
+    for limit, why in ((2, "group_size>2"), (50, OTHER)):
+        cfg.set_ui_setting(conn, "filters.group_size_limit", limit)
+        conn.commit()
+        load(_full(ROBIN, club) | {"again": limit})
+        assert _one(conn, "SELECT skipped_reason FROM chats") == why
+
+
+def test_your_html_copy_of_a_large_group_counts_also_after_someone_elses(conn, load_html):
+    hello = _chat(KIM, _msgs((ME, KIM), ["hi Kim", "hi Sam"]))
+    load_html(hello)
+    large = ["one", "two", "three", "four", "five"]
+    load_html(_chat(LARGE, _msgs((ME, ROBIN, WORK), large[:3]), name="Large club"),
+              _chat(ARI, _msgs((ROBIN, ARI), ROBINS, day=1)))
+    base = telegram_html.title_hash("Large club")
+    assert list(_stored(conn, base)) == [("name:Robin Vale", OTHER)]
+    load_html(_chat(LARGE, _msgs((ME, ROBIN, WORK), large), name="Large club"), hello)
+    assert _stored(conn, base) == {("name:Sam Orlo", None): large}
+
+
+def test_what_no_longer_counts_is_counted_again(conn, load):
+    """A chat from before turns out to be Robin's: nothing new came in, but the figures and what was read of it have to change."""
+    _strangers(conn, load, 1)
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    assert load(_full(ROBIN, robins) | {"again": 1})["messages_new"] == 0
+    assert _stored(conn) == {(ROBIN, OTHER): ROBINS}
+    types = {t for (t,) in conn.execute("SELECT type FROM jobs")}
+    conn.commit()
+    assert {"rollups", "classify", "topics", "person_labels", "self_profile"} <= types
+
+
+def test_a_copy_that_counts_after_a_delete_is_read(conn, load):
+    load(_full(ME, _club(ME, 10)))
+    load(_full(WORK, _club(WORK, 12)))
+    _yes(conn, WORK)
+    _work(conn)
+    conn.execute("DELETE FROM jobs")
+    chats.delete(conn, _chat_id(conn, ME, CLUB), keep_out=False)
+    conn.commit()
+    assert {t for (t,) in conn.execute("SELECT type FROM jobs")} >= {"rollups", "classify", "index_passages"}
+
+
+def test_someone_elses_chat_with_you_doesnt_count_twice_and_goes_with_them(conn, load):
+    load(_full(ME, _chat(ROBIN, _msgs((ME, ROBIN), ["hi Robin", "hi Sam"]))))
+    load(_full(ROBIN, _chat(ME, _msgs((ME, ROBIN), ["hi Robin", "hi Sam"], first=70))))
+    assert _stored(conn, ME) == {(ROBIN, OTHER): ["hi Robin", "hi Sam"]}
+    forget.forget(conn, _person(conn, ROBIN))
+    conn.commit()
+    assert _one(conn, "SELECT count(*) FROM messages") == 0
+
+
+def test_a_group_that_two_copies_were_mixed_in_stays_as_it_is(conn, load):
+    load(_club(ME, 10))
+    load(_club(ROBIN, 500))  # nothing says whose either is
+    assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"] * 2}
+    load(_full(ROBIN, _club(ROBIN, 500)))
+    assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"] * 2}
+
+
+def test_an_export_that_only_isnt_someone_elses_counts(conn, load):
+    """It says nothing, and only Robin's is here: it can be yours."""
+    load(_full(ME))
+    load(_full(ROBIN, _club(ROBIN, 11)))
+    load(_club(ME, 10))
+    assert _stored(conn, CLUB) == {(ROBIN, OTHER): ["one", "two", "three"], ("?", None): ["one", "two", "three"]}
+    load(_full(ME, _club(ME, 10)))
+    assert _stored(conn, CLUB) == {(ROBIN, OTHER): ["one", "two", "three"], (ME, None): ["one", "two", "three"]}
+
+
+def test_a_chat_that_never_counted_holds_no_result_back(conn, load):
+    from tealeaves import eligible
+    load(_full(ME, mine))
+    load(_full(ROBIN, robins))
+    held = f"SELECT {eligible.rests_on_left_out('ARRAY[]::bigint[]', 'NULL::bigint')}"
+    assert _one(conn, held) is False
+    chats.keep_out(conn, _chat_id(conn, ME))
+    conn.commit()
+    assert _one(conn, held) is True
 
 
 # ---------------------------------------------------------------- what protects someone covers every copy
@@ -694,3 +819,6 @@ def test_the_imports_page_says_that_nothing_counts_them(conn, load, client):
     page = " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
     assert "1 of them is from an account that isn't yours, as far as tealeaves knows." in page
     assert "nothing counts or reads it unless you say below that the account is yours." in page
+    res = load(_chat(ARI, _msgs((ARI,), ["not this"], first=2, day=6)))  # a stranger's, and nothing to ask about
+    page = " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
+    assert "nothing counts or reads it. Is it your own? Then connect Telegram and pull" in page

@@ -89,6 +89,7 @@ class ImportStats:
     new_people: set = field(default_factory=set)
     someone_elses: set = field(default_factory=set)      # platform chat ids: chats of an account that isn't yours (#668)
     unsure: set = field(default_factory=set)             # and those where nothing said whose they are
+    recounted: set = field(default_factory=set)          # stored chats that count from now on, or don't any more
 
     def skip(self, platform_chat_id: str, why: str) -> None:
         self.skipped[platform_chat_id] = why
@@ -106,6 +107,7 @@ class ImportStats:
         self.new_people |= other.new_people
         self.someone_elses |= other.someone_elses
         self.unsure |= other.unsure
+        self.recounted |= other.recounted
         self.chats |= other.chats
         self.skipped |= other.skipped
         self.chats_skipped = len(self.skipped)
@@ -357,8 +359,12 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                     chat_accounts.SECOND if place.reason == chat_accounts.SECOND and pc.shared_numbers is False else None)
             elif place.is_theirs and not _skip_reason(pc, c, excluded_chat_ids):
                 resolver.resolve(pc.account, pc.account_name)
-                place.platform_chat_id, place.reason = chat_accounts.note(
+                place.platform_chat_id, place.reason, changed = chat_accounts.note(
                     conn, place.chat_id, own_accounts.handle(conn, pc.account, platform), me_pid)
+                place.changed += changed
+            total.recounted.update(place.changed)
+            for cid in place.changed:  # as below, for an import that is stopped
+                conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, cid))
         skipped = reason
         if skipped is None:
             # Someone new is added only once the chat is to be stored (#583)
@@ -461,9 +467,8 @@ def _whose(conn, resolver: PersonResolver, pc: ParsedChat, me_pid: int, known: b
     handle, said = conn.execute("""SELECT id, yours IN ('ask', 'no') FROM handles WHERE platform = %s AND platform_user_id = %s""",
                                 (resolver.platform, pc.account)).fetchone() or (None, False)
     yours = person == me_pid
-    with_you = pc.kind == "direct" and resolver.known(pc.counterpart_platform_id) == me_pid
     return chat_accounts.Whose(handle, True, yours, pc.account.startswith("name:"),
-                               not yours and not with_you and pc.account != resolver.me_platform_id
+                               not yours and pc.account != resolver.me_platform_id
                                and bool(known or said or person is None and pc.account == resolver.ask))
 
 
@@ -489,6 +494,8 @@ def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:
 
 
 def queue_post_import(conn, import_id: int, stats: ImportStats) -> None:
+    if stats.recounted:  # as when you keep a chat out or let it in
+        chat_store.requeue(conn, sorted(stats.recounted), classify=True)
     if not stats.changed_chat_ids:
         return
     jobs.enqueue(conn, "post_import", {"import_id": import_id, "chat_ids": sorted(stats.changed_chat_ids)},
