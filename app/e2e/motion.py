@@ -10,6 +10,7 @@ motion.md and a few PNGs stopped partway through a movement, and fails if a chec
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
@@ -44,22 +45,28 @@ FOLD = "details#add-event"
 IMPORTS = "**/chats/imports"
 
 
-def _sql(query: str, *args):
+def _sql(query: str, *args, conn=None):
+    """Run a query, in a transaction of its own or in conn's, and give back its first value if it has any."""
     from tealeaves import db
-    with db.tx() as conn:
+    with contextlib.nullcontext(conn) if conn else db.tx() as conn:
         cur = conn.execute(query, args)
         return cur.fetchone()[0] if cur.description else None
 
 
-def _new_import(messages: int) -> int:
-    iid = _sql("INSERT INTO imports (platform, source, status) VALUES ('telegram', 'api', 'running') RETURNING id")
-    _arrive(iid, messages)
+def _new_import(messages: int, conn=None) -> int:
+    iid = _sql("INSERT INTO imports (platform, source, status) VALUES ('telegram', 'api', 'running') RETURNING id", conn=conn)
+    _arrive(iid, messages, conn)
     return iid
 
 
-def _arrive(iid: int, messages: int) -> None:
+def _arrive(iid: int, messages: int, conn=None) -> None:
     _sql("""UPDATE messages SET import_id = %s WHERE id IN
-            (SELECT id FROM messages WHERE import_id IS DISTINCT FROM %s ORDER BY id LIMIT %s)""", iid, iid, messages)
+            (SELECT id FROM messages WHERE import_id IS DISTINCT FROM %s ORDER BY id LIMIT %s)""", iid, iid, messages, conn=conn)
+
+
+def _failed_job(key: str, conn=None) -> int:
+    return _sql("""INSERT INTO jobs (queue, type, scope, dedupe_key, status, attempts, last_error)
+                   VALUES ('gpu', 'topics', '{}', %s, 'failed', 3, 'timed out') RETURNING id""", key, conn=conn)
 
 
 class Checks:
@@ -285,16 +292,15 @@ class Checks:
             self.check("a refresh that brings nothing new moves nothing on Chats", moved == [], moved)
 
         made = {}
-        jid = _sql("""INSERT INTO jobs (queue, type, scope, dedupe_key, status, attempts, last_error)
-                      VALUES ('gpu', 'topics', '{}', 'motion-1', 'failed', 3, 'timed out') RETURNING id""")
+        jid = _failed_job("motion-1")
         for _, status in views.values():  # the section is there before the second failure arrives
             status.wait_for_selector(f"[data-key='job-{jid}']", timeout=15000)
 
         def change() -> None:
-            made["import"] = _new_import(3)
-            made["job"] = _sql("""INSERT INTO jobs (queue, type, scope, dedupe_key, status, attempts, last_error)
-                                  VALUES ('gpu', 'topics', '{}', 'motion-2', 'failed', 3, 'timed out') RETURNING id""")
-            _arrive(first, 9)
+            from tealeaves import db
+            with db.tx() as conn:  # all at once: a page that asks in between would show the import in one refresh and the count in the next (#671)
+                made.update({"import": _new_import(3, conn), "job": _failed_job("motion-2", conn)})
+                _arrive(first, 9, conn)
         for chats, _ in views.values():  # noted as each refresh settles: the next one takes the marks away again
             chats.evaluate("""() => { window.marked = []; document.addEventListener('htmx:afterSettle', () =>
                 window.marked.push(...%s.filter((row) => row[1] || row[2]))); }""" % listed)
