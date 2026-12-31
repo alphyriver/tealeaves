@@ -107,7 +107,8 @@ def _guess(conn, guess: dict | None) -> dict | None:
 
 def asked(conn, rep: dict | None) -> dict | None:
     """The question whether an import's sender is you, with your answer (#550). Also for one that was stopped."""
-    return own_accounts.question(conn, rep["asked"]) if rep and rep.get("asked") else None
+    q = own_accounts.question(conn, rep["asked"]) if rep and rep.get("asked") else None
+    return q and q | {"in_group": bool(rep.get("asked_in_group"))}  # another import can ask about them in the other way
 
 
 def chats_of(conn, iid: int) -> dict:

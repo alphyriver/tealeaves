@@ -76,9 +76,10 @@ class ImportStats:
     first: datetime | None = None                        # the oldest and the newest message it saw
     last: datetime | None = None
     history_from: str | None = None                      # the setting that left older messages out, as it was
-    owner: str | None = None                             # unknown or apart, where your messages may not count as yours
+    owner: str | None = None                             # unknown, apart or forgotten: your messages may not count as yours
     owner_guess: dict | None = None                      # who was taken as you, and the chat that showed it
     asked: int | None = None                             # the handle (handles.id) of a sender who may be you (#550)
+    asked_in_group: bool = False                         # who only wrote in a group of it: it needn't be their export
     new_people: set = field(default_factory=set)
 
     def skip(self, platform_chat_id: str, why: str) -> None:
@@ -115,7 +116,7 @@ class ImportStats:
                 "group_limit": int(over[0].partition(">")[2]) if over else None,
                 "not_pulled": dict(self.not_pulled), "unread": dict(self.unread), "left_out": dict(self.left_out),
                 "history_from": self.history_from, "owner": self.owner, "owner_guess": self.owner_guess,
-                "asked": self.asked,
+                "asked": self.asked, "asked_in_group": self.asked_in_group,
                 "same_name": same_name(conn, self.new_people)}
 
 
@@ -316,7 +317,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
     me_pid = db.ensure_me(conn, c)
     resolver = PersonResolver(conn, platform, me_platform_id, me_pid, how, ask)
-    total.asked = _keep_asked(conn, import_id, resolver.asked, total.asked)
+    _keep_asked(conn, import_id, resolver.asked, total)
     conn.commit()  # it can change many rows, when you were someone else before: none is held while a chat is waited for
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")
@@ -402,7 +403,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             # changed, edits included (recover_interrupted). One row per chat, however many pages or messages.
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (import_id, chat_id))
-        total.asked = _keep_asked(conn, import_id, resolver.asked, total.asked)
+        _keep_asked(conn, import_id, resolver.asked, total)
         conn.commit()
         stats.new_people = set(resolver.added)
         total.add(stats)
@@ -410,11 +411,12 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     return total
 
 
-def _keep_asked(conn, import_id: int, asked: int | None, kept: int | None) -> int | None:
+def _keep_asked(conn, import_id: int, asked: int | None, total: ImportStats) -> None:
     """Store with the import whom it asks about as soon as that is known, so that one that is stopped says it too (#550)."""
-    if asked is not None and asked != kept:
-        conn.execute("UPDATE imports SET report = coalesce(report, '{}') || %s WHERE id = %s", (Jsonb({"asked": asked}), import_id))
-    return asked
+    if asked is not None and asked != total.asked:
+        conn.execute("UPDATE imports SET report = coalesce(report, '{}') || %s WHERE id = %s",
+                     (Jsonb({"asked": asked, "asked_in_group": total.asked_in_group}), import_id))
+    total.asked = asked
 
 
 def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:

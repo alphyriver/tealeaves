@@ -194,6 +194,7 @@ class Owner:
     told_by: ParsedChat | None = None     # the chat it was guessed from
     apart: bool = False                   # the chats show which sender is you, but an earlier import stored them as someone else
     ask: str | None = None                # a sender who may be you: the import's page asks
+    forgotten: bool = False               # the export's account is one you forgot as a person
 
 
 def _with_you(chat: ParsedChat, ids: set[str], names: set[str]) -> bool:
@@ -235,7 +236,7 @@ def _first_owner(conn, chats: list[ParsedChat], said: str | None) -> Owner:
         return Owner(ask=uid)
     if said is not None:
         if is_forgotten(conn, "telegram", said):
-            return Owner()
+            return Owner(forgotten=True)
         return Owner(ask=said) if own_accounts.has_yours_on_it(conn, said) else Owner(said, own_accounts.EXPORT)
     taken = {r[0] for r in conn.execute(
         "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
@@ -279,7 +280,9 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
             keep_guess(conn, iid, stats.owner_guess)
         write_chats(conn, "telegram", "desktop_json", chats, you.id, iid, c, stats, you.how, you.ask)
         read = [ch for ch in chats if ch.platform_chat_id in stats.chats]
-        if you.apart and read:
+        if you.forgotten:
+            stats.owner = "forgotten"
+        elif you.apart and read:
             stats.owner = "apart"
         elif you.id is None and stats.asked is None and any(m.sender_platform_id not in (None, ch.counterpart_platform_id)
                                    for ch in read for m in ch.messages):

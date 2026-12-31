@@ -74,7 +74,7 @@ def one_import(request: Request, iid: int):
         i = found[0]
         r = import_report.view(conn, i["report"], cfg.tz(cfg.Config.load(conn)), i["source"] == "api")
         asked = import_report.asked(conn, i["report"])
-        added = import_report.chats_of(conn, iid) if asked and asked["answer"] == "no" else None
+        added = import_report.chats_of(conn, iid) if asked and asked["answer"] == "no" and not asked["in_group"] else None
     return render(request, "import_one.html", i=i, r=r, asked=asked, added=added, took=runs.took(i["started_at"], i["finished_at"]),
                   stopped=(i["error"] or "").startswith("interrupted"), rows=import_report.SAME_NAME_ROWS,
                   already=max(0, i["messages_seen"] - i["messages_new"] - i["messages_updated"]))

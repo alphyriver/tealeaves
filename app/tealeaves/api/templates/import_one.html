@@ -49,25 +49,29 @@
 </section>{% endif %}
 
 {% if asked %}{% set q = asked %}<section data-key="whose" id="whose">
-<h2>{{ 'Is this your export?' if q.answer == 'ask' else 'Whose export this is' }}</h2>
-{% if q.answer == 'ask' %}<p class="prose">It is from {{ who(q) }}, who counts as someone else until you answer.</p>
+<h2>{% if q.in_group %}{{ 'Is ' ~ q.name ~ ' you?' if q.answer == 'ask' else 'Who ' ~ q.name ~ ' is' }}{% else %}{{ 'Is this your export?' if q.answer == 'ask' else 'Whose export this is' }}{% endif %}</h2>
+{% if q.answer == 'ask' and q.in_group %}<p class="prose">{{ who(q) }} wrote in this export. That is one of your names, and someone else here has it too, so they count as someone else until you answer.</p>
+{% if can_edit %}{{ answers(q) }}{% endif %}
+{% elif q.answer == 'ask' %}<p class="prose">It is from {{ who(q) }}, who counts as someone else until you answer.</p>
 {% if can_edit %}{{ answers(q) }}{% endif %}
 {% elif q.answer == 'yes' %}<p class="prose">You said that {% if q.name %}{{ who(q) }}{% else %}the account with Telegram id {{ q.number }}{% endif %} is also you, so its messages count as yours.</p>
-{% else %}<p class="prose">It is from {{ who(q) }}, who you said is someone else. {{ no_more(q) }}</p>
-{% if added.only %}<p class="prose">These chats came with it. To remove one, open it and select Delete.</p>
+{% else %}<p class="prose">{% if q.in_group %}You said that {{ who(q) }} in this export is someone else.{% else %}It is from {{ who(q) }}, who you said is someone else.{% endif %} {{ no_more(q) }}</p>
+{% if added and added.only %}<p class="prose">These chats came with it. To remove one, open it and select Delete.</p>
 <ul>{% for ch in added.only %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }}</li>{% endfor %}</ul>{% endif %}
-{% if added.shared %}<p class="prose">It also added messages to chats that hold messages from other imports. Delete removes those too.</p>
+{% if added and added.shared %}<p class="prose">It also added messages to chats that hold messages from other imports. Delete removes those too.</p>
 <ul>{% for ch in added.shared %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }} from this export and {{ '{:,}'.format(ch.others) }} from others</li>{% endfor %}</ul>{% endif %}
-{% if added.more %}<p class="key">And {{ n(added.more, 'more chat') }}, on the <a href="/chats">Chats page</a>.</p>{% endif %}
-{% if can_edit %}<p class="key">If it is yours after all, you can still <a href="/import/whose/{{ q.id }}">change your answer</a>.</p>{% endif %}{% endif %}
+{% if added and added.more %}<p class="key">And {{ n(added.more, 'more chat') }}, on the <a href="/chats">Chats page</a>.</p>{% endif %}
+{% if can_edit %}<p class="key">If {{ 'that is you' if q.in_group else 'it is yours' }} after all, you can still <a href="/import/whose/{{ q.id }}">change your answer</a>.</p>{% endif %}{% endif %}
 </section>{% endif %}
 
 {% if r and r.owner %}<section data-key="owner">
 <h2>Your messages</h2>
 <p class="prose">{% if r.owner == 'apart' %}Your messages in this export are under a separate person here, not under you, because an earlier import stored them that way.
+{%- elif r.owner == 'forgotten' %}This export is from someone you forgot, so tealeaves doesn't take them as you, and leaves out what they wrote. If that was you, enter your Telegram user id under <a href="/settings/account#telegram_id">Your Telegram account</a>, then upload a newer export.
 {%- else %}This export doesn't say who you are, so tealeaves couldn't tell which of its messages are yours.{% endif %}
-{% if i.source == 'desktop_html' %}
-An HTML export has names only. To make them yours, add your name, as the export shows it, to <a href="/settings/account">your names</a>, then upload a newer export of the chat, one with messages since this one, and say on its page that it is yours.
+{% if r.owner == 'forgotten' %}
+{%- elif i.source == 'desktop_html' %}
+An HTML export has names only. To make them yours, add your name, as the export shows it, to <a href="/settings/account">your names</a>, then upload a newer export of the chat, one with messages since this one, and say yes where its page asks about that name.
 {%- else %}
 To make them yours, upload an export of your account data with <b>Account information</b> ticked, or connect Telegram and pull. <a href="/import#upload">Upload an export</a>{% endif %}</p>
 </section>{% endif %}

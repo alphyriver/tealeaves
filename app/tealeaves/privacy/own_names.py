@@ -10,7 +10,8 @@ that you forgot as a person is the exception: its name goes and isn't kept again
 
 The account information of an export is kept before it is known whose it is (own_accounts.py). While that account belongs to
 someone else here, its names are theirs and get their stand-in (of_others), so that they are replaced in every text either way,
-and go when that person is forgotten or deleted with their last chat.
+and go when that person is forgotten or deleted with their last chat. A delete leaves them while the page still asks whether
+the account is yours: they are replaced as yours from then on, but aren't listed among your names.
 """
 from __future__ import annotations
 
@@ -86,10 +87,11 @@ def of_others(conn) -> list[tuple[int, str, str]]:
                                     "ORDER BY o.kept_at, o.kind, o.value", {"me": db.me_person_id(conn)}) if _is_name(r[2])]
 
 
-def forget_accounts(conn, people: list[int]) -> None:
-    """Delete the names of the accounts that are these people's, before they or their handles go."""
+def forget_accounts(conn, people: list[int], but_asked: bool = False) -> None:
+    """Delete the names of the accounts that are these people's, before they or their handles go. but_asked: leave those that
+    tealeaves still asks about, which may be yours."""
     conn.execute("""DELETE FROM own_names o USING handles h WHERE h.person_id = ANY(%s) AND h.platform = 'telegram'
-                      AND h.platform_user_id = 'user' || o.user_id""", (people,))
+                      AND h.platform_user_id = 'user' || o.user_id AND NOT (%s AND h.yours IS NOT DISTINCT FROM 'ask')""", (people, but_asked))
 
 
 def of_account(conn, platform_user_id: str) -> str | None:
@@ -101,15 +103,15 @@ def of_account(conn, platform_user_id: str) -> str | None:
     return row and row[0]
 
 
-def known(conn, only_yours: bool = False) -> tuple[list[str], list[str]]:
+def known(conn, only_yours: bool = False, yours: set[str] = frozenset()) -> tuple[list[str], list[str]]:
     """(your names, your usernames without the @), from everything above. The names of an export's account that nobody has here
-    are among them, so that they are replaced too; only_yours leaves them out once an account
-    is stored as yours, for a list of what you are called."""
+    are among them, so that they are replaced too; only_yours leaves them out once tealeaves knows
+    you, for a list of what you are called. yours: ids of your accounts that may have no message here (own_accounts.sure_ids)."""
     found = conn.execute(f"""SELECT o.kind, o.value FROM own_names o WHERE NOT EXISTS (SELECT 1 {_THEIRS}) AND (NOT %(only)s OR EXISTS (
                                SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = 'user' || o.user_id)
-                               OR NOT EXISTS (SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.person_id = %(me)s
-                                                AND h.platform_user_id LIKE 'user%%'))
-                             ORDER BY o.kept_at, o.kind, o.value""", {"me": db.me_person_id(conn), "only": only_yours}).fetchall()
+                               OR 'user' || o.user_id = ANY(%(yours)s)
+                               OR NOT EXISTS (SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.person_id = %(me)s))
+                             ORDER BY o.kept_at, o.kind, o.value""", {"me": db.me_person_id(conn), "only": only_yours, "yours": list(yours)}).fetchall()
     if (account := _connected(conn)) and not _forgotten(conn, account[0]):
         found += [("name", account[1]), ("username", account[2])]
     ids = [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND person_id = %s "

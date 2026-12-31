@@ -28,22 +28,24 @@ import or pull.
 
 If an earlier version already stored you as a second person, the same three join the two. Where you added something to that
 person, such as notes, the export's page asks first. Uploading the same file again
-does nothing, and a one-to-one export alone never joins people.
+does nothing, and a one-to-one export alone never joins people. If you had tealeaves forget that person, an export alone no
+longer makes them you: set your Telegram user id under Settings, Account first, then upload a newer export.
 
 ### An export from another account
 
 Once tealeaves knows you, no export makes anyone else you by itself, whatever kind it is. Where one is from an account or
 under a name that isn't yours yet, it asks "Is this your export?", on the import's page, on Import and on the Overview. Until
 you answer, that sender counts as someone else. It asks too where an HTML export has a name of yours that is already someone
-else's here, as a contact can have the same name.
+else's here, as a contact can have the same name. If that sender only wrote in a group, the export can still be your own, so
+it asks "Is Sam you?" instead, with their name.
 
 - **Yes, that's me too** joins them to you: an account you no longer use, or an earlier name. Their messages count as yours. Their
     entry on the People page goes. If more than this export hangs on it, such as notes, an earlier chat or questions on Ask, a page
     first says what goes, and asks again if that changes while it is open.
     A yes can't be undone yet.
 - **No, it's someone else's** leaves them as they are, and no later export with the same Telegram id asks about them again while
-    they are here. An HTML export has only names, so it can still ask once, and a no to that one covers the name. The import's
-    page then lists the chats it added messages to. One that also holds messages from your other imports is marked,
+    they are here. An HTML export has only names, so it can still ask once, and a no to that one covers the name. Where the
+    export is theirs, the import's page then lists the chats it added messages to. One that also holds messages from your other imports is marked,
     as deleting it removes those too.
 
 An HTML export shows names only. In a one-to-one chat, a name you already have here counts as you without asking. A

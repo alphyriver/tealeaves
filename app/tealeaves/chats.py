@@ -253,7 +253,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         forget.hash_chat_ids(conn, {(platform, platform_chat_id)})
 
     if people:
-        own_names.forget_accounts(conn, people)  # what an export of their account said (#550), which no foreign key takes
+        own_names.forget_accounts(conn, people, but_asked=True)  # from an export of their account (#550): no foreign key takes them
         # Handles, pseudonyms, findings, rollups and annotations cascade from persons.
         conn.execute("DELETE FROM persons WHERE id = ANY(%s)", (people,))
 

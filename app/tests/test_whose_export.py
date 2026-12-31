@@ -385,6 +385,38 @@ def test_a_name_of_yours_that_a_contact_has_is_asked_about(conn, load, known, th
     assert _handle(conn, "name:Sam")[1:] == (False, "no")
 
 
+def test_a_group_asks_only_whether_that_sender_is_you(conn, load):
+    """Your own export of a group in which a contact with a name of yours wrote: a yes to "Is this your export?" would be true,
+    and would join them to you."""
+    load((ROBIN, [SAM, ROBIN]))
+    load((SHORT, [SAM, SHORT]))
+    iid = load((KAI, [SHORT, ARI, ROBIN]), names=["Sam"])
+    handle = _handle(conn, "name:Sam")[0]
+    said, whose, everywhere = _text(f"/import/history/{iid}"), _text(f"/import/whose/{handle}"), _text("/import") + _text("/")
+    assert "Is Sam you? Sam wrote in this export. That is one of your names" in said
+    assert "Someone of this name wrote in a group you uploaded as an HTML export" in whose
+    assert "Sam wrote in a group you uploaded, and that is one of your names. Is that you?" in everywhere
+    for page in (said, whose, everywhere):
+        assert "your export?" not in page and "from Sam" not in page.replace("messages from Sam", "") and "someone else's" not in page
+    _answer(handle, "no")
+    said = _text(f"/import/history/{iid}")
+    assert "You said that Sam in this export is someone else." in said
+    assert "These chats came with it" not in said and "It also added messages" not in said and "is from Sam" not in said
+
+
+def test_an_export_from_them_is_asked_about_as_theirs_also_after_a_group(conn, load):
+    load((ROBIN, [SAM, ROBIN]))
+    load((SHORT, [SAM, SHORT]))
+    group = load((KAI, [SHORT, ARI, ROBIN]), names=["Sam"])
+    theirs = load((ARI, [SHORT, ARI]), names=["Sam"])
+    assert "Is Sam you?" in _text(f"/import/history/{group}")
+    assert "Is this your export? It is from Sam" in _text(f"/import/history/{theirs}")
+    assert "An export you uploaded is from Sam. Is that also you?" in _text("/")
+    _answer(_handle(conn, "name:Sam")[0], "no")
+    assert "These chats came with it" in _text(f"/import/history/{theirs}")
+    assert "These chats came with it" not in _text(f"/import/history/{group}")
+
+
 def test_a_guess_never_takes_a_contact_either(conn, load):
     load((KAI, [ROBIN, ARI, SAM]))  # a group, which doesn't tell who you are
     pid = _contact(conn, "name:Robin Vale", notes="met at the pool")
@@ -428,10 +460,10 @@ def test_a_yes_names_the_rest_that_goes(conn, load):
     said = _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
     assert "Robin Vale is kept out now. These messages would be read and counted like your others." in said
     assert "Telegram id 77 becomes yours too, as Robin Vale is known by it here." in said
-    assert "with their picture and the list of who was merged into them. This can't be undone" in said
+    assert "with the nicknames, their picture and the list of who was merged into them. This can't be undone" in said
 
 
-@pytest.mark.parametrize("then", ["notes", "other notes", "merge", "a silent one", "question"])
+@pytest.mark.parametrize("then", ["notes", "other notes", "merge", "a silent one", "question", "nickname"])
 def test_a_yes_to_an_older_list_is_asked_again(conn, load, then):
     from tealeaves import people_merge
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
@@ -441,6 +473,8 @@ def test_a_yes_to_an_older_list_is_asked_again(conn, load, then):
     shown = re.search(r'name="shown" value="(\w+)"', page).group(1)
     if "notes" in then:
         _contact(conn, "user33", notes="met at the pool")
+    elif then == "nickname":
+        _contact(conn, "user33", nicknames=["Robbie"])
     elif then == "question":
         conn.execute("INSERT INTO questions (question, person_id) VALUES ('Where do we swim?', %s)", (pid,))
     elif then == "a silent one":  # who has no message, and becomes yours too
@@ -496,6 +530,39 @@ def test_the_first_full_export_asks_only_where_you_added_something(conn, load, n
     assert _one(conn, "SELECT count(*) FROM persons WHERE id = %s", pid) == bool(notes)
 
 
+def test_the_first_full_export_asks_about_someone_you_gave_a_nickname(conn, load):
+    load(_chat(99, [ROBIN, ARI, SAM], "private_group"))
+    pid = _contact(conn, "user33", nicknames=["Robbie"])
+    iid = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    assert _asked(conn, iid) == "user33" and _mine(conn) == []
+    assert _one(conn, "SELECT nicknames FROM persons WHERE id = %s", pid) == ["Robbie"]
+    assert "with the nicknames" in _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
+
+
+def test_an_export_of_your_own_entry_that_you_forgot_says_what_works(conn, load):
+    """You were stored as someone else, and forgot that person before tealeaves knew you."""
+    from tealeaves.privacy import forget
+    group = _chat(99, [ROBIN, ARI, SAM], "private_group")
+    load(group)
+    forget.forget(conn, _contact(conn, "user33"))
+    conn.commit()
+    said = _text(f"/import/history/{load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), group))}")
+    assert _mine(conn) == []
+    assert "This export is from someone you forgot, so tealeaves doesn't take them as you" in said
+    assert "enter your Telegram user id" in said and "doesn't say who you are" not in said and "ticked" not in said
+    newer = _full(ROBIN, _chat(ARI, [ROBIN, ARI, ROBIN]), group)
+    said = _text(f"/import/history/{load(newer, telegram_user_id=ROBIN)}")
+    assert _mine(conn) == ["user33"] * 3 and "someone you forgot" not in said
+
+
+def test_settings_dont_call_you_by_an_export_with_every_chat_skipped(conn, load):
+    """You are known by the name of an HTML export only."""
+    load((KAI, [SAM, KAI]))
+    load(_full(ROBIN, _chat(99, [ROBIN, ARI, KAI], "public_channel")))
+    assert _handle(conn, "user33") is None and _one(conn, "SELECT count(*) FROM own_names WHERE user_id = 33") > 0
+    assert "Robin" not in _text("/settings/account")
+
+
 def test_settings_dont_call_you_by_an_account_that_nobody_has_here(conn, load):
     """Nothing of the export was stored, or its owner wrote nothing: the name is replaced, but it isn't shown as yours."""
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
@@ -509,6 +576,7 @@ def test_an_export_read_before_brings_no_name_back(conn, load):
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     theirs = _full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(99, [KAI, ARI], "private_group"))
     load(theirs)
+    _answer(_handle(conn, "user33")[0], "no")
     chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"))
     conn.commit()
     load(theirs)
@@ -543,19 +611,28 @@ def test_each_message_keeps_the_account_it_was_sent_from(conn, load):
     assert _mine(conn) == ["user11", "user11", "user55", "user55", "user55"]
 
 
-@pytest.mark.parametrize("answer", ["ask", "no"])
-def test_nothing_of_their_account_stays_when_they_are_deleted_with_their_last_chat(conn, load, answer):
+def test_nothing_of_their_account_stays_when_they_are_deleted_with_their_last_chat(conn, load):
     from tealeaves import chats
     from tealeaves.privacy import own_names
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
-    if answer == "no":
-        _answer(_handle(conn, "user33")[0], "no")
+    _answer(_handle(conn, "user33")[0], "no")
     chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"))
     conn.commit()
     assert _handle(conn, "user33") is None and own_names.known(conn) == (["Sam Orlo"], ["sam_11"])
     assert _one(conn, "SELECT count(*) FROM own_names WHERE user_id = 33") == 0
     assert "Robin" not in _text("/settings/account")
+
+
+def test_the_names_of_an_account_asked_about_stay_when_its_last_chat_is_deleted(conn, load, cleaned):
+    """It may be your own second account, which other messages can still name. Forgetting them is what takes the names."""
+    from tealeaves import chats
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"))
+    conn.commit()
+    assert _handle(conn, "user33") is None and "Robin" not in _text("/settings/account")
+    assert "Robin" not in cleaned("Robin Vale wrote that")
 
 
 @pytest.mark.parametrize("answer", ["ask", "no"])
