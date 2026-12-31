@@ -58,6 +58,21 @@ def test_a_phone_stacks_the_wide_tables_and_says_what_each_figure_is():
                 assert "data-label" in cell, (path.name, cell)
 
 
+def test_enlarged_text_grows_everywhere():
+    """Someone who sets larger text in the browser gets it on buttons and in fields too, which take the body's size (#660)."""
+    sizes = re.findall(r"[{;\s]font(?:-size)?: ([^;}]*)", _css())
+    assert len(sizes) > 100 and [s for s in sizes if re.search(r"\dpx", s.partition("/")[0])] == []
+
+
+def test_the_header_and_a_wrapped_tag_keep_their_distance_when_text_is_enlarged():
+    """In rem, so nothing moves at the ordinary size on any phone from 320 px (#660)."""
+    css = _css()
+    header = re.search(r"@container menu \(max-width: ([\d.]+)rem\) \{[^\n]*\n([^\n]*)", css)
+    assert header and ".menu summary { position: static;" in header.group(2)
+    assert float(header.group(1)) * 16 < 320 - 2 * 20  # the narrowest phone, less the menu's own margins
+    assert re.search(r"\np > \.tag \{[^}]*white-space: normal; line-height: calc\(1em \+ 0\.25rem\);", css)
+
+
 def test_dates_and_long_names_break_where_they_should():
     css = _css()
     assert re.search(r"td\.when \{[^}]*white-space: nowrap", css)

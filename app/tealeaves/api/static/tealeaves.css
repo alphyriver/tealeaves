@@ -29,7 +29,7 @@
 * { box-sizing: border-box; }
 html { background: var(--paper); color: var(--ink); }
 body { margin: 0; overflow-wrap: break-word;  /* a long name or address breaks before it widens the page */
-  font: 15px/1.5 var(--sans); font-variant-numeric: tabular-nums;
+  font: 0.9375rem/1.5 var(--sans); font-variant-numeric: tabular-nums;
   display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
 
 /* The menu: a book's table of contents, page names with dotted leaders to their counts. */
@@ -183,7 +183,7 @@ label { cursor: pointer; }
 .pips i { width: 0.5rem; height: 0.5rem; border-radius: 50%; border: 1px solid var(--sencha); }
 .pips i.on { background: var(--sencha); }
 .topics-list .topic { white-space: nowrap; border-bottom: 1px dotted var(--ink-soft); cursor: help; }
-.flags { display: inline-flex; gap: 0.4rem; }
+.flags { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; }
 .actions .tag { align-self: center; }
 button[aria-pressed="true"] { background: var(--paper-deep); border-color: var(--sencha); color: var(--sencha); }
 .filter { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
@@ -480,7 +480,7 @@ p.aside { margin: 0.5rem 0 0; }
 .addrow + .folded, #pulls + .folded, .numbered + .key, .numbered + p { margin-top: 1rem; }
 .folded + .muted { margin-top: 0.6rem; }
 .numbered + .folded { margin-top: 0.7rem; }
-.named-tag { white-space: nowrap; }  /* a name and its tag stay on one line */
+.named-tag { display: inline-block; }  /* a name and its tag stay on one line, where they fit on one */
 .addrow .tag { margin-right: 0.6rem; vertical-align: 1px; }
 .numbered { list-style: none; counter-reset: step; margin: 1rem 0 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--vein); }
 .numbered li { counter-increment: step; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
@@ -563,6 +563,7 @@ details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .notice .title, .firstrun .title { margin: 0; font: 1.25rem/1.4 var(--serif); font-variation-settings: "opsz" 20; color: var(--ink); }
 .notice p:not(.title), .firstrun p:not(.title) { margin: 0.25rem 0 0; color: var(--ink-soft); }
 .notice .acts, .firstrun .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }
+.notice .acts p { min-width: 0; }  /* a long command breaks (#660) */
 .notice .acts pre { flex: 1 1 100%; margin: 0; padding: 0.5rem 0.75rem; background: var(--paper); }
 .firstrun { border-left-color: var(--sencha); padding: 1.25rem 1.4rem; margin-bottom: 2.25rem; }
 .firstrun .title { font-size: 1.6rem; }
@@ -684,6 +685,10 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
 
 @media (max-width: 760px) {
   .ratings { grid-template-columns: minmax(0, 1fr); }
+  .closeness { container-type: inline-size; }
+  @container (max-width: 14rem) {  /* large text: the words under the picture (#660) */
+    .ios-picked { flex-wrap: wrap; }
+  }
   .events { height: calc(0.3rem + var(--rows-narrow, 1) * 1.9rem); }
   .events span { height: calc(1.9rem + var(--row-narrow, 0) * 1.9rem); }
   .settings .sections { flex: 1 1 100%; padding: 0; border: 0; }
@@ -723,10 +728,13 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
   body { display: block; }
   /* One bar: the name, and Menu as a button at its right. Open, the list comes under both. */
-  .menu { position: relative; height: auto; border-bottom: 1px solid var(--vein); padding: 0 1.25rem; }
+  .menu { position: relative; container: menu / inline-size; height: auto; border-bottom: 1px solid var(--vein); padding: 0 1.25rem; }
   .wordmark { display: flex; align-items: center; width: max-content; height: 60px; margin: 0; font-size: 1.625rem; }
   .menu summary { display: flex; align-items: center; position: absolute; top: 8px; right: 1rem; min-height: 44px; padding: 0 0.875rem; border: 1px solid var(--ink-soft); border-radius: 3px; color: var(--ink); list-style: none; }
   .menu summary::-webkit-details-marker { display: none; }
+  @container menu (max-width: 14rem) {  /* large text: Menu under the name, not over its end (#660) */
+    .menu summary { position: static; width: max-content; margin-bottom: 8px; }
+  }
   .menu .group:first-of-type { padding-top: 0.25rem; }
   .menu li { margin: 0; }
   .menu a.entry { align-items: center; min-height: 44px; font-size: 1.1875rem; }
@@ -841,6 +849,11 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .showfind .find { flex-wrap: nowrap; flex-basis: 100%; min-width: 0; }
   .showfind .find select { flex: 0 1 auto; min-width: 0; }
   .showfind .find label { flex: none; }
+  .showfind { container-type: inline-size; }
+  @container (max-width: 14rem) {  /* large text: the field and its button each on a line (#660) */
+    .showfind .find { flex-wrap: wrap; }
+    .showfind .find input[type=search] { flex-basis: 100%; }
+  }
   .chatlist td.num { text-align: left; }
   .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: calc(36px + 0.7rem); }  /* under the name */
   .pg a, .pg .gap, .pg button { min-width: 44px; min-height: 44px; }
@@ -970,7 +983,9 @@ body.read-only main form[method="post"]:not([action="/rows"]), body.read-only ma
    so they read as labels, not buttons. The word always says it: colour is never the only cue. */
 .tag { display: inline-flex; align-items: center; font: 500 0.75rem/1 var(--sans); padding: 0.3rem 0.6rem;
   border-radius: 999px; border: 1px solid var(--ink-soft); color: var(--ink-soft); white-space: nowrap; }
-p > .tag { white-space: normal; }  /* one longer than the line wraps (#646) */
+/* One longer than the line wraps (#646), with 0.25rem between its lines. The padding gives that back, so a tag on one line is
+   as tall as the others (#660). */
+p > .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block: 0.175rem; }
 /* The tag of a line, with the sample and the day behind it where two models were compared (#290). */
 .tagline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }

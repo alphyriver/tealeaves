@@ -4,8 +4,9 @@
 
 On each page of e2e/screenshots.py, in light and dark, on a desktop and a phone: axe-core's rules for WCAG 2.2 A and AA
 and its best practices, among them contrast, labels and the size of what is pressed. On top of those, that nothing is
-wider than the screen at six widths, also with a wider font than this computer's, nor on a phone with text at 200%, that every
-table has a name, and that Tab reaches every control, each with a ring around it and in view. Prints each check, writes accessibility.md, and fails if a check does.
+wider than the screen at six widths, also with a wider font than this computer's, nor on a phone with text at 200%, where
+all text has grown and the name at the top stays clear of the Menu button, that every table has a name, and that Tab reaches every control, each with a
+ring around it and in view. Prints each check, writes accessibility.md, and fails if a check does.
 
 axe.min.js is in the axe-core package on npm; .github/workflows/screenshots.yml says which version, and checks its hash.
 """
@@ -16,7 +17,7 @@ import sys
 from pathlib import Path
 
 from e2e.motion import Checks
-from e2e.screenshots import WIDTHS, arrange, pages, prepare, start
+from e2e.screenshots import TEXT_SIZE, WIDTHS, arrange, pages, prepare, start
 
 # Common phones, and 640 px: a desktop page at 200% zoom. 320 px is the narrowest WCAG asks for (1.4.10), and a desktop
 # at 400%.
@@ -40,10 +41,23 @@ WIDER = """async () => { const own = ['DejaVu Sans', 'Liberation Sans', 'Noto Sa
   document.head.append(style);
   return document.fonts.load('16px Wider').then((found) => found.length > 0, () => false); }"""
 
-# Text at twice its size on a phone (#646), as someone sets it in a browser: the page keeps its width and rem grows. True once
-# the page is drawn that way, or drawn as before when there is no size.
-TEXT_SIZE = """(size) => { document.documentElement.style.fontSize = size;
-  return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(true)))); }"""
+# What the text at 200% leaves small (#660): the size of each element with words of its own is kept first, then compared.
+SIZES = """() => { window.sizes = [...document.querySelectorAll('body, body *')].filter((e) => e.checkVisibility()
+    && (e.matches('input, select, textarea') || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())))
+  .map((e) => [e, parseFloat(getComputedStyle(e).fontSize)]); }"""
+STILL_SMALL = """() => window.sizes.filter(([e, size]) => parseFloat(getComputedStyle(e).fontSize) < 1.95 * size)
+  .map(([e]) => e.outerHTML.slice(0, 80))"""
+
+# A tag on two lines or more, the lines closer than they can be read: one line is under twice the text's size, padding and all.
+CRAMPED = """() => [...document.querySelectorAll('.tag')].filter((t) => { const css = getComputedStyle(t), size = parseFloat(css.fontSize);
+  return t.clientHeight > 2.3 * size && parseFloat(css.lineHeight) < 1.25 * size; }).map((t) => t.outerHTML.slice(0, 80))"""
+
+# The name at the top and the Menu button, each as it is drawn: how far they overlap, or null while they don't. True when one isn't there.
+TOUCHING = """() => { const [name, button] = ['.menu .wordmark', '.menu summary'].map((s) => document.querySelector(s).getBoundingClientRect());
+  if (!name.width || !button.width) return true;
+  const across = Math.min(name.right, button.right) - Math.max(name.left, button.left);
+  const down = Math.min(name.bottom, button.bottom) - Math.max(name.top, button.top);
+  return across <= 0 || down <= 0 ? null : [Math.round(across), Math.round(down)]; }"""
 
 NAMELESS = """() => [...document.querySelectorAll('table')].filter((t) => t.checkVisibility() && !t.caption
   && !t.ariaLabel && !t.getAttribute('aria-labelledby')).map((t) => t.outerHTML.slice(0, 80))"""
@@ -124,7 +138,7 @@ class Accessibility(Checks):
 
     def one_page(self, name: str, path: str, setup: dict, session: str | None) -> None:
         self.where = name
-        found, wide, nameless, wider, uneven, enlarged = [], {}, [], {}, [], None
+        found, wide, nameless, wider, uneven, enlarged, small, cramped = [], {}, [], {}, [], None, [], []
         for width in WIDTHS:
             p = self.open(width, path, setup, session)
             found += [f"{width}, {f}" for f in self.rules(p)]
@@ -133,8 +147,9 @@ class Accessibility(Checks):
             if width == "desktop":
                 keys = self.tabbing(p)
             else:
+                p.evaluate(SIZES)
                 p.evaluate(TEXT_SIZE, "200%")
-                enlarged = p.evaluate(TOO_WIDE)
+                enlarged, small, cramped = p.evaluate(TOO_WIDE), p.evaluate(STILL_SMALL), p.evaluate(CRAMPED)
                 p.evaluate(TEXT_SIZE, "")
             for font, past in (("own", wide), ("wider", wider)):
                 if font == "wider" and not p.evaluate(WIDER):
@@ -149,6 +164,8 @@ class Accessibility(Checks):
         self.check("nothing is wider than the screen, from 320 px", wide == {}, wide)
         self.check("nor with a font a tenth wider", wider == {}, wider)
         self.check("nor on a phone with text at 200%", enlarged is None, enlarged)
+        self.check("where all text grows with it", small == [], [len(small), *small[:4]])
+        self.check("and a tag on two lines can be read", cramped == [], cramped[:4])
         self.check("page numbers are as wide as their list", uneven == [], uneven[:4])
         self.check("every table has a name", nameless == [], nameless[:4])
         self.check("Tab reaches every control, each with a ring and in view", keys == [], keys[:6])
@@ -170,6 +187,21 @@ class Accessibility(Checks):
         p.wait_for_function("document.getElementById('menu').open", timeout=5000)
         self.check("the menu opens again when a phone page gets room for it", p.locator(".menu ol a").first.is_visible())
         p.context.close()
+    def the_header(self) -> None:
+        """The name and the Menu button beside each other, at the ordinary size and with text at 200% (#660)."""
+        self.where = "every page"
+        p = self.open("phone", "/people", {}, self.session)
+        for size in ("100%", "200%"):
+            p.evaluate(TEXT_SIZE, size)
+            touching = {}
+            for opened in (False, True):
+                p.evaluate("(open) => { document.getElementById('menu').open = open; }", opened)
+                for w in NARROW:
+                    p.set_viewport_size({"width": w, "height": WIDTHS["phone"][1]})
+                    if over := p.evaluate(TOUCHING):
+                        touching[f"{w}, {'open' if opened else 'closed'}"] = over
+            self.check(f"the name and the Menu button don't overlap, with text at {size}", touching == {}, touching)
+        p.context.close()
 
 
 def main(argv=None) -> int:
@@ -188,9 +220,10 @@ def main(argv=None) -> int:
         c = Accessibility(browser, seeded, port, sessions["admin"], out)
         c.axe = Path(a.axe).read_text()
         c.past_the_menu()
+        c.the_header()
         for name, path, setup in pages(seeded):
-            # every page is checked in both schemes, and whole
-            if setup.get("dark") or setup.get("part") or a.only and name not in a.only:
+            # every page is checked in both schemes, whole, and with enlarged text
+            if setup.keys() & {"dark", "part", "text"} or a.only and name not in a.only:
                 continue
             who = setup.get("session", "admin")
             c.one_page(name, prepare(seeded, port, path, setup), setup, sessions[who] if who else None)
