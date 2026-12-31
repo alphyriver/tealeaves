@@ -226,6 +226,10 @@ class Checks:
         self.check("the bar never covers what has the focus", not hidden, p.evaluate("document.activeElement.name"))
         discard.click()
         self.check("Discard puts everything back", bar() == clean, bar())
+        mark = "v => { const f = document.querySelector('form[data-savebar]'); f.dataset.savebar = v; f.dispatchEvent(new Event('input')); }"
+        p.evaluate(mark, "unread")  # as the page is while a switch can't be read
+        self.check("a switch that can't be read can be saved as its box shows it", bar() == ("Not saved as shown.", True, False, False), bar())
+        p.evaluate(mark, "")
         yes.check()
         save.click()
         p.wait_for_selector("text=Saved.")
