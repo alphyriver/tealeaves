@@ -91,7 +91,7 @@ def load_prompt(name: str) -> tuple[str, str]:
 @functools.lru_cache(maxsize=None)
 def _prompt_words() -> frozenset[str]:
     """Capitalised words of the app's own prompts that could be a name ("Mark each loop ..."): they stay as they are in
-    the instructions to an outside model, where the only names are known ones, yours and the contact's."""
+    the instructions to a model outside your network, where the only names are known ones, yours and the contact's."""
     from ..privacy.anonymiser import caps_spans
 
     texts = [p.read_text() for p in resources.files("tealeaves.prompts").iterdir() if p.name.endswith(".md")]
@@ -269,11 +269,12 @@ class Ctx:
 
     def _cleaned(self, job_type: str, system: str, user: str, place: str, headed: frozenset[str]) -> CleanPayload:
         """A prompt for your own model with stand-ins: the same replacements as for the reviewing model, but with no
-        preview, log or extra check. Unless place is lan, nothing is made when what finds names can't
-        read the text."""
+        preview, log or extra check. Unless place is lan, capitalised words that could be a name are replaced too (#575), and
+        nothing is made when what finds names can't read the text."""
         try:
             return self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                          sweep=False, numbered=True, leaves=place != "lan", transcripts=headed)
+                                          sweep=False, caps=place != "lan", own={"system": _prompt_words()}, numbered=True,
+                                          leaves=place != "lan", transcripts=headed)
         except NameModelUnavailable as e:  # only for one that isn't known to be on your network
             unsent = _unsent(place, e)
             if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
