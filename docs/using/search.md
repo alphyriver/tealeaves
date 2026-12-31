@@ -30,7 +30,7 @@ The search goes by meaning, so your words don't have to be the ones in the chat.
 
 ## Search from an AI client
 
-A connected AI client has a search tool that lists the closest conversation summaries, with stand-ins for the names it finds, and one
+A connected AI client has a search tool that lists the closest conversation summaries, with stand-ins for the names the app finds, but a name
 [can be missed](../reference/privacy.md#known-limits). Its token
 needs "Summaries and search", and every privacy check has to pass.
 [Outside models and AI clients](../guides/outside-models-and-mcp.md#connect-an-ai-client) explains how to connect one, and what

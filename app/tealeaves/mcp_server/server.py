@@ -1,6 +1,6 @@
 """MCP server for AI clients (streamable HTTP, bearer token, on your own network only).
 
-The reviewing model sees pseudonyms (Person_017) and Self for the names that are found; one can be missed. Every response passes pseudonymise() and is
+The reviewing model sees pseudonyms (Person_017) and Self for the names that are found; a name can be missed. Every response passes pseudonymise() and is
 written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
 except the outbound log and the call record, and never return message text.
 

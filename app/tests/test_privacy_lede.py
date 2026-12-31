@@ -74,7 +74,7 @@ def test_the_checks_page_says_what_your_own_model_reads_and_where(conn, key, mon
     cfg.set_ui_setting(conn, "analysis.own_model_reads", reads)
     conn.commit()
     says = {"lan": "Your own model reads your chats on your network, with "
-                   + {"names": "real names. ", "stand_ins": "stand-ins in place of real names, as chosen in Settings. "}[reads] + HOME_ASK,
+                   + {"names": "real names. ", "stand_ins": "stand-ins for the names the app finds, as chosen in Settings. "}[reads] + HOME_ASK,
             "outside": "Your own model counts as outside your network, " + AWAY,
             "unknown": "The app can't tell where your own model runs, " + AWAY}
     page = _page("/requests/checks").replace("&#39;", "'")
@@ -90,10 +90,10 @@ def test_the_checks_page_says_what_your_own_model_reads_and_where(conn, key, mon
             "Nothing is sent to an outside model."),
     ("outside", "Your own model answers from the conversation summaries, and names the conversations it used. It counts as "
                 "outside your network, so it reads your question and the summaries with stand-ins for the names the "
-                "app finds, and one can be missed."),
+                "app finds, but a name can be missed."),
     ("unknown", "Your own model answers from the conversation summaries, and names the conversations it used. The app can't "
                 "tell where it runs, so it reads your question and the summaries with stand-ins for the names the "
-                "app finds, and one can be missed.")])
+                "app finds, but a name can be missed.")])
 def test_the_ask_page_says_where_a_question_goes(conn, key, monkeypatch, place, says):
     from tealeaves.privacy import gate
     monkeypatch.setattr(gate, "reader_place", lambda c: place)
@@ -137,7 +137,7 @@ def test_nothing_says_that_no_name_ever_goes_out():
     app = pathlib.Path(__file__).parents[1]
     texts = [*(app / "tealeaves").rglob("*.html"), *(app / "tealeaves").rglob("*.py"), app.parent / "README.md",
              *(p for p in (app.parent / "docs").rglob("*.md") if "history" not in p.parts)]
-    promise = re.compile(r"stand-ins[^.]{0,30},?\s+(?:and\s+)?never\s+(?:real\s+)?names\b|stand-ins[^.]{0,20}\s+in\s+place\s+of\s+(?:every\s+)?names?\b")
+    promise = re.compile(r"stand-ins[^.]{0,30},?\s+(?:and\s+)?never\s+(?:real\s+)?names\b|stand-ins[^.]{0,20}\s+in\s+place\s+of\s+(?:(?:every|all|the|real)\s+)*names?\b")
     says = {p.name for p in texts if promise.search(re.sub(r'"\s*\n\s*f?"', "", p.read_text()))}
     assert not says
 

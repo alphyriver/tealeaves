@@ -13,7 +13,7 @@
 
 {# What leaves with them, and may cost money. #}
 {% macro outside(s) -%}
-{% if s.place == 'outside' %}Your own model counts as outside your network: it reads stand-ins for the names the app finds, and one can be missed. Each request can cost money. {% elif s.place == 'unknown' %}The app can't tell where your own model runs, so it reads stand-ins for the names the app finds, and one can be missed. If that is outside your network, each request can cost money. {% endif %}
+{% if s.place == 'outside' %}Your own model counts as outside your network: it reads stand-ins for the names the app finds, but a name can be missed. Each request can cost money. {% elif s.place == 'unknown' %}The app can't tell where your own model runs, so it reads stand-ins for the names the app finds, but a name can be missed. If that is outside your network, each request can cost money. {% endif %}
 {%- if s.outside or s.profile %}{% set what = (s.outside[:-1]|join(', ') ~ ' and ' ~ s.outside[-1]) if s.outside|length > 1 else s.outside|join %}
 {%- if what %}{{ what|capitalize }} of {{ '{:,}'.format(s.of) }} {{ 'people' if s.of != 1 else 'person' }}{{ ', and your own profile,' if s.profile }} go{% else %}Your own profile goes{% endif %} to the outside model you chose under Sharing, as stand-ins. That can cost money.{% endif %}
 {%- endmacro %}

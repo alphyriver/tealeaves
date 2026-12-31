@@ -717,7 +717,7 @@ def _comparison(conn, c, routes, server, fresh) -> Role:
 def _outside(conn, c, routes, server, fresh) -> Role:
     alias = c.get("analysis.models.outside") or "outside-reader"
     role = Role("outside", "Outside model", "Does the jobs you choose under Sharing in place of your reading model. It "
-                "gets stand-ins such as Person_001 for the names the app finds, and one can be missed.",
+                "gets stand-ins such as Person_001 for the names the app finds, but a name can be missed.",
                 effect="The next request uses it. What the earlier model wrote stays. The key for its provider goes in "
                        + ("app/secrets/outside_model_api_key." if cfg.older_install() else
                           ".env, as OUTSIDE_MODEL_API_KEY."))
@@ -828,7 +828,7 @@ def _reviewer(conn, c) -> Role:
                           ORDER BY answered_at DESC LIMIT 1""").fetchone()
     role = Role("reviewing", "Reviewing model", "Checks your own model's work: it labels the same conversations, and "
                 "the two are compared.", model=row[0] if row else "", last=row[1] if row else None,
-                where="Outside, in the AI client you connect. It gets stand-ins for the names the app finds, and one can be missed.",
+                where="Outside, in the AI client you connect. It gets stand-ins for the names the app finds, but a name can be missed.",
                 source="The model is chosen in that client, not by LLM_OUTSIDE.",
                 effect="The next checks it answers use the new one.")
     if not any(cfg.check_route(c, j) == "mcp" for j in cfg.CHECK_JOB_TYPES):
