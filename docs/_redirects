@@ -1,3 +1,5 @@
 # For Cloudflare Pages: old addresses on the website, and where they lead.
 /quick-start / 302
 /quick-start/ / 302
+# The first plans aren't on the website: its search showed them beside today's pages.
+/developer/history/* https://github.com/kissahq/tealeaves/tree/main/docs/developer/history 302

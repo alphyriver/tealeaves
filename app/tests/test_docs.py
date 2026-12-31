@@ -246,11 +246,32 @@ def test_the_website_has_every_page_in_a_menu():
 
 def test_the_website_opens_on_the_quick_start():
     """docs/README.md would be built to the same address, and the search and the sitemap would have both."""
-    assert _site()["exclude_docs"] == "/README.md"
-    assert list(_site()["nav"][0].values())[0][0] == "index.md"
+    assert "/README.md" in _site()["exclude_docs"].splitlines()
+    # The footer of the quick start leads to the page after it in the menu
+    assert list(_site()["nav"][0].values())[0][:2] == ["index.md", "install/first-steps.md"]
     assert (DOCS / "index.md").read_text(encoding="utf-8").startswith("# Quick start\n")
     rules = [line.split() for line in (DOCS / "_redirects").read_text().splitlines() if not line.startswith("#")]
     assert ["/quick-start/", "/", "302"] in rules and ["/quick-start", "/", "302"] in rules
+
+
+def test_the_first_plans_are_on_github_and_not_in_the_websites_search():
+    assert "/developer/history/" in _site()["exclude_docs"].splitlines() and "history" not in _site()["not_in_nav"]
+    where = "https://github.com/kissahq/tealeaves/tree/main/docs/developer/history"
+    assert f"/developer/history/* {where} 302" in (DOCS / "_redirects").read_text().splitlines()
+    assert f"]({where})" in (DOCS / "developer" / "architecture.md").read_text(encoding="utf-8")
+
+
+def test_the_quick_start_lists_the_services_that_run():
+    listed = re.findall(r"^tealeaves-([\w-]+)-1 +Up", (DOCS / "index.md").read_text(encoding="utf-8"), re.M)
+    services = yaml.safe_load((ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    assert listed == sorted(name for name, s in services.items() if "profiles" not in s and s.get("restart") != "no")
+    assert services["keys"]["restart"] == "no" and len(listed) == 7
+
+
+def test_the_pages_of_a_release_say_that_the_commands_take_the_newest():
+    banner = (ROOT / "docs-site" / "main.html").read_text(encoding="utf-8").split("{% block announce %}")[1].split("{% endblock %}")[0]
+    release = banner.split('kind != "latest"')[0]
+    assert "download/v{{ config.extra.release }}" in release and '"releases/latest/download" in page.content' in release
 
 
 def test_a_picture_has_a_light_and_a_dark_one_that_the_website_and_github_choose_between():

@@ -14,9 +14,9 @@ to and how that changes, and lets you read the conversation behind it.
 | Page | What it covers |
 |---|---|
 | [Quick start](index.md) | One path from an empty folder to your first imported chat |
-| [Try the demo](install/demo.md) | The web app on invented data: start it, sign in, stop it, remove it |
-| [First steps](install/first-steps.md) | Importing your first chats, who to track, turning on backups |
+| [First steps](install/first-steps.md) | The key to keep, turning on backups, importing your chats, who to track |
 | [Questions and help](help.md) | Short answers to common questions, and where to go when something doesn't work |
+| [Try the demo](install/demo.md) | The web app on invented data: start it, sign in, stop it, remove it |
 
 ## Using tealeaves
 

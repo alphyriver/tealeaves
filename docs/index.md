@@ -1,7 +1,7 @@
 # Quick start
 
-tealeaves is a private journal of your Telegram conversations, on your own server. It shows what is still open, who you talk to
-and how that changes.
+tealeaves is a private journal of your Telegram conversations, on your own server. It shows who you talk to and how that changes,
+and you can note what is still open. With a language model, which you can add later, it also writes summaries and suggests follow-ups.
 
 **Want to look first?** The [demo](install/demo.md) runs on invented data, with nothing to set up.
 
@@ -34,7 +34,20 @@ In the same folder, run:
 docker compose up -d
 ```
 
-The first start downloads about 5 GB. `docker compose ps` should then list every service as `Up`.
+The first start downloads about 5 GB. `docker compose ps` should then list seven services as `Up`:
+
+```text
+NAME                     STATUS
+tealeaves-api-1          Up 2 minutes
+tealeaves-backup-1       Up 2 minutes
+tealeaves-importer-1     Up 2 minutes
+tealeaves-litellm-1      Up 2 minutes
+tealeaves-mcp-1          Up 2 minutes
+tealeaves-postgres-1     Up 2 minutes (healthy)
+tealeaves-worker-1       Up 2 minutes
+```
+
+It shows more columns than these two. An eighth one, `keys`, makes the keys on the first start and then ends, so it isn't in the list.
 
 ## Step 4: Sign in
 
@@ -69,8 +82,7 @@ That is a working install. It counts your messages, and nothing from your chats 
 
 ## Next
 
-- [First steps](install/first-steps.md): copy the key that can't be made again, import the rest of your chats and turn on
-    backups.
+- [First steps](install/first-steps.md): copy the key that can't be made again, turn on backups and import the rest of your chats.
 - [Three ways to set up](install/setups.md): add a language model, for summaries, follow-ups and answers to questions.
 - [A person's page](using/person.md): what the page you just opened can show.
 

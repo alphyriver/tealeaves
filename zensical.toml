@@ -9,21 +9,25 @@ site_name = "tealeaves"
 site_url = "https://tealeaves.pages.dev/"   # the address, here only
 site_description = "Set up and use tealeaves, a self-hosted app for studying your own chat history."
 docs_dir = "docs"
-exclude_docs = "/README.md"   # the list of pages for readers on GitHub: here it would share the front address with index.md
+# Not on the website: the list of pages for readers on GitHub, which would share the front address with index.md here, and
+# the first plans, which the search would show beside today's pages (docs/_redirects leads to them on GitHub).
+exclude_docs = """
+/README.md
+/developer/history/
+"""
 extra_css = ["assets/site.css"]
 repo_url = "https://github.com/kissahq/tealeaves"   # the link in the header: docs-site/partials/source.html, which asks GitHub for nothing
 # Pages that are built and found by the search, but aren't in a menu.
 not_in_nav = """
 /postgres.md
 /logo/README.md
-/developer/history/*
 """
 nav = [
   { "Start" = [
     "index.md",   # the quick start: what the front address shows
-    "install/demo.md",
-    "install/first-steps.md",
+    "install/first-steps.md",   # next after the quick start, also in the footer of its page
     "help.md",
+    "install/demo.md",
   ] },
   { "Using tealeaves" = [
     "using/overview-and-follow-ups.md",
