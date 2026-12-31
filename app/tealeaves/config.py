@@ -1116,7 +1116,7 @@ def _unread(file: dict, data: dict, env: EnvSettings, saved: dict) -> list[Unrea
     right_file: dict = {}
     keys_in_file: dict[str, str] = {}
     not_read, several = _not_read(file), more_than_once()
-    unknown = [name for name, _ in not_read]
+    unknown = sorted(name for name, _ in not_read)
     for key, (_, example, meant) in KEEPS_OUT.items():
         with_value = key != "filters.exclude"
         found = _wrong_values(key, file, data, env)
