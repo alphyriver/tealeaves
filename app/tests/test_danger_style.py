@@ -13,7 +13,6 @@ import pytest
 
 from tealeaves import check_status as cs
 from tealeaves.api import overview
-from test_run_pins import seeded  # noqa: F401 - the demo seed, as a fixture
 
 API = Path(overview.__file__).parent
 CSS = (API / "static" / "tealeaves.css").read_text()
