@@ -68,7 +68,7 @@ def waiting(conn, c, now: datetime) -> list[dict]:
     if asked := own_accounts.open_questions(conn):  # your figures leave their messages out until you answer (#550)
         one = asked[0]["name"] if len(asked) == 1 else None
         rows.append({"key": "whose", "text": f"{len(asked):,} senders in exports you uploaded may be you." if not one else
-                     f"{one} wrote in a group you uploaded, and that is one of your names. Is that you?" if asked[0]["in_group"] else
+                     f"{asked[0]['called']} wrote in an export you uploaded, and that is one of your names. Is that you?" if asked[0]["in_group"] else
                      f"An export you uploaded is from {one}. Is that also you?",
                      "href": f"/import/whose/{asked[0]['id']}" if one else "/import#whose", "action": "Answer"})
     return rows

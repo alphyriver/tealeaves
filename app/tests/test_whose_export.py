@@ -394,8 +394,8 @@ def test_a_group_asks_only_whether_that_sender_is_you(conn, load):
     handle = _handle(conn, "name:Sam")[0]
     said, whose, everywhere = _text(f"/import/history/{iid}"), _text(f"/import/whose/{handle}"), _text("/import") + _text("/")
     assert "Is Sam you? Sam wrote in this export. That is one of your names" in said
-    assert "Someone of this name wrote in a group you uploaded as an HTML export" in whose
-    assert "Sam wrote in a group you uploaded, and that is one of your names. Is that you?" in everywhere
+    assert "Sam wrote in an HTML export you uploaded, and that is one of your names." in whose
+    assert "Sam wrote in an export you uploaded, and that is one of your names. Is that you?" in everywhere
     for page in (said, whose, everywhere):
         assert "your export?" not in page and "from Sam" not in page.replace("messages from Sam", "") and "someone else's" not in page
     _answer(handle, "no")
@@ -415,6 +415,31 @@ def test_an_export_from_them_is_asked_about_as_theirs_also_after_a_group(conn, l
     _answer(_handle(conn, "name:Sam")[0], "no")
     assert "These chats came with it" in _text(f"/import/history/{theirs}")
     assert "These chats came with it" not in _text(f"/import/history/{group}")
+
+
+def test_an_answer_leads_to_the_export_that_lists_its_chats(conn, load):
+    load((ROBIN, [SAM, ROBIN]))
+    load((SHORT, [SAM, SHORT]))
+    theirs = load((ARI, [SHORT, ARI]), names=["Sam"])
+    load((KAI, [SHORT, ARI, ROBIN]), names=["Sam"])
+    assert _answer(_handle(conn, "name:Sam")[0], "no").headers["location"].startswith(f"/import/history/{theirs}")
+
+
+def test_a_sender_you_renamed_is_asked_about_by_the_name_in_the_export(conn, load):
+    load((ROBIN, [SAM, ROBIN]))
+    load((SHORT, [SAM, SHORT]))
+    _contact(conn, "name:Sam", display_name="Samuel Lee")
+    iid = load((KAI, [SHORT, ARI, ROBIN]), names=["Sam"])
+    assert "Is Sam you? Sam wrote in this export, and is Samuel Lee here. That is one of your names" in _text(f"/import/history/{iid}")
+    assert "Sam wrote in an export you uploaded" in _text("/")
+    assert "Is Samuel Lee also you?" in _text("/import") and "Sam wrote in an HTML export" in _text("/import")
+
+
+def test_the_contact_of_a_chat_isnt_asked_about(conn, load):
+    """Only they wrote in it, and you have the same name."""
+    load((SHORT, [SAM, SHORT]))
+    iid = load((SHORT, [SHORT] * 3), names=["Sam"])
+    assert _asked(conn, iid) is None and _handle(conn, "name:Sam")[1:] == (False, None)
 
 
 def test_a_guess_never_takes_a_contact_either(conn, load):
@@ -460,7 +485,7 @@ def test_a_yes_names_the_rest_that_goes(conn, load):
     said = _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
     assert "Robin Vale is kept out now. These messages would be read and counted like your others." in said
     assert "Telegram id 77 becomes yours too, as Robin Vale is known by it here." in said
-    assert "with the nicknames, their picture and the list of who was merged into them. This can't be undone" in said
+    assert "with their picture and the list of who was merged into them. This can't be undone" in said
 
 
 @pytest.mark.parametrize("then", ["notes", "other notes", "merge", "a silent one", "question", "nickname"])
@@ -536,23 +561,27 @@ def test_the_first_full_export_asks_about_someone_you_gave_a_nickname(conn, load
     iid = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
     assert _asked(conn, iid) == "user33" and _mine(conn) == []
     assert _one(conn, "SELECT nicknames FROM persons WHERE id = %s", pid) == ["Robbie"]
-    assert "with the nicknames" in _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
+    assert "The nicknames of Robin Vale become yours." in _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
 
 
-def test_an_export_of_your_own_entry_that_you_forgot_says_what_works(conn, load):
-    """You were stored as someone else, and forgot that person before tealeaves knew you."""
+@pytest.mark.parametrize("known", [False, True], ids=["nobody is known", "you are, by a name"])
+def test_an_export_of_your_own_entry_that_you_forgot_says_what_works(conn, load, known, cleaned):
+    """You were stored as someone else, and forgot that person before tealeaves knew you by that account."""
     from tealeaves.privacy import forget
     group = _chat(99, [ROBIN, ARI, SAM], "private_group")
+    if known:
+        load((KAI, [SAM, KAI]))
     load(group)
     forget.forget(conn, _contact(conn, "user33"))
     conn.commit()
     said = _text(f"/import/history/{load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), group))}")
-    assert _mine(conn) == []
+    assert "user33" not in _mine(conn)
     assert "This export is from someone you forgot, so tealeaves doesn't take them as you" in said
     assert "enter your Telegram user id" in said and "doesn't say who you are" not in said and "ticked" not in said
     newer = _full(ROBIN, _chat(ARI, [ROBIN, ARI, ROBIN]), group)
     said = _text(f"/import/history/{load(newer, telegram_user_id=ROBIN)}")
-    assert _mine(conn) == ["user33"] * 3 and "someone you forgot" not in said
+    assert _mine(conn).count("user33") == 3 and "someone you forgot" not in said
+    cleaned()  # your names are replaced again
 
 
 def test_settings_dont_call_you_by_an_export_with_every_chat_skipped(conn, load):
@@ -629,7 +658,9 @@ def test_the_names_of_an_account_asked_about_stay_when_its_last_chat_is_deleted(
     from tealeaves import chats
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
-    chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"))
+    chat = _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'")
+    assert "This can stay Robin Vale, as a name replaced before text goes out." in _text(f"/chats/{chat}/delete")
+    chats.delete(conn, chat)
     conn.commit()
     assert _handle(conn, "user33") is None and "Robin" not in _text("/settings/account")
     assert "Robin" not in cleaned("Robin Vale wrote that")

@@ -49,13 +49,13 @@
 </section>{% endif %}
 
 {% if asked %}{% set q = asked %}<section data-key="whose" id="whose">
-<h2>{% if q.in_group %}{{ 'Is ' ~ q.name ~ ' you?' if q.answer == 'ask' else 'Who ' ~ q.name ~ ' is' }}{% else %}{{ 'Is this your export?' if q.answer == 'ask' else 'Whose export this is' }}{% endif %}</h2>
-{% if q.answer == 'ask' and q.in_group %}<p class="prose">{{ who(q) }} wrote in this export. That is one of your names, and someone else here has it too, so they count as someone else until you answer.</p>
+<h2>{% if q.in_group %}{{ 'Is ' ~ q.called ~ ' you?' if q.answer == 'ask' else 'Who ' ~ q.called ~ ' is' }}{% else %}{{ 'Is this your export?' if q.answer == 'ask' else 'Whose export this is' }}{% endif %}</h2>
+{% if q.answer == 'ask' and q.in_group %}<p class="prose"><b>{{ q.called }}</b> wrote in this export{% if q.name != q.called %}, and is {{ q.name }} here{% endif %}. That is one of your names, but an earlier import stored it as someone else, so they count as someone else until you answer.</p>
 {% if can_edit %}{{ answers(q) }}{% endif %}
 {% elif q.answer == 'ask' %}<p class="prose">It is from {{ who(q) }}, who counts as someone else until you answer.</p>
 {% if can_edit %}{{ answers(q) }}{% endif %}
 {% elif q.answer == 'yes' %}<p class="prose">You said that {% if q.name %}{{ who(q) }}{% else %}the account with Telegram id {{ q.number }}{% endif %} is also you, so its messages count as yours.</p>
-{% else %}<p class="prose">{% if q.in_group %}You said that {{ who(q) }} in this export is someone else.{% else %}It is from {{ who(q) }}, who you said is someone else.{% endif %} {{ no_more(q) }}</p>
+{% else %}<p class="prose">{% if q.in_group %}You said that <b>{{ q.called }}</b> in this export is someone else.{% else %}It is from {{ who(q) }}, who you said is someone else.{% endif %} {{ no_more(q) }}</p>
 {% if added and added.only %}<p class="prose">These chats came with it. To remove one, open it and select Delete.</p>
 <ul>{% for ch in added.only %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }}</li>{% endfor %}</ul>{% endif %}
 {% if added and added.shared %}<p class="prose">It also added messages to chats that hold messages from other imports. Delete removes those too.</p>

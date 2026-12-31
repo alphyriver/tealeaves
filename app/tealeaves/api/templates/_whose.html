@@ -2,7 +2,7 @@
 {% macro who(q) %}<b>{{ q.name }}</b>{% if q.number %} (Telegram id {{ q.number }}){% endif %}{% endmacro %}
 
 {# Where the question comes from, for a place whose heading has the name. #}
-{% macro which(q) %}{{ 'Someone of this name wrote in a group you uploaded as an HTML export, and it is one of your names' if q.in_group else 'An export you uploaded is from this account, with Telegram id ' ~ q.number if q.number else 'An HTML export you uploaded is from someone of this name' }}.{% endmacro %}
+{% macro which(q) %}{{ q.called ~ ' wrote in an HTML export you uploaded, and that is one of your names' if q.in_group else 'An export you uploaded is from this account, with Telegram id ' ~ q.number if q.number else 'An HTML export you uploaded is from someone of this name' }}.{% endmacro %}
 
 {# What a no covers: an export knows a sender by id, an HTML export by name only. #}
 {% macro no_more(q) %}{{ 'No export with this Telegram id asks again, but an HTML export, which has only names, still can.' if q.number else 'No HTML export under this name asks again, but an export with a Telegram id still can.' }}{% endmacro %}

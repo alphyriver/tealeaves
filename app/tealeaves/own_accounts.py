@@ -129,17 +129,19 @@ def question(conn, handle: int) -> dict | None:
         return None
     (uid, yours, pid, name, tracked, notes, tag, messages, before, read, saved, chats_before, kept_out, questions, merged,
      photo, others, nicknames, in_group) = row
-    q = {"id": handle, "number": uid.removeprefix("user") if uid.startswith("user") else None, "in_group": bool(in_group)}
+    q = {"id": handle, "number": uid.removeprefix("user") if uid.startswith("user") else None, "in_group": bool(in_group),
+         "called": uid.removeprefix("name:")}  # in an HTML export, also where you renamed them here
     if pid == me:
         return q | {"answer": "yes", "name": own_names.of_account(conn, uid)}
     if yours not in (ASK, NO):  # a later merge or import settled it otherwise
         return None
     if re.fullmatch(r"unknown(?:\s+\S+)?", name.strip(), re.IGNORECASE):  # the importer's placeholder
         name = "a sender without a name"
-    lost = [words for there, words in ((notes, "your notes"), (tag, "the tag"), (nicknames, "the nicknames"), (tracked, "tracking"),
+    lost = [words for there, words in ((notes, "your notes"), (tag, "the tag"), (tracked, "tracking"),
                                        (photo, "their picture"), (merged, "the list of who was merged into them"),
                                        (read, "what was read from their conversations")) if there]
     goes = {"before": before, "lost": lost, "saved": saved, "chats": chats_before, "questions": questions, "kept_out": kept_out,
+            "nicknames": bool(nicknames),
             "others": ["Telegram id " + o.removeprefix("user") if o.startswith("user") else "the name " + o.removeprefix("name:")
                        for o in others]}
     return q | goes | {"answer": "no" if yours == NO else "ask", "person": pid, "name": name, "messages": messages,
@@ -154,8 +156,10 @@ def open_questions(conn) -> list[dict]:
 
 
 def import_of(conn, handle: int) -> int | None:
-    """The newest import that asked about this handle."""
-    return conn.execute("SELECT max(id) FROM imports WHERE report->>'asked' = %s", (str(handle),)).fetchone()[0]
+    """The newest import that asked about this handle, before those where they only wrote in a group: its page lists the chats."""
+    row = conn.execute("""SELECT id FROM imports WHERE report->>'asked' = %s
+                          ORDER BY coalesce(report->>'asked_in_group', 'false') = 'true', id DESC LIMIT 1""", (str(handle),)).fetchone()
+    return row and row[0]
 
 
 def say_no(conn, handle: int) -> bool:

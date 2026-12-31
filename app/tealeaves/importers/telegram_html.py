@@ -262,7 +262,7 @@ def parse_html_export(root: Path, tz: ZoneInfo) -> tuple[list[ParsedChat], list[
 def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str, str]]
            ) -> tuple[str | None, str | None, str | None, bool]:
     """(your sender id, by what it is known to be yours, the sender id to ask about), each None where there is none, and
-    whether the one to ask about only wrote in a group, so that the export needn't be theirs. A name of yours in the place of
+    whether the one to ask about only wrote somewhere in it, such as in a group, so that the export needn't be theirs. A name of yours in the place of
     the other sender of a direct chat is you, also when the contact shares one. Someone else there is taken as you only while
     tealeaves knows nobody; after that the import's page asks (#550), but for a chat with you: there that sender is your
     contact. A name that an earlier import stored as another person's is never taken, as a contact can have your name: the
@@ -282,7 +282,7 @@ def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str,
     top = next(iter(ours), None) or next((n for n, _ in votes.most_common(1)), None)
     if top and not knows and not refused(top) and not theirs(top) and not is_forgotten(conn, "telegram", f"name:{top}"):
         return f"name:{top}", own_accounts.GUESS, None, False
-    seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {title for title, _ in others}
+    seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {ch.title for ch in chats if ch.kind == "direct"}
     spoke = [n for n in typed if n in seen and not refused(n)]
     me = next((f"name:{n}" for n in spoke if not theirs(n)), None)
     wrote = None if top or me else next(iter(spoke), None)

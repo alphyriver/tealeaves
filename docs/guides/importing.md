@@ -36,8 +36,8 @@ longer makes them you: set your Telegram user id under Settings, Account first, 
 Once tealeaves knows you, no export makes anyone else you by itself, whatever kind it is. Where one is from an account or
 under a name that isn't yours yet, it asks "Is this your export?", on the import's page, on Import and on the Overview. Until
 you answer, that sender counts as someone else. It asks too where an HTML export has a name of yours that is already someone
-else's here, as a contact can have the same name. If that sender only wrote in a group, the export can still be your own, so
-it asks "Is Sam you?" instead, with their name.
+else's here, as a contact can have the same name. Where that sender only wrote in a group, the export can still be your
+own, so it asks "Is Sam you?" instead, with their name.
 
 - **Yes, that's me too** joins them to you: an account you no longer use, or an earlier name. Their messages count as yours. Their
     entry on the People page goes. If more than this export hangs on it, such as notes, an earlier chat or questions on Ask, a page

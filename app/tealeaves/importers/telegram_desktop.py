@@ -223,7 +223,8 @@ def _known_owner(conn, c: cfg.Config, chats: list[ParsedChat], said: str | None)
     if asked is None:
         found = one_to_one_owner([ch for ch in chats if not _with_you(ch, ids, set() if ids else own_accounts.names(conn, c))])
         asked = found[0] if found and found[0] not in ids else None
-    return Owner(me, own_accounts.SURE if me in sure else None, ask=asked)
+    return Owner(me, own_accounts.SURE if me in sure else None, ask=asked,
+                 forgotten=me is None and said is not None and is_forgotten(conn, "telegram", said))
 
 
 def _first_owner(conn, chats: list[ParsedChat], said: str | None) -> Owner:
@@ -263,11 +264,11 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
     stats = ImportStats()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        own_names.keep_from_export(conn, data.get("personal_information"))
+        said = account_id(data)
+        own_names.keep_from_export(conn, data.get("personal_information"), sure=said in own_accounts.sure_ids(conn, c))
         conn.commit()  # before write_chats, which waits for a Forget: that can wait for these names
         tz = cfg.tz(c)
         chats, counted = parse_export(data, tz, c.get("me.telegram_user_id"))
-        said = account_id(data)
         you = _known_owner(conn, c, chats, said) or _first_owner(conn, chats, said)
         if counted is None and you.id:  # read again: a group's member count includes you
             chats, _ = parse_export(data, tz, you.id)

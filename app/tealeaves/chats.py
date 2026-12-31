@@ -155,10 +155,12 @@ def preview(conn, chat_id: int) -> dict | None:
            FROM chats ch WHERE ch.id = %s""", (chat_id,)).fetchone()
     if not row:
         return None
+    from .privacy import own_names
+
     people = _people_only_here(conn, chat_id, db.me_person_id(conn))
     return {"id": row[0], "title": row[1], "kind": row[2], "platform": row[3], "messages": row[4],
             "sessions": row[5], "findings": row[6], "sources": row[7] or "", "follow_ups": row[8],
-            "people": [p[1] for p in people]}
+            "people": [p[1] for p in people], "asked": own_names.asked_about(conn, [p[0] for p in people])}
 
 
 def _forget_readings(conn, chat_id: int, session_ids: list[int]) -> list[int]:

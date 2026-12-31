@@ -6,7 +6,8 @@ name of the connected account, the sender that an HTML export's one-to-one chats
 single-chat export was taken to be you by (which goes when that chat is deleted).
 
 They are no contact's names, so forgetting someone leaves them, and deleting a chat takes only the last kind. An account
-that you forgot as a person is the exception: its name goes and isn't kept again, as nothing of a forgotten person is.
+that you forgot as a person is the exception: its name goes and isn't kept again, as nothing of a forgotten person is, until
+you say that the account is yours by its id.
 
 The account information of an export is kept before it is known whose it is (own_accounts.py). While that account belongs to
 someone else here, its names are theirs and get their stand-in (of_others), so that they are replaced in every text either way,
@@ -30,19 +31,22 @@ def _is_name(value: str) -> bool:
 
 
 def _forgotten(conn, user_id) -> bool:
+    """Whether you forgot this account as a person, and it isn't known to be yours since."""
     from .forget import suppression_key
 
-    return conn.execute("SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s)",
-                        (suppression_key("telegram", f"user{user_id}"),)).fetchone()[0]
+    return conn.execute("""SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s)
+                             AND NOT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s AND person_id = %s)""",
+                        (suppression_key("telegram", f"user{user_id}"), f"user{user_id}", db.me_person_id(conn))).fetchone()[0]
 
 
 def full_name(first, last) -> str:
     return " ".join(str(x).strip() for x in (first, last) if x and str(x).strip())
 
 
-def keep(conn, user_id, name: str | None, usernames=()) -> bool:
-    """Keep what the Telegram account user_id, which is yours, is called. Whether any of it wasn't kept before."""
-    if not str(user_id or "").isdecimal() or _forgotten(conn, user_id):
+def keep(conn, user_id, name: str | None, usernames=(), sure: bool = False) -> bool:
+    """Keep what the Telegram account user_id, which is yours, is called. Whether any of it wasn't kept before. sure: you gave
+    its id yourself, so it is yours also when you forgot it as a person."""
+    if not str(user_id or "").isdecimal() or not sure and _forgotten(conn, user_id):
         return False
     found = {("name", (name or "").strip())} | {("username", str(u or "").strip().lstrip("@")) for u in usernames}
     rows = [(int(user_id), kind, value) for kind, value in sorted(found) if _is_name(value)]
@@ -51,10 +55,10 @@ def keep(conn, user_id, name: str | None, usernames=()) -> bool:
         return bool(rows) and cur.rowcount > 0
 
 
-def keep_from_export(conn, info) -> bool:
+def keep_from_export(conn, info, sure: bool = False) -> bool:
     """keep, for the account information (personal_information) of a Telegram Desktop export."""
     return isinstance(info, dict) and keep(
-        conn, info.get("user_id"), full_name(info.get("first_name"), info.get("last_name")), [info.get("username")])
+        conn, info.get("user_id"), full_name(info.get("first_name"), info.get("last_name")), [info.get("username")], sure)
 
 
 def keep_from_known_export(conn, info) -> bool:
@@ -92,6 +96,13 @@ def forget_accounts(conn, people: list[int], but_asked: bool = False) -> None:
     tealeaves still asks about, which may be yours."""
     conn.execute("""DELETE FROM own_names o USING handles h WHERE h.person_id = ANY(%s) AND h.platform = 'telegram'
                       AND h.platform_user_id = 'user' || o.user_id AND NOT (%s AND h.yours IS NOT DISTINCT FROM 'ask')""", (people, but_asked))
+
+
+def asked_about(conn, people: list[int]) -> list[str]:
+    """The names of these people's accounts that forget_accounts leaves with but_asked."""
+    return [r[0] for r in conn.execute("""SELECT DISTINCT o.value FROM own_names o JOIN handles h ON h.platform = 'telegram'
+                                            AND h.platform_user_id = 'user' || o.user_id
+                                          WHERE h.person_id = ANY(%s) AND h.yours = 'ask' AND o.kind = 'name' ORDER BY 1""", (people,))]
 
 
 def of_account(conn, platform_user_id: str) -> str | None:
