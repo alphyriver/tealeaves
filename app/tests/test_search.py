@@ -1,10 +1,13 @@
 """Searching the messages by their words (#295): the search itself (search.py), then its page. Invented chats only; the
 conversations and questions of its test set are in search_testset.json. Needs DATABASE_URL (see conftest.py)."""
+import contextlib
 import html
 import logging
 import os
 import random
 import re
+import threading
+import time
 import traceback
 
 import psycopg
@@ -131,6 +134,15 @@ def test_other_forms_and_misspellings(talks, typed, message):
         talks.talk(talks.with_ben, f"nothing {n}")
     mid, = talks.talk(talks.with_ada, message)
     assert talks.fitting(typed) == [mid]
+
+
+def test_of_several_words_that_were_meant_the_rare_one_comes_first(talks):
+    for n in range(30):
+        talks.talk(talks.with_ben, f"see you later {n}", "where is the bus")
+    ladder, = talks.talk(talks.with_ada, "borrow my ladder, it is behind the shed")
+    found = talks.find("where is the lader")["others"].conversations
+    assert found[0].best == ladder and marked(search.Found(found[:1], None))[0] == "ladder"
+    assert any("later" in marked(search.Found([c], None)) for c in found[1:])  # which may be meant as well
 
 
 def test_a_number_is_only_itself(talks):
@@ -265,6 +277,92 @@ def test_a_letter_that_is_in_very_many_pairs_is_looked_up_for_each(talks, monkey
     assert talks.find(typed) == usual and usual["others"].conversations[0].best == letter
 
 
+# ---------------------------------------------------------------- how much a search may take
+
+COMMON_LETTERS = "\u7684\u4e00\u662f\u4e0d\u4e86\u5728\u4eba\u6709\u6211\u4ed6\u8fd9\u4e2d\u4e2a\u4eec\u6765\u4e0a\u5927\u4e3a"
+
+
+@pytest.mark.parametrize("typed", [
+    " ".join(f'"{c}"' for c in COMMON_LETTERS), " ".join(COMMON_LETTERS), COMMON_LETTERS, f'"{COMMON_LETTERS}"',
+    " ".join(f'"w{n}"' for n in range(50)), " ".join(f"w{n}" for n in range(50)), '"' + " ".join(f"w{n}" for n in range(50)) + '"'])
+def test_no_text_makes_more_than_a_dozen_terms(talks, conn, typed):
+    """Quoted or not, and however many letters a phrase has (a review found one that took 0.7 GB)."""
+    talks.talk(talks.with_ada, "".join(f"{c}{d}" for c in COMMON_LETTERS for d in "\u7684\u4e00\u5c71"))
+    terms = search._terms(conn, *search._apart(typed), 100)
+    assert 0 < len(terms) <= search.WORDS and sum(bool(t.letter) for t in terms) <= search.LETTERS
+
+
+def test_a_long_phrase_is_still_found_whole(talks):
+    words = [f"word{n}" for n in range(20)]
+    mid, = talks.talk(talks.with_ada, " ".join(words))
+    talks.talk(talks.with_ben, " ".join(words[::-1]))
+    assert talks.fitting('"' + " ".join(words) + '"') == [mid]
+
+
+def test_a_search_is_stopped_in_time_and_says_so(talks, signed_in, conn, monkeypatch, caplog):
+    talks.talk(talks.with_ada, "the zanzibarian kayak")
+    slow = search._MESSAGES.replace("ORDER BY", "AND pg_sleep(5) IS NOT NULL ORDER BY")
+    monkeypatch.setattr(search, "_MESSAGES", slow)
+    monkeypatch.setattr(search, "SECONDS", 0.5)
+    caplog.set_level(logging.DEBUG)
+    began = time.monotonic()
+    page = signed_in().post("/search", data={"q": "zanzibarian"})
+    assert time.monotonic() - began < 4 and page.status_code == 503
+    assert "This search took too long. Try fewer words, or less common ones." in page.text and 'value="zanzibarian"' in page.text
+    assert "zanzibarian" not in "\n".join(logging.Formatter().format(r) for r in caplog.records)
+    typed = "zanzibarian"
+    with pytest.raises(search.TooLong) as stopped:
+        search.find(conn, typed)
+    assert "zanzibarian" not in "".join(traceback.format_exception(stopped.value))
+    monkeypatch.setattr(search, "SECONDS", 0)
+    conn.rollback()
+    with pytest.raises(search.TooLong):
+        search.find(conn, typed)
+
+
+def test_a_phrase_shows_what_it_found_when_the_time_is_over(talks, monkeypatch):
+    talks.talk(talks.with_ada, "a red boat")
+    calls = []
+
+    def clock():
+        calls.append(1)
+        if len(calls) == 2:
+            raise search.TooLong
+    passage = talks.conn.execute("SELECT id FROM passages WHERE words @@ 'boat'").fetchone()[0]
+    hits = [search._Hit(1, passage, False, True, True, 1.0, None, None)] + [search._Hit(1, 1, False, True, True, 1.0, None, None)] * 1000
+    found, whole = search._quoted(talks.conn, hits, ["red boat"], clock)
+    assert [h.passage_id for h in found] == [passage] and not whole
+
+
+def test_only_a_few_search_at_once(talks, signed_in, monkeypatch):
+    """The others wait, not too long and not too many, and are told so; every other page stays open."""
+    monkeypatch.setattr(search, "PATIENCE", 0.05)
+    c, taken = signed_in(), []
+    with contextlib.ExitStack() as all_of_them:
+        for _ in range(search.AT_ONCE):
+            all_of_them.enter_context(search.turn())
+        page = c.post("/search", data={"q": "hello"})
+        assert page.status_code == 503 and "Other searches are still running. Try again in a moment." in page.text and 'value="hello"' in page.text
+        assert c.get("/search").status_code == c.get("/people").status_code == 200
+        monkeypatch.setattr(search, "PATIENCE", 5)
+        waiting = [threading.Thread(target=lambda: all_waited(taken)) for _ in range(search.WAITING)]
+        for t in waiting:
+            t.start()
+        until = time.monotonic() + 5
+        while search._queue._value and time.monotonic() < until:
+            time.sleep(0.01)
+        with pytest.raises(search.Busy), search.turn():
+            pass  # as many wait as may: refused at once
+    for t in waiting:
+        t.join()
+    assert len(taken) == search.WAITING and c.post("/search", data={"q": "hello"}).status_code == 200
+
+
+def all_waited(taken):
+    with search.turn():
+        taken.append(1)
+
+
 # ---------------------------------------------------------------- what may be found
 
 GOES = {
@@ -331,6 +429,27 @@ def test_what_is_searched_is_said(talks, conn):
     assert search.covered(conn).coming
 
 
+def test_all_is_never_said_while_some_is_missing(talks, conn):
+    """Someone kept out wrote most of a group: their messages are in neither figure."""
+    for n in range(4):
+        talks.talk(talks.group, *[(talks.ada, f"ada {n} {i}") for i in range(6)], (talks.ben, f"kettle {n}"))
+    people_actions.act(conn, "exclude", [talks.ada])
+    conn.commit()
+    si.build(conn)
+    whole = search.covered(conn)
+    assert whole.ready == whole.messages
+    done = [r[0] for r in conn.execute("SELECT session_id FROM passage_sessions ORDER BY 1")]
+    conn.execute("DELETE FROM passage_sessions")
+    seen = []
+    for sid in done:
+        now = search.covered(conn)
+        assert now.messages == whole.messages and now.ready < now.messages
+        seen.append(now.ready)
+        conn.execute("INSERT INTO passage_sessions (session_id, content_hash, version) SELECT id, content_hash, %s FROM sessions WHERE id = %s",
+                     (si.VERSION, sid))
+    assert seen == sorted(seen) and search.covered(conn) == whole
+
+
 # ---------------------------------------------------------------- what is shown
 
 def test_a_long_message_is_cut_around_the_word(talks):
@@ -384,6 +503,7 @@ def test_the_page_finds_and_links(talks, signed_in, conn):
     in_group, = talks.talk(talks.group, (talks.ben, "which kayak?"))
     c = signed_in()
     before = c.get("/search")
+    assert before.headers["cache-control"] == "no-store"  # as the words can come to stand in it
     assert "messages can be searched." in flat(before.text) and 'action="/search"' in before.text and 'method="post"' in before.text
     page = c.post("/search", data={"q": "kayak"})
     assert page.status_code == 200 and "Searched all 51 messages." in flat(page.text) and page.headers["cache-control"] == "no-store"
@@ -398,7 +518,7 @@ def test_the_page_with_a_person_and_with_nothing_that_fits(talks, signed_in):
     talks.talk(talks.with_ben, "the blue kayak")
     c = signed_in()
     page = flat(c.post("/search", data={"q": "blue kayak", "person": str(talks.ada)}).text)
-    assert "With Ada Example Nothing has these words." in page and "Also found with other people Ben Example" in page
+    assert "With Ada Example Nothing has these words." in page and "With other people Ben Example" in page
     assert f'<option value="{talks.ada}" selected>' in c.post("/search", data={"q": "x", "person": str(talks.ada)}).text
     assert "Nothing has these words. The closest are: Ben Example" in flat(c.post("/search", data={"q": "blue submarine canal"}).text)
     assert flat(c.post("/search", data={"q": "submarine"}).text).endswith("Conversations Nothing has these words.")

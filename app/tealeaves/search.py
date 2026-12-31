@@ -11,13 +11,25 @@ from __future__ import annotations
 
 import math
 import re
+import threading
+import time
+from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+
+import psycopg
 
 from . import db, eligible, readiness, search_index
 
 LONGEST = 300   # characters that can be typed
-WORDS = 12      # of them that are searched for: of more, the rarest
+WORDS = 12      # terms that are searched for, quoted or not: of more, the rarest
+LETTERS = 4     # single letters of a script without spaces, each of which is in thousands of pairs
+WEIGHED = 24    # words whose forms and spellings are looked up, to choose those from
+SECONDS = 3     # that a search may take, with all its queries
+AT_ONCE = 3     # searches at work in this process
+WAITING = 8     # and that wait for one of them to end. Each holds one of the web app's 40 threads
+PATIENCE = 6    # seconds that they wait
 MOST = 10       # conversations in a list
 CLOSEST = 5     # up to so many when they don't have the words, or only some of them
 SHOWN = 3       # messages of a conversation
@@ -29,11 +41,17 @@ CUT = 280       # characters of a long message that are shown, about
 # How well another word stands for the one that was typed
 FORM = 0.8      # another form of it
 MEANT = 0.6     # what it seems to be a misspelling of, as nobody writes it as typed, or hardly anyone
+LOOSE = 0.3     # what may be a form of it, or may be another word: among the closest, but it doesn't count as the word
 SLIP = 0.3      # what seems to be a misspelling of it, as hardly anyone writes it that way
 RARER = 10      # times rarer than another word, for it to be taken for a misspelling of that. Two that are about as common, such
                 # as moved and loved, are two words
+LONG = 6        # letters from which two words that differ in one are more often the same word than two (_slip)
 COMMON = 0.01   # of the passages: a word in more of them is found often enough without its misspellings
 STANDS = 0.5    # from here on it counts as the word
+FORMS = 15      # other forms of a word whose language is looked at, the commonest first
+SAMPLE = 12     # passages that tell the language of a word
+SHARED = 0.7    # of the small words that the likeliest language has in a passage: another language with as many is likely too
+UNLISTED = 0.12 # of a passage's words: with fewer small words of any language, it is in one that Postgres has no list of
 SMALL = 0.25    # of its weight: a small word, such as "with". In a small archive it can be as rare as any other
 MINOR = 0.25    # of the weight of the rarest word: a word below that is neither marked nor a reason to show a message
 
@@ -45,18 +63,63 @@ class NothingTyped(ValueError):
     """There is no word in what was typed. The message says what to do."""
 
 
+class TooLong(Exception):
+    """The search was stopped after SECONDS."""
+
+
+class Busy(Exception):
+    """Too many searches at once."""
+
+
+_turns, _queue = threading.BoundedSemaphore(AT_ONCE), threading.BoundedSemaphore(AT_ONCE + WAITING)
+
+
+@contextmanager
+def turn():
+    """To be held while searching, and taken before a connection is: only a few searches work at once, as each can take a
+    processor and tens of megabytes of the database's memory. The next ones wait, and Busy is for those that wait too long or find too many waiting."""
+    if not _queue.acquire(blocking=False):
+        raise Busy
+    try:
+        if not _turns.acquire(timeout=PATIENCE):
+            raise Busy
+        try:
+            yield
+        finally:
+            _turns.release()
+    finally:
+        _queue.release()
+
+
+class _Clock:
+    """Stops a search after SECONDS: called before each query that can take long, it gives that one the time that is left."""
+
+    def __init__(self, conn):
+        self.conn, self.end = conn, time.monotonic() + SECONDS
+
+    def __call__(self) -> None:
+        left = self.end - time.monotonic()
+        if left <= 0.01:
+            raise TooLong
+        self.conn.execute("SELECT set_config('statement_timeout', %s, true)", (str(int(left * 1000)),))
+
+
 @dataclass
 class Term:
     """One of the typed words, or a letter of a run in a script without spaces, with the words that stand for it."""
-    ways: list[tuple[float, list[str]]]  # (how well, words), the best first
+    ways: list[tuple[float, list[str]]]  # (how well, words), the best first. The typed word is in the first
+    rarity: dict[int, float] = field(default_factory=dict, kw_only=True)  # of a way, when it isn't the term's own: a part of its weight
     weight: float
     passages: int = 0                    # that have one of them, at most
     quoted: bool = False                 # it stood in quotes: exactly this word has to be there
     letter: str = ""                     # it is this one letter, in a script that is indexed as pairs
     chats: list[int] = field(default_factory=list)  # with the person whose name it is
 
+    def value(self, way: int) -> float:
+        return self.ways[way][0] * self.rarity.get(way, 1.0)
+
     def worth(self, words: set[str]) -> float:
-        return next((well for well, ws in self.ways if not words.isdisjoint(ws)), 0.0)
+        return max((self.value(n) for n, (_, ws) in enumerate(self.ways) if not words.isdisjoint(ws)), default=0.0)
 
 
 @dataclass
@@ -132,10 +195,10 @@ def _off(a: str, b: str, most: int) -> int:
     return row[-1]
 
 
-def _forms(conn, word: str) -> tuple[dict[str, int], bool]:
-    """The words with the same stem in any language that Postgres has the stems of, and the same first three letters. And
-    whether this is a small word, such as "the" or "with", in one of those languages. As it can be another word elsewhere (war is
-    a small word in German), its forms are those that two languages agree on."""
+def _forms(conn, word: str) -> tuple[dict[str, tuple[int, set[str]]], bool]:
+    """The words with the same stem in any language that Postgres has the stems of, and the same first three letters, as {word:
+    (its passages, those languages)}. And whether this is a small word, such as "the" or "with", in one of the languages. As it can
+    be another word elsewhere (war is a small word in German), its forms are those that two languages agree on."""
     stems = conn.execute("""SELECT d.oid::regdictionary::text, ts_lexize(d.oid::regdictionary, %s) FROM pg_ts_dict d
                             JOIN pg_ts_template t ON t.oid = d.dicttemplate WHERE t.tmplname = 'snowball'""", (word,)).fetchall()
     small = any(stem == [] for _, stem in stems)
@@ -143,12 +206,57 @@ def _forms(conn, word: str) -> tuple[dict[str, int], bool]:
         return {}, small
     # A stem's last letter can change from one form to another, what is before it doesn't
     known = [(name, stem[0], word[:max(3, len(stem[0]) - 1)]) for name, stem in stems if stem]
-    return dict(conn.execute(
-        """SELECT s.word, s.passages FROM unnest(%s::text[], %s::text[], %s::text[]) AS k(dict, stem, start) JOIN search_words s
+    return {w: (n, {*names}) for w, n, names in conn.execute(
+        """SELECT s.word, s.passages, array_agg(k.dict) FROM unnest(%s::text[], %s::text[], %s::text[]) AS k(dict, stem, start) JOIN search_words s
                ON s.word >= k.start COLLATE "C" AND s.word < (k.start || chr(1114111)) COLLATE "C"
               AND ts_lexize(k.dict::regdictionary, s.word) = ARRAY[k.stem]
            WHERE s.word <> %s GROUP BY s.word, s.passages HAVING count(*) >= %s""",
-        ([k[0] for k in known], [k[1] for k in known], [k[2] for k in known], word, 1 + small)).fetchall()), small
+        ([k[0] for k in known], [k[1] for k in known], [k[2] for k in known], word, 1 + small))}, small
+
+
+# Letters that languages without a list of small words share with those that have one. In another script the letters tell the language
+_SHARED_SCRIPT = re.compile("[a-z\u00df-\u024f\u0400-\u052f\u1e00-\u1eff]")
+
+
+def _spoken(small: dict[str, set[str]], passage: set[str]) -> set[str] | None:
+    """The languages that a passage may be in, by the small words in it; "" is one without a list of them. None: it doesn't tell."""
+    counts = Counter(name for w in passage for name in small.get(w, ()))
+    most = max(counts.values(), default=0)
+    if len(passage) >= 20 and most < UNLISTED * len(passage):
+        return {""}
+    return {name for name, n in counts.items() if n >= SHARED * most} if most else None
+
+
+def _true_forms(conn, found: list[dict[str, tuple[int, set[str]]]]) -> set[str]:
+    """Which of the forms of some words are forms in a language that people here use them in. What two words have in common in one
+    language says nothing in another: salad and salt have the same stem in some, and not in English. So the passages with a form
+    are looked at, and the small words in them, such as "the" and "und", tell their language."""
+    asked = {w: names for forms in found for w, (_, names) in sorted(forms.items(), key=lambda f: -f[1][0])[:FORMS]}
+    true = {w for w in asked if not _SHARED_SCRIPT.search(w)}
+    asked = {w: names for w, names in asked.items() if w not in true}
+    if not asked:
+        return true
+    samples: dict[str, list[set[str]]] = {}
+    for w, words in conn.execute(
+            """SELECT k.word, tsvector_to_array(p.words) FROM unnest(%s::text[]) AS k(word)
+               CROSS JOIN LATERAL (SELECT o.words FROM passages o WHERE o.words @@ quote_literal(k.word)::tsquery LIMIT %s) p""", ([*asked], SAMPLE)):
+        samples.setdefault(w, []).append({*words})
+    short = {w for sample in samples.values() for passage in sample for w in passage if len(w) <= 5}
+    small: dict[str, set[str]] = {}
+    lists = set()
+    for name, words in conn.execute(
+            """SELECT d.name, ARRAY(SELECT w FROM unnest(%s::text[]) AS w WHERE ts_lexize(d.name::regdictionary, w) = '{}')
+               FROM (SELECT d.oid::regdictionary::text AS name FROM pg_ts_dict d JOIN pg_ts_template t ON t.oid = d.dicttemplate
+                     WHERE t.tmplname = 'snowball' AND d.dictinitoption LIKE '%%stopwords%%') d""", ([*short],)):
+        lists.add(name)
+        for w in words:
+            small.setdefault(w, set()).add(name)
+    for w, names in asked.items():
+        said = [languages for passage in samples.get(w, ()) if (languages := _spoken(small, passage - {w}))]
+        names = names & lists | ({""} if names - lists else set())
+        if any(sum(name in languages for languages in said) >= max(1, len(said) / 4) for name in names):
+            true.add(w)
+    return true
 
 
 def _alike(conn, word: str) -> dict[str, int]:
@@ -165,18 +273,42 @@ def _counts(conn, words: list[str]) -> dict[str, int]:
     return dict(conn.execute("SELECT word, passages FROM search_words WHERE word = ANY(%s)", (words,)).fetchall())
 
 
-def _term(conn, word: str, of: int) -> Term:
-    """A typed word with its other forms and spellings. One that hardly anyone writes that way is taken for what it is a
-    misspelling of, and counts as much as that."""
+def _slip(a: str, b: str) -> bool:
+    """Whether one of two words that are nearly the same is likely a slip for the other, rather than another word. In short words the
+    end makes another word (tax and taxi, casa and caso), and so does another letter in place of one (house and horse). A letter
+    that is missing, doubled or swapped is a slip in any."""
+    shared = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    if max(len(a), len(b)) - shared <= 2 and (min(len(a), len(b)) == shared or max(len(a), len(b)) - shared == 1):
+        return shared >= LONG and max(len(a), len(b)) - shared == 1
+    return min(len(a), len(b)) >= LONG or len(a) != len(b) or sorted(a) == sorted(b)
+
+
+def _term(conn, word: str, forms: dict[str, tuple[int, set[str]]], small: bool, true: set[str], of: int) -> Term:
+    """A typed word with its other forms and spellings. One that hardly anyone writes that way is taken for what it may be a
+    misspelling of. That can be several words: each counts by how rare it is itself, so "lader" finds a ladder before all that is
+    later."""
     own = _counts(conn, [word]).get(word, 0)
-    forms, small = _forms(conn, word)
-    known = own + sum(forms.values())
-    alike = {w: n for w, n in _alike(conn, word).items() if w not in forms} if known <= COMMON * of else {}
-    meant = {w: n for w, n in alike.items() if n >= RARER * known}
-    slips = {w: n for w, n in alike.items() if n * RARER <= known}
-    ways = [(1.0, [word]), (FORM, [*forms]), (MEANT, [*meant]), (SLIP, [*slips])]
-    counted = known + sum(meant.values())
-    return Term([(well, ws) for well, ws in ways if ws], _weight(counted, of) * (SMALL if small else 1), counted + sum(slips.values()))
+    good = {w: n for w, (n, _) in forms.items() if w in true}
+    known = own + sum(good.values())
+    alike = {w: n for w, n in _alike(conn, word).items() if w not in good} if known <= COMMON * of else {}
+    meant = {w: n for w, n in alike.items() if n >= RARER * known and _slip(word, w)}
+    slips = {w: n for w, n in alike.items() if n * RARER <= known and _slip(word, w) and w not in meant}
+    loose = {w: n for w, n in {**alike, **{w: n for w, (n, _) in forms.items()}}.items()
+             if w not in good and w not in meant and w not in slips and (w in forms or not _slip(word, w))}
+    most = min([known + n for n in meant.values()], default=known)
+    weight = _weight(most, of)
+    ways, rarity = [(1.0, [word]), (FORM, [*good])], {}
+    groups: dict[float, list[str]] = {}
+    for w, n in meant.items():
+        groups.setdefault(max(0.1, round(_weight(known + n, of) / weight, 1)) if weight else 1.0, []).append(w)
+    for part, ws in sorted(groups.items(), reverse=True):
+        ways.append((MEANT, ws))
+        rarity[len(ways) - 1] = part
+    ways += [(LOOSE, [*loose]), (SLIP, [*slips])]
+    kept = [(way, rarity.get(n)) for n, way in enumerate(ways) if way[1]]
+    return Term([way for way, _ in kept], weight * (SMALL if small else 1),
+                known + sum(meant.values()) + sum(loose.values()) + sum(slips.values()),
+                rarity={n: part for n, (_, part) in enumerate(kept) if part is not None})
 
 
 def _letters(conn, run: str, of: int) -> list[Term]:
@@ -197,25 +329,40 @@ def _letters(conn, run: str, of: int) -> list[Term]:
     return [*out.values()]
 
 
-def _terms(conn, phrases: list[str], loose: str, of: int) -> list[Term]:
+def _terms(conn, phrases: list[str], loose: str, of: int, clock=lambda: None) -> list[Term]:
     out: dict[tuple, Term] = {}
 
     def add(term: Term) -> None:
         out.setdefault(tuple(sorted(term.ways[0][1])), term)
 
-    for phrase in phrases:  # as it was typed, and only so
-        for run, word in search_index.runs(phrase):
-            ws = [word] if word else search_index.pairs(run)
-            counts = _counts(conn, ws)
-            for term in _letters(conn, run, of) if len(run) == 1 else [
-                    Term([(1.0, [w])], _weight(counts.get(w, 0), of) / (1 if word else len(ws)), counts.get(w, 0)) for w in ws]:
+    quoted = [*dict.fromkeys(r for phrase in phrases for r in search_index.runs(phrase))]
+    unquoted = [*dict.fromkeys(search_index.runs(loose))]
+    # A letter by itself needs a look through all the pairs
+    single = [r for r in quoted + unquoted if len(r[0]) == 1][LETTERS:]
+    quoted, unquoted = ([r for r in rs if r not in single] for rs in (quoted, unquoted))
+    parts = [*dict.fromkeys(w for run, word in quoted for w in ([word] if word else search_index.pairs(run)) if len(run) != 1)]
+    counts = _counts(conn, parts + [word for _, word in unquoted if word])
+    for run, _ in quoted:  # as it was typed, and only so
+        if len(run) == 1:
+            for term in _letters(conn, run, of):
                 term.quoted = True
                 add(term)
-    for run, word in dict.fromkeys(search_index.runs(loose)):
-        for term in [_term(conn, word, of)] if word else _letters(conn, run, of):
+    halves = {w for run, _ in quoted if len(run) > 1 for w in search_index.pairs(run)}
+    for w in parts:
+        add(Term([(1.0, [w])], _weight(counts.get(w, 0), of) / (2 if w in halves else 1), counts.get(w, 0), quoted=True))
+    words = sorted((word for _, word in unquoted if word), key=lambda w: counts.get(w, 0))[:WEIGHED]
+    found = {}
+    for word in words:
+        clock()
+        found[word] = _forms(conn, word)
+    clock()
+    true = _true_forms(conn, [forms for forms, _ in found.values()])
+    for run, word in unquoted:
+        clock()
+        for term in ([_term(conn, word, *found[word], true, of)] if word in found else []) if word else _letters(conn, run, of):
             add(term)
-    # A quoted word is always one of them, as a phrase has to be there whole
-    return sorted(out.values(), key=lambda t: (not t.quoted, -t.weight))[:max(WORDS, sum(t.quoted for t in out.values()))]
+    # Of a phrase too the rarest are enough to find it by: the whole of it is looked for in the messages
+    return sorted(out.values(), key=lambda t: (not t.quoted, -t.weight))[:WORDS]
 
 
 def _named(conn, terms: list[Term]) -> None:
@@ -274,9 +421,10 @@ class _Hit:
     of: int | None   # how many of its list fit, if that is known
 
 
-def _hits(conn, terms: list[Term], person_id: int | None) -> list[_Hit]:
+def _hits(conn, terms: list[Term], person_id: int | None, clock) -> list[_Hit]:
     """The conversations with these words, the best LOOKED of each list first, each with its best passage."""
     first, *then = _looked_at(terms)
+    clock()
     hits = _compared(conn, terms, person_id, LOOKED, *first)
     if not then:
         return hits
@@ -285,6 +433,7 @@ def _hits(conn, terms: list[Term], person_id: int | None) -> list[_Hit]:
         for h in hits:
             h.of = None  # there are more, which weren't looked at
         return hits
+    clock()
     return _compared(conn, terms, person_id, LOOKED, *then[0])
 
 
@@ -306,22 +455,22 @@ def _compared(conn, terms: list[Term], person_id: int | None, most: int | None, 
         cases = []
         if t.chats:
             params[f"c{n}"] = t.chats
-            cases.append((1.0, f"p.chat_id = ANY(%(c{n})s)"))
+            cases.append((11.0, f"p.chat_id = ANY(%(c{n})s)"))
         if n in many.values():
             params[f"b{n}"] = t.ways[0][1]
-            cases.append((1.0, f"p.id IN (SELECT id FROM b{n})"))
+            cases.append((11.0, f"p.id IN (SELECT id FROM b{n})"))
         for k, (well, ws) in enumerate(t.ways if n not in many.values() else ()):
             params[f"q{n}_{k}"] = _query(ws)
             match = f"words @@ %(q{n}_{k})s::tsquery"  # with several words it is quicker to look all passages up once
-            cases.append((well, f"p.id IN (SELECT id FROM passages WHERE {match})" if len(ws) > 16 else f"p.{match}"))
-        values.append(f"CASE {' '.join(f'WHEN {when} THEN {well}' for well, when in sorted(cases, key=lambda c: -c[0]))} ELSE 0 END AS v{n}")
-        has.append(f"v{n} >= {STANDS}")
+            cases.append((t.value(k) + 10 * (well >= STANDS), f"p.id IN (SELECT id FROM passages WHERE {match})" if len(ws) > 16 else f"p.{match}"))
+        values.append(f"CASE {' '.join(f'WHEN {when} THEN {well:.4f}' for well, when in sorted(cases, key=lambda c: -c[0]))} ELSE 0 END AS v{n}")
+        has.append(f"v{n} > 5")  # one that stands for the word has 10 more than it counts
     rows = conn.execute(
         f"""WITH {''.join(looks)}hit AS MATERIALIZED (
                 SELECT p.id, p.session_id, {', '.join(values)} FROM passages p WHERE {where}),
             valued AS (
                 SELECT id, session_id, {' AND '.join(has)} AS every,
-                       {' + '.join(f'%(w{n})s::float8 * v{n}' for n in range(len(terms)))} AS score,
+                       {' + '.join(f'%(w{n})s::float8 * (v{n} %% 10)' for n in range(len(terms)))} AS score,
                        {' + '.join(f'CASE WHEN {h} THEN %(w{n})s::float8 ELSE 0 END' for n, h in enumerate(has))} AS has FROM hit),
             best AS (SELECT DISTINCT ON (session_id) * FROM valued ORDER BY session_id, every DESC, score DESC, id),
             listed AS (
@@ -388,15 +537,22 @@ _TEXTS = """SELECT g.id, m.body FROM passages g
       AND NOT EXISTS (SELECT 1 FROM persons w WHERE w.id = m.sender_person_id AND (w.excluded OR w.forgotten_at IS NOT NULL))"""
 
 
-def _quoted(conn, hits: list[_Hit], phrases: list[str]) -> tuple[list[_Hit], bool]:
+def _quoted(conn, hits: list[_Hit], phrases: list[str], clock) -> tuple[list[_Hit], bool]:
     """Those of the conversations in which each phrase is in a message, a phrase as it was typed but for capitals, accents and
-    what stands between the words. Reads until a list is full. And whether all were looked at."""
+    what stands between the words. Reads until a list is full, or the time is over and there is something to show. And whether all
+    were looked at."""
     wanted = [_units(p) for p in phrases]
     pattern = _pattern(wanted)
     out, whole = [], True
     for first in (True, False):
         todo, kept = [h for h in hits if h.first == first], []
         while todo and len(kept) <= MOST:
+            try:
+                clock()
+            except TooLong:
+                if not out and not kept:
+                    raise
+                break
             now, todo = todo[:500], todo[500:]
             left = {h.passage_id: {*range(len(wanted))} for h in now}
             for passage, body in conn.execute(_TEXTS, {"ids": [*left], "pattern": pattern}):
@@ -483,30 +639,41 @@ def _conversations(conn, hits: list[_Hit], terms: list[Term], phrases: list[str]
 def find(conn, typed: str, person_id: int | None = None, names: bool = True) -> dict[str, Found]:
     """What is found, as {"theirs": the conversations with the person that was chosen, "others": all the rest}, or only
     "others" without one. names: whether a typed name brings up the conversations with that person. NothingTyped when there is no
-    word in it."""
-    phrases, loose = _apart(typed[:LONGEST])
+    word in it, TooLong when it takes more than SECONDS. To be called in a turn()."""
+    try:
+        return _find(conn, typed[:LONGEST], person_id, names)
+    except psycopg.errors.QueryCanceled:
+        raise TooLong from None
+
+
+def _find(conn, typed: str, person_id: int | None, names: bool) -> dict[str, Found]:
+    phrases, loose = _apart(typed)
     # Until the transaction ends. Postgres can't tell how many passages have some words, as it keeps no statistics of them, and
     # would read the whole table where the index has the answer at once
-    conn.execute("SELECT set_config('jit', 'off', true), set_config('work_mem', '32MB', true), set_config('enable_seqscan', 'off', true)")
+    conn.execute("SELECT set_config('jit', 'off', true), set_config('work_mem', '16MB', true), set_config('enable_seqscan', 'off', true)")
+    clock = _Clock(conn)
+    clock()
     of = conn.execute("SELECT count(*) FROM passages").fetchone()[0]
-    terms = _terms(conn, phrases, loose, of)
+    terms = _terms(conn, phrases, loose, of, clock)
     if not terms:
         raise NothingTyped("Type at least one word or number.")
     if names:
         _named(conn, terms)
     whole = True
     if phrases:
-        hits, whole = _quoted(conn, _compared(conn, terms, person_id, None, [t for t in terms if t.quoted], True), phrases)
+        clock()
+        hits, whole = _quoted(conn, _compared(conn, terms, person_id, None, [t for t in terms if t.quoted], True), phrases, clock)
         for h in hits:
             h.fits = True
         if not hits:  # nobody wrote it so: the closest are those with its words, in any form
-            terms = _terms(conn, [], typed[:LONGEST], of)
+            terms = _terms(conn, [], typed, of, clock)
             if names:
                 _named(conn, terms)
     if not phrases or not hits:
-        hits = _hits(conn, terms, person_id)
+        hits = _hits(conn, terms, person_id, clock)
         for h in hits if phrases else ():
             h.fits = h.every = False
+    clock()
     out = {}
     for name, first in (("theirs", True), ("others", False)):
         if first and person_id is None:
@@ -521,19 +688,20 @@ def covered(conn) -> Covered:
     """How many messages a search looks at, of those there are, and what is left out. A photo without words counts, and
     nothing is found by it."""
     done = search_index._DONE
-    ready, messages = conn.execute(
-        f"""SELECT coalesce(sum(s.message_count) FILTER (WHERE {done}), 0)::bigint, coalesce(sum(s.message_count), 0)::bigint
-            {search_index._FROM}""").fetchone()
-    chats_out, people_out, theirs = conn.execute(
-        f"""WITH away AS MATERIALIZED (
-                SELECT m.sender_person_id AS person, count(*) AS n FROM messages m JOIN chats ch ON ch.id = m.chat_id
+    ready, messages, chats_out, people_out = conn.execute(
+        f"""WITH away AS MATERIALIZED (  -- what people who are kept out wrote in groups: in no figure
+                SELECT m.sender_person_id AS person, m.chat_id, m.sent_at FROM messages m JOIN chats ch ON ch.id = m.chat_id
                 LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                 WHERE m.sender_person_id IN (SELECT id FROM persons WHERE excluded OR forgotten_at IS NOT NULL)
-                  AND coalesce(m.media_type, '') <> 'service' AND {eligible.CONVERSATION} GROUP BY 1)
-            SELECT (SELECT count(*) FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                  AND coalesce(m.media_type, '') <> 'service' AND {eligible.CONVERSATION}),
+            counted AS (
+                SELECT s.message_count, {done} IS TRUE AS done, (
+                    SELECT count(*) FROM away a WHERE a.chat_id = s.chat_id AND a.sent_at BETWEEN s.started_at AND s.ended_at) AS theirs
+                {search_index._FROM})
+            SELECT coalesce(sum(message_count - theirs) FILTER (WHERE done), 0)::bigint, coalesce(sum(message_count - theirs), 0)::bigint,
+                   (SELECT count(*) FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                      WHERE NOT {eligible.CONVERSATION} AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)),
-                   (SELECT count(*) FROM away), (SELECT coalesce(sum(n), 0)::bigint FROM away)""").fetchone()
+                   (SELECT count(DISTINCT person) FROM away) FROM counted""").fetchone()
     coming = not readiness.demo() and conn.execute("""SELECT EXISTS (SELECT 1 FROM jobs WHERE type = 'post_import' AND status IN ('pending', 'running'))
                                  OR EXISTS (SELECT 1 FROM imports WHERE status = 'running')""").fetchone()[0]
-    messages -= theirs
-    return Covered(messages, min(ready, messages), chats_out, people_out, coming)
+    return Covered(messages, ready, chats_out, people_out, coming)

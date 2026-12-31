@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="{{ asset('tealeaves.css') }}">
 <script src="{{ asset('htmx.min.js') }}"></script>
 <script src="{{ asset('copy.js') }}" defer></script>
-<script src="{{ asset('session.js') }}"></script>
+<script src="{{ asset('session.js') }}" data-account="{{ request.state.account.id if request.state.account }}"></script>
 </head><body{% if request.state.account and request.state.account.access == 'user' %} class="read-only"{% endif %}>
 <a class="skip" href="#main">Skip to the page</a>
 {% set here = request.url.path %}

@@ -26,19 +26,25 @@ def _people(conn, chosen: int | None) -> list[tuple[int, str]]:
             ORDER BY lower(w.display_name), w.id""", (db.me_person_id(conn), chosen)).fetchall()
 
 
-def _page(request: Request, typed: str | None = None, person: str = "", status: int = 200):
-    problem, lists = None, None
+BUSY = "Other searches are still running. Try again in a moment."
+TOO_LONG = "This search took too long. Try fewer words, or less common ones."
+
+
+def _page(request: Request, typed: str | None = None, person: str = "", problem: str | None = None, status: int = 200):
+    lists = None
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
         chosen = _int_or_none(person)
         people = _people(conn, chosen)
         name = dict(people).get(chosen)  # nobody, for someone who is kept out or forgotten since the page was opened
         covered = search.covered(conn)
-        if typed is not None:
+        if typed is not None and not problem:
             try:
                 lists = search.find(conn, typed, chosen if name else None)
             except search.NothingTyped as e:
                 problem, status = str(e), 422
+            except search.TooLong:
+                problem, status = TOO_LONG, 503
     for found in (lists or {}).values():
         for c in found.conversations:
             c.started_at = c.started_at.astimezone(tz)
@@ -47,8 +53,7 @@ def _page(request: Request, typed: str | None = None, person: str = "", status: 
     page = render(request, "search.html", typed=typed or "", people=people, chosen=chosen if name else None, their_name=name,
                   covered=covered, lists=lists, problem=problem)
     page.status_code = status
-    if typed is not None:
-        page.headers["Cache-Control"] = "no-store"
+    page.headers["Cache-Control"] = "no-store"  # also of the empty page, which search.js fills in
     return page
 
 
@@ -59,4 +64,9 @@ def search_page(request: Request):
 
 @router.post("/search", response_class=HTMLResponse)
 def search_now(request: Request, q: str = Form(""), person: str = Form("")):
-    return _page(request, q[:search.LONGEST], person)
+    q = q[:search.LONGEST]
+    try:
+        with search.turn():  # before a connection is taken
+            return _page(request, q, person)
+    except search.Busy:
+        return _page(request, q, person, BUSY, 503)

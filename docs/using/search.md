@@ -25,7 +25,7 @@ from the message, in one-to-one conversations.
 | You type | It also finds |
 |---|---|
 | A word in one form, such as `moved` | Its other forms, such as "moving", in about 30 languages |
-| A misspelt word, such as `dentsit` | The word you probably meant |
+| A misspelt word, such as `dentsit` | The words you may have meant, the rarest first |
 | Several words | Conversations with most of them, when none has them all |
 | `"see you at the red boat"`, in quotes | Only these words in this order, in one message |
 | A person's name and a word | Your one-to-one conversations with them, though the name is in no message |
@@ -71,7 +71,7 @@ be searched so far.
 ## What happens to what you type
 
 Your words go to your own server only. They are not in the page's address, so your browser's history doesn't have them, and
-no log does. The tab keeps your last search until you close it or sign out, so that **Back** brings the results again.
+no log does, as long as you don't turn on Postgres' own log of slow queries. The tab keeps your last search until you close it, sign out or someone else signs in, so that **Back** brings the results again.
 
 ## How far to trust it
 
@@ -85,6 +85,6 @@ a good one.
 ## What it can't do yet
 
 Search goes by words and not by meaning: `film` doesn't find "movie". You can't limit it to some dates. Of a text with many
-words, it uses the 12 rarest.
+words, it uses the 12 rarest. A search that takes longer than 3 seconds is stopped.
 
 **Next:** [Ask](ask.md) in detail, or [how conversations are split](conversations.md#what-a-conversation-is).

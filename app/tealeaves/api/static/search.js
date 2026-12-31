@@ -1,5 +1,5 @@
 /* Coming back to what a search found (#295). What was typed is in no address, so the browser can't open the page again by
-   itself: this tab keeps the last search, until it is closed or you sign out (session.js), and searches again after Back or a
+   itself: this tab keeps the last search, until it is closed, you sign out or someone else signs in (session.js), and searches again after Back or a
    reload. Without this script the browser asks whether to send the form again. */
 (() => {
   const KEY = "tl-search";
@@ -37,5 +37,4 @@
     const last = read();
     if (last && found()) keep({ ...last, top: scrollY });
   });
-  addEventListener("pageshow", (e) => { if (e.persisted && found() && !read()) location.reload(); });  // signed out since
 })();

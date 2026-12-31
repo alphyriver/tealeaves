@@ -57,12 +57,42 @@ class Search(Checks):
         p.keyboard.press("Enter")
         opened.settle(p)
         self.check("from a person's page it starts with them",
-                   p.locator("#search h2").all_inner_texts() == ["With Mei Ling Tan", "Also found with other people"]
+                   p.locator("#search h2").all_inner_texts() == ["With Mei Ling Tan", "With other people"]
                    and p.locator("#search-person option:checked").inner_text() == "Mei Ling Tan", p.locator("#search h2").all_inner_texts())
         self.check("this tab keeps the search", TYPED in (p.evaluate(KEPT) or ""), p.evaluate(KEPT))
         p.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
         self.check("and forgets it once signed out", p.evaluate(KEPT) is None, p.evaluate(KEPT))
         p.context.close()
+
+    def someone_else(self) -> None:
+        """Another account in the same tab, after signing out and after a session that ended by itself."""
+        for ends in ("itself", "the button"):
+            p = self.page("desktop", "/search", reduced_motion="reduce")
+            p.locator("#search-q").fill(TYPED)
+            p.keyboard.press("Enter")
+            opened.settle(p)
+            opened.again(p)  # so that the address is of a page that the browser could keep
+            self.until(p, "!!document.querySelector('.found mark')")
+            p.get_by_role("link", name="People", exact=False).first.click()
+            opened.settle(p)
+            if ends == "the button":
+                p.locator(".sign-out button").first.click()
+            else:
+                p.context.clear_cookies()
+                p.get_by_role("link", name="Overview").first.click()
+            opened.settle(p)
+            self.check(f"ended by {ends}, the sign-in page finds nothing kept", "/sign-in" in p.url and p.evaluate("sessionStorage.length") == 0, p.url)
+            p.context.add_cookies([{"name": "tl_session", "value": self.other, "url": f"http://127.0.0.1:{self.port}"}])
+            self.go(p, "/search")
+            shown = []
+            for _ in range(5):
+                p.evaluate("() => { setTimeout(() => history.back(), 0); }")
+                p.wait_for_timeout(700)
+                if p.url == "about:blank":
+                    break
+                shown.append(TYPED in p.content() or p.locator("mark").count() > 0 or "Signed in as admin" in p.locator("body").inner_text())
+            self.check(f"ended by {ends}, Back shows another account nothing of it", len(shown) >= 2 and not any(shown), shown)
+            p.context.close()
 
     def plain(self) -> None:
         p = self.page("phone", "/search", java_script_enabled=False)
@@ -84,9 +114,10 @@ def main(argv=None) -> int:
 
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(ignore_default_args=["--disable-back-forward-cache"])  # as everyone has it
         c = Search(browser, seeded, port, sessions["admin"], out)
-        for where, run in (("desktop", c.with_scripts), ("no script", c.plain)):
+        c.other = sessions["user"]
+        for where, run in (("desktop", c.with_scripts), ("no script", c.plain), ("another account", c.someone_else)):  # the last ends the session
             c.where = where
             run()
         browser.close()

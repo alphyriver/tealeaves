@@ -33,7 +33,7 @@
 {% if lists %}
 {% if 'theirs' in lists %}
 <section aria-labelledby="with-them"><h2 id="with-them">With {{ their_name }}</h2>{{ listed(lists.theirs) }}</section>
-<section aria-labelledby="with-others"><h2 id="with-others">Also found with other people</h2>{{ listed(lists.others) }}</section>
+<section aria-labelledby="with-others"><h2 id="with-others">With other people</h2>{{ listed(lists.others) }}</section>
 {% else %}<section aria-labelledby="with-anyone"><h2 id="with-anyone">Conversations</h2>{{ listed(lists.others) }}</section>{% endif %}
 {% endif %}
 {% else %}
