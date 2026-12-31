@@ -8,7 +8,7 @@ Database tests need DATABASE_URL (see conftest.py) and are skipped without it; t
 import io
 import os
 import zipfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -169,12 +169,12 @@ def test_a_new_zipped_export_passes_and_an_unknown_file_kind_does_not(conn, tmp_
 def test_give_and_take_leaves_out_rows_with_nothing_on_either_side(conn):
     from tealeaves.api import figures
     pid = conn.execute("INSERT INTO persons (display_name) VALUES ('Ola') RETURNING id").fetchone()[0]
-    month = date.today().replace(day=1)
+    month = datetime.now(timezone.utc).date().replace(day=1)
     for metric, value in (("messages.sent", 12), ("messages.received", 8), ("questions.sent", 0),
                           ("questions.received", 0)):
         conn.execute("""INSERT INTO metric_rollups (person_id, scope, period, period_start, metric, value)
                         VALUES (%s, 'person', 'month', %s, %s, %s)""", (pid, month, metric, value))
-    rows = figures.give_and_take(conn, pid, date.today())
+    rows = figures.give_and_take(conn, pid, datetime.now(timezone.utc).date())
     assert [r["label"] for r in rows] == ["Messages"]
     assert rows[0] == {"label": "Messages", "you": "12", "them": "8", "you_w": 100, "them_w": 67}
 

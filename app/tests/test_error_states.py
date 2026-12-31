@@ -326,7 +326,7 @@ def test_a_used_up_budget_says_what_waits_and_until_when(conn, secrets):
     cfg.set_ui_setting(conn, "analysis.routes.person_labels", "outside")
     conn.commit()
     page = _flat(_client().get("/requests").text)
-    first = (datetime.now().replace(day=1) + timedelta(days=32)).replace(day=1)
+    first = (datetime.now(timezone.utc).replace(day=1) + timedelta(days=32)).replace(day=1)
     assert ("This month's outside model budget is used up. How someone comes across (2 requests) wait until the budget "
             f"resets on {first:%-d %b}.") in page
     assert "Raise the budget" in page

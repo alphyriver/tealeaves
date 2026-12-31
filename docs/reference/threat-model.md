@@ -51,7 +51,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
     - each address may present 20 wrong or missing tokens in 15 minutes, then waits (#211);
     - `MCP_TRUSTED_PROXIES` makes that address the client's behind a proxy.
 - **Records.** Every call is recorded with its token, refused and failed calls too.
-- **What it sends:** names and identifiers become stand-ins, and every response is written to the outbound log.
+- **What it sends:** the names and identifiers the app finds become stand-ins, and every response is written to the outbound log.
 
 ### Grafana
 
