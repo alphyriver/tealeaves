@@ -12,6 +12,7 @@ that would overflow. Should the server refuse one all the same, that is a Prompt
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 
 from ..llm import OUTSIDE_CONTEXT_TOKENS, DEFAULT_CONTEXT_TOKENS, PromptTooLong, estimate_tokens
 
@@ -28,13 +29,15 @@ class Budget:
     """The token budget of one kind of call, and a cached counter for the text packed into it."""
 
     def __init__(self, llm, route: str, job_type: str, system: str, models: tuple[str, ...] | None = None,
-                 counts: dict[str, int] | None = None):
+                 counts: dict[str, int] | None = None, as_sent: Callable[[str], str] | None = None):
         """models: the aliases the prompt will go to, when not just the route's usual model; the budget is the
         smallest of their windows, so each reads the same input (the bake-off's two models, #187). Text is counted
         with the first of them: counting with each in turn would make a GPU that holds one model at a time swap
         models on every count, and the margin covers the difference between their tokenizers (#186).
         counts: what the same job counted before for this route. A prompt keeps the count it was packed with, so it
-        isn't refused when the model server stops counting and the estimate is higher (#480)."""
+        isn't refused when the model server stops counting and the estimate is higher (#480).
+        as_sent: gives a text about as long as it goes out, when it isn't sent as it is packed: [NAME_12] is longer than most
+        words that it stands for (#575)."""
         self.llm, self.route, self.job_type = llm, route, job_type
         self._cache = {} if counts is None else counts
         self.model = models[0] if models else None  # counted with the route's usual model when None
@@ -47,10 +50,14 @@ class Budget:
                                                              else DEFAULT_CONTEXT_TOKENS)
         self._counter = getattr(llm, "count_tokens", None)
         self.answer = ANSWER_TOKENS.get(job_type, DEFAULT_ANSWER)
+        self._as_sent = None
         self.system = self.count(system)
+        self._as_sent = as_sent
         self.tokens = self.context - self.system - self.answer - int(self.context * MARGIN) - TEMPLATE_TOKENS
 
     def count(self, text: str) -> int:
+        if self._as_sent:
+            text = self._as_sent(text)
         key = hashlib.sha1(text.encode()).hexdigest()
         if key not in self._cache:
             if not self._counter:

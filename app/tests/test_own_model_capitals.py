@@ -3,6 +3,7 @@ model isn't known to be on your network (#575). Zorbina and Quellmark are invent
 Needs DATABASE_URL (see conftest.py)."""
 import json
 import re
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -110,6 +111,7 @@ def test_a_stand_in_that_somebody_typed_isnt_taken_for_the_checks_own(conn, plac
 @needs_db
 @pytest.mark.parametrize("where", PLACES)
 def test_nothing_is_sent_when_the_check_cant_run(conn, place, monkeypatch, where):
+    from tealeaves.analysis import llm_jobs
     _seed(conn, name="Ana")
     llm = Echo()
 
@@ -118,6 +120,7 @@ def test_nothing_is_sent_when_the_check_cant_run(conn, place, monkeypatch, where
     ctx = _ctx(conn, llm=llm)
     ctx.run("session_summary", "", "Zorbina called", [])  # at home it isn't needed
     assert llm.sent == [["", "Zorbina called"]]
+    llm_jobs._prompt_words()  # reads them once: it goes by the same check
     monkeypatch.setattr(anonymiser, "caps_spans", broken)
     place[0] = where
     with pytest.raises(RuntimeError, match="no list of words"):
@@ -132,3 +135,90 @@ def test_on_your_network_the_text_is_as_before(conn, place, own_reads, sent):
     llm = Echo()
     res, _route, _model = _ctx(conn, llm=llm, c=_cfg(analysis__own_model_reads=own_reads)).run("session_summary", "", "Ana met Zorbina", [])
     assert re.sub(r"Person_\d+", "Person_001", llm.sent[0][1]) == sent and res["summary"] == "Ana met Zorbina"
+
+
+@needs_db
+@pytest.mark.parametrize("where", PLACES)
+def test_a_saved_follow_up_isnt_taken_for_the_apps_own_words(conn, place, where):
+    """The model gets the follow-ups after its instructions, whose words stay as they are."""
+    from test_follow_ups import NOW, TABLE, _chat, _checks, _have_read, _model, _run, _saved
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, ["Zorbina was here", "nice"])])
+    _saved(conn, pid, text="Pay zorbina and Mark back for Quellmark")
+    _have_read(conn, NOW - timedelta(days=5))
+    at_home, away = _model(), _model()
+    _run(conn, pid, at_home)
+    conn.execute("DELETE FROM follow_up_reads WHERE message_id IN (SELECT id FROM messages WHERE sent_at > %s)", (NOW - timedelta(days=5),))
+    conn.execute("DELETE FROM follow_up_read_to")
+    place[0] = where
+    _run(conn, pid, away)
+    [whole], [sent] = _checks(at_home), _checks(away)
+    whole, (system, user) = whole["messages"][0]["content"], (m["content"] for m in sent["messages"])
+    assert "): Pay zorbina and Mark back for Quellmark" in whole
+    instructions, saved = system.split("Follow-ups:\n")
+    assert not re.search("zorbina|mark", saved + user, re.IGNORECASE) and re.search(r"\): Pay \[NAME_\d+\] and \[NAME_\d+\] back for \[NAME_", saved)
+    assert "[NAME" not in instructions and len(instructions) > 500
+    assert instructions.endswith(".\n\n") and whole.split("Follow-ups:\n")[0].endswith(".\n\n")
+
+
+@needs_db
+@pytest.mark.parametrize("where", PLACES)
+def test_the_names_of_topics_are_checked_though_the_app_wrote_them_in_small_letters(conn, place, monkeypatch, where):
+    import test_topic_groups as groups
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid = _seed(conn, sessions=5)
+    _summarise(conn, chat_id)
+    names = ["zorbina calls", "zorbina's trips", "a little zorbina", "work", "office", "travel"]
+    monkeypatch.setattr(groups, "NAMES", names)
+    monkeypatch.setattr(groups, "AXIS", dict(zip(names, groups.AXIS.values(), strict=True)))
+    llm = groups.GroupingLLM(lambda lines: {"name": lines[0]})
+    place[0] = where
+    llm_jobs.job_topics(_ctx(conn, llm=llm, c=_cfg(analysis__topics_max=3)), {"person_id": pid})
+    assert sorted(llm.named[0]) == ["A little [NAME_1]", "[NAME_1] Calls", "[NAME_1]'s Trips"] and llm.named[1] == ["Office", "Work"]
+    found = set(groups._topics(conn, pid))
+    assert not [n for n in found if "[name" in n] and any("zorbina" in n for n in found)
+
+
+@needs_db
+@pytest.mark.parametrize("where", PLACES)
+def test_each_request_of_a_job_comes_out_as_it_would_alone(conn, place, where):
+    """In another language many ordinary words aren't known, and one with a capital must not take them from every
+    conversation after it."""
+    _seed(conn, name="Ana")
+    place[0], llm = where, Echo()
+    ctx = _ctx(conn, llm=llm)
+    for said in ("nanti makan kat rumah", "Nanti jumpa. Rumah dia", "nanti makan kat rumah"):
+        ctx.run("session_summary", "", said, [])
+    assert [user for _system, user in llm.sent] == ["nanti makan kat rumah", "[NAME_1] jumpa. [NAME_2] dia", "nanti makan kat rumah"]
+
+
+GERMAN = " ".join(["Der Hund frisst Knochen im Garten hinter dem Haus."] * 700)
+
+
+@needs_db
+def test_a_text_is_packed_as_long_as_it_goes_out(conn, place):
+    """[NAME_12] is longer than most words that it stands for, and German writes every noun with a capital."""
+    from tealeaves.analysis import budget, llm_jobs
+    from tealeaves.llm import estimate_tokens
+    chat_id, _pid = _seed(conn, sessions=1, name="Ana", body_me=GERMAN, body_them="ja")
+    llm = Echo()
+    place[0] = "outside"
+    ctx = _ctx(conn, llm=llm)
+    llm_jobs.job_session_summary(ctx, {"chat_id": chat_id})
+    [(system, user)] = llm.sent
+    room = budget.Budget(llm, "local", "session_summary", system).tokens
+    assert "[NAME_2] frisst" in user and 0.8 * room < estimate_tokens(user) <= room
+    count = [_ctx(conn, llm=llm).budget("session_summary", "").count("Hund") for place[0] in ("outside", "lan")]
+    assert count == [estimate_tokens("[NAME_12]"), estimate_tokens("Hund")]
+
+
+@needs_db
+def test_a_text_packed_for_home_isnt_sent_when_it_is_too_long_with_stand_ins(conn, wire):  # noqa: F811
+    from tealeaves.llm import PromptTooLong
+    _seed(conn, name="Ana")
+    ctx = _llm_ctx(conn)
+    fits = ctx.budget("session_summary", "")
+    text = GERMAN[:next(n for n in range(len(GERMAN), 0, -500) if fits.fits(GERMAN[:n]))]
+    wire.at["local-reader"] = AWAY
+    with pytest.raises(PromptTooLong, match="it was not sent"):
+        ctx.run("session_summary", "", text, [])
+    assert not wire.prompts()

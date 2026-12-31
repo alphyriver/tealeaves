@@ -50,8 +50,12 @@ def test_own_model_on_stand_ins_reads_and_records_them():
     from tealeaves.analysis import llm_jobs
 
     class Anon:
-        def pseudonymise(self, payload, purpose, sweep=None, numbered=False, leaves=False, transcripts=frozenset()):
+        def new_request(self):
+            pass
+
+        def pseudonymise(self, payload, purpose, sweep=None, caps=False, own=None, numbered=False, leaves=False, transcripts=frozenset()):
             self.call = (purpose, sweep, leaves)
+            assert not caps  # it is on your network
             return SimpleNamespace(payload={k: v.replace("Ana", "Person_001") for k, v in payload.items()},
                                    put_back=lambda text: text)
 
