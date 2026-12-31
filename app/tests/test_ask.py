@@ -292,7 +292,7 @@ def test_the_budget_limits_how_many_summaries_go_in(conn, chat):
     ctx = _ctx(conn, llm=AskLLM())
     real = ctx.budget
 
-    def tight(job_type, system, kind=None):
+    def tight(job_type, system, kind=None, place=None):
         bud = real(job_type, system, kind)
         bud.tokens = bud.count("Question: about 3\n\nConversations:\n") + 40   # room for one summary
         return bud
