@@ -624,11 +624,11 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
                      priority=model_switch.PRIORITY if again else 55)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if not goes_on:
+        jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)  # first, as whoever keeps a chat out does
         if chat[0] == "direct" and chat[1]:
             for t in ("open_loops", "topics", "person_labels"):
                 jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=model_switch.READ_PRIORITY if again else 60)
         jobs.enqueue(ctx.conn, "self_profile", {}, priority=model_switch.PROFILE_PRIORITY if again else 80, delay_seconds=300)
-        jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
     out = {"chat_id": chat_id, "summarised": done, "pending_before": pending_before,
            "read": _add_up(read_before, read_totals(reads))}
     if out["read"]["in_part"]:

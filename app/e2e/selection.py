@@ -12,6 +12,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from e2e import opened
 from e2e.motion import Checks, _sql
 from e2e.screenshots import WIDTHS, start
 
@@ -123,14 +124,14 @@ class Selection(Checks):
         self.check("someone found by another search joins it", self.count(p) == "2 selected, 1 not on this page", self.count(p))
         self.go(p, "/people?page=2")
         self.check("so does another page of the list", self.count(p) == "2 selected, 2 not on this page", self.count(p))
-        p.go_back(wait_until="networkidle")
-        p.reload(wait_until="networkidle")
+        opened.back(p)
+        opened.again(p)
         self.check("a reload keeps it", self.count(p) == "2 selected, 1 not on this page"
                    and p.locator(f"{BOX}:checked").count() == 1, self.count(p))
-        p.goto(f"http://127.0.0.1:{self.port}/people?tracked=all", wait_until="networkidle")
+        self.go(p, "/people?tracked=all")
         self.check("so do the tracked people", self.count(p) == "2 selected, 2 not on this page", self.count(p))
-        p.go_back(wait_until="networkidle")
-        p.go_back(wait_until="networkidle")
+        opened.back(p)
+        opened.back(p)
         self.check("Back shows both selected again", self.count(p) == "2 selected"
                    and p.locator(f"{BOX}:checked").count() == 2, (p.url, self.count(p)))
         stored = p.evaluate("JSON.stringify({...sessionStorage})")
@@ -144,7 +145,7 @@ class Selection(Checks):
         p.get_by_role("link", name="Cancel").click()
         p.wait_for_url("**/people")
         self.check("Cancel comes back with both still selected", self.count(p) == "2 selected", self.count(p))
-        other = p.context.new_page()
+        other = opened.follow(p.context.new_page())
         self.go(other, "/people")
         self.check("another tab starts with nobody selected", self.count(other) == "", self.count(other))
         p.context.close()
@@ -179,7 +180,7 @@ class Selection(Checks):
         self.check("the list comes back as it was, with nobody selected", "sort=name" in p.url and self.count(p) == "", p.url)
         self.shot(p, f"done-{width}")
         self.boxes(p).first.check()
-        p.reload(wait_until="networkidle")
+        opened.again(p)
         self.check("reloading that page keeps a new selection", self.count(p) == "1 selected", self.count(p))
         p.locator("[data-clear]").click()
 
