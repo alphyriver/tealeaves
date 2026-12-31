@@ -130,15 +130,17 @@ def _reader(place: str | None) -> None:
     gate._forget_place()  # an answer is remembered for a minute, and the page before may have had another
 
 
-def _maybe_outside(on: bool) -> None:
-    """Your own model may have read names at an outside address before the update to #464 (#552)."""
+def _maybe_outside(on: bool, search: bool) -> None:
+    """Your own model may have read names at an outside address before the update to #464 (#552), or the search model
+    before #408 (#572)."""
     from tealeaves import config as cfg
     from tealeaves import db
     from tealeaves.privacy import gate
     with db.tx() as conn:
-        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.MAYBE_OUTSIDE_KEY}",))
-        if on:
-            cfg.set_state(conn, gate.MAYBE_OUTSIDE_KEY, {"local-reader": clock.time()})
+        for key, alias, wanted in ((gate.MAYBE_OUTSIDE_KEY, "local-reader", on), (gate.SEARCH_MAYBE_KEY, "local-embed", search)):
+            conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{key}",))
+            if wanted:
+                cfg.set_state(conn, key, {alias: clock.time()})
 
 
 def _own_reads(what: str | None) -> None:
@@ -1053,6 +1055,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-not-yours", "/chats/not-yours", {"not_yours": True}),  # someone else's chat with a contact of yours (#668)
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
+        ("chat-delete-maybe-search", f"/chats/{chat}/delete", {"maybe_search": True}),  # the search model alone (#572)
         ("person-merged", f"/people/{mei}", {"merged": True, "open": "[data-key=merges] > summary"}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
@@ -1314,7 +1317,8 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     when("own_reads", _own_reads, None)
     when("your_names", _your_names, None)
-    when("maybe_outside", _maybe_outside)
+    if all_of_it or {"maybe_outside", "maybe_search"} & setup.keys():
+        _maybe_outside(setup.get("maybe_outside", False), setup.get("maybe_search", False))
     when("embedding", _embedding, None)
     when("unchecked", _unchecked)
     when("read_in_part", lambda on: _read_in_part(seeded, on))
