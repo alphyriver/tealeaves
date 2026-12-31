@@ -1084,7 +1084,8 @@ def test_a_forgotten_name_is_left_out_and_the_page_says_so(conn, load, known, th
     before = _mine(conn)
     iid = load(theirs, names=["sam"] if theirs[0] == ARI else ["Sam"])
     assert _mine(conn) == before and _asked(conn, iid) is None and _handle(conn, "name:Sam") is None
-    assert _one(conn, "SELECT count(*) FROM messages WHERE import_id = %s", iid) == len(theirs[1]) - 1
+    whole_chat = known and theirs[0] == ARI  # a chat of the account that you forgot stays out whole (#668)
+    assert _one(conn, "SELECT count(*) FROM messages WHERE import_id = %s", iid) == (0 if whole_chat else len(theirs[1]) - 1)
     assert _one(conn, "SELECT count(*) FROM persons WHERE display_name = 'Sam'") == 0
     said = _text(f"/import/history/{iid}")
     assert "Someone you forgot wrote in this export" in said and "upload a JSON export" in said and "add your name" not in said

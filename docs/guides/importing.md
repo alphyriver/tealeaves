@@ -64,6 +64,7 @@ chats here, each with its own messages (#668). Large groups and channels have on
 - **A small group** that two accounts are in has the same messages twice. Your own copy counts. A second account of yours adds
     no second copy, and the import's page says so.
 - **Delete** with "Keep it out of future imports" holds for that account's chat. Deleting someone else's never stops yours.
+    The copy of a small group that counts keeps every copy of yours out. The one that doesn't count keeps only itself out.
 
 An export of one chat doesn't always say whose it is. Then the times decide: where the messages that both have were sent at
 the same moments, it is the same chat. Where they have none in common, the messages go into the chat that is there, and the

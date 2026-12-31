@@ -238,7 +238,7 @@ def include_deleted_chat(chat_id: int, place: CameFrom):
             conn.execute(
                 """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
                    WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
-            chat_accounts.settle(conn, db.me_person_id(conn), [chat_id])
+            chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
     return _chats_back(place | {"show": "out"}, msg="Included again. The next import that has this chat brings it back.")
 
 

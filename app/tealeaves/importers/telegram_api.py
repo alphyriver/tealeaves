@@ -383,21 +383,21 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
            WHERE nth <= %s OR nth %% greatest(every / %s, 1) = 0 GROUP BY n ORDER BY n""",
         (unsure, PEEK // 3, PEEK // 3))][-100:]
     conn.commit()  # nothing is held while Telegram answers
-    sent, span = {}, None
+    sent, ends = {}, None
     while numbers:
         try:
             sent = {str(m.id): m.date for m in await client.get_messages(ent, ids=numbers) if m}
             if not sent and (oldest := [m for m in await client.get_messages(ent, limit=1, reverse=True) if m]):
-                span = (oldest[0].date, datetime.now(timezone.utc))
+                ends = (oldest[0].id, oldest[0].date), (chat_accounts.LAST, datetime.now(timezone.utc))
             break
         except FloodWaitError as e:
             await _wait_out_flood(conn, e.seconds)
-    place = _decide(conn, base, whose, sent, span)
+    place = _decide(conn, base, whose, sent, ends)
     conn.commit()
     return place
 
 
-def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, span: tuple | None) -> chat_accounts.Place:
+def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, ends: tuple | None) -> chat_accounts.Place:
     """What an import does as it stores a chat (common.write_chats), before there is a message to store."""
     pid = base.platform_chat_id
     chat_store.hold_people(conn)
@@ -405,7 +405,7 @@ def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, span
     chat_store.hold_rows(conn, [r[0] for r in conn.execute(
         "SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %s", (pid,))])
     chat_store.hold_words(conn)  # what doesn't count any more leaves the index of words
-    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, db.me_person_id(conn), sent, span=span)
+    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, db.me_person_id(conn), sent, ends=ends)
     if place.changed:
         chat_store.requeue(conn, place.changed, classify=True)
     return place

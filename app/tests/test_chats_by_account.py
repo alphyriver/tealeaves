@@ -628,6 +628,111 @@ def test_a_chat_that_never_counted_holds_no_result_back(conn, load):
     assert _one(conn, held) is True
 
 
+def test_a_pull_takes_no_chat_whose_numbers_are_in_another_order_than_yours(conn, load, pull):
+    """Robin's messages were sent before yours, and have higher numbers: no account gives them out like that."""
+    _strangers(conn, load, 1000)
+    yours = _msgs((ME, ARI), MINE, day=5)
+    assert pull(ME, {ARI: yours})[1] == {ARI: 0}
+    assert _stored(conn) == {("?", None): ROBINS, (ME, None): MINE}
+
+
+def test_a_pull_that_leaves_a_group_out_doesnt_note_whose_it_is(conn, load, pull):
+    """It hasn't looked whose the messages are that are here."""
+    load(_club(ROBIN, 500))
+    conn.execute("DELETE FROM handles WHERE platform_user_id = %s", (f"user{ROBIN}",))
+    _as_before(conn)
+    load(_full(ME))
+    yours, club = {CLUB: _club(ME, 10)["messages"]}, ["one", "two", "three"]
+    for limit, read, stored in ((2, {}, {("?", "group_size>2"): club}),
+                                (50, {CLUB: 0}, {("?", "group_size>2"): club, (ME, None): club})):
+        cfg.set_ui_setting(conn, "filters.group_size_limit", limit)
+        conn.commit()
+        assert pull(ME, yours)[1] == read and _stored(conn, CLUB) == stored
+
+
+def test_a_pull_of_a_chat_that_the_settings_keep_out_doesnt_either(conn, load, pull, monkeypatch):
+    _strangers(conn, load, 1000)
+    with monkeypatch.context() as m:
+        m.setattr(cfg.Config, "load", classmethod(_with_excluded(cfg.Config.load.__func__)))
+        assert pull(ME, {ARI: mine["messages"]})[1] == {}
+    chats.let_in_all(conn, [r[0] for r in conn.execute("SELECT id FROM chats")])
+    conn.commit()
+    assert pull(ME, {ARI: mine["messages"]})[1] == {ARI: 0}
+    assert _stored(conn) == {("?", None): ROBINS, (ME, None): MINE}
+
+
+@pytest.mark.parametrize("first", ["from before", "an export of the group alone"])
+def test_someone_elses_html_export_never_takes_your_large_group(conn, load_html, first):
+    hello, large = _chat(KIM, _msgs((ME, KIM), ["hi Kim", "hi Sam"])), ["one", "two", "three", "four", "five"]
+    group = _chat(LARGE, _msgs((ME, ROBIN, WORK), large[:3]), name="Large club")
+    if first == "from before":
+        load_html(group, hello)
+        _as_before(conn)
+    else:
+        load_html(hello)
+        load_html(group)
+    load_html(_chat(LARGE, _msgs((ME, ROBIN, WORK), large), name="Large club"), _chat(ARI, _msgs((ROBIN, ARI), ROBINS, day=1)))
+    assert _stored(conn, telegram_html.title_hash("Large club")) == {("?", None): large}
+
+
+def test_a_newer_export_of_someone_else_adds_nothing_that_counts(conn, load):
+    """It starts later than their chat from before, in which you wrote nothing."""
+    _strangers(conn, load, 1)
+    newer = _msgs((ROBIN, ARI), [*ROBINS, "to Robin", "new from Robin"], day=1)[2:]
+    assert load(_full(ROBIN, _chat(ARI, newer)))["report"]["someone_elses"] == 1
+    assert _stored(conn) == {(ROBIN, OTHER): [*ROBINS, "to Robin", "new from Robin"]}
+
+
+@pytest.mark.parametrize("how", ["delete", "keep out"])
+def test_what_you_do_with_the_second_copy_doesnt_stop_the_first(conn, load, pull, how):
+    load(_full(ME, _club(ME, 10)))
+    load(_full(WORK, _club(WORK, 12)))
+    _yes(conn, WORK)
+    chats.delete(conn, work := _chat_id(conn, WORK, CLUB)) if how == "delete" else chats.keep_out(conn, work := _chat_id(conn, WORK, CLUB))
+    conn.commit()
+    club = ["one", "two", "three", "four", "five"]
+    assert pull(ME, {CLUB: _msgs((ME, ROBIN, KIM), club[:4], first=10)})[1] == {CLUB: 12}
+    load(_full(ME, _club(ME, 10) | {"messages": _msgs((ME, ROBIN, KIM), club, first=10)}))
+    assert _stored(conn, CLUB)[(ME, None)] == club
+    assert pull(WORK, {CLUB: _club(WORK, 12)["messages"]})[1] == {}  # that copy stays out
+    chats.keep_out(conn, me := _chat_id(conn, ME, CLUB))
+    chats.let_in(conn, me)
+    conn.commit()
+    assert (ME, None) in _stored(conn, CLUB)  # you let it in, and no other copy counts
+    chats.delete(conn, me)
+    conn.commit()
+    assert load(_full(WORK, _club(WORK, 12)) | {"again": 1})["report"]["skipped"]  # now it is the group that you deleted
+    assert work and not any(why is None for _, why in _stored(conn, CLUB))
+
+
+def test_a_deleted_second_copy_that_you_allow_again_doesnt_count_twice(conn, load, client):
+    load(_full(ME, _club(ME, 10)))
+    load(_full(WORK, _club(WORK, 12)))
+    _yes(conn, WORK)
+    chats.delete(conn, work := _chat_id(conn, WORK, CLUB))
+    conn.commit()
+    client.post(f"/chats/{work}/include-again")
+    load(_full(WORK, _club(WORK, 12)) | {"again": 1})
+    club = ["one", "two", "three"]
+    assert _stored(conn, CLUB) == {(ME, None): club, (WORK, SECOND): club}
+
+
+def test_one_copy_counts_after_both_were_too_large(conn, load):
+    load(_full(ME, _club(ME, 10)))
+    load(_full(WORK, _club(WORK, 12)))
+    _yes(conn, WORK)
+    for limit in (2, 50):
+        cfg.set_ui_setting(conn, "filters.group_size_limit", limit)
+        conn.commit()
+        load(_full(ME, _club(ME, 10)) | {"again": limit})
+        if limit == 2:
+            load(_full(WORK, _club(WORK, 12)) | {"again": limit})
+    club = ["one", "two", "three"]
+    assert _stored(conn, CLUB) == {(ME, None): club, (WORK, "group_size>2"): club}
+    load(_full(WORK, _club(WORK, 12)) | {"again": 3})
+    assert _stored(conn, CLUB) == {(ME, None): club, (WORK, SECOND): club}
+
+
 # ---------------------------------------------------------------- what protects someone covers every copy
 
 def _everything(conn):
