@@ -17,6 +17,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from e2e import opened
 from e2e.motion import Checks
 from e2e.screenshots import TEXT_SIZE, WIDTHS, arrange, pages, prepare, start
 
@@ -132,10 +133,9 @@ class Accessibility(Checks):
         context = self.browser.new_context(viewport={"width": w, "height": h}, reduced_motion="reduce", bypass_csp=True)
         if session:
             context.add_cookies([{"name": "tl_session", "value": session, "url": f"http://127.0.0.1:{self.port}"}])
-        p = context.new_page()
+        p = opened.follow(context.new_page())
         self.go(p, path)
         arrange(p, setup)
-        p.evaluate("document.fonts.ready.then(() => true)")
         return p
 
     def rules(self, p) -> list[str]:

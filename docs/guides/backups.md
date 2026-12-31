@@ -6,7 +6,7 @@ The backup service makes an encrypted copy of the database every night. It runs 
 
 At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, for example `TZ=America/New_York`), it:
 
-1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match;
+1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match. It leaves out the index of the words in your messages, which is made again after a restore. A dump you make with `pg_dump` yourself has it, unless you leave it out too;
 2. encrypts the dump with [age](https://age-encryption.org) to your public key, `BACKUP_AGE_RECIPIENT` in `.env`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;
 3. keeps one copy every seven days in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes (a copy, where the disk has no hard links);
 4. deletes all but the newest 7 daily and 4 weekly copies. `BACKUP_KEEP_DAILY` (at least 1) and `BACKUP_KEEP_WEEKLY` (0 for none) in `.env` change how many; run `docker compose up -d backup` after changing them;
@@ -96,7 +96,7 @@ When the app starts, it points the dashboards' role at its views in the restored
 
 ### On a new server
 
-A backup holds one database: its tables, and what each role may read in them. It doesn't hold the roles, which belong to the whole Postgres server, so a restore stops at the first grant to the dashboards' role, `grafana_ro`, unless that role exists first. The tealeaves Postgres image makes it on its first start with an empty data folder. The step below makes it on any other server, and does nothing where it exists.
+A backup holds one database: its tables, except what is in the index of words, and what each role may read in them. It doesn't hold the roles, which belong to the whole Postgres server, so a restore stops at the first grant to the dashboards' role, `grafana_ro`, unless that role exists first. The tealeaves Postgres image makes it on its first start with an empty data folder. The step below makes it on any other server, and does nothing where it exists.
 
 1. If the old server still runs, stop tealeaves there: Telegram can sign out a login that is used from two places.
 2. Set up the install as [installing](../install/install.md) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither. If this computer also runs your real install, set another `COMPOSE_PROJECT_NAME` in `.env` now: with `docker-compose.yml`, every folder otherwise shares the same containers and volumes.
@@ -133,6 +133,7 @@ Then start the rest with `docker compose up -d`, and:
 
 - **Import again.** Upload your newest export. What is already there is skipped. With the Telegram pull, the next one fetches what is missing.
 - **Check the login.** If Import no longer shows Telegram as connected, connect it again.
+- **Leave the index of words to the worker.** It makes it again from the messages, which can take a few minutes. Status shows how far it is.
 - **If you trained a name model,** Requests says whether the privacy checks still pass. If they don't, [train again](name-model.md#training-again).
 
 Try a restore once, into a new database as [above](#restoring), before you need one. A backup you have never opened may not open, for example because the key you kept is the wrong one.
@@ -160,7 +161,7 @@ To recover it, set the copy as `PSEUDONYM_KEY` in `.env` on the new server befor
 
 1. starts the Postgres image, applies the migrations, and imports a synthetic export with embeddings;
 2. runs the backup service's `once` as uid 999 with only its two secrets and a key it has just made, and checks the daily and weekly files, that only uid 999 can read them, and the `done` row;
-3. decrypts the file, restores it into a new database, and checks the row counts and the vector index against the original;
+3. decrypts the file, restores it into a new database, and checks the row counts and the vector index against the original. The index of words has to come back empty, and to be the same as before once it is made again;
 4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
 5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
 6. leaves a half-written `.part` file and backs up again, and checks that it is gone;

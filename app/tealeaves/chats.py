@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import psycopg
 
-from . import ask, db, eligible, jobs
+from . import ask, db, eligible, jobs, search_index
 from .analysis import classifier
 from .privacy import outbound
 
@@ -29,6 +29,9 @@ LEFT_OUT = ("channel", "bot", "saved_messages")
 # How long a page waits for an import that is storing a chat, which can take minutes for a very long one.
 PAGE_WAITS_S = 20
 BUSY = "An import is storing a long chat right now, so nothing was deleted. Try again in a few minutes."
+
+
+NOT_MERGED = "An import is storing a long chat right now, so nothing was merged. Try again in a few minutes."
 
 
 class Busy(RuntimeError):
@@ -48,12 +51,13 @@ def _lock(conn, name: str, shared: bool = False, wait_s: int | None = None) -> N
         conn.execute("SELECT set_config('lock_timeout', %s, true)", (before,))
 
 
-# Everyone takes these in one order, so that nobody waits in a circle: hold_people, then hold, then any row.
+# Everyone takes these in one order, so that nobody waits in a circle: hold_people, then hold, then hold_words, then any row.
+# An import and the choices for chats hold rows before the last one: see hold_words.
 
 def hold_people(conn, alone: bool = False, wait_s: int | None = None) -> None:
     """Keep anyone from being forgotten until the transaction ends. What stores something about people takes this before it
-    reads who is forgotten: an import for each chat and at its end, Telegram's chat list for each row, a merge, and the
-    choices on the Chats page. Forget and a chat's delete take it alone, so they wait for one chat of a running import at
+    reads who is forgotten: an import for each chat and at its end, Telegram's chat list for each row, and the choices on
+    the Chats page. Forget, a chat's delete and a merge take it alone, so they wait for one chat of a running import at
     most, and what comes after them finds the person or the chat gone."""
     _lock(conn, "tealeaves.people", shared=not alone, wait_s=wait_s)
 
@@ -64,36 +68,68 @@ def hold(conn, platform: str, platform_chat_id: str, wait_s: int | None = None) 
     _lock(conn, f"tealeaves.chat:{platform}:{platform_chat_id}", wait_s=wait_s)
 
 
-def _requeue(conn, chat_id: int) -> None:
-    """After a chat is kept out or let back in, the figures are counted again. For a direct chat its person's open
+def hold_words(conn) -> None:
+    """Hold the index of the words in messages (#295, migration 065) until the transaction ends. What takes something out of it
+    calls this before it locks any row and before it queues a job, or could wait in a circle with someone who does the same.
+
+    Two hold rows by then. An import that brings edits takes it by a trigger as it ends, or everyone would wait while it
+    stores a long chat. So nobody who has it may wait for a row that an import holds: Forget, a chat's delete, a merge
+    and an account that becomes yours are alone with hold_people, and what is done to a person locks them in a way that an import doesn't mind. A choice for
+    chats waits for the rows of all of them first (hold_rows), which only an import and those four change."""
+    conn.execute("SELECT search_index_hold()")
+
+
+def hold_rows(conn, chat_ids) -> None:
+    """Hold these chats' rows, in one order, until the transaction ends: all of them before the first is changed, so that
+    none is waited for with the index of words held. An import holds the row of the chat it is storing."""
+    conn.execute("SELECT 1 FROM chats WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (list(chat_ids),))
+
+
+def _requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
+    """After chats are kept out or let back in, the figures are counted again. For a direct chat its person's open
     loops, topics and labels are worked out again too, from the chats that count now (#237): through their summaries,
-    which queue those jobs when they end."""
+    which queue those jobs when they end. Once for all of them, so that the jobs are queued in the order everyone has."""
+    hold_words(conn)
+    people = [r[0] for r in conn.execute(
+        """SELECT DISTINCT counterpart_person_id FROM chats
+           WHERE id = ANY(%s) AND kind = 'direct' AND counterpart_person_id IS NOT NULL ORDER BY 1""", (chat_ids,))]
+    for pid in people:
+        jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
+    if classify:
+        jobs.enqueue(conn, "classify", {}, priority=20)  # kept out before its messages had a mood (#599)
     jobs.enqueue(conn, "rollups", {}, priority=30)
-    row = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
-                       (chat_id,)).fetchone()
-    if row and row[0]:
-        jobs.enqueue(conn, "track_changed", {"person_id": row[0]}, priority=15)
+    search_index.queue(conn)
+    for pid in people:
         for job in ("open_loops", "topics", "person_labels"):
-            jobs.enqueue(conn, job, {"person_id": row[0]}, priority=60)
-        # your own profile read that chat too (#307); later, once the summaries and figures it reads are done
+            jobs.enqueue(conn, job, {"person_id": pid}, priority=60)
+    if people:
+        # your own profile read those chats too (#307); later, once the summaries and figures it reads are done
         jobs.enqueue(conn, "self_profile", {}, priority=80, delay_seconds=300)
 
 
-def keep_out(conn, chat_id: int) -> bool:
-    """Leave a stored chat out of analysis and of every later import. False if there is no such chat, or it is
-    deleted; keeping out one that is out already changes nothing."""
+def keep_out_all(conn, chat_ids) -> list[int]:
+    """Leave stored chats out of analysis and of every later import. Returns those that are out now, also the ones that
+    were already; one that is deleted, or gone, stays as it is."""
     hold_people(conn)
-    if conn.execute("""UPDATE chats SET excluded = true, skipped_reason = 'excluded'
-                       WHERE id = %s AND deleted_at IS NULL AND NOT excluded RETURNING id""", (chat_id,)).fetchone():
-        _requeue(conn, chat_id)
-        return True
-    return conn.execute("SELECT EXISTS (SELECT 1 FROM chats WHERE id = %s AND deleted_at IS NULL)",
-                        (chat_id,)).fetchone()[0]
+    hold_rows(conn, chat_ids)
+    changed = [r[0] for r in conn.execute(
+        """UPDATE chats SET excluded = true, skipped_reason = 'excluded'
+           WHERE id = ANY(%s) AND deleted_at IS NULL AND NOT excluded RETURNING id""", (list(chat_ids),))]
+    if changed:
+        _requeue(conn, changed)
+    return [r[0] for r in conn.execute("SELECT id FROM chats WHERE id = ANY(%s) AND deleted_at IS NULL", (list(chat_ids),))]
+
+
+def keep_out(conn, chat_id: int) -> bool:
+    """The same for one chat. False if there is no such chat, or it is deleted."""
+    return bool(keep_out_all(conn, [chat_id]))
 
 
 def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
     """Keep out a chat Telegram lists that nothing is stored from: it gets a row of its own, so a pull and an upload
-    both skip it. Returns that row's id, or None for a chat Telegram doesn't list, as one with someone you just forgot."""
+    both skip it. An import that is storing it for the first time is waited for; the row is the import's then, and the
+    caller keeps it out with keep_out_all. Returns the row's id, or None for a chat Telegram doesn't list, as one with
+    someone you just forgot."""
     from .privacy import forget
 
     hold_people(conn)
@@ -107,20 +143,27 @@ def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
                   CASE WHEN member_count IS NOT NULL THEN 'api' END, true, 'excluded'
            FROM telegram_dialogs WHERE platform_chat_id = %s
            ON CONFLICT (platform, platform_chat_id) DO NOTHING RETURNING id""", (platform_chat_id,)).fetchone()
+    row = row or conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s",
+                              (platform_chat_id,)).fetchone()
     return row[0] if row else None
 
 
-def let_in(conn, chat_id: int) -> bool:
-    """Undo keep_out: the chat is analysed again and later imports bring it up to date. False if it wasn't kept out."""
+def let_in_all(conn, chat_ids) -> list[int]:
+    """Undo keep_out_all: the chats are analysed again and later imports bring them up to date. Returns those that were
+    kept out."""
     hold_people(conn)
-    if not conn.execute("""UPDATE chats SET excluded = false, skipped_reason = NULL
-                           WHERE id = %s AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""",
-                        (chat_id,)).fetchone():
-        return False
-    _requeue(conn, chat_id)
-    if classifier.waiting(conn, chat_id):
-        jobs.enqueue(conn, "classify", {}, priority=20)  # kept out before its messages had a mood (#599)
-    return True
+    hold_rows(conn, chat_ids)
+    changed = [r[0] for r in conn.execute(
+        """UPDATE chats SET excluded = false, skipped_reason = NULL
+           WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
+    if changed:
+        _requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
+    return changed
+
+
+def let_in(conn, chat_id: int) -> bool:
+    """The same for one chat. False if it wasn't kept out."""
+    return bool(let_in_all(conn, [chat_id]))
 
 
 def _people_only_here(conn, chat_id: int, me: int | None) -> list[tuple[int, str]]:
@@ -204,6 +247,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         raise LookupError(chat_id)
     platform, platform_chat_id, kind = row
     hold(conn, platform, platform_chat_id, wait_s=PAGE_WAITS_S)
+    hold_words(conn)
     # An import that took you from this chat keeps the sender's name (importers/telegram_desktop.py), which goes with it.
     conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
                       (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))

@@ -21,7 +21,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import clock
+from . import clock, opened
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
@@ -1312,7 +1312,7 @@ def arrange(page, setup: dict) -> None:
         page.fill(field, value)
     if setup.get("press"):  # a form sent, for the page that comes back
         page.click(setup["press"])
-        page.wait_for_load_state("networkidle")
+        opened.settle(page)
 
 
 def shoot(page, path: Path, part: tuple[str, int] | None = None) -> None:
@@ -1362,20 +1362,20 @@ def main(argv=None) -> int:
                 if who:
                     context.add_cookies([{"name": "tl_session", "value": sessions[who],
                                           "url": f"http://127.0.0.1:{port}"}])
-                page = context.new_page()
+                page = opened.follow(context.new_page())
                 errors = []
                 page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
                 if not {"answers", "press"} & setup.keys():  # the browser logs a refusal, here asked for, as an error of its own
                     page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
-                res = page.goto(f"http://127.0.0.1:{port}{path}", wait_until="networkidle")
+                res = opened.go(page, f"http://127.0.0.1:{port}{path}")
                 status = res.status if res else 0
                 arrange(page, setup)
                 if status != setup.get("answers", 200):
                     problems.append(f"{name} ({width_name}): HTTP {status}")
-                problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 shoot(page, out / file, setup.get("part"))
+                problems += [f"{name} ({width_name}): {e}" for e in errors]
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()

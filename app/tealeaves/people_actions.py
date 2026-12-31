@@ -8,7 +8,7 @@ and its Undo, are worked out from the people as they are, so neither can claim s
 from __future__ import annotations
 
 from . import config as cfg
-from . import db, jobs, photos, readiness
+from . import chats, db, jobs, photos, readiness, search_index
 
 MOST = 500  # people an action takes at once: their ids travel in the address of the page that says what happened
 UNDO = {"track": "untrack", "untrack": "track", "exclude": "include", "include": "exclude"}
@@ -25,9 +25,11 @@ def act(conn, action: str, ids) -> dict:
     (someone kept out can't be tracked until they are included again), or no longer here (merged, forgotten or you)."""
     sets, has = SETS[action]
     ids = sorted(set(ids))
+    if action in ("exclude", "include"):
+        chats.hold_words(conn)
     rows = conn.execute(
         """SELECT id, tracked, excluded FROM persons
-           WHERE id = ANY(%s) AND forgotten_at IS NULL AND id IS DISTINCT FROM %s ORDER BY id FOR UPDATE""",
+           WHERE id = ANY(%s) AND forgotten_at IS NULL AND id IS DISTINCT FROM %s ORDER BY id FOR NO KEY UPDATE""",
         (ids, db.me_person_id(conn))).fetchall()
     out = [r for r in rows if action == "track" and r[2]]
     same = [r for r in rows if r not in out and has(r[1], r[2])]
@@ -41,6 +43,8 @@ def act(conn, action: str, ids) -> dict:
             if action == "exclude":
                 photos.delete(conn, pid)
         jobs.enqueue(conn, "rollups", {}, priority=30)
+        if action in ("exclude", "include"):  # their words are out by a trigger; the rest of those groups, or theirs, go in again
+            search_index.queue(conn)
     return {"changed": done, "tracked": [r[0] for r in changed if r[1]], "same": len(same), "out": len(out),
             "missing": len(ids) - len(rows)}
 

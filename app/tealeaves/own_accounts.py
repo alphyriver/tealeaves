@@ -176,6 +176,7 @@ def say_yes(conn, c: cfg.Config, handle: int, shown: str = "") -> dict | None:
     goes has changed since. Alone, as an import may be storing what they wrote right now: raises chats.Busy when it stores one
     chat for longer than a page waits."""
     chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
+    chats.hold_words(conn)  # before the person's row, which keeping them out waits for with this held
     row = conn.execute("""SELECT h.platform_user_id FROM handles h JOIN persons p ON p.id = h.person_id
                           WHERE h.id = %s AND h.platform = 'telegram' AND h.yours IN ('ask', 'no') FOR UPDATE""", (handle,)).fetchone()
     q = row and question(conn, handle)  # with the person held, nothing is added to them from here on
