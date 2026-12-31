@@ -123,15 +123,17 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
-def _maybe_outside(on: bool) -> None:
-    """Your own model may have read names at an outside address before the update to #464 (#552)."""
+def _maybe_outside(on: bool, search: bool) -> None:
+    """Your own model may have read names at an outside address before the update to #464 (#552), or the search model
+    before #408 (#572)."""
     from tealeaves import config as cfg
     from tealeaves import db
     from tealeaves.privacy import gate
     with db.tx() as conn:
-        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.MAYBE_OUTSIDE_KEY}",))
-        if on:
-            cfg.set_state(conn, gate.MAYBE_OUTSIDE_KEY, {"local-reader": clock.time()})
+        for key, alias, wanted in ((gate.MAYBE_OUTSIDE_KEY, "local-reader", on), (gate.SEARCH_MAYBE_KEY, "local-embed", search)):
+            conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{key}",))
+            if wanted:
+                cfg.set_state(conn, key, {alias: clock.time()})
 
 
 def _own_reads(what: str | None) -> None:
@@ -1008,6 +1010,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
+        ("chat-delete-maybe-search", f"/chats/{chat}/delete", {"maybe_search": True}),  # the search model alone (#572)
         ("person-merged", f"/people/{mei}", {"merged": True, "open": "[data-key=merges] > summary"}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
@@ -1244,7 +1247,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _reader(setup.get("reader", None if setup.get("demo") else "lan"))
     _own_reads(setup.get("own_reads"))
     _your_names(setup.get("your_names"))
-    _maybe_outside(setup.get("maybe_outside", False))
+    _maybe_outside(setup.get("maybe_outside", False), setup.get("maybe_search", False))
     _embedding(setup.get("embedding"))
     _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))

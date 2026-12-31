@@ -579,6 +579,76 @@ def test_a_place_that_nobody_can_tell_any_more_counts_too(conn, monkeypatch):
     assert gate.reader_place(c) == "unknown" and gate.were_outside(conn, c) is None
 
 
+def _indexed(conn):
+    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('message', 1, 'm', %s)", (str([0.0] * 1024),))
+
+
+@needs_db
+@pytest.mark.parametrize("before", [None, "unknown", "lan"])  # what the version before recorded
+@pytest.mark.parametrize("said", [
+    403, None, {"data": []}, _route("local-embed", "openai/y", litellm_credential_name="mine"),
+    _route("local-embed", "openai/y", api_base="http://no-such-name.invalid/v1")])
+def test_a_search_model_whose_place_isnt_known_may_have_read_names_too(conn, monkeypatch, before, said):
+    """Versions before #408 sent it names wherever it ran (#572). It is kept when the embeddings are gone, until the model is
+    found on your network."""
+    from tealeaves import leftovers
+    c = _cfg()
+    monkeypatch.setattr(gate, "reader_place", lambda c: "lan")  # your own model is at home
+    if before:
+        cfg.set_state(conn, gate.EMBED_KEY, {"place": before, "base_url": c.get("llm.base_url"), "alias": "local-embed", "at": time.time()})
+    says = _gateway(monkeypatch, said)
+
+    def now(said):
+        says[0] = said
+        gate.record_embedding(conn, c)
+        conn.commit()
+        gate._forget_place()
+        text = [x.text for x in leftovers.can_stay(conn, c) if x.key == "own_outside"]
+        assert bool(text) == bool(gate.were_outside(conn, c))
+        return "".join(text)
+    home, away = (_route("local-embed", "openai/y", api_base=at) for at in (HOME, AWAY))
+    assert now(said) == ""  # nothing was indexed
+    _indexed(conn)
+    cfg.set_state(conn, gate.EMBED_KEY, {**(cfg.get_state(conn, gate.EMBED_KEY) or {}), "at": 0})  # it looks again
+    assert now(said).startswith("What the search model may have read at an outside address, which can include names.")
+    conn.execute("DELETE FROM embeddings")
+    assert "may have read" in now(said) and "may have read" in now(None)
+    assert now(home) == ""
+    _indexed(conn)  # read at home
+    assert now(said) == now(home) == now(away) == now(home) == ""  # since #408 it gets nothing anywhere else
+
+
+@needs_db
+@pytest.mark.parametrize("before, been", [("unknown", "did"), ("lan", "did")])
+def test_a_search_model_found_outside_did_read_them(conn, monkeypatch, before, been):
+    c = _cfg()
+    cfg.set_state(conn, gate.EMBED_KEY, {"place": before, "base_url": c.get("llm.base_url"), "alias": "local-embed", "at": 0})
+    _indexed(conn)
+    says = _gateway(monkeypatch, 403)
+    gate.record_embedding(conn, c)
+    assert gate.were_outside(conn, c) == "may"
+    says[0] = _route("local-embed", "openai/y", api_base=AWAY)
+    gate.record_embedding(conn, c)
+    assert gate.were_outside(conn, c) == been
+
+
+@needs_db
+def test_the_line_names_both_models_when_neither_can_be_placed(conn, monkeypatch):
+    from tealeaves import leftovers
+    c = _cfg()
+    _gateway(monkeypatch, None)
+    _wrote(conn, "local-reader")
+    _indexed(conn)
+    assert gate.were_outside(conn, c) is None  # nobody has looked yet, as in the demo
+    gate.record_place(conn, c)
+    gate.record_embedding(conn, c)
+    conn.commit()
+    gate._forget_place()
+    [line] = [x.text for x in leftovers.can_stay(conn, c) if x.key == "own_outside"]
+    assert line == ("What your own model and the search model may have read at an outside address, which can include names. The app can't "
+                    "tell where those models run. If one is outside your network, what it read can't be called back from here.")
+
+
 @needs_db
 @pytest.mark.parametrize("answer", [403, {}, None])
 @pytest.mark.parametrize("age", [0, gate.RECORD_MAX_SECONDS + 60, 30 * 86400])
