@@ -91,7 +91,7 @@ def load_prompt(name: str) -> tuple[str, str]:
 @functools.lru_cache(maxsize=None)
 def _prompt_words() -> frozenset[str]:
     """Capitalised words of the app's own prompts that could be a name ("Mark each loop ..."): they stay as they are in
-    the instructions to an outside model, where the only names are known ones, yours and the contact's."""
+    the instructions to a model outside your network, where the only names are known ones, yours and the contact's."""
     from ..privacy.anonymiser import caps_spans
 
     texts = [p.read_text() for p in resources.files("tealeaves.prompts").iterdir() if p.name.endswith(".md")]
@@ -120,6 +120,11 @@ def _number(value, default: float) -> float | None:
         return None
 
 
+class PackedForHome(tb.PromptTooLong):
+    """A prompt that was packed for your own model on your network, and is too long with the stand-ins it gets now that the
+    model isn't known to be there (#575). It fits once it is packed anew."""
+
+
 ODD_ANSWERS = 2   # and how many in a row that aren't in a model's shape: whatever answers isn't one (#568)
 SLOW_ANSWERS = 2  # how many slow answers one try of a job of many calls waits for (#334)
 
@@ -140,6 +145,8 @@ class Ctx:
         self.slow_before = 0  # and those from before the job gave way to another
         self._counts: dict[str, dict[str, int]] = {}  # by route: the tokens of each text this job has counted
         self.moved: str | None = None  # where your own model is, once it refused a prompt of this job (#480)
+        self.packed_for: str | None = None  # where it was when the job last packed a prompt for it
+        self.asked_at: str | None = None  # and in the last call of run()
         self.group_later = False  # topics stay ungrouped for now, and the worker is to see to them again (#408, #472)
 
     @property
@@ -185,11 +192,30 @@ class Ctx:
         """The models whose findings aren't made again (_current)."""
         return [self.llm.outside_alias] if route == "outside" else _current(self.c, self.llm.local_alias)
 
-    def budget(self, job_type: str, system: str, kind: str | None = None) -> tb.Budget:
+    def budget(self, job_type: str, system: str, kind: str | None = None, place: str | None = None) -> tb.Budget:
         """The token budget of one call of this job on its route (#81); kind names the call when it isn't the
-        job's main one (period notes)."""
+        job's main one (period notes). place: where your own model is, when that was asked for this call already."""
         route = self.route(job_type)
-        return tb.Budget(self.llm, route, kind or job_type, system, counts=self._counts.setdefault(route, {}))
+        at = None if route == "outside" else place or self.moved or gate.reader_place(self.c)
+        if at and not place:
+            self.packed_for = at
+        away = at not in (None, "lan")
+        return tb.Budget(self.llm, route, kind or job_type, system, counts=self._counts.setdefault(route, {}),
+                         as_sent=self._with_numbers if away else None)
+
+    def _with_numbers(self, text: str) -> str:
+        """text about as long as your own model gets it outside your network, with a [NAME_12] for each word that the check for
+        capitals replaces. A language that writes every noun with a capital has a lot of them, and one that isn't an English word
+        goes in small letters too."""
+        from ..privacy.anonymiser import ORDINARY_ENGLISH, caps_spans
+        out, at, words = [], 0, set()
+        for s, e, *_ in sorted(caps_spans(text, self.anon.loc)):
+            out += [text[at:s], "[NAME_12]"]
+            at = e
+            words.add(re.split("['’]", text[s:e])[0].lower())
+        text = "".join(out) + text[at:]
+        words = {w for w in words if len(w) > 2 and w not in ORDINARY_ENGLISH}
+        return _WORD_RE.sub(lambda m: "[NAME_12]" if m[0].lower() in words else m[0], text) if words else text
 
     def carry_on(self, e: LLMError) -> None:
         """For a job that keeps what its other calls gave when one fails: raises when the model server is down, which
@@ -215,20 +241,36 @@ class Ctx:
     def slow_answers(self) -> int:
         return self.slow_before + len(self.slow)
 
-    def run(self, job_type: str, system: str, user: str, person_ids: list[int],
-            schema: str | None = None, answer_schema: dict | None = None,
-            session_ids=(), optional: bool = False, holds: dict[str, int] | None = None,
-            transcripts: bool = False) -> tuple[dict, str, str]:
+    def run(self, *args, **kw) -> tuple[dict, str, str]:
+        """One call, as _run has it. PackedForHome in place of PromptTooLong when your own model moved since the job packed
+        the prompt, whoever noticed it: this call, or the model client that refused it."""
+        self.asked_at = None
+        try:
+            return self._run(*args, **kw)
+        except tb.PromptTooLong as e:
+            if self.packed_for == "lan" and self.asked_at not in (None, "lan"):
+                raise PackedForHome(*e.args, status=e.status) from e
+            raise
+
+    def _run(self, job_type: str, system: str, user: str, person_ids: list[int],
+             schema: str | None = None, answer_schema: dict | None = None,
+             session_ids=(), optional: bool = False, holds: dict[str, int] | None = None,
+             transcripts: bool = False, saved: str = "", small: bool = False) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
         which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
         sets the batch size in it, #59). session_ids: the conversations the prompt was made from, so that deleting
         one deletes a request held from it (#275). optional: the job goes on without this call when you decline it.
         holds: how much the prompt holds, for the Requests page (#451). transcripts: user is made of transcript()s, whose
-        line headers stay."""
+        line headers stay. saved: what stands after the instructions and isn't the app's own text, as the follow-ups you saved.
+        small: user is what the app wrote in small letters itself, as the names of topics are."""
+        instructions, system = system, system + ("\n\n" + saved if saved else "")
         route = self.route(job_type)
         headed = frozenset({"user"} if transcripts else ())
-        self.budget(job_type, system, schema).check(user)
+        # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
+        place = self.asked_at = None if route == "outside" else self.moved or gate.reader_place(self.c)
+        away = place not in (None, "lan")
+        self.budget(job_type, system, kind := schema, place).check(user, into_margin=away)
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
             outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
@@ -247,33 +289,39 @@ class Ctx:
             self.odd = 0
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
-        # Read once: your own model can move while it reads, and what was replaced for it has to be put back (#488).
-        # pseudonymise() asks again, and is stricter when it isn't known to be on your network any more. So does the
+        # pseudonymise() asks again where it is, and is stricter when it isn't known to be on your network any more. So does the
         # model client, right before each request, for a text that may hold names (#480).
         # Once one of a job's prompts was refused, the others for the same finding read stand-ins too: it names one model.
-        place = self.moved or gate.reader_place(self.c)
-        clean = self._cleaned(job_type, system, user, place, headed) if _reads_stand_ins(self.c, place != "lan") else None
+        clean = None
+        if _reads_stand_ins(self.c, place != "lan"):
+            clean = self._cleaned(job_type, instructions, user, place, headed, saved, small)
         try:
             res = self._ask_your_own(job_type, clean, system, user, schema, place)
         except (NotOnYourNetwork, PlaceUnknown) as e:
             if place != "lan":
                 raise
             log.info("%s: your own model isn't known to be on your network any more, so it is asked with stand-ins", job_type)
-            place = self.moved = "unknown" if isinstance(e, PlaceUnknown) else "outside"
-            clean = self._cleaned(job_type, system, user, place, headed)
+            place = self.moved = self.asked_at = "unknown" if isinstance(e, PlaceUnknown) else "outside"
+            self.budget(job_type, system, kind, place).check(user, into_margin=True)  # it was packed to go as it is
+            clean = self._cleaned(job_type, instructions, user, place, headed, saved, small)
             res = self._ask_your_own(job_type, clean, system, user, schema, place)
         self.odd = 0
         if clean:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
         return res, route, _marked(self.llm.local_alias, clean is not None)
 
-    def _cleaned(self, job_type: str, system: str, user: str, place: str, headed: frozenset[str]) -> CleanPayload:
+    def _cleaned(self, job_type: str, system: str, user: str, place: str, headed: frozenset[str], saved: str,
+                 small: bool) -> CleanPayload:
         """A prompt for your own model with stand-ins: the same replacements as for the reviewing model, but with no
-        preview, log or extra check. Unless place is lan, nothing is made when what finds names can't
-        read the text."""
+        preview, log or extra check. Unless place is lan, capitalised words that could be a name are replaced too (#575), and
+        nothing is made when what finds names can't read the text."""
+        self.anon.new_request()  # a job reads many conversations: each comes out as it would on its own
+        if small and place != "lan":
+            user = _with_capitals(user, self.anon.loc)
         try:
-            return self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                          sweep=False, numbered=True, leaves=place != "lan", transcripts=headed)
+            return self.anon.pseudonymise({"system": system, "saved": saved, "user": user}, purpose=f"local:{job_type}",
+                                          sweep=False, caps=place != "lan", own={"system": _prompt_words()}, numbered=True,
+                                          leaves=place != "lan", transcripts=headed)
         except NameModelUnavailable as e:  # only for one that isn't known to be on your network
             unsent = _unsent(place, e)
             if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
@@ -293,8 +341,23 @@ class Ctx:
         setting asks for, are cleaned less strictly, so names may be left in them."""
         if clean:
             system, user = clean.payload["system"], clean.payload["user"]
+            system += "\n\n" + clean.payload["saved"] if clean.payload["saved"] else ""
         return self.llm.complete_json(job_type, [{"role": "system", "content": system}, {"role": "user", "content": user}],
                                       schema, route="local", with_names=place == "lan")
+
+
+_WORD_RE = re.compile(r"[^\W\d_]+")
+
+
+def _with_capitals(text: str, loc) -> str:
+    """text with a capital for each word that could be a name, so that the check for capitalised words replaces it: a topic's
+    name lost its capitals when the app stored it. The other words stay small, also an everyday one that is a surname too."""
+    from ..privacy.anonymiser import EVERYDAY_NAMES, caps_spans
+    raised = _WORD_RE.sub(lambda m: m[0] if m[0].lower() in EVERYDAY_NAMES or len(m[0][0].upper()) > 1 else m[0][0].upper() + m[0][1:], text)
+    out = list(text)
+    for start, *_ in caps_spans(raised, loc):
+        out[start] = raised[start]
+    return "".join(out)
 
 
 def _unsent(place: str, e: Exception) -> str:
@@ -475,6 +538,17 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     return out
 
 
+def _one_summary(ctx: Ctx, template: str, sid: int, started, whole: list, rows: list, person_ids: list[int]) -> tuple:
+    """(the summary, its route and model, the messages that were sent, what was read of the conversation in counts)."""
+    system = fill(template, owner=ctx.owner(ctx.route("session_summary")))
+    bud = ctx.budget("session_summary", system)
+    sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started, owner=ctx.owner(bud.route)), bud)
+    fitted = tb.shorten(user, bud)  # one message longer than the whole window
+    read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
+    return *ctx.run("session_summary", system, fitted, person_ids, session_ids=[sid], holds={"messages": len(sent)},
+                    transcripts=True), sent, read
+
+
 def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str], bool]:
     """What the job did, the models it wrote as, and whether the rest goes on in another job. Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
     is counted and passed over (#341); the job fails only when none could be. After two slow answers the conversations
@@ -530,24 +604,20 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
         rows = ends(whole, limit)
         if not any(r[4] for r in rows):
             continue
-        system = fill(template, owner=ctx.owner(ctx.route("session_summary")))
-        bud = ctx.budget("session_summary", system)
-        sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started, owner=ctx.owner(bud.route)), bud)
-        fitted = tb.shorten(user, bud)  # one message longer than the whole window
-        read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
-        user = fitted
-        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         asked += 1
         ctx.moved = None  # each summary is a finding of its own, so a refusal holds for that one only
         try:
-            res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid],
-                                        holds={"messages": len(sent)}, transcripts=True)
+            try:
+                res, route, model, sent, read = _one_summary(ctx, template, sid, started, whole, rows, person_ids)
+            except PackedForHome:  # now it is packed with stand-ins
+                res, route, model, sent, read = _one_summary(ctx, template, sid, started, whole, rows, person_ids)
         except LLMError as e:
             ctx.carry_on(e)
             failures[str(sid)], why[str(sid)] = _kind(e), str(e)
             ctx.conn.execute("UPDATE sessions SET summary_failed_at = now() WHERE id = %s", (sid,))
             checkpoint()
             continue
+        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
                supersede_prefix=f"session_summary|session:{sid}|",
@@ -582,11 +652,11 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
                      priority=model_switch.PRIORITY if again else 55)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if not goes_on:
+        jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)  # first, as whoever keeps a chat out does
         if chat[0] == "direct" and chat[1]:
             for t in ("open_loops", "topics", "person_labels"):
                 jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=model_switch.READ_PRIORITY if again else 60)
         jobs.enqueue(ctx.conn, "self_profile", {}, priority=model_switch.PROFILE_PRIORITY if again else 80, delay_seconds=300)
-        jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
     out = {"chat_id": chat_id, "summarised": done, "pending_before": pending_before,
            "read": _add_up(read_before, read_totals(reads))}
     if out["read"]["in_part"]:
@@ -873,9 +943,9 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
     listing = "Follow-ups:\n" + "\n".join(
         f"F{n} ({'me' if u['mine'] else 'them'}, {_fmt_time(u['from'] or u['checked_to'], ctx, sessions[0][1])}): "
         f"{ctx.by_a_model(ctx.route('open_loops'), u['text'])}"
-        for n, u in enumerate(saved, 1)) + "\n\n"
-    system = fill(template, owner=ctx.owner(ctx.route("open_loops")), other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
-    bud = ctx.budget("open_loops", system, "follow_up_check")
+        for n, u in enumerate(saved, 1)).rstrip()
+    system = fill(template, owner=ctx.owner(ctx.route("open_loops")), other=_name(ctx, pid))
+    bud = ctx.budget("open_loops", system + "\n\n" + listing, "follow_up_check")
     ref_map, blocks, messages, seen = _new_messages(ctx, sessions, {mid for _at, mid in new}, bud)
     # The prompt holds the follow-ups' own words too, so it was made from the conversations they are from as well: when one
     # of those is deleted, a request held from this goes with it.
@@ -887,7 +957,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
             res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i][1] for i in idx), [pid],
                                          schema="follow_up_check", session_ids=read, optional=True,
                                          holds={"follow-ups": len(saved), "messages": sum(len(blocks[i][0]) for i in idx)},
-                                         transcripts=True)
+                                         transcripts=True, saved=listing)
         except (LLMError, tb.PromptTooLong, outbound.Declined, outbound.OverBudget) as e:
             if isinstance(e, LLMError):
                 ctx.carry_on(e)
@@ -987,6 +1057,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         try:
             res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)),
                                         session_ids=ref_map.values(), holds={"summaries": len(idx)})
+        except PackedForHome:  # and so are the batches after it: the job's next try packs them all anew
+            raise
         except LLMError as e:
             ctx.carry_on(e)
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
@@ -1164,10 +1236,12 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
                     break
                 listed.append(m)
             try:
-                res, _route, by = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
+                res, _route, by = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group", small=True,
                                           session_ids=set().union(*(merged[m] for m in listed)),
                                           holds={"topics": len(listed)})
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
+            except PackedForHome:
+                raise
             except LLMError as e:
                 ctx.carry_on(e)
                 given = ""

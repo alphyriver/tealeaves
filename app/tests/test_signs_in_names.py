@@ -323,6 +323,36 @@ def test_a_find_that_can_be_a_name_is_found_with_any_sign(conn, nobody):
     assert a.clean_text("gr\u00adace, grace", False)[0] == f"{tok}, grace"
 
 
+DOTTED = ["lunch.Will", "go.In", "today.The", "work.It", "I.Will", "dinner\u00b7plan", "home.Rose", "hope.Will", "ok.Sunday", "go-in.The", "lunch\u30fbwill"]
+
+
+@pytest.mark.parametrize("saved_now", [True, False])
+def test_a_find_of_everyday_words_with_a_dot_leaves_the_words(conn, keys, monkeypatch, gate_open, saved_now):  # noqa: F811
+    if saved_now:
+        first = _anon(conn, monkeypatch, presidio=(), model=tuple(DOTTED), sweep=())
+        first.pseudonymise([f"ok {find} ok" for find in DOTTED], "local:test", sweep=False)
+    a = _anon(conn, monkeypatch, presidio=(), model=(), sweep=())
+    toks = {find: a.token_for("person", find, "presidio") for find in DOTTED}
+    a._names = None
+    for text in ("lunch will be at noon", "Lunch will be at noon", "go in today", "today the work", "work it out", "I will, i will", "our dinner plan",
+                 "go home. Rose is here", "I hope will", "ok sunday", "lunch-will", "lunch. Will you"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    for find, tok in toks.items():
+        assert a.clean_text(f"ok {find} ok, {find.upper()}", False)[0] == f"ok {tok} ok, {tok}"
+    assert a.clean_text("go in.the", False)[0] == toks["go-in.The"]
+
+
+def test_a_find_with_a_dot_that_can_be_a_name(conn, nobody):
+    a = nobody()
+    toks = [a.token_for("person", find, "presidio") for find in ("Pellix.Quorl", "Rose.Garden", "Grace.Lee", "Orvex.Will")]
+    a._names = None
+    assert a.clean_text("pellix quorl, Rose Garden, grace lee, orvex-will", False)[0] == ", ".join(toks)
+    assert a.clean_text("a rose garden", False)[0] == "a rose garden"
+    pid = _person(conn, "Rose Garden")  # one who has that name is found in any case
+    a._names = None
+    assert a.clean_text("rose garden, rose.garden", False)[0] == "{0}, {0}".format(a.person_token(pid))
+
+
 # ---------- signs that don't show inside a word ----------
 
 @pytest.mark.parametrize("sign", ["\u00ad", *an._SIGNS["\u00ad"]], ids=ascii)
@@ -357,6 +387,42 @@ def test_a_dot_between_the_words_of_a_name(conn, nobody, dot):
     for text, out in said.items():
         assert a.known_left(text) and a.clean_text(text, False)[0] == out, ascii(text)
     assert name_left(f"rose{dot}hill", ["Rose Hill"]) and name_left("rose hill", [f"Rose{dot}Hill"])
+
+
+@pytest.mark.parametrize("name,text", [
+    ("P. M. Quorn", "at 3 p.m. sharp, 3 pm"), ("A. M. Quorn", "at 9 a.m. or 9.30 A.M"), ("E. G. Quorn", "some, e.g. these"), ("I. E. Quorn", "i.e. now"),
+    ("D. H. Quorn", "d.h. heute"), ("E G Quorn", "some, e.g. these"), ("S. Will", "it's will"), ("M. Rose", "I'm Rose"), ("The.One", "the one"),
+])
+def test_initials_leave_everyday_text(conn, nobody, name, text):
+    pid = _person(conn, name)
+    a = nobody()
+    if name != "M. Rose":  # "Rose" goes on its own there
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert not name_left(text, [name])
+    tok = a.person_token(pid)
+    for form in (name, name.upper(), name.replace(". ", "."), name.replace(". ", ".\u00a0")):
+        assert name_left(f"ok {form}", [name]) and a.clean_text(f"ok {form}, ok", False)[0] == f"ok {tok}, ok"
+
+
+def test_initials_are_found_as_before(conn, nobody):
+    pid, other = _person(conn, "P. M. Quorn"), _person(conn, "E G Vexlo")
+    a = nobody()
+    tok, tok2 = a.person_token(pid), a.person_token(other)
+    assert a.clean_text("P. M., p. m. said; Quorn, m. quorn; E G, e-g", False)[0] == f"{tok}, {tok} said; {tok}, {tok}; {tok2}, {tok2}"
+
+
+@pytest.mark.parametrize("name", ["Pellix.Quorl", "Pellix\u30fbQuorl"])
+def test_a_dot_in_a_name_is_no_end_of_a_sentence(conn, nobody, name):
+    _person(conn, name)
+    a = nobody()
+    find = a.token_for("person", "Vexmar.Rose", "presidio")
+    a._names = None
+    for text in ("ask pellix. Quorl is here", "ask Vexmar. Rose is here"):
+        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    _person(conn, "Rose")
+    a._names = None
+    out = a.clean_text("Vexmar.Rose, vexmar rose; ask Vexmar. Rose is here", False)[0]
+    assert out.startswith(f"{find}, {find}; ask Vexmar. Person_") and "Rose" not in out
 
 
 def test_a_dot_that_ends_a_sentence_or_is_in_a_number(conn, nobody):

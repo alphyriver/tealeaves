@@ -47,7 +47,7 @@ def names(conn, c: cfg.Config) -> set[str]:
     yours = sure_ids(conn, c) | (stored := handles(conn))
     found = [n.removeprefix("name:") for n in stored if n.startswith("name:")]
     found += [r[0] for r in conn.execute(
-        """SELECT value FROM own_names WHERE kind = 'name' AND 'user' || user_id = ANY(%(ids)s)
+        """SELECT value FROM own_names WHERE kind = 'name' AND 'user' || abs(user_id) = ANY(%(ids)s)
            UNION SELECT display_name FROM telegram_account WHERE id = 1 AND 'user' || user_id = ANY(%(ids)s)
            UNION SELECT report->'owner_guess'->>'name' FROM imports WHERE report->'owner_guess'->>'id' = ANY(%(ids)s)""",
         {"ids": list(yours)})]
@@ -176,6 +176,7 @@ def say_yes(conn, c: cfg.Config, handle: int, shown: str = "") -> dict | None:
     goes has changed since. Alone, as an import may be storing what they wrote right now: raises chats.Busy when it stores one
     chat for longer than a page waits."""
     chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
+    chats.hold_words(conn)  # before the person's row, which keeping them out waits for with this held
     row = conn.execute("""SELECT h.platform_user_id FROM handles h JOIN persons p ON p.id = h.person_id
                           WHERE h.id = %s AND h.platform = 'telegram' AND h.yours IN ('ask', 'no') FOR UPDATE""", (handle,)).fetchone()
     q = row and question(conn, handle)  # with the person held, nothing is added to them from here on

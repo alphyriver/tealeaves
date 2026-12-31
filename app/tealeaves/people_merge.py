@@ -19,7 +19,7 @@ import json
 import logging
 import re
 
-from . import ask, chats, config as cfg, db, follow_ups, jobs, photos
+from . import ask, chats, config as cfg, db, follow_ups, jobs, photos, search_index
 from .privacy import own_names
 
 log = logging.getLogger(__name__)
@@ -103,9 +103,11 @@ def merges(conn, pid: int) -> list[dict]:
 def merge_all(conn, pids, keep: int, name: str | None = None) -> dict:
     """Merge two or more people into keep, all of them or none: the caller's transaction is rolled back on any error.
     Raises LookupError when someone is missing or forgotten, or when keep is no longer the one who stays (an import
-    since the confirmation page); ValueError as merge() does."""
+    since the confirmation page); ValueError as merge() does; chats.Busy when an import stores one chat for longer than a page waits."""
     ids = sorted(set(pids))
-    chats.hold_people(conn)  # a Forget of one of them would miss what is moved meanwhile
+    # Alone: a Forget of one of them would miss what is moved meanwhile, and an import changes the same rows in its own order
+    chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
+    chats.hold_words(conn)
     # Locked in one order, so a second press waits here and then finds them gone, instead of merging twice.
     found = conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL ORDER BY id FOR UPDATE",
                          (ids,)).fetchall()
@@ -181,11 +183,20 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
         photos.delete(conn, keep)
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    if k[6] != g[6]:  # one of them was kept out, so now both are
+        search_index.queue(conn)
     if tracked:
         for t in _REBUILD_JOBS:
             jobs.enqueue(conn, t, {"person_id": keep}, priority=60)
-    jobs.enqueue(conn, "rollups", {}, priority=30)
     return {"kept": keep, "gone": gone, "messages": moved, "name": kept_name, "rebuild": tracked}
+
+
+def to_claim(conn, platform: str, platform_user_id: str, me: int | None) -> bool:
+    """Whether claim_own_handle has something to do."""
+    return conn.execute("""SELECT EXISTS (SELECT 1 FROM handles h JOIN persons p ON p.id = h.person_id
+                             WHERE h.platform = %s AND h.platform_user_id = %s AND p.id IS DISTINCT FROM %s AND p.forgotten_at IS NULL)""",
+                        (platform, platform_user_id, me)).fetchone()[0]
 
 
 def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: str = "sure") -> dict | None:
@@ -198,7 +209,8 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
     chats are queued to be grouped and summarised again; the counted figures are rebuilt. how: by what the id is known to
     be yours (handles.yours, own_accounts.py). Each message that moves keeps the handle it became yours by, and so does each
     handle of theirs, as a merged person has several: for taking all of it back later (#547). Returns what moved,
-    or None when there was nothing to claim (no such handle, already yours, or a forgotten person's)."""
+    or None when there was nothing to claim (no such handle, already yours, or a forgotten person's). The caller is alone
+    (chats.hold_people), as an import that is storing one of those chats changes the same rows in its own order."""
     row = conn.execute("SELECT person_id, id FROM handles WHERE platform = %s AND platform_user_id = %s",
                        (platform, platform_user_id)).fetchone()
     if row is None or row[0] == me:
@@ -209,6 +221,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
         log.warning("your account id belongs to a forgotten person; left as it is")
         return None
     p = {"me": me, "g": gone, "h": handle, "how": how}
+    chats.hold_words(conn)
 
     chat_ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT chat_id FROM messages WHERE sender_person_id = %(g)s ORDER BY chat_id", p).fetchall()]
@@ -230,6 +243,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
                last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""", p)
     conn.execute("DELETE FROM findings WHERE person_id = %(g)s AND kind = ANY(%(r)s)", p | {"r": list(_REBUILT)})
     ask.forget_person(conn, gone, [])
+    known_by = [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE person_id = %(g)s AND platform = 'telegram'", p)]
     for sql in ("UPDATE handles SET person_id = %(me)s, yours = %(how)s, came_with = %(h)s WHERE person_id = %(g)s",
                 "UPDATE chats SET counterpart_person_id = %(me)s WHERE counterpart_person_id = %(g)s",
                 "DELETE FROM chat_members WHERE person_id = %(g)s",
@@ -254,8 +268,9 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
     mine = conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
     names = [n for n in (g[1], *(g[2] or [])) if n and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.I)]
     conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (list(dict.fromkeys([*mine, *names])), me))
-    if platform == "telegram":  # the name of your account, so its parts count too; a nickname is matched whole (#548)
-        own_names.keep(conn, platform_user_id.removeprefix("user"), g[1])
+    # Their name here, so its parts count too, whichever of their handles it was; a nickname is matched whole (#548)
+    if platform == "telegram":
+        own_names.keep_of_person(conn, [platform_user_id] if platform_user_id.startswith("user") else known_by, g[1])
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
     if chat_ids:

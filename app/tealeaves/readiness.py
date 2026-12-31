@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import os
 
-from . import config as cfg, db, health, jobs, models
+from . import config as cfg, db, health, jobs, models, search_index
 from . import telegram_account as tg
-from .privacy import gate
+from .privacy import gate, own_names
 
 STATES = {"unset": "Not set up", "off": "Turned off", "ready": "Ready", "working": "Working", "waiting": "Waiting",
           "failed": "Failed"}
@@ -139,6 +139,21 @@ def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, asks: 
     return ("ready", ready) if ready is not None else ("waiting", first)
 
 
+WORDS = "Index of the words in messages"
+
+
+def _words(conn, c, messages: bool) -> tuple[str, str]:
+    """Where the index of words stands (#295), with how far it is while it is being made."""
+    state, text = _work(conn, c, (*NEW_CHATS, search_index.JOB), "New messages are added as they come in.",
+                        "For your first chats.", ())
+    if state == "ready" and not messages:
+        return "waiting", "For your first chats."
+    if state == "working" and search_index.JOB in _running(conn):
+        done, total = search_index.progress(conn)
+        return state, f"{done:,} of {total:,} conversations so far."
+    return state, text
+
+
 def parts(conn, c, backup: dict) -> list[dict]:
     """Every part of the app that has to be set up or needs a model, with its state. backup: where the backups stand, from
     the Status page."""
@@ -174,11 +189,13 @@ def parts(conn, c, backup: dict) -> list[dict]:
             add("chats", "Your chats", "unset", "Nothing has come in yet.", "/import", "Bring in a chat")
 
     if away:
+        left_out("words", WORDS)
         left_out("mood", "Mood of each message")
         left_out("readings", "Summaries, topics, follow-ups and profiles")
         left_out("search", "Search by meaning")
         left_out("ask", "Answers to your questions")
     else:
+        add("words", WORDS, *_words(conn, c, bool(messages)))
         add("mood", "Mood of each message", *_work(conn, c, (*NEW_CHATS, "classify"), "New messages are scored as they come in." if scored else None,
                                                    "For new messages." if messages else "For your first chats.", ()))
         add("readings", "Summaries, topics, follow-ups and profiles", *(
@@ -189,9 +206,9 @@ def parts(conn, c, backup: dict) -> list[dict]:
             _at_hand(conn)),
             *(("/people", "Choose people to track") if messages and not tracked and not every else ())))
         if not c.get("analysis.embeddings", True):
-            add("search", "Search by meaning", "off", "The server's settings turn it off (analysis.embeddings). Search still finds words.")
+            add("search", "Search by meaning", "off", "The server's settings turn it off (analysis.embeddings).")
         elif not model:
-            add("search", "Search by meaning", "unset", f"{NEEDS_MODEL} Search still finds words.", *ADD_MODEL)
+            add("search", "Search by meaning", "unset", NEEDS_MODEL, *ADD_MODEL)
         elif refused:
             add("search", "Search by meaning", "failed", REFUSED)
         else:
@@ -226,8 +243,8 @@ def _known(conn, c) -> bool:
     (owner_guess), isn't enough, and neither is a name from an HTML export."""
     if c.get("me.names") or c.get("me.telegram_user_id") or not db.unnamed(c.get("me.display_name") or db.NO_NAME):
         return True
-    return tg.state(tg.DbStore(conn)) == "logged_in" or conn.execute(
-        """SELECT EXISTS (SELECT 1 FROM own_names) OR EXISTS (
+    return tg.state(tg.DbStore(conn)) == "logged_in" or own_names.told(conn) or conn.execute(
+        """SELECT EXISTS (
                SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.person_id = %s AND h.platform_user_id LIKE 'user%%'
                  AND NOT EXISTS (SELECT 1 FROM imports i WHERE i.report->'owner_guess'->>'id' = h.platform_user_id))""",
         (db.me_person_id(conn),)).fetchone()[0]

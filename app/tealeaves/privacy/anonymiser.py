@@ -232,7 +232,13 @@ _IN_A_WORD = re.compile(rf"(?<=\w){HIDDEN}+(?=\w)")
 # The dots that are written between two names without a space: "Rose.Hill", and the middle dots of Chinese and Japanese
 _DOT = r"[.\u00b7\u2022\u2024\u2027\u2219\u22c5\u30fb\uff0e\uff65]"
 _BETWEEN_WITH_DOTS = re.compile(rf"(?<=[^{_ANY}])(?:[{_ANY}]*(?<!\d){_DOT}(?!\d)[{_ANY}]*|[{_ANY}]+)(?=[^{_ANY}])")
-_SIGNS_AND_DOTS = re.compile(rf"(?:[{_ANY}]|{_DOT})+")
+_SIGNS_AND_DOTS = re.compile(rf"(?:[{_ANY}]|{_DOT})+")  # everything that can be between two words of a name
+
+
+def words_of(name: str) -> list[str]:
+    """The words of a name in lower case, parted by any sign that can be between them: what says whether they are everyday words
+    reads the same signs as what finds them."""
+    return [w for w in _SIGNS_AND_DOTS.split(name.lower()) if w]
 
 
 def signs_read(text: str) -> str:
@@ -257,12 +263,13 @@ def letters_of(text: str) -> str:
     return _SIGNS_AND_DOTS.sub("", signs_read(text)).translate(_LIKE_ASCII).lower().replace("\u03c2", "\u03c3")
 
 
-def _between(run: str, spaces: bool = True, may_go: bool = True, dots: bool = False) -> str:
+def _between(run: str, spaces: bool = True, may_go: bool = True, dots: bool = False, needs_dot: bool = False) -> str:
     """A pattern for any signs in the place of run, the ones between two words. spaces: False where a space or a line break
     counts only if run has one. dots: whether a single dot counts too, without a space, as "rose. Hill" can be two sentences.
-    may_go: whether signs that don't show may also be left out."""
-    if re.search(_DOT, run):
-        return f"(?:[{_ANY}]+(?:{_DOT}[{_ANY}]*)?|{_DOT}[{_ANY}]*)"
+    may_go: whether signs that don't show may also be left out. needs_dot: whether one of run may not."""
+    if dot := re.search(_DOT, run):
+        before, after = (_between(signs) if signs else "" for signs in (run[:dot.start()], run[dot.end():]))
+        return f"(?:{before}{_DOT}{after}|{HIDDEN}*{_DOT}{HIDDEN}*" + ("" if needs_dot else f"|[{_ANY}]+") + ")"
     any_sign = f"[{_ANY}]" if spaces or " " in run or "\n" in run else "[_\xad-]"
     signs = any_sign + ("*" if may_go and run.strip(HIDDEN) == "" else "+")
     return f"(?:{signs}|{HIDDEN}*{_DOT}{HIDDEN}*)" if dots else signs
@@ -279,24 +286,30 @@ def _written_with_signs(surface: str) -> str:
 
 
 def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_written: bool = False,
-                parted: bool = False, spread: bool = False) -> NameFinder:
+                parted: bool = False, dots: bool = True, spread: bool = False) -> NameFinder:
     """What finds name in the readings() of a text wherever it isn't part of a longer word. A digit beside it doesn't make it
     longer, except where the name has a digit and no more than SHORT letters, or a number that is a word of its own
     ("Block 12"). Nor does a _. Between the words of a name, any run of signs (_SIGNS) is read as any other (#649,
     #651). spaces: False for a username, or a find that is an ordinary phrase, where one written without a space isn't read
     as one with it: "call_me" is in no "call me". as_written: only with the signs that it has itself. parted: never without
-    any where it has only signs that don't show, as in an "in" and a "to" with one between them. spread: also with signs
-    that don't show between its letters."""
+    any where it has only signs that don't show, as in an "in" and a "to" with one between them. dots: whether a
+    dot can be between two words of it. spread: also with signs that don't show between its letters."""
     flags = re.IGNORECASE if any_case else 0
     name = name if as_written else as_stored(name)
-    dots = spaces and not as_written and any(
-        w and not w.isdigit() and w not in STOPWORDS for w in _SIGNS_AND_DOTS.split(name.lower()))
+    # Not between initials alone: "P. M." and "E G" are in "3 p.m." and "e.g." then
+    dots = dots and spaces and not as_written and any(
+        not w.isdigit() and w not in STOPWORDS and (len(w) > 1 or UNSPACED.match(w)) for w in words_of(name))
     between = _BETWEEN_WITH_DOTS if dots else _BETWEEN_WORDS
     before, name_only, after = _SIGNS_AROUND.fullmatch(name).groups()
-    signs = [_between(m.group(0), spaces, not parted, dots and not re.search(r"\d", name_only[m.start() - 1] + name_only[m.end()]))
-             for m in between.finditer(name_only)]
+    words = between.split(name_only)
+    # A dot in the name stays one after an initial, as "S. Long" is in no "it's long", and between everyday words
+    only_words = dots and not {*words_of(name)}.isdisjoint(STOPWORDS) and _reads_as_text(name)
+    signs = [_between(m.group(0), spaces, not parted,
+                      dots and not re.search(r"\d", name_only[m.start() - 1] + name_only[m.end()]),
+                      only_words or any(len(w) == 1 and not UNSPACED.match(w) for w in beside))
+             for m, *beside in zip(between.finditer(name_only), words, words[1:])]
     written = "".join((f"{HIDDEN}*".join(map(re.escape, w)) if spread else re.escape(w)) + sign
-                      for w, sign in zip(between.split(name_only), [*signs, ""]))
+                      for w, sign in zip(words, [*signs, ""]))
     # Signs with a space at an end of it, as in "- Ana", are only looked for: at least as many, of any kind. To take them in,
     # a long row would be read again from each one (#652).
     if not name_only:
@@ -306,7 +319,7 @@ def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_writte
         written += f"(?=[ _-]{{{len(after)}}})" if " " in after else re.escape(after)
     more = {"as_written": as_written, "letters": letters_of(name),
             "spread": None if as_written or spread else
-            functools.partial(name_finder, name, any_case, spaces, parted=parted, spread=True)}
+            functools.partial(name_finder, name, any_case, spaces, parted=parted, dots=dots, spread=True)}
     if UNSPACED.search(name):
         return NameFinder(re.compile(written, flags), AS_IT_IS, **more)
     short = sum(ch.isalpha() for ch in name) <= SHORT
@@ -1136,6 +1149,16 @@ def _capital_fits(text: str, s: int, e: int) -> bool:
     return first[:1].isupper() and first != "I" and not starts_sentence(text[max(0, s - 200):], min(s, 200))
 
 
+def _starts_with_capital(text: str, s: int, e: int) -> bool:
+    """Whether text[s:e] starts with a capital, or in a script that has none."""
+    return not text[s].islower() and _short_name_fits(text, s, e)
+
+
+def _squeezed(name: str) -> str:
+    """name in small letters, without the signs between its words."""
+    return _SIGN_RUN.sub("", name).lower()
+
+
 def _says_who(form: str) -> bool:
     """Whether a part of a name holds a word that can say whose it is: not only numbers and words such as "in" and "a"."""
     return any(not w.isdigit() and w not in STOPWORDS for w in _SIGN_RUN.split(form.lower()) if w)
@@ -1145,13 +1168,27 @@ def _says_who(form: str) -> bool:
 _WORDS_AND_NAMES = frozenset("april faith grace hope jade joy june low mark may ray rose sky sun will".split())
 
 
+def _only_a_word(w: str) -> bool:
+    """Whether a word, in lower case, is an everyday one that nobody is named after."""
+    return w in STOPWORDS or (ordinary_phrase(w) and w not in EVERYDAY_NAMES)
+
+
+def _a_word(w: str) -> bool:
+    """Whether a word, in lower case, is an everyday one, also one that is a name too, such as "rose", but no surname such as "tan"."""
+    return _only_a_word(w) or w in EVERYDAY_NAMES or w in _WORDS_AND_NAMES
+
+
+def _reads_as_text(name: str) -> bool:
+    """Whether every word of a name is an everyday or a chat word, so that with a dot between them it is mostly the end of one
+    sentence and the start of the next: "lunch.Will"."""
+    return all(_a_word(w) or w in CAPS_ALLOW or w in ("go", "us") or CHAT_WORD_RE.fullmatch(w) for w in words_of(name))
+
+
 def _everyday(find: str) -> bool:
     """Whether a find is made of everyday words, one or more of which nobody is named after: "I-Will", but not "Rose-Hope", nor
     "An-Lee", which has a surname in it."""
-    words = [w for w in _SIGN_RUN.split(find.lower()) if w]
-    says_nothing = [w in STOPWORDS or (ordinary_phrase(w) and w not in EVERYDAY_NAMES) for w in words]
-    return any(says_nothing) and all(
-        says or w in EVERYDAY_NAMES or w in _WORDS_AND_NAMES for says, w in zip(says_nothing, words))
+    words = words_of(find)
+    return any(map(_only_a_word, words)) and all(map(_a_word, words))
 
 
 CHAT_TITLE = "chat-title:"  # with the chat's id, what the stand-in of someone known only by it is saved for: never the name
@@ -1189,9 +1226,11 @@ class Anonymiser:
         self._names_apart: list[tuple[NameFinder, str, str, str]] | None = None
         self._as_one: set[str] = set()  # known names in which a _ or a - is no space
         self._as_saved: set[str] = set()  # saved finds that count only with the signs they were written with
+        self._no_dots: set[str] = set()  # saved finds of everyday words, which are read with the dots that they have and no others
         self._parted: set[str] = set()  # saved finds that would be refused without the signs in them that don't show
         self._by_capitals: list[tuple[str, str, str, str]] = []  # words that are a name only by their capitals, as _surfaces
         self._written: set[tuple[str, str]] = set()  # (a known name in lower case, its stand-in)
+        self._need_capital: set[tuple[str, str]] = set()  # (part of a name you typed, Self), found only with a capital
         self._like_stand_ins: set[str] = set()  # known names, in lower case, with the form of a stand-in (#649)
         self._saved: dict[tuple[str, str], str] = {}  # {(kind, a saved find in lower case): its stand-in}
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
@@ -1385,12 +1424,20 @@ class Anonymiser:
         for pid, username in handles:
             if username.strip("@ "):
                 add_username(username, tokens[pid])
-        # The names your accounts have, and their parts (#548). After the contacts', so that one you share stays theirs.
+        # The names your accounts have, and their parts, as those you typed (#548). After the contacts', so that one you share stays theirs.
         names, own_usernames = own_names.known(self.conn)
         for pid, kind, value in own_names.of_others(self.conn):  # an export's account that is someone else's here (#550)
             (add if kind == "name" else add_username)(value, tokens[pid])
+        # Not one such as "My Other Phone", which is matched whole only, as a nickname is
+        typed = [n for n in self.c.get("me.names") or [] if not all(w in STOPWORDS or ordinary_phrase(w) for w in (n or "").lower().split())]
         for name in names:
             add(name, SELF_TOKEN)
+        before = len(entries)
+        for name in typed:
+            add(name, SELF_TOKEN)
+        # A part of what you typed can be a word such as "Dad", so it is found only with a capital, unless it is a name of yours anyway
+        as_one = {_squeezed(n) for n in mine}
+        self._need_capital = {e for e in entries[before:] if _squeezed(e[0]) not in as_one} - set(entries[:before])
         for username in own_usernames:
             add_username(username, SELF_TOKEN)
         # Saved finds from earlier Presidio and LLM sweeps.
@@ -1400,7 +1447,7 @@ class Anonymiser:
         saved: list[tuple[str, str, str, str]] = []
         no_spaces: set[str] = set()  # those of everyday words, once written with another sign than a - or a _
         with_spaces: set[str] = set()
-        self._as_saved, self._parted = set(), set()
+        self._as_saved, self._parted, self._no_dots = set(), set(), set()
         unreadable = 0
 
         def add_find(value: str, tok: str, kind: str) -> None:
@@ -1418,7 +1465,12 @@ class Anonymiser:
             if HIDDEN in read and refused_find(read.replace(HIDDEN, ""), self.loc):
                 self._parted.add(read)
             saved.append((read, tok, "saved", kind))
-            if _UNUSUAL.search(value.strip(_BLANK)) and _everyday(read):
+            if _reads_as_text(read):
+                self._no_dots.add(read)
+                words = [w for w in _SIGNS_AND_DOTS.split(read) if w]
+                if len(words) > 1 and all(w[0].isupper() for w in words) and STOPWORDS.isdisjoint(words_of(read)):
+                    by_capitals.add((" ".join(words), tok, "saved", kind))  # "Rose.Hill" can be a name
+            if _UNUSUAL.search(value.strip(_BLANK)) and _everyday(read) and not re.search(_DOT, read):
                 no_spaces.add(read)
                 by_capitals.update((words, tok, "saved", kind) for words in _with_capitals(read) | {_BETWEEN_WORDS.sub(" ", read)})
             else:
@@ -1443,8 +1495,10 @@ class Anonymiser:
         known = {e[0].lower() for e in entries + saved}
         # The names in which a _ or a - is no space (name_finder): usernames and finds such as "pick-up", unless one is
         # also a name or a find that is none of that
-        ordinary = {v for v, *_x in saved if all(w in STOPWORDS or ordinary_phrase(w) for w in _SIGN_RUN.split(v.lower()))}
+        ordinary = {v for v, *_x in saved
+                    if not re.search(_DOT, v) and all(w in STOPWORDS or ordinary_phrase(w) for w in words_of(v))}
         ordinary |= no_spaces - with_spaces
+        self._no_dots -= names_too
         self._as_one = (usernames | ordinary) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
         entries = [(f, tok, "known", "person") for f, tok in entries] + saved
@@ -1467,8 +1521,9 @@ class Anonymiser:
 
     def _finder(self, surface: str, tok: str, form: Callable[[str], str] = str) -> NameFinder:
         """name_finder for one of the known names, in form (apart). An everyday surname is found only as written."""
-        return name_finder(form(surface), any_case=tok != "[NAME]", spaces=surface not in self._as_one,
-                           as_written=surface in self._as_saved, parted=surface in self._parted)
+        finder = name_finder(form(surface), any_case=tok != "[NAME]", spaces=surface not in self._as_one,
+                             as_written=surface in self._as_saved, parted=surface in self._parted, dots=surface not in self._no_dots)
+        return replace(finder, fits=_starts_with_capital) if (surface, tok) in self._need_capital else finder
 
     def _capital_finders(self) -> list[tuple[NameFinder, str, str, str]]:
         """What finds the parts of a name that are only words such as "do" and "a", by their capitals."""

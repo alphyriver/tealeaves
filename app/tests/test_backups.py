@@ -47,7 +47,7 @@ def test_the_image_has_age_and_the_backup_script():
     subprocess.run(["bash", "-n", str(script)], check=True)
     text = script.read_text()
     # encrypted to a public key only, kept 7 nightly and 4 weekly, weekly copies as hard links
-    assert 'pg_dump -Fc --compress=zstd:3 | age -R "$RECIPIENT"' in text
+    assert 'pg_dump -Fc --compress=zstd:3 "${LEFT_OUT[@]/#/--exclude-table-data=public.}" | age -R "$RECIPIENT"' in text
     assert "KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}" in text and "KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}" in text
     assert "ln -f --" in text and "umask 077" in text
     assert "flock -n -E 75 9" in text and "-name '.tealeaves-*.dump.age.part' -delete" in text   # one at a time, no leftovers
