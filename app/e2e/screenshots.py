@@ -1356,7 +1356,7 @@ def list_name(what: str, share: str) -> str:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
+    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md (with --share 1/2: index-1-of-2.md)")
     p.add_argument("--only", nargs="*", help="page names to take (default: all)")
     p.add_argument("--share", default="1/1", help="take one share of the pages, such as 2/3 for the second of three")
     a = p.parse_args(argv)

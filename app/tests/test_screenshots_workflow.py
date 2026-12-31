@@ -38,7 +38,7 @@ def test_the_required_check_passes_only_when_every_part_did():
     assert step["env"]["RESULT"] == "${{ needs.parts.result }}" and step["run"].rstrip().endswith('[ "$RESULT" = success ]')
 
 
-def _parts(event: str, changed: tuple = (), tmp: Path | None = None) -> list[str]:
+def _parts(event: str, changed: tuple = (), tmp: Path | None = None, base: str = "main") -> list[str]:
     """What the first job says is to be looked at, for a push or for a pull request that changes these files."""
     [step] = [s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["what"]["steps"] if s.get("id") == "what"]
     out = Path(tempfile.mkdtemp(dir=tmp)) / "out"
@@ -52,14 +52,14 @@ def _parts(event: str, changed: tuple = (), tmp: Path | None = None) -> list[str
         subprocess.run([*git, "add", *changed], check=True)
         subprocess.run([*git, "commit", "-q", "-m", "the pull request"], check=True)
     subprocess.run(["bash", "-e", "-c", step["run"]], check=True, cwd=tmp, capture_output=True,
-                   env={**os.environ, "EVENT": event, "GITHUB_OUTPUT": str(out)})
+                   env={**os.environ, "EVENT": event, "BASE": base, "GITHUB_OUTPUT": str(out)})
     return json.loads(out.read_text().partition("=")[2])
 
 
 @pytest.mark.parametrize("changed, only_docs", [
     (("docs/help.md", "docs/assets/overview-light.png", "README.md"), True),
     (("docs/help.md", "app/tealeaves/worker.py"), False), (("app/README.md",), False), (("zensical-next.toml",), False),
-    ((".github/workflows/screenshots.yml",), False), (("docs/né.md",), False)])  # git writes that one in quotes: then all of it
+    ((".github/workflows/screenshots.yml",), False), (("docs/" + "né.md",), False)])  # git writes that one in quotes: then all of it
 def test_a_pull_request_that_changes_only_docs_gets_their_check_alone(tmp_path, changed, only_docs):
     assert (_parts("pull_request", changed, tmp_path) == ["docs"]) == only_docs
 
@@ -75,6 +75,11 @@ def test_a_file_moved_into_docs_is_no_docs_change(tmp_path):
     assert len(_parts("pull_request", tmp=tmp_path)) == 7
 
 
+def test_a_pull_request_into_another_branch_gets_every_check(tmp_path):
+    """What that branch changed is in its commit too, and its green check would stay when the pull request moves to main."""
+    assert len(_parts("pull_request", ("docs/help.md",), tmp_path, base="feature")) == 7
+
+
 def test_main_and_the_screens_branches_get_every_check(tmp_path):
     assert len(_parts("push", ("docs/help.md",), tmp_path)) == 7
 
@@ -88,10 +93,12 @@ def test_the_shares_of_the_pages_are_every_page_once():
     assert (list_name("index", "1/1"), list_name("index", "2/3")) == ("index.md", "index-2-of-3.md")
     with pytest.raises(AssertionError):
         dealt(pages, "3/2")
-    src = WORKFLOW.read_text()
-    for check in ("pictures", "accessibility"):  # as many shares as there are parts
-        of = {int(n) for n in re.findall(rf'"{check}-(\d)"', src)}
-        assert of == set(range(1, len(of) + 1)) and f'--share "${{PART##*-}}/{len(of)}"' in src
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["parts"]["steps"]
+    for check, run in (("pictures", "screenshots"), ("accessibility", "accessibility")):  # as many shares as there are parts
+        parts = [p for p in _parts("push") if p.startswith(check)]
+        [step] = [s for s in steps if f"python -m e2e.{run} " in str(s.get("run"))]
+        assert parts == [f"{check}-{n}" for n in range(1, len(parts) + 1)] and f'--share "${{PART##*-}}/{len(parts)}"' in step["run"]
+        assert step["env"]["PART"] == "${{ matrix.part }}"
 
 
 def test_every_browser_check_runs_in_a_part_that_exists():
@@ -129,7 +136,7 @@ class Shots:
         return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
     def save(self, pictures: dict, pr: str = "", branch: str = "main", stopped: tuple = (), main: str = "",
-             lists: tuple = ("index-1-of-2", "index-2-of-2", "motion", "selection", "switches", "docs-site"), parts: str = "[]") -> str:
+             lists: tuple = ("index-1-of-2", "index-2-of-2", "motion", "selection", "switches", "docs-site"), parts: str = "[]", got: str = "success") -> str:
         """Runs the job on these pictures, without the lists of the checks that stopped early, and returns what it says in
         the run's summary."""
         run = Path(tempfile.mkdtemp(dir=self.tmp))
@@ -143,7 +150,7 @@ class Shots:
         summary = run / "summary.md"
         summary.touch()
         done = subprocess.run(["bash", "-e", "-c", SAVE], cwd=run, capture_output=True, text=True, env={
-            **os.environ, "DEPLOY_KEY": "none", "PR_NUMBER": pr, "BRANCH": branch, "GITHUB_SHA": "abc", "PARTS": parts,
+            **os.environ, "DEPLOY_KEY": "none", "PR_NUMBER": pr, "BRANCH": branch, "GITHUB_SHA": "abc", "PARTS": parts, "GOT": got,
             "GITHUB_REPOSITORY_OWNER": "owner", "GITHUB_STEP_SUMMARY": str(summary), "GIT_CONFIG_COUNT": "1",
             "GIT_ALLOW_PROTOCOL": "file",
             "GIT_CONFIG_KEY_0": f"url.file://{self.tmp}/.insteadOf", "GIT_CONFIG_VALUE_0": "git@github.com:"})
@@ -213,6 +220,7 @@ def test_only_the_pictures_of_a_check_that_stopped_early_are_not_gone(shots):
 def test_without_every_share_of_the_pages_nothing_is_saved(shots):
     """The folder is replaced whole, and half of the pictures would be missing."""
     before = shots.commits()
+    assert shots.save({"people": "2"}, got="failure") == ""  # not every one could be fetched
     for stopped in ("index-1-of-2", "index-2-of-2"):
         assert shots.save({"people": "2"}, stopped=(stopped,)) == ""
     assert shots.commits() == before and shots.folder("main") == ["chats.png", "people.png", "you.png"]
@@ -291,8 +299,9 @@ def test_without_a_folder_main_every_picture_stays_as_it_was_taken(tmp_path):
     assert unchanged.of_main(main) == {} and unchanged.put_back(tmp_path, main, lambda was, now: True) == []
 
 
-def test_the_commit_of_main_is_written_before_the_pictures_are_taken():
-    """Pictures are also saved when a page had a problem, and then the step stops at the script that takes them."""
-    parts = yaml.safe_load(WORKFLOW.read_text())["jobs"]["parts"]["steps"]
-    [run] = [s["run"] for s in parts if "e2e.screenshots " in str(s.get("run"))]
-    assert run.index("main-commit.txt") < run.index("python -m e2e.screenshots")
+def test_the_commit_of_main_is_written_before_any_picture_is_taken():
+    """Pictures are also saved when a page had a problem, and then the parts stop at the step that takes them. The docs
+    website's part may be the only one, so each part writes it."""
+    steps = [(str(s.get("run")), s.get("if")) for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["parts"]["steps"]]
+    [at] = [n for n, (run, _) in enumerate(steps) if "main-commit.txt" in run]
+    assert steps[at][1] is None and at < min(n for n, (run, _) in enumerate(steps) if "python -m e2e." in run)

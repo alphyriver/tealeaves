@@ -45,9 +45,11 @@ jobs:
         id: what
         env:
           EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
         run: |
+          # On another branch than main, the pull request's own changes aren't all that its commit has beside main.
           parts='["pictures-1", "pictures-2", "accessibility-1", "accessibility-2", "motion", "behaviour", "docs"]'
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] && [ "$BASE" = main ]; then
             changed=$(git diff --name-only --no-renames HEAD^1 HEAD)   # a file moved into docs is gone from where it was
             if [ -n "$changed" ] && ! grep -qvE '^(docs/.*|[^/]*\.md)$' <<< "$changed"; then parts='["docs"]'; fi
           fi
@@ -98,18 +100,20 @@ jobs:
           python -m pip install ".[e2e]"
           python -m playwright install --with-deps --only-shell chromium
 
-      - name: Take the screenshots
-        if: startsWith(matrix.part, 'pictures-')
+      - name: Which commit of main these pages have in them
         env:
           EVENT: ${{ github.event_name }}
-          PART: ${{ matrix.part }}
         run: |
-          # Which commit of main these pages have in them, to say so when main's own pictures are of another one. Written
-          # first, as pictures are also saved when a page has a problem and this step fails.
+          # To say so when main's own pictures are of another one.
           mkdir -p screenshots
           if [ "$EVENT" = pull_request ]; then git cat-file -p HEAD | awk '$1 == "parent" { print $2; exit }'
           elif [ "$GITHUB_REF" = refs/heads/main ]; then echo "$GITHUB_SHA"; fi > screenshots/main-commit.txt
-          python -m e2e.screenshots --out screenshots --share "${PART##*-}/2"
+
+      - name: Take the screenshots
+        if: startsWith(matrix.part, 'pictures-')
+        env:
+          PART: ${{ matrix.part }}
+        run: python -m e2e.screenshots --out screenshots --share "${PART##*-}/2"
 
       - name: Check signing in with the password, and signing out
         if: matrix.part == 'behaviour'
@@ -209,6 +213,7 @@ jobs:
     permissions: {}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: got
         continue-on-error: true   # there are none when the jobs above stopped before taking any
         with:
           pattern: screenshots-*
@@ -221,7 +226,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.ref_name }}
           PARTS: ${{ needs.what.outputs.parts }}
+          GOT: ${{ steps.got.outcome }}
         run: |
+          [ "$GOT" = success ] || exit 0   # some of the pictures may be missing
           # Each share of a check's pages has a list of its own, index-1-of-2.md. Once all are there, they become index.md.
           for check in index accessibility; do
             lists=(screenshots/"$check"-*-of-*.md)

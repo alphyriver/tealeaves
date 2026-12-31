@@ -69,7 +69,7 @@ npm pack axe-core@4.14.1 && tar -xzf axe-core-4.14.1.tgz package/axe.min.js
 python -m e2e.accessibility --axe package/axe.min.js --only people chats   # leave out --only for every page
 ```
 
-On GitHub both run in two halves on machines of their own. `--share 1/2` does the first half here, and works for any number.
+On GitHub both run on two machines, each with every other page. `--share 1/2` does the pages of the first here, and works for any number.
 A pull request that changes only files in `docs/` or Markdown files at the top gets the docs website's check alone.
 
 ## The web app on the demo data
