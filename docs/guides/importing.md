@@ -21,9 +21,10 @@ to analyse" under Settings, Importing (`filters.include_channels`, `filters.incl
 
 **An export of one chat** (the chat's menu, Export chat history) doesn't say who you are. **Upload only exports you made
 yourself.** While tealeaves doesn't know you yet, it takes the sender of a one-to-one chat who isn't the chat as you, and
-the import's page names them. Once it knows you, it [asks](#an-export-from-another-account) instead. A group on its own doesn't show which messages are yours, and the
-import's page says so. Upload your account data with "Account information" ticked, connect Telegram and pull, or set your
-Telegram user id under Settings, Account: the messages become yours at that import or pull.
+the import's page names them. Once it knows you, it [asks](#an-export-from-another-account) instead. A group on its own
+doesn't show which messages are yours, and the import's page says so. Upload your account data with "Account information"
+ticked, connect Telegram and pull, or set your Telegram user id under Settings, Account: the messages become yours at that
+import or pull.
 
 If an earlier version already stored you as a second person, the same three join the two. Uploading the same file again
 does nothing, and a one-to-one export alone never joins people.
@@ -35,10 +36,12 @@ under a name that isn't yours yet, it asks "Is this your export?", on the import
 you answer, that sender counts as someone else.
 
 - **Yes, that's me too** joins them to you: an account you no longer use, or an earlier name. Their messages count as yours. Their
-    entry on the People page goes. If they had notes, a tag or messages here before, a page first says what goes with it.
+    entry on the People page goes. If more than this export hangs on it, such as notes or an earlier chat, a page first says
+    what goes.
     A yes can't be undone yet.
-- **No, it's someone else's** leaves them as they are, and no later export asks about them again. The import's page then
-    lists the chats it added, so that you can delete them.
+- **No, it's someone else's** leaves them as they are, and no later export asks about them again while they are here. The
+    import's page then lists the chats it added messages to. One that also holds messages from your other imports is marked,
+    as deleting it removes those too.
 
 An HTML export shows names only. In a one-to-one chat, a name you already have here counts as you without asking. A
 Telegram pull and the Telegram user id under Settings, Account never ask, as you signed in or typed it yourself.

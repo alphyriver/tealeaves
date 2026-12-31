@@ -7,12 +7,14 @@
 <p class="lede">An export you uploaded is from {{ who(q) }}, who {% if q.answer == 'no' %}you said is someone else{% else %}isn't you here{% endif %}. It can be another account of yours, or someone else's export.</p>
 <h2>If it is you</h2>
 <ul class="prose">
-<li>{% if q.messages %}{{ n(q.messages, 'message') }} from {{ q.name }} {{ 'counts' if q.messages == 1 else 'count' }} as yours{% if q.before %}, {{ '{:,}'.format(q.before) }} of them from before this export{% endif %}.{% else %}Messages from {{ q.name }} count as yours from then on.{% endif %}</li>
+<li>{% if q.messages %}{{ n(q.messages, 'message') }} from {{ q.name }} {{ 'counts' if q.messages == 1 else 'count' }} as yours{% if q.before %}, {{ '{:,}'.format(q.before) }} of them from other imports{% endif %}.{% else %}Messages from {{ q.name }} count as yours from then on.{% endif %}</li>
+{% if q.chats %}<li>{{ 'Your one-to-one chat with ' ~ q.name ~ ' becomes a chat' if q.chats == 1 else 'Your one-to-one chats with ' ~ q.name ~ ' become chats' }} with yourself.</li>{% endif %}
+{% if q.saved %}<li>Life events and follow-ups saved with {{ q.name }} become yours.</li>{% endif %}
 <li>Summaries of the conversations with these messages are written again, and the figures are counted again.</li>
 <li>The entry of {{ q.name }} on the People page is deleted{% if q.lost %}, with {{ q.lost[:-1]|join(', ') ~ ' and ' ~ q.lost[-1] if q.lost|length > 1 else q.lost[0] }}{% endif %}. This can't be undone: the way back is a backup from before.</li>
 </ul>
 <h2>If it isn't</h2>
-<p class="prose">That sender stays someone else, and no later export asks about them again. The import's page then lists the chats it added, so that you can delete them.</p>
+<p class="prose">That sender stays someone else, and no later export asks about them again while they are here. The import's page then lists the chats it added, so that you can delete those you want to.</p>
 {{ answers(q, here=true) }}
 <p><a href="{{ '/import/history/' ~ iid if iid else '/import' }}">Decide later</a></p>
 {% endblock %}

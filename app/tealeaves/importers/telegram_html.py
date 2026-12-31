@@ -260,19 +260,23 @@ def parse_html_export(root: Path, tz: ZoneInfo) -> tuple[list[ParsedChat], list[
 
 def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str, str]]) -> tuple[str | None, str | None, str | None]:
     """(your sender id, by what it is known to be yours, the sender id to ask about), each None where there is none. A name
-    of yours in the place of the other sender of a direct chat is you. Someone else there is taken as you only while
-    tealeaves knows nobody; after that the import's page asks (#550). In a chat with you, that sender is your contact."""
+    of yours in the place of the other sender of a direct chat is you, also when the contact shares one. Someone else there
+    is taken as you only while tealeaves knows nobody; after that the import's page asks (#550), but for a chat with you:
+    there that sender is your contact."""
     names, typed = own_accounts.names(conn, c), [_norm(n) for n in c.get("me.names") or []]
-    votes = Counter(name for title, name in others
-                    if own_accounts.folded(title) not in names and not own_accounts.refused(conn, f"name:{name}"))
-    if ours := [n for n, _ in votes.most_common() if own_accounts.folded(n) in names]:
+
+    def refused(name: str) -> bool:
+        return own_accounts.refused(conn, f"name:{name}")
+    if ours := [n for n, _ in Counter(n for _, n in others).most_common() if own_accounts.folded(n) in names and not refused(n)]:
         return f"name:{ours[0]}", own_accounts.SURE if ours[0] in typed else own_accounts.GUESS, None
-    top = next((f"name:{n}" for n, _ in votes.most_common(1)), None)
-    if top and not (own_accounts.sure_ids(conn, c) or own_accounts.handles(conn)):
-        return top, own_accounts.GUESS, None
-    seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name}
-    me = next((f"name:{n}" for n in typed if n in seen and not own_accounts.refused(conn, f"name:{n}")), None)
-    return me, me and own_accounts.SURE, top
+    knows = own_accounts.sure_ids(conn, c) or own_accounts.handles(conn)
+    votes = Counter(n for title, n in others if not (knows and own_accounts.folded(title) in names))
+    top = next((n for n, _ in votes.most_common(1)), None)
+    if top and not knows and not refused(top):
+        return f"name:{top}", own_accounts.GUESS, None
+    seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {title for title, _ in others}
+    me = next((f"name:{n}" for n in typed if n in seen and not refused(n)), None)
+    return me, me and own_accounts.SURE, top and f"name:{top}"
 
 
 def export_hash(root: Path) -> str:

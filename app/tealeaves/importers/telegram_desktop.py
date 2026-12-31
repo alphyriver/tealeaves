@@ -196,6 +196,15 @@ class Owner:
     ask: str | None = None                # a sender who may be you: the import's page asks
 
 
+def _with_you(chat: ParsedChat, ids: set[str], names: set[str]) -> bool:
+    """Whether a one-to-one chat is with you, so that its other sender is your contact. names: what you are called, while no
+    id of yours is known. A contact can share your name, so it is no chat with you when you wrote in it."""
+    if chat.kind == "saved" or f"user{chat.platform_chat_id}" in ids:
+        return chat.kind != "saved"
+    return own_accounts.folded(chat.title) in names and not any(
+        own_accounts.folded(m.sender_name) in names for m in chat.messages if m.sender_platform_id != chat.counterpart_platform_id)
+
+
 def _known_owner(conn, c: cfg.Config, chats: list[ParsedChat], said: str | None) -> Owner | None:
     """Who you are where tealeaves knows you already, or None. No other account becomes yours by its export then: it is
     asked about, whether the account information names it (said) or its one-to-one chats show it (#550)."""
@@ -211,10 +220,7 @@ def _known_owner(conn, c: cfg.Config, chats: list[ParsedChat], said: str | None)
         me = min(ids & {m.sender_platform_id for ch in chats for m in ch.messages} or ids, default=None)
     asked = said
     if asked is None:
-        # In a chat with you, the other sender is your contact. While you are known by name only, the name has to do.
-        names = set() if ids else own_accounts.names(conn, c)
-        found = one_to_one_owner([ch for ch in chats if ch.kind == "saved" or not (
-            f"user{ch.platform_chat_id}" in ids or own_accounts.folded(ch.title) in names)])
+        found = one_to_one_owner([ch for ch in chats if not _with_you(ch, ids, set() if ids else own_accounts.names(conn, c))])
         asked = found[0] if found and found[0] not in ids else None
     return Owner(me, own_accounts.SURE if me in sure else None, ask=asked)
 
@@ -222,12 +228,12 @@ def _known_owner(conn, c: cfg.Config, chats: list[ParsedChat], said: str | None)
 def _first_owner(conn, chats: list[ParsedChat], said: str | None) -> Owner:
     """Who you are where tealeaves knows nobody yet: the export's account, or else the sender its one-to-one chats show. A
     sender whom an earlier import stored as another person is left as they are: only an export or a setting that names you
-    may join two people into one. Someone you said isn't you isn't taken."""
+    may join two people into one. Someone you said isn't you isn't taken, and the import's page says so."""
+    uid, chat = (said, None) if said is not None else one_to_one_owner(chats) or (None, None)
+    if uid is None or own_accounts.refused(conn, uid):
+        return Owner(ask=uid)
     if said is not None:
-        return Owner() if own_accounts.refused(conn, said) else Owner(said, own_accounts.EXPORT)
-    if (found := one_to_one_owner(chats)) is None or own_accounts.refused(conn, found[0]):
-        return Owner()
-    uid, chat = found
+        return Owner(said, own_accounts.EXPORT)
     taken = {r[0] for r in conn.execute(
         "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
         ([uid, suppression_key("telegram", uid)],))}

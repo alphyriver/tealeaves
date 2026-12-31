@@ -48,15 +48,17 @@
 <p class="prose">Not you? Then this export was someone else's. Deleting its chats removes their messages, but that sender stays counted as you. For now only <a href="{{ source().url|replace('/tree/', '/blob/') if '/tree/' in source().url else source().url ~ '/blob/main' }}/docs/guides/importing.md#if-someone-else-was-taken-as-you" rel="noreferrer">starting again with an empty database</a> undoes that.</p>
 </section>{% endif %}
 
-{% if r and r.asked %}{% set q = r.asked %}<section data-key="whose" id="whose">
+{% if asked %}{% set q = asked %}<section data-key="whose" id="whose">
 <h2>{{ 'Is this your export?' if q.answer == 'ask' else 'Whose export this is' }}</h2>
 {% if q.answer == 'ask' %}<p class="prose">It is from {{ who(q) }}, who isn't you here. Until you answer, {{ q.name }} counts as someone else.</p>
 {{ answers(q) }}
 {% elif q.answer == 'yes' %}<p class="prose">You said that {% if q.name %}{{ who(q) }}{% else %}the account with Telegram id {{ q.number }}{% endif %} is also you, so its messages count as yours.</p>
-{% else %}<p class="prose">You said that this is someone else's export. That sender, {{ who(q) }}, counts as someone else, and no later export asks about them again.</p>
-{% if added.rows %}<p class="prose">It added messages to these chats. To remove one, open it and select Delete.</p>
-<ul>{% for ch in added.rows %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }}</li>{% endfor %}</ul>
-{% if added.more %}<p class="key">And {{ n(added.more, 'more chat') }}, on the <a href="/chats">Chats page</a>.</p>{% endif %}{% endif %}
+{% else %}<p class="prose">You said that this is someone else's export. That sender, {{ who(q) }}, counts as someone else, and no later export asks about them again while they are here.</p>
+{% if added.only %}<p class="prose">These chats came with it. To remove one, open it and select Delete.</p>
+<ul>{% for ch in added.only %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }}</li>{% endfor %}</ul>{% endif %}
+{% if added.shared %}<p class="prose">It also added messages to chats that hold messages from other imports. Delete removes those too.</p>
+<ul>{% for ch in added.shared %}<li><a href="/chats/{{ ch.id }}">{{ ch.title or 'A chat without a name' }}</a>, {{ n(ch.messages, 'message') }} from this export and {{ '{:,}'.format(ch.others) }} from others</li>{% endfor %}</ul>{% endif %}
+{% if added.more %}<p class="key">And {{ n(added.more, 'more chat') }}, on the <a href="/chats">Chats page</a>.</p>{% endif %}
 <p class="key">If it is yours after all, you can still <a href="/import/whose/{{ q.id }}">change your answer</a>.</p>{% endif %}
 </section>{% endif %}
 

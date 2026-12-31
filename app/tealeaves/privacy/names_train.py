@@ -189,11 +189,13 @@ def _hash(key: bytes, form: str) -> bytes:
     return hmac.new(key, " ".join(form.split()).lower().encode(), hashlib.sha256).digest()
 
 
-def forget_names(conn, display: str | None, nicknames, usernames) -> int:
+def forget_names(conn, display: str | None, nicknames, usernames, also=()) -> int:
     """Keep the hashes of one person's name forms (Forget calls this before it blanks them); how many there were.
-    Without pseudonym.key nothing is kept, and Forget goes on."""
+    also: other names they go by whose parts count too, as those of an export's account. Without pseudonym.key nothing is
+    kept, and Forget goes on."""
     key = forgotten_key()
-    forms = person_forms(display, nicknames, usernames, forgotten=True)
+    forms = person_forms(display, nicknames, usernames, forgotten=True).union(
+        *(person_forms(name, None, None, forgotten=True) for name in also))
     if key is None:
         if forms:
             log.warning("pseudonym.key can't be read, so %d name forms of a forgotten person weren't kept for "

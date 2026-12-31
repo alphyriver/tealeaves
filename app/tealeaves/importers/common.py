@@ -316,8 +316,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
     me_pid = db.ensure_me(conn, c)
     resolver = PersonResolver(conn, platform, me_platform_id, me_pid, how, ask)
+    total.asked = _keep_asked(conn, import_id, resolver.asked, total.asked)
     conn.commit()  # it can change many rows, when you were someone else before: none is held while a chat is waited for
-    total.asked = resolver.asked
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")
     tz = cfg.tz(c)  # history_from is a day in your timezone, as every other date
@@ -402,12 +402,19 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             # changed, edits included (recover_interrupted). One row per chat, however many pages or messages.
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (import_id, chat_id))
+        total.asked = _keep_asked(conn, import_id, resolver.asked, total.asked)
         conn.commit()
         stats.new_people = set(resolver.added)
         total.add(stats)
-        total.asked = resolver.asked
     total.new_people |= resolver.added
     return total
+
+
+def _keep_asked(conn, import_id: int, asked: int | None, kept: int | None) -> int | None:
+    """Store with the import whom it asks about as soon as that is known, so that one that is stopped says it too (#550)."""
+    if asked is not None and asked != kept:
+        conn.execute("UPDATE imports SET report = coalesce(report, '{}') || %s WHERE id = %s", (Jsonb({"asked": asked}), import_id))
+    return asked
 
 
 def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:

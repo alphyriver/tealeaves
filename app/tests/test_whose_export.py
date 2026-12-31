@@ -15,8 +15,8 @@ from tealeaves.importers import telegram_desktop, telegram_html
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
-SAM, KAI, ROBIN, ARI, OLD_SAM = 11, 22, 33, 44, 55
-NAMES = {SAM: "Sam Orlo", KAI: "Kai Moreau", ROBIN: "Robin Vale", ARI: "Ari Stone", OLD_SAM: "Sam Before"}
+SAM, KAI, ROBIN, ARI, OLD_SAM, SHORT = 11, 22, 33, 44, 55, 66
+NAMES = {SHORT: "Sam", SAM: "Sam Orlo", KAI: "Kai Moreau", ROBIN: "Robin Vale", ARI: "Ari Stone", OLD_SAM: "Sam Before"}
 
 
 def _chat(cid, senders, kind="personal_chat", name=None, first=1, text="hello"):
@@ -149,7 +149,7 @@ def test_a_contact_keeps_everything_when_their_export_is_uploaded(conn, load, th
     r = _answer(q["id"], "yes")
     assert r.headers["location"] == f"/import/whose/{q['id']}" and _mine(conn) == before
     said = _text(r.headers["location"])
-    assert "2 messages from Robin Vale count as yours, 1 of them from before this export" in said
+    assert "2 messages from Robin Vale count as yours, 1 of them from other imports" in said
     assert "with your notes, the tag and tracking. This can't be undone" in said
     r = _answer(q["id"], "yes", confirmed="1")
     assert r.headers["location"] == f"/import/history/{iid}" and _handle(conn, uid)[1:] == (True, "sure")
@@ -178,10 +178,11 @@ def test_a_no_is_remembered_and_lists_the_chats_it_added(conn, load):
     handle = _handle(conn, "user33")[0]
     assert _answer(handle, "no").headers["location"] == f"/import/history/{iid}"
     said, chat = _text(f"/import/history/{iid}"), _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'")
-    assert "this is someone else's export" in said and "Ari Stone , 2 messages" in said
+    assert "this is someone else's export" in said and "These chats came with it" in said and "Ari Stone , 2 messages" in said
     assert f'href="/chats/{chat}"' in _web().get(f"/import/history/{iid}").text
     again = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI, ROBIN])))
     assert _asked(conn, again) is None and _handle(conn, "user33")[1:] == (False, "no") and _mine(conn) == ["user11"]
+    assert "this is someone else's export" in _text(f"/import/history/{again}")
     # Pressed by mistake: it can still be a yes
     _answer(handle, "yes", confirmed="1")
     assert _handle(conn, "user33")[1:] == (True, "sure")
@@ -196,6 +197,8 @@ def test_someone_who_isnt_you_is_never_guessed_either(conn, load, theirs, uid):
     conn.commit()
     iid = load(theirs)
     assert _mine(conn) == [] and _handle(conn, uid)[1:] == (False, "no") and _asked(conn, iid) is None
+    said = _text(f"/import/history/{iid}")  # and the page doesn't say how to make it yours
+    assert "this is someone else's export" in said and "Your messages" not in said
 
 
 @pytest.mark.parametrize("data, uid, how", [
@@ -235,6 +238,62 @@ def test_your_own_name_in_an_html_chat_is_you(conn, load, known):
         load((KAI, [SAM, KAI]))
     iid = load((ARI, [SAM, ARI]), names=["Sam Orlo"] if known == "typed" else [])
     assert _handle(conn, "name:Sam Orlo")[1:] == (True, "sure" if known == "typed" else "guess") and _asked(conn, iid) is None
+
+
+@pytest.mark.parametrize("known", ["account", "shown"])
+def test_a_contact_who_shares_a_name_you_typed_stays_a_contact(conn, load, known):
+    """Your own export, of your chat with someone you saved as Sam, which people call you too."""
+    load(_full(SAM, _chat(KAI, [SAM, KAI])) if known == "account" else (KAI, [SAM, KAI]))
+    before = _mine(conn)
+    iid = load((SHORT, [SAM, SHORT, SHORT]), names=["Sam"])
+    assert _mine(conn) == sorted([*before, "name:Sam Orlo"]) and _asked(conn, iid) is None
+    assert _handle(conn, "name:Sam")[1:] == (False, None)
+    if known == "shown":  # a JSON export of the same chat asks about your account rather than saying nothing
+        assert _asked(conn, load(_chat(SHORT, [SAM, SHORT]), names=["Sam"])) == "user11"
+
+
+def test_a_name_kept_from_someone_elses_account_isnt_yours(conn, load):
+    from tealeaves import chats
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ROBIN, [ROBIN], "saved_messages")))  # nothing of it was stored but the name
+    assert _asked(conn, load((ARI, [ROBIN, ARI]))) == "name:Robin Vale" and _mine(conn) == ["user11"]
+    chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"), keep_out=False)
+    conn.commit()
+    assert _asked(conn, load((ARI, [ROBIN, ARI, ROBIN]))) == "name:Robin Vale"
+
+
+def test_after_a_no_a_chat_with_messages_of_yours_is_marked(conn, load):
+    load(_full(SAM, _chat(ARI, [SAM, ARI, SAM])))
+    iid = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI], first=11)))
+    _answer(_handle(conn, "user33")[0], "no")
+    said = _text(f"/import/history/{iid}")
+    assert "These chats came with it" not in said and "Delete removes those too" in said
+    assert "Ari Stone , 2 messages from this export and 3 from others" in said
+
+
+def test_a_yes_first_says_what_else_hangs_on_a_contact(conn, load):
+    load(_full(SAM, _chat(ROBIN, [SAM, SAM])))  # who never answered
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    handle, pid = _handle(conn, "user33")[0], _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'")
+    conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (now(), %s, 'life_event', 'moved')", (pid,))
+    conn.commit()
+    said = _text(_answer(handle, "yes").headers["location"])
+    assert "Your one-to-one chat with Robin Vale becomes a chat with yourself" in said and "Life events and follow-ups saved with" in said
+    assert _handle(conn, "user33")[1:] == (False, "ask")
+
+
+def test_an_import_that_was_stopped_has_its_question(conn, load, monkeypatch):
+    from tealeaves.importers import common
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    monkeypatch.setattr("tealeaves.importers.telegram_desktop.finish_import", lambda *a: 1 / 0)
+    monkeypatch.setattr("tealeaves.importers.telegram_desktop.fail_import", lambda conn, *a: conn.rollback())  # killed: nothing is said
+    with pytest.raises(ZeroDivisionError):
+        load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    common.recover_interrupted(conn)
+    conn.commit()
+    iid = _one(conn, "SELECT max(id) FROM imports")
+    assert _asked(conn, iid) == "user33" and "Is this your export?" in _text(f"/import/history/{iid}")
+    assert not own_accounts.question(conn, _handle(conn, "user33")[0])["confirm"]
 
 
 def test_the_groups_of_a_full_export_count_its_own_account(conn, load):
@@ -328,6 +387,21 @@ def test_a_name_with_nobody_here_is_replaced_too(conn, load, cleaned):
     iid = load(_full(ROBIN, _chat(ROBIN, [ROBIN], "saved_messages")))
     assert _handle(conn, "user33") is None and _asked(conn, iid) is None
     assert cleaned() == "Self and Self came, says Self to Self."
+
+
+def test_forgetting_them_takes_the_names_of_their_account_too(conn, load, cleaned, tmp_path, monkeypatch):
+    """You saved them under another name than their account has."""
+    from tealeaves.privacy import forget, names_train
+    monkeypatch.setattr(names_train, "forgotten_key", lambda: b"k")
+    load(_full(SAM, _chat(ROBIN, [SAM, ROBIN], name="Bobby Swim")))
+    conn.execute("UPDATE persons SET display_name = 'Bobby Swim' WHERE display_name = 'Robin Vale'")
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    conn.execute("UPDATE imports SET file_name = 'Robin Vale.json' WHERE id = (SELECT max(id) FROM imports)")
+    forget.forget(conn, _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'"))
+    conn.commit()
+    hashes = {h for h, in conn.execute("SELECT hash FROM forgotten_name_hashes")}
+    assert {names_train.form_hash(b"k", f) for f in ("robin vale", "robin", "vale", "robin_33", "bobby swim")} <= hashes
+    assert _one(conn, "SELECT count(*) FROM imports WHERE file_name ILIKE '%%robin%%'") == 0
 
 
 def test_settings_list_only_your_own_names(conn, load):

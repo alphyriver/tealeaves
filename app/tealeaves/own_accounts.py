@@ -35,9 +35,16 @@ def handles(conn) -> set[str]:
 
 
 def names(conn, c: cfg.Config) -> set[str]:
-    """What you are called, in small letters: from your accounts, and what you typed in the settings."""
-    typed = [*(c.get("me.names") or []), c.get("me.display_name")]
-    return {folded(n) for n in (*own_names.known(conn)[0], *typed) if n and not db.unnamed(n)}
+    """What you are called, in small letters: from the accounts that are yours, and what you typed in the settings. Names that
+    were kept from an export of an account that isn't yours here (own_names) don't count."""
+    yours = sure_ids(conn, c) | (stored := handles(conn))
+    found = [n.removeprefix("name:") for n in stored if n.startswith("name:")]
+    found += [r[0] for r in conn.execute(
+        """SELECT value FROM own_names WHERE kind = 'name' AND 'user' || user_id = ANY(%(ids)s)
+           UNION SELECT display_name FROM telegram_account WHERE id = 1 AND 'user' || user_id = ANY(%(ids)s)
+           UNION SELECT report->'owner_guess'->>'name' FROM imports WHERE report->'owner_guess'->>'id' = ANY(%(ids)s)""",
+        {"ids": list(yours)})]
+    return {folded(n) for n in (*found, *(c.get("me.names") or []), c.get("me.display_name")) if n and not db.unnamed(n)}
 
 
 def folded(name: str | None) -> str:
@@ -52,12 +59,11 @@ def mark(conn, platform: str, platform_user_id: str, me: int, how: str) -> None:
 
 
 def ask(conn, platform: str, platform_user_id: str) -> int | None:
-    """Ask whether this sender, who is stored as someone else, is you. The handle's number, or None where there is nothing
-    to ask: nothing of them is stored, you answered already, or they are you or forgotten."""
+    """Ask whether this sender, who is stored as someone else, is you, unless you said no already. The handle's number, or
+    None where there is nobody to ask about: nothing of them is stored, or they are you or forgotten."""
     row = conn.execute(
-        """UPDATE handles h SET yours = 'ask' FROM persons p WHERE p.id = h.person_id AND p.forgotten_at IS NULL
-             AND h.platform = %s AND h.platform_user_id = %s AND h.person_id IS DISTINCT FROM %s
-             AND h.yours IS DISTINCT FROM 'no' RETURNING h.id""",
+        """UPDATE handles h SET yours = CASE h.yours WHEN 'no' THEN 'no' ELSE 'ask' END FROM persons p WHERE p.id = h.person_id AND p.forgotten_at IS NULL
+             AND h.platform = %s AND h.platform_user_id = %s AND h.person_id IS DISTINCT FROM %s RETURNING h.id""",
         (platform, platform_user_id, db.me_person_id(conn))).fetchone()
     return row and row[0]
 
@@ -76,12 +82,16 @@ def question(conn, handle: int) -> dict | None:
                   (SELECT count(*) FROM messages m WHERE m.sender_person_id = p.id),
                   (SELECT count(*) FROM messages m WHERE m.sender_person_id = p.id AND NOT EXISTS (
                      SELECT 1 FROM imports i WHERE i.id = m.import_id AND i.report->>'asked' = h.id::text)),
-                  EXISTS (SELECT 1 FROM findings f WHERE f.person_id = p.id)
+                  EXISTS (SELECT 1 FROM findings f WHERE f.person_id = p.id),
+                  EXISTS (SELECT 1 FROM annotations a WHERE a.person_id = p.id) OR EXISTS (SELECT 1 FROM follow_ups u WHERE u.person_id = p.id),
+                  (SELECT count(DISTINCT ch.id) FROM chats ch JOIN messages m ON m.chat_id = ch.id
+                   WHERE ch.counterpart_person_id = p.id AND NOT EXISTS (
+                     SELECT 1 FROM imports i WHERE i.id = m.import_id AND i.report->>'asked' = h.id::text))
            FROM handles h JOIN persons p ON p.id = h.person_id
            WHERE h.id = %s AND h.platform = 'telegram' AND p.forgotten_at IS NULL""", (handle,)).fetchone()
     if row is None:
         return None
-    uid, yours, pid, name, tracked, notes, tag, messages, before, read = row
+    uid, yours, pid, name, tracked, notes, tag, messages, before, read, saved, chats_before = row
     q = {"id": handle, "number": uid.removeprefix("user") if uid.startswith("user") else None}
     if pid == db.me_person_id(conn):
         return q | {"answer": "yes", "name": own_names.of_account(conn, uid)}
@@ -92,7 +102,7 @@ def question(conn, handle: int) -> dict | None:
     lost = [words for there, words in ((notes, "your notes"), (tag, "the tag"), (tracked, "tracking"),
                                        (read, "what was read from their conversations")) if there]
     return q | {"answer": "no" if yours == NO else "ask", "person": pid, "name": name, "messages": messages, "before": before,
-                "lost": lost, "confirm": bool(before or lost)}
+                "lost": lost, "saved": saved, "chats": chats_before, "confirm": bool(before or lost or saved or chats_before)}
 
 
 def open_questions(conn) -> list[dict]:

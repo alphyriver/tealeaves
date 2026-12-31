@@ -41,7 +41,7 @@ from psycopg.types.json import Jsonb
 
 from .. import ask, chats, db, jobs, photos
 from ..model_errors import ERRORS
-from . import outbound
+from . import outbound, own_names
 
 PREFIX = "forgotten:"
 
@@ -165,6 +165,8 @@ def _all_names(conn, pid: int, chat_ids: list[int]) -> set[str]:
            UNION SELECT username FROM handles WHERE person_id = %(p)s
            UNION SELECT substr(platform_user_id, 6) FROM handles WHERE person_id = %(p)s AND platform_user_id LIKE 'name:%%'
            UNION SELECT title FROM chats WHERE id = ANY(%(c)s)
+           UNION SELECT o.value FROM own_names o JOIN handles h ON h.platform = 'telegram' AND h.platform_user_id = 'user' || o.user_id
+                 WHERE h.person_id = %(p)s
            UNION SELECT e->>'name' FROM person_merges, jsonb_array_elements(entries) e WHERE person_id = %(p)s""", {"p": pid, "c": chat_ids})
     names = {(n or "").strip().lstrip("@") for (n,) in found}
     return {n for n in names if len(n) > 1 and not n.lower().startswith("unknown ")}
@@ -247,6 +249,7 @@ def forget(conn, pid: int) -> dict:
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     own, own_ids = _own_chats(conn, pid)
     names = _all_names(conn, pid, [r[0] for r in own])
+    exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)
     direct = [chat_id for chat_id, _, _, deleted in own if not deleted]
     # The conversations they were in, for the questions whose answers read them (#68), deleted below.
     their_sessions = [r[0] for r in conn.execute(
@@ -309,7 +312,8 @@ def forget(conn, pid: int) -> dict:
         "SELECT display_name, nicknames, forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
     usernames = [r[0] for r in conn.execute(
         "SELECT username FROM handles WHERE person_id = %s AND username IS NOT NULL", (pid,))]
-    names_kept = 0 if gone else forget_names(conn, display, nicks, usernames)
+    names_kept = 0 if gone else forget_names(conn, display, nicks, usernames + [v for k, v in exported if k == "username"],
+                                             also=[v for k, v in exported if k == "name"])
 
     # Handles become hashes: enough to recognise them in a later import, not enough to name them.
     for hid, platform, uid in conn.execute(
