@@ -161,6 +161,7 @@ def main(argv=None) -> int:
                 for kind, address in homes.items():
                     at[0] = f"the start page of {kind}"
                     opened.go(page, address)
+                    page.wait_for_timeout(500)  # for what a script would ask another site for a little later
                     picture = out / f"docs-versions-{kind}{'-dark' if scheme == 'dark' else ''}-{width_name}.png"
                     problems += [f"{at[0]} ({where}): {x}" for x in version_menu(page, kind, width_name != "desktop", str(picture))]
                 if context.cookies():

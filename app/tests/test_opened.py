@@ -12,7 +12,7 @@ E2E = Path(opened.__file__).parent
 
 class Page:
     """A page whose requests end after so many rounds of waiting: {round: [what happens then]}."""
-    url = "http://demo/"
+    url, main_frame = "http://demo/", "main"
 
     def __init__(self, **happens):
         self.on_, self.round, self.happens, self.moments = {}, 0, {int(k[1:]): v for k, v in happens.items()}, 0
@@ -71,9 +71,17 @@ def test_a_page_that_another_one_replaces_is_waited_for_again():
 
 
 def test_what_the_page_before_it_waited_for_doesnt_count():
-    page = Page()
-    page.asked.open.add("an old one")
+    """Once the new page has come: the request for that page itself is still waited for."""
+    def request(for_a_page):
+        return type("Request", (), {"url": "http://demo/x", "is_navigation_request": lambda self: for_a_page})()
+    old, itself = request(False), request(True)
+    page = Page(_0=[("request", itself), ("framenavigated", "main")], _3=[("requestfinished", itself)])
+    page.asked.open.add(old)
     opened.go(page, page.url)
+    assert page.round == 5
+    page = Page(_0=[("request", old), ("framenavigated", "a frame in it")], _3=[("requestfinished", old)])
+    opened.go(page, page.url)
+    assert page.round == 5
 
 
 def test_one_that_never_gets_its_answer_ends_the_check_and_says_which(monkeypatch):

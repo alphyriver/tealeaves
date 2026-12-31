@@ -1362,10 +1362,10 @@ def main(argv=None) -> int:
                 arrange(page, setup)
                 if status != setup.get("answers", 200):
                     problems.append(f"{name} ({width_name}): HTTP {status}")
-                problems += [f"{name} ({width_name}): {e}" for e in errors]
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 shoot(page, out / file, setup.get("part"))
+                problems += [f"{name} ({width_name}): {e}" for e in errors]
                 rows.append((name, path, width_name, file, wide))
                 context.close()
         browser.close()

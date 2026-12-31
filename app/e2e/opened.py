@@ -6,8 +6,9 @@ from __future__ import annotations
 import time
 
 SECONDS = 30  # what Playwright itself gives a page
-A_MOMENT = """() => document.fonts.ready.then(() => new Promise(
-    (done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))"""
+A_MOMENT = """() => Promise.race([
+    document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))),
+    new Promise((done) => setTimeout(() => done(false), 5000))])"""  # or a font that never comes would hold a run for ever
 
 
 class Asked:
@@ -18,6 +19,11 @@ class Asked:
         page.on("request", lambda r: self.open.add(r))
         page.on("requestfinished", lambda r: self.open.discard(r))
         page.on("requestfailed", lambda r: self.open.discard(r))
+        page.on("framenavigated", lambda frame: frame == page.main_frame and self._another_page())
+
+    def _another_page(self) -> None:
+        """What the page before it still waited for isn't coming. The request for the page itself may not have ended yet."""
+        self.open = {r for r in self.open if r.is_navigation_request()}
 
 
 def follow(page, scripts: bool = True):
@@ -62,7 +68,6 @@ def again(page):
 
 
 def _there(page, move):
-    page.asked.open.clear()  # what the page before it still waited for isn't coming
     answer = move()
     settle(page)
     return answer
