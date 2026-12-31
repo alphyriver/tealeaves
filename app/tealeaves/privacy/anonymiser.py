@@ -1076,6 +1076,16 @@ def _capital_fits(text: str, s: int, e: int) -> bool:
     return first[:1].isupper() and first != "I" and not starts_sentence(text[max(0, s - 200):], min(s, 200))
 
 
+def _starts_with_capital(text: str, s: int, e: int) -> bool:
+    """Whether text[s:e] starts with a capital, or in a script that has none."""
+    return not text[s].islower() and _short_name_fits(text, s, e)
+
+
+def _squeezed(name: str) -> str:
+    """name in small letters, without the signs between its words."""
+    return _SIGN_RUN.sub("", name).lower()
+
+
 def _says_who(form: str) -> bool:
     """Whether a part of a name holds a word that can say whose it is: not only numbers and words such as "in" and "a"."""
     return any(not w.isdigit() and w not in STOPWORDS for w in _SIGN_RUN.split(form.lower()) if w)
@@ -1118,6 +1128,7 @@ class Anonymiser:
         self._as_saved: set[str] = set()  # saved finds that count only with the signs they were written with
         self._by_capitals: list[tuple[str, str]] = []  # (words that are a name only by their capitals, a stand-in)
         self._written: set[tuple[str, str]] = set()  # (a known name in lower case, its stand-in)
+        self._need_capital: set[tuple[str, str]] = set()  # (part of a name you typed, Self), found only with a capital
         self._like_stand_ins: set[str] = set()  # known names, in lower case, with the form of a stand-in (#649)
         self._saved: dict[tuple[str, str], str] = {}  # {(kind, a saved find in lower case): its stand-in}
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
@@ -1316,8 +1327,14 @@ class Anonymiser:
             (add if kind == "name" else add_username)(value, tokens[pid])
         # Not one such as "My Other Phone", which is matched whole only, as a nickname is
         typed = [n for n in self.c.get("me.names") or [] if not all(w in STOPWORDS or ordinary_phrase(w) for w in (n or "").lower().split())]
-        for name in [*names, *typed]:
+        for name in names:
             add(name, SELF_TOKEN)
+        before = len(entries)
+        for name in typed:
+            add(name, SELF_TOKEN)
+        # A part of what you typed can be a word such as "Dad", so it is found only with a capital, unless it is a name of yours anyway
+        as_one = {_squeezed(n) for n in mine}
+        self._need_capital = {e for e in entries[before:] if _squeezed(e[0]) not in as_one} - set(entries[:before])
         for username in own_usernames:
             add_username(username, SELF_TOKEN)
         # Saved finds from earlier Presidio and LLM sweeps.
@@ -1382,8 +1399,9 @@ class Anonymiser:
 
     def _finder(self, surface: str, tok: str, form: Callable[[str], str] = str) -> NameFinder:
         """name_finder for one of the known names, in form (apart). An everyday surname is found only as written."""
-        return name_finder(form(surface), any_case=tok != "[NAME]", spaces=surface not in self._as_one,
-                           as_written=surface in self._as_saved)
+        finder = name_finder(form(surface), any_case=tok != "[NAME]", spaces=surface not in self._as_one,
+                             as_written=surface in self._as_saved)
+        return replace(finder, fits=_starts_with_capital) if (surface, tok) in self._need_capital else finder
 
     def _capital_finders(self) -> list[tuple[NameFinder, str, str, str]]:
         """What finds the parts of a name that are only words such as "do" and "a", by their capitals."""

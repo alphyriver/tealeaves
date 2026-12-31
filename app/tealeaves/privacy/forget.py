@@ -303,8 +303,8 @@ def forget(conn, pid: int) -> dict:
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
+    own_names.forget_names(conn, pid, every_name, own_accounts.sure_ids(conn, cfg.Config.load(conn)))
     own_names.forget_accounts(conn, [pid])  # an account of yours that you forget as a person (#548), or an export's (#550)
-    own_names.forget_names(conn, every_name, own_accounts.sure_ids(conn, cfg.Config.load(conn)))
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as

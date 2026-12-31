@@ -905,6 +905,46 @@ def test_a_merged_persons_kept_names_go_when_they_are_forgotten(conn, load):
     assert _one(conn, "SELECT count(*) FROM own_names WHERE user_id <> 11") == 0
 
 
+@pytest.mark.parametrize("called", ["Robin\u200b Vale", "Ro\xadbin Vale", "Robin Vale\ufe0f", "Robin\u200bVale", "Robin\xa0Vale"])
+def test_a_kept_name_goes_also_when_its_signs_differ(conn, load, called):
+    from tealeaves.privacy import forget
+    load(_OWN)
+    load((ARI, [ROBIN, ARI]))
+    _delete(conn, "Ari Stone", keep_out=False)
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (called,)).fetchone()[0]
+    forget.forget(conn, pid)
+    assert _one(conn, "SELECT count(*) FROM own_names WHERE user_id <> 11") == 0
+
+
+@pytest.mark.parametrize("handles", [("user33", "user55"), ("name:Robin Vale", "name:Bobby Swim"), ("user33", "name:Bobby Swim")],
+                         ids=["ids", "names", "both"])
+@pytest.mark.parametrize("asked", [0, 1])
+@pytest.mark.parametrize("back", [0, 1])
+@pytest.mark.parametrize("again", [False, True], ids=["once", "deleted twice"])
+def test_a_merged_persons_kept_names_go_whichever_they_come_back_as(conn, cleaned, handles, asked, back, again):
+    from tealeaves import people_merge
+    from tealeaves.privacy import forget, own_names
+
+    def person(name, handle, yours=None):
+        pid = conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (name,)).fetchone()[0]
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id, yours) VALUES (%s, 'telegram', %s, %s)", (pid, handle, yours))
+        return pid
+
+    def delete(pid):
+        own_names.forget_accounts(conn, [pid], but_asked=True)
+        conn.execute("DELETE FROM persons WHERE id = %s", (pid,))
+
+    called = ("Robin Vale", "Bobby Swim")
+    pids = [person(called[i], handles[i], "ask" if i == asked else None) for i in (0, 1)]
+    delete(people_merge.merge_all(conn, pids, people_merge.keeper(conn, pids), "Robin Vale")["kept"])
+    assert cleaned("Vale") == "Self"
+    if again:
+        delete(person(called[back], handles[back], "ask"))
+        assert cleaned("Vale") == "Self"
+    forget.forget(conn, person("Lou" if handles[back].startswith("user") else called[back], handles[back]))
+    assert conn.execute("SELECT * FROM own_names").fetchall() == []
+
+
 def test_a_kept_name_of_one_character_goes_too(conn):
     from tealeaves.privacy import forget, own_names
     conn.execute("INSERT INTO own_names (user_id, kind, value) VALUES (0, 'name', '岚')")
@@ -913,11 +953,16 @@ def test_a_kept_name_of_one_character_goes_too(conn):
     assert own_names.known(conn) == ([], [])
 
 
-@pytest.mark.parametrize("known_by", ["handle", "setting", "account"])
+@pytest.mark.parametrize("known_by", ["handle", "setting", "account", "account disconnected"])
 def test_forgetting_someone_with_your_name_leaves_yours(conn, load, known_by):
     from tealeaves.privacy import forget, own_names
     if known_by == "handle":
         load(_OWN)
+    elif known_by == "account disconnected":
+        from tealeaves.telegram_account import DbStore
+        store = DbStore(conn)
+        store.save(user_id=SAM, display_name="Sam Orlo", username="sam_11")
+        store.save(user_id=None, display_name=None, username=None)
     else:  # nothing of yours is imported yet
         own_names.keep(conn, SAM, "Sam Orlo")
         if known_by == "setting":
@@ -928,6 +973,7 @@ def test_forgetting_someone_with_your_name_leaves_yours(conn, load, known_by):
     forget.forget(conn, pid)
     conn.commit()
     assert own_names.known(conn)[0] == ["Sam Orlo"]
+    assert known_by != "account disconnected" or own_names.known(conn)[1] == ["sam_11"]
 
 
 def test_forgetting_someone_leaves_the_names_of_a_namesake_who_is_here(conn, load, cleaned):
@@ -969,13 +1015,24 @@ def test_a_kept_name_counts_as_yours_after_a_later_yes(conn, load):
 
 
 @pytest.mark.parametrize("names, text, clean", [
-    (["Sam Orlo"], "Sam said orlo came with Sam Orlo", "Self said Self came with Self"),
+    (["Sam Orlo"], "Sam said Orlo came with sam orlo", "Self said Self came with Self"),
+    (["Dad of Kai"], "Dad said my dad knows Kai, dad of kai", "Self said my dad knows Self, Self"),
+    (["Captain Orlo"], "the captain asked Orlo", "the captain asked Self"),
+    (["best friend sam"], "my best friend is here with Sam", "my best friend is here with Self"),
     (["Orlo Tan"], "Tan came, in a tan coat", "[NAME] came, in a tan coat"),  # an everyday word, as in a contact's name
     (["My Other Phone"], "my other phone, the phone is broken", "Self, the phone is broken")])
 def test_the_parts_of_a_name_you_typed_count_as_a_contacts_do(conn, names, text, clean):
     a = _anon(conn)
     a.c.data["me"] = {**a.c.data["me"], "names": names}
     assert a.clean_text(text, False)[0] == clean and a.known_left(text) and not a.known_left(clean)
+
+
+def test_an_accounts_name_that_you_typed_too_counts_in_any_case(conn):
+    from tealeaves.privacy import own_names
+    own_names.keep(conn, SAM, "Sam Orlo")
+    a = _anon(conn)
+    a.c.data["me"] = {**a.c.data["me"], "names": ["Sam Orlo"]}
+    assert a.clean_text("orlo came", False)[0] == "Self came"
 
 
 def test_a_contact_keeps_the_part_of_a_name_that_you_typed_too(conn):

@@ -13,8 +13,8 @@ The account information of an export is kept before it is known whose it is (own
 someone else here, its names are theirs and get their stand-in (of_others), so that they are replaced in every text either way,
 and go when that person is forgotten or deleted with their last chat. A delete leaves them while the page still asks whether
 the account is yours: they are replaced as yours from then on, but aren't listed among your names. The name that an HTML export
-or an export of one chat asks about is kept then in the same way. When you forget someone, every account of that name that
-nobody has here loses its names (forget_names).
+or an export of one chat asks about is kept then in the same way. When you forget someone, what a delete kept of anyone of
+that name goes too (forget_names).
 """
 from __future__ import annotations
 
@@ -29,7 +29,9 @@ NO_ID = 0
 # The handle that a row of own_names belongs to, while somebody has it here. user_id is an account's id, or minus that id for
 # a name kept when its person was deleted with the question whether they are you still open: it is replaced, and is no name of
 # yours. NO_ID is such a name that no id is known for, as an HTML export has names only.
-HANDLE = f"CASE WHEN o.user_id = {NO_ID} THEN 'name:' || o.value ELSE 'user' || abs(o.user_id) END"
+# Where such a person had several names in HTML exports, NAMES_ONLY and lower holds them together: no Telegram id is that high.
+NAMES_ONLY = -2**52
+HANDLE = f"CASE WHEN o.user_id = {NO_ID} OR o.user_id <= {NAMES_ONLY} THEN 'name:' || o.value ELSE 'user' || abs(o.user_id) END"
 
 
 def _is_name(value: str) -> bool:
@@ -67,16 +69,16 @@ def _store(conn, rows: list[tuple[int, str, str]]) -> bool:
         return bool(rows) and cur.rowcount > 0
 
 
-def _id_among(platform_user_ids) -> int:
-    """The Telegram id that a person known by these is kept under."""
-    return min((int(u) for uid in platform_user_ids if (u := uid.removeprefix("user")).isdecimal()), default=NO_ID)
+def _ids_among(platform_user_ids) -> list[int]:
+    """The Telegram ids among these handles."""
+    return sorted(int(u) for uid in platform_user_ids if (u := uid.removeprefix("user")).isdecimal())
 
 
 def keep_of_person(conn, platform_user_ids, name: str | None) -> None:
     """Keep the name of someone who is you, known by these handles, so that its parts count too: as a nickname it is matched
     whole. Someone known by HTML exports only has no other name than their handles, which count by themselves (known)."""
-    if under := _id_among(platform_user_ids):
-        _store(conn, [(under, "name", (name or "").strip())])
+    if ids := _ids_among(platform_user_ids):
+        _store(conn, [(ids[0], "name", (name or "").strip())])
 
 
 def keep_from_export(conn, info, sure: bool = False) -> bool:
@@ -118,20 +120,22 @@ def of_others(conn) -> list[tuple[int, str, str]]:
 def _kept(conn, people: list[int]) -> list[tuple[int, str, str]]:
     """What a delete keeps of those of these people whom tealeaves still asks about, as rows of own_names: the names of the
     handles you haven't said no to, and what they are called here. Not the nicknames you gave them, which are no names of the
-    account. All under minus their Telegram id where one is known, so that they go with it later."""
+    account. All of them under minus each Telegram id they have, or else together, so that they go whichever of their ids or
+    names they come back as."""
     rows = []
-    for name, uids, refused in conn.execute(
+    for name, uids, refused, first in conn.execute(
             """SELECT p.display_name, array_agg(h.platform_user_id ORDER BY h.id),
-                      coalesce(array_agg(h.platform_user_id) FILTER (WHERE h.yours = 'no'), '{}')
+                      coalesce(array_agg(h.platform_user_id) FILTER (WHERE h.yours = 'no'), '{}'), min(h.id)
                FROM handles h JOIN persons p ON p.id = h.person_id WHERE h.person_id = ANY(%s) AND h.platform = 'telegram'
                GROUP BY p.id HAVING bool_or(h.yours = 'ask') ORDER BY p.id""", (people,)).fetchall():
         may_be_you = [uid for uid in uids if uid not in refused]
-        under = -(_id_among(may_be_you) or _id_among(uids))
-        rows += [(-abs(i) or under, kind, value) for i, kind, value in conn.execute(
-            f"SELECT o.user_id, o.kind, o.value FROM own_names o WHERE {HANDLE} = ANY(%s)", (may_be_you,))]
-        rows += [(under, "name", uid.removeprefix("name:")) for uid in may_be_you if uid.startswith("name:")]
+        before = conn.execute(f"SELECT o.user_id, o.kind, o.value FROM own_names o WHERE {HANDLE} = ANY(%s)", (may_be_you,)).fetchall()
+        called = {(kind, value) for _id, kind, value in before} | {
+            ("name", uid.removeprefix("name:")) for uid in may_be_you if uid.startswith("name:")}
         if not refused:  # with a no, it may be that account's name
-            rows.append((under, "name", name))
+            called.add(("name", name))
+        together = min((i for i, *_ in before if i <= NAMES_ONLY), default=NAMES_ONLY - first if len(called) > 1 else NO_ID)
+        rows += [(under, *what) for under in [-i for i in _ids_among(uids)] or [together] for what in called]
     return sorted({r for r in rows if _is_name(r[2])})
 
 
@@ -145,20 +149,25 @@ def forget_accounts(conn, people: list[int], but_asked: bool = False) -> None:
 
 
 def _folded(name: str) -> str:
-    return "".join(unicodedata.normalize("NFKC", name).split()).casefold().lstrip("@")
+    from .anonymiser import as_stored  # here: it reads this module while it loads
+
+    read = unicodedata.normalize("NFKC", as_stored(name)).replace("\xad", "")  # what doesn't show, as as_stored has it
+    return "".join(read.split()).casefold().lstrip("@")
 
 
-def forget_names(conn, names, yours: set[str]) -> None:
-    """Delete the kept names of every account that nobody has here and that has one of these names, a forgotten person's: a
-    delete can have kept them before that person came back in an export of another kind, and nothing says that it is the same
-    one. yours: ids of your accounts that may have no message here (own_accounts.sure_ids), whose names stay."""
+def forget_names(conn, pid: int, names, yours: set[str]) -> None:
+    """Delete what a delete kept of everyone who has one of these names, those of pid, who is being forgotten and still has
+    their handles: they can have come back in an export of another kind, and nothing says that it is the same one. Not the names
+    of someone else who is here. An account's own row (user_id above 0) stays: nothing in it says whether the account is yours.
+    yours: ids of your accounts that may have no message here (own_accounts.sure_ids), whose names stay."""
     gone = {_folded(n) for n in names if n}
-    rows = conn.execute(f"""SELECT o.user_id, o.kind, o.value FROM own_names o WHERE {HANDLE} <> ALL(%s) AND NOT EXISTS (
-                              SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = {HANDLE})""", (list(yours),)).fetchall()
-    accounts = {abs(i) for i, _kind, value in rows if i != NO_ID and _folded(value) in gone}
+    rows = conn.execute(f"""SELECT o.user_id, o.kind, o.value FROM own_names o WHERE o.user_id <= 0 AND {HANDLE} <> ALL(%s) AND NOT EXISTS (
+                              SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = {HANDLE} AND h.person_id <> %s)""",
+                        (list(yours), pid)).fetchall()
+    theirs = {i for i, _kind, value in rows if i != NO_ID and _folded(value) in gone}
     with conn.cursor() as cur:
         cur.executemany("DELETE FROM own_names WHERE (user_id, kind, value) = (%s, %s, %s)",
-                        [r for r in rows if abs(r[0]) in accounts or _folded(r[2]) in gone])
+                        [r for r in rows if r[0] in theirs or _folded(r[2]) in gone])
 
 
 def asked_about(conn, people: list[int]) -> list[str]:
