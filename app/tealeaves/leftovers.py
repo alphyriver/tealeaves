@@ -50,9 +50,10 @@ def _in_inbox(inbox: Path) -> bool:
         return True
 
 
-def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[str] = ()) -> list[Left]:
+def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[str] = (),
+             files: list[str] = ()) -> list[Left]:
     """What can stay after a chat is deleted, with people if some are found only there, or after a person is forgotten. asked:
-    the names of accounts deleted with it that may be yours."""
+    the names of accounts deleted with it that may be yours. files: forget.file_names_kept."""
     out = []
     if asked:
         out.append(Left("asked", f"{' and '.join(asked)}, as {'a name' if len(asked) == 1 else 'names'} replaced before text goes out. An "
@@ -74,6 +75,10 @@ def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[st
                                                            f"one called NAME in {Path(folder).name}" for folder in kept) + "."
                         + (" One may still be arriving or being read, so look again after that. What can't be deleted this "
                            "way belongs to another user: delete it on the server itself." if here else "")))
+    if files:
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        out.append(Left("file_names", f"{'A file name' if len(files) == 1 else 'File names'} in the list of imports, with a name that "
+                                      f"can also be someone else's or an ordinary word: {', '.join(files[:3])}{more}."))
     runs_dir = c.get("exports.runs_dir") or "/data/runs"
     if _holds(runs_dir, "*-run-*"):  # one that stopped partway has files in it too
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",

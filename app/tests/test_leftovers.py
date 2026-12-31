@@ -185,6 +185,45 @@ def test_a_delete_before_the_worker_looked_keeps_that_names_may_have_been_read(c
     assert ("own_outside" in [x.key for x in leftovers.can_stay(conn, c)]) == kept
 
 
+def test_forget_names_the_files_whose_name_keeps_one_of_theirs(conn, ana, tmp_path):
+    """One that Forget can't tell from someone else's name or an ordinary word stays, and its page says so before (#594)."""
+    from tealeaves.privacy import forget
+    pid, chat = ana
+    conn.execute("UPDATE persons SET display_name = 'Rowan Tamsin', nicknames = '{Rowan}' WHERE id = %s", (pid,))
+    conn.execute("UPDATE chats SET title = 'Rowan Tamsin' WHERE id = %s", (chat,))  # their own chat is no one else's
+    names = {"Rowan Tamsin.json": False, "chat_Rowan_Tamsin (1).json": False, "rowan.json": False, "rowan trees.json": True,
+             "Rowan Tamsin and Rowan.json": True, "rowans.json": False, "result.json": False}
+    conn.execute("DELETE FROM imports")
+    for name in names:
+        conn.execute("INSERT INTO imports (platform, source, file_name, status) VALUES ('telegram', 'desktop_json', %s, 'done')", (name,))
+    conn.commit()
+    kept = sorted(f for f, stays in names.items() if stays)
+    assert sorted(forget.file_names_kept(conn, pid)) == kept
+    [line] = [x for x in _lists(_client().get(f"/people/{pid}").text)[1] if "list of imports" in x]
+    assert line == ("File names in the list of imports, with a name that can also be someone else's or an ordinary word: "
+                    + ", ".join(kept) + ".")
+    _client().post(f"/people/{pid}/forget", data={"confirm": "forget"})
+    after = [r[0] for r in conn.execute("SELECT file_name FROM imports ORDER BY file_name")]
+    assert sorted(f for f in after if re.search(r"rowan\b", f, re.I)) == sorted(["(forgotten) and Rowan.json", "rowan trees.json"])
+
+
+@pytest.mark.parametrize("other", ["person", "chat", "dialog"])
+def test_a_file_name_that_fits_someone_else_too_is_named_before_forget(conn, ana, other):
+    from tealeaves.privacy import forget
+    pid, chat = ana
+    conn.execute("UPDATE persons SET display_name = 'Rowan Tamsin' WHERE id = %s", (pid,))
+    conn.execute("UPDATE chats SET title = 'Rowan Tamsin' WHERE id = %s", (chat,))
+    conn.execute("UPDATE imports SET file_name = 'Rowan Tamsin.json'")
+    assert forget.file_names_kept(conn, pid) == []
+    conn.execute({"person": "INSERT INTO persons (display_name) VALUES ('Rowan Tamsin-Oduya')",
+                  "chat": "INSERT INTO chats (platform, platform_chat_id, kind, title) VALUES ('telegram', '4711', 'group', 'For Rowan Tamsin')",
+                  "dialog": "INSERT INTO telegram_dialogs (platform_chat_id, kind, title) VALUES ('4711', 'direct', 'Rowan Tamsin')"}[other])
+    assert forget.file_names_kept(conn, pid) == ["Rowan Tamsin.json"]
+    conn.commit()
+    _client().post(f"/people/{pid}/forget", data={"confirm": "forget"})
+    assert conn.execute("SELECT DISTINCT file_name FROM imports").fetchall() == [("Rowan Tamsin.json",)]
+
+
 def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana, monkeypatch):
     from tealeaves import config as cfg, leftovers
     from tealeaves.privacy import gate, names_train
