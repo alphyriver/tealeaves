@@ -8,7 +8,7 @@ and its Undo, are worked out from the people as they are, so neither can claim s
 from __future__ import annotations
 
 from . import config as cfg
-from . import db, jobs, photos, readiness
+from . import db, jobs, photos, readiness, search_index
 
 MOST = 500  # people an action takes at once: their ids travel in the address of the page that says what happened
 UNDO = {"track": "untrack", "untrack": "track", "exclude": "include", "include": "exclude"}
@@ -40,6 +40,8 @@ def act(conn, action: str, ids) -> dict:
                 jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
             if action == "exclude":
                 photos.delete(conn, pid)
+        if action in ("exclude", "include"):  # their words are out by a trigger; the rest of those groups, or theirs, go in again
+            search_index.queue(conn)
         jobs.enqueue(conn, "rollups", {}, priority=30)
     return {"changed": done, "tracked": [r[0] for r in changed if r[1]], "same": len(same), "out": len(out),
             "missing": len(ids) - len(rows)}

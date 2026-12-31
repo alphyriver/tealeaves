@@ -8,7 +8,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, telegram_account as tg
+from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, search_index, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import chats_page, demo_off
@@ -218,6 +218,7 @@ def include_person(pid: int, place: CameFrom):
                               RETURNING display_name""", (pid,)).fetchone()
         if row:
             jobs.enqueue(conn, "rollups", {}, priority=30)
+            search_index.queue(conn)
     return _chats_back(place | {"show": "out"}, msg="Included again. " + readiness.figures("The figures count them from the next update.") if row else "That person can't be included again.")
 
 
@@ -312,4 +313,5 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
                                             ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
         jobs.enqueue(conn, "rollups", {}, priority=30)
+        search_index.queue(conn)
     return _chats_back(place)

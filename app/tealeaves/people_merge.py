@@ -19,7 +19,7 @@ import json
 import logging
 import re
 
-from . import chats, config as cfg, db, follow_ups, jobs, photos
+from . import chats, config as cfg, db, follow_ups, jobs, photos, search_index
 from .privacy import own_names
 
 log = logging.getLogger(__name__)
@@ -185,6 +185,8 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
         for t in _REBUILD_JOBS:
             jobs.enqueue(conn, t, {"person_id": keep}, priority=60)
     jobs.enqueue(conn, "rollups", {}, priority=30)
+    if k[6] != g[6]:  # one of them was kept out, so now both are
+        search_index.queue(conn)
     return {"kept": keep, "gone": gone, "messages": moved, "name": kept_name, "rebuild": tracked}
 
 

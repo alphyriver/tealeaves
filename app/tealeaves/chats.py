@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import psycopg
 
-from . import ask, db, eligible, jobs
+from . import ask, db, eligible, jobs, search_index
 from .analysis import classifier
 from .privacy import outbound
 
@@ -69,6 +69,7 @@ def _requeue(conn, chat_id: int) -> None:
     loops, topics and labels are worked out again too, from the chats that count now (#237): through their summaries,
     which queue those jobs when they end."""
     jobs.enqueue(conn, "rollups", {}, priority=30)
+    search_index.queue(conn)
     row = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
                        (chat_id,)).fetchone()
     if row and row[0]:
