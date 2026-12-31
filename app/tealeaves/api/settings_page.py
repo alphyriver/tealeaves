@@ -132,7 +132,7 @@ SECTIONS = [
             less=True),
     ]),
     Section("sharing", "Sharing", "What may be sent to an outside model or a connected app. Anything sent there uses "
-            "stand-ins such as Person_001 in place of names.", [
+            "stand-ins such as Person_001 for the names tealeaves finds, but a name can be missed.", [
         Row("outside", "Sending to an outside model",
             "With No, every job runs on your own model. With Yes, only the jobs you choose are sent to an outside "
             "one, and only while every privacy check passes.",

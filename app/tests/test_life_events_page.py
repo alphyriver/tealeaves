@@ -4,7 +4,7 @@ Needs DATABASE_URL (see conftest.py); skipped without it.
 """
 import os
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -96,7 +96,7 @@ def test_an_event_about_someone_no_longer_here_is_not_saved(conn):
 
 
 def test_older_years_fold_away_and_import_notes_are_left_out(conn):
-    this_year = date.today().year
+    this_year = datetime.now(timezone.utc).date().year
     for y, text in [(this_year, "a"), (this_year - 2, "b"), (this_year - 3, "c"), (this_year - 6, "d")]:
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', %s)",
                      (f"{y}-03-15 12:00+08", text))
@@ -113,7 +113,8 @@ def test_older_years_fold_away_and_import_notes_are_left_out(conn):
 
 def test_add_from_a_person_strip_returns_there(conn):
     ana = _person(conn, "Ana")
-    monday = date.today() - timedelta(days=date.today().weekday())
+    today = datetime.now(timezone.utc).date()  # the app's day in the tests, not the machine's (#662)
+    monday = today - timedelta(days=today.weekday())
     for i in range(10):
         for metric in ("messages.sent", "messages.received"):
             conn.execute("""INSERT INTO metric_rollups (person_id, scope, period, period_start, metric, value)

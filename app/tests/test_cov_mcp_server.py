@@ -36,8 +36,14 @@ def _person(conn, name, **flags):
                         (name, *flags.values())).fetchone()[0]
 
 
+def _today() -> date:
+    """The day in the app's time zone, which is UTC in the tests: the machine's own can be another one (#662)."""
+    return datetime.now(timezone.utc).date()
+
+
 def _week(weeks_ago):
-    return date.today() - timedelta(days=date.today().weekday()) - timedelta(weeks=weeks_ago)
+    today = _today()
+    return today - timedelta(days=today.weekday()) - timedelta(weeks=weeks_ago)
 
 
 def _rollup(conn, scope, pid, weeks_ago, period="week", **metrics):
@@ -229,7 +235,7 @@ def test_style_shift_is_empty_without_messages_from_self(conn):
     from tealeaves import config as cfg
     from tealeaves.mcp_server.server import _style_shift
     from tealeaves.privacy.anonymiser import Anonymiser
-    assert _style_shift(conn, Anonymiser(conn, cfg.Config.load(conn)), date.today() - timedelta(days=30), None) == {}
+    assert _style_shift(conn, Anonymiser(conn, cfg.Config.load(conn)), _today() - timedelta(days=30), None) == {}
 
 
 def test_get_metrics_for_a_person_self_and_everyone(archive, conn):
@@ -238,11 +244,11 @@ def test_get_metrics_for_a_person_self_and_everyone(archive, conn):
     out = get_metrics(["messages"], person=tok, window_days=30)
     _no_names(out)
     assert set(out["series"]) == {"messages.sent", "messages.received"}  # a bare name means both directions
-    assert out["series"]["messages.sent"] == [{"days_ago": (date.today() - _week(w)).days, "value": 10.0}
+    assert out["series"]["messages.sent"] == [{"days_ago": (_today() - _week(w)).days, "value": 10.0}
                                               for w in (2, 1)]  # oldest first
     assert get_metrics(["messages.sent"], person="Self")["series"]["messages.sent"][0]["value"] == 60
     daily = get_metrics(["messages.sent"], person="all", period="day")
-    assert daily["period"] == "day" and daily["series"]["messages.sent"][0]["days_ago"] == (date.today() - _week(0)).days
+    assert daily["period"] == "day" and daily["series"]["messages.sent"][0]["days_ago"] == (_today() - _week(0)).days
     assert get_metrics(["sessions"], period="fortnight")["period"] == "week"
     assert get_metrics(["messages.sent"], person="Person_404") == {"error": "unknown person token"}
     assert get_metrics(["messages.sent"], person=_token(conn, archive["cleo"])) == {"error": "unknown person token"}

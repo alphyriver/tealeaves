@@ -5,7 +5,7 @@ shown once, when it is made, and can't be shown again. A token is random and 256
 enough (a slow password hash protects guessable secrets, which these are not). Rotating makes a new value and
 keeps the old hash working for ROTATE_GRACE, so the app using it can be updated. Revoking stops it at once.
 
-Each token may call only the tools in its scope. Every token sees stand-ins (Person_017) and never names: there
+Each token may call only the tools in its scope. Every token sees stand-ins (Person_017) for the names that are found: there
 is no option to send real names to any outside app (#46, 2026-12-19). The check tools (#41) read conversation text
 with stand-ins and save the reviewing model's checks of the local model's work, so they are in no preset but their
 own ("Checks by the reviewing model"), and the server token doesn't get them: you give them to a token on purpose.
@@ -204,7 +204,7 @@ def _short(v):
 def record_call(conn, caller: Caller | None, tool: str, args: dict, status: str, detail: str | None = None,
                 size: int | None = None, outbound_id: int | None = None) -> None:
     """One row per call. The arguments are what the app sent: person tokens, numbers and words like "all",
-    never names (the MCP server never gives an app a name to send back)."""
+    no names but one that was missed in what the app was given."""
     conn.execute(
         """INSERT INTO mcp_calls (token_id, tool, args, status, detail, size_bytes, outbound_id)
            VALUES (%s, %s, %s, %s, %s, %s, %s)""",
