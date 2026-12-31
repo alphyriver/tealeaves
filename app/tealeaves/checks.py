@@ -305,6 +305,16 @@ def politeness_agreement(conn, bid: int) -> dict:
 FORMALITY_SOURCES = [("words", "The formality word list"), ("model", "The formality model")]
 
 
+def _formality_ratings(conn, bid: int) -> dict[int, float]:
+    """{person: the reviewing model's rating} in a traits batch. Of two people who were merged since, the rating of the one who
+    stayed: the reading that the other was rated for is gone (#673)."""
+    rows = conn.execute("""SELECT person_ids[1], answer FROM check_items WHERE batch_id = %s
+                             AND answered_at IS NOT NULL AND cardinality(person_ids) = 1
+                           ORDER BY finding_id IS NOT NULL, id""", (bid,)).fetchall()
+    return {pid: float(a["formality"]["score"]) for pid, a in rows
+            if isinstance((a or {}).get("formality"), dict) and a["formality"].get("score") is not None}
+
+
 def formality_agreement(conn, bid: int) -> dict:
     """The reviewing model's formality ratings in a traits batch (#18) against each person's formality as the word list and the
     classifier model measure it over all their messages to you: per measure, the rank agreement (Spearman) across
@@ -312,10 +322,7 @@ def formality_agreement(conn, bid: int) -> dict:
     replaces the word list only if it agrees better (check_status.formality_source)."""
     from .agreement import spearman
 
-    rows = conn.execute("""SELECT person_ids[1], answer FROM check_items WHERE batch_id = %s
-                             AND answered_at IS NOT NULL AND cardinality(person_ids) = 1""", (bid,)).fetchall()
-    reviewer = {pid: float(a["formality"]["score"]) for pid, a in rows
-              if isinstance((a or {}).get("formality"), dict) and a["formality"].get("score") is not None}
+    reviewer = _formality_ratings(conn, bid)
     # the word list's share of formal words is kept per quarter, not over all time: add its counts up
     words = conn.execute(
         """SELECT person_id, sum(value) FILTER (WHERE metric = 'formal.received'), sum(value) FROM metric_rollups

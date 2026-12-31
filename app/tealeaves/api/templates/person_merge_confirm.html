@@ -15,15 +15,16 @@
 <p>Their messages, chats, group memberships, conversation summaries, life events, and questions on Ask with the answers move to the
 kept person, and nicknames are combined. {{ 'Both' if two else 'All' }} names stay known to the anonymiser.
 {% if m.rebuild %}Topics, suggested follow-ups and how they come across are worked out again from the combined summaries.{% endif %}
-{{ 'The demo runs no worker, so the figures stay as they are.' if is_demo() else 'Message counts and figures are counted again.' }}{% if m.excluded %} The merged person stays kept out,
+{{ 'The demo runs no worker, so the figures stay as they are.' if is_demo() else 'Message counts and figures are counted again, so a comparison with an earlier analysis run lists them as new.' }}{% if m.excluded %} The merged person stays kept out,
 because {{ 'one of the two is' if two else 'at least one of them is' }}.{% elif m.rebuild %} The merged person is tracked.{% endif %}</p>
 {% if m.decided.total %}<p>What you decided about follow-ups moves too: {{ '{:,}'.format(m.decided.total) }} kept, snoozed or closed.
 {%- if m.decided.lost %} The message{{ 's' if m.decided.lost != 1 }} {{ '{:,}'.format(m.decided.lost) }} of them came from {{ 'are' if m.decided.lost != 1 else 'is' }} gone, so a later run may suggest {{ 'those' if m.decided.lost != 1 else 'that one' }} again.{% endif %}</p>{% endif %}
-{% if m.pictures or m.figures or m.profile and not m.rebuild %}<p>What goes for good:</p>
+{% if m.pictures or (m.profile or m.requests) and not m.rebuild %}<p>What goes:</p>
 <ul class="prose" data-key="goes">
-{% if m.profile and not m.rebuild %}<li>The topics, suggested follow-ups and readings of {{ m.gone|map(attribute='name')|join(' and ') }}. They are made again once you track the merged person.</li>
+{% set again = 'until you include and track the merged person' if m.excluded else 'until you track the merged person' %}
+{% if m.profile and not m.rebuild %}<li>The topics, suggested follow-ups and readings of {{ m.profile|join(' and ') }}. They aren't made again {{ again }}.</li>
+{% endif %}{% if m.requests and not m.rebuild %}<li>{{ '{:,}'.format(m.requests) }} request{{ 's' if m.requests != 1 }} that wait{{ 's' if m.requests == 1 }} for your approval, for the same readings.</li>
 {% endif %}{% if m.pictures %}<li>The profile picture{{ 's' if m.pictures|length != 1 }} of {{ m.pictures|join(' and ') }}{{ ', as the merged person stays kept out' if m.excluded else '. The merged person keeps one' }}.</li>
-{% endif %}{% if m.figures %}<li>What earlier analysis runs counted for {{ m.gone|map(attribute='name')|join(' and ') }}. A comparison of two runs leaves them out.</li>
 {% endif %}</ul>{% endif %}
 <form method="post" action="{{ action }}" class="stack" data-once>
 {% if not pick %}{% for p in [m.keep] + m.gone %}<input type="hidden" name="id" value="{{ p.id }}">{% endfor %}

@@ -647,6 +647,23 @@ def test_a_question_deleted_while_it_is_answered_leaves_no_answer(conn, chat):
     assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'answer'").fetchone()[0] == 0
 
 
+def test_an_answer_goes_to_who_stays_when_the_two_are_merged_meanwhile(conn, chat):
+    """#673: the person the question was about has gone by the time the model has answered."""
+    from tealeaves import ask, people_merge
+    from tealeaves.analysis import llm_jobs
+    _chat_id, pid, _sids = chat
+    keep = conn.execute("INSERT INTO persons (display_name) VALUES ('Ana Tan') RETURNING id").fetchone()[0]
+    qid = ask.ask(conn, "about 1", pid)
+
+    def merge_meanwhile(user):
+        people_merge.merge(conn, keep, pid)
+        return {"answer": "Lunch.", "refs": ["S1"]}
+    llm_jobs.job_ask(_ctx(conn, llm=AskLLM(merge_meanwhile)), {"question_id": qid})
+    q = ask.get(conn, qid)
+    assert (q["person_id"], q["answer"]) == (keep, "Lunch.")
+    assert conn.execute("SELECT person_id FROM findings WHERE kind = 'answer'").fetchone()[0] == keep
+
+
 @pytest.mark.parametrize("how", ["chat", "summary"])
 def test_a_conversation_gone_while_it_is_answered_asks_again_and_saves_nothing(conn, chat, how):
     from tealeaves import ask, chats

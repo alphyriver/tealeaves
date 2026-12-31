@@ -82,18 +82,20 @@ def preview(conn, *pids: int) -> dict | None:
 
 
 def _goes(conn, keep: int, gone: list[int], excluded: bool) -> dict:
-    """What the merge takes away and doesn't make again, for the confirmation page: "profile" whether there are topics, labels or
-    suggestions to go, which only a tracked person gets again, "pictures" whose picture goes (every one, when the merged
-    person stays kept out: excluded), and "figures" whether an earlier run's figures do."""
+    """What the merge takes away and may not make again, for the confirmation page: "profile" whose topics, labels or
+    suggestions, which only a tracked person gets again, "requests" how many wait for your approval that jobs about them
+    made, and "pictures" whose picture (every one, when the merged person stays kept out: excluded)."""
     people = [keep, *gone]
     pictures = dict(conn.execute("""SELECT p.id, p.display_name FROM person_photos ph JOIN persons p ON p.id = ph.person_id
                                     WHERE p.id = ANY(%s)""", (people,)).fetchall())
     stays = None if excluded else next((p for p in people if p in pictures), None)
-    return {"profile": conn.execute("SELECT EXISTS (SELECT 1 FROM findings WHERE person_id = ANY(%s) AND kind = ANY(%s))",
-                                    (gone, list(_REBUILT))).fetchone()[0],
-            "pictures": [pictures[p] for p in people if p in pictures and p != stays],
-            "figures": conn.execute("SELECT EXISTS (SELECT 1 FROM metric_rollups_history WHERE person_id = ANY(%s))",
-                                    (gone,)).fetchone()[0]}
+    return {"profile": [r[0] for r in conn.execute(
+                """SELECT p.display_name FROM persons p WHERE p.id = ANY(%s) AND EXISTS (
+                     SELECT 1 FROM findings f WHERE f.person_id = p.id AND f.kind = ANY(%s)) ORDER BY p.id""", (gone, list(_REBUILT)))],
+            "requests": conn.execute("""SELECT count(*) FROM outbound_pending o JOIN jobs j ON j.id = o.job_id
+                                        WHERE j.status = 'awaiting_approval' AND j.scope->>'person_id' = ANY(%s)""",
+                                     ([str(p) for p in gone],)).fetchone()[0],
+            "pictures": [pictures[p] for p in people if p in pictures and p != stays]}
 
 
 CHATS_NAMED = 3  # of each entry, on the confirmation page

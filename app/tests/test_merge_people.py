@@ -99,13 +99,15 @@ MOVES = {"messages.sender_person_id", "chats.counterpart_person_id", "handles.pe
          "questions.person_id", "person_merges.person_id", "pseudonyms.person_id",
          "check_items.person_ids", "outbound_pending.person_ids", "outside_answers.person_ids"}
 MADE_AGAIN = {"metric_rollups.person_id", "edges.person_a", "edges.person_b"}  # both people's, from the messages
-SAID = {"findings.person_id": "topics, suggested follow-ups and readings",  # what isn't of one conversation, unless it is made again
+SAID = {"findings.person_id": "topics, suggested follow-ups and readings",  # summaries and answers move
         "person_photos.person_id": "profile picture",  # one of the two
-        "metric_rollups_history.person_id": "earlier analysis runs"}
+        "metric_rollups_history.person_id": "earlier analysis run"}
 
 
 def test_every_table_with_a_person_in_it_is_moved_or_named_on_the_page(conn):
-    """A new one fails here until a merge does something with it: people_merge.merge, and the page that asks."""
+    """A new one fails here until a merge does something with it: people_merge.merge, and the page that asks. It is found by its
+    foreign key, or by "person" in the column's name."""
+    import re
     from pathlib import Path
 
     from tealeaves import people_merge
@@ -119,8 +121,12 @@ def test_every_table_with_a_person_in_it_is_moved_or_named_on_the_page(conn):
     assert found == MOVES | MADE_AGAIN | SAID.keys()
     source = Path(people_merge.__file__).read_text()
     assert set(people_merge._LISTS) == {x.partition(".")[0] for x in MOVES if x.endswith("person_ids")}
-    for table in {x.partition(".")[0] for x in MOVES | MADE_AGAIN | SAID.keys()} - set(people_merge._LISTS) - {"person_photos"}:
-        assert f" {table} " in source.split("def merge(")[1].split("def to_claim")[0], table  # person_photos: photos.move
+    merge = source.split("def merge(")[1].split("def to_claim")[0]
+    for column in MOVES:
+        table, _, name = column.partition(".")
+        assert name == "person_ids" or table == "chat_members" and "INSERT INTO chat_members" in merge \
+            or re.search(rf"UPDATE {table} SET {name} = %\(k\)s", merge), column
+    assert all(f"DELETE FROM {x.partition('.')[0]} " in merge for x in MADE_AGAIN | {"findings.x", "metric_rollups_history.x"})
     page = (Path(people_merge.__file__).parent / "api/templates/person_merge_confirm.html").read_text()
     assert all(words in page for words in SAID.values())
 
@@ -168,21 +174,44 @@ def test_the_page_names_what_a_merge_takes_away(conn):
     from tealeaves import people_merge
     s = _seed(conn)
     keep, gone = s["api_person"], s["html_person"]
+    conn.execute("UPDATE persons SET display_name = 'Ana Tan' WHERE id = %s", (keep,))
 
     def said():
         conn.commit()
         page = " ".join(_client().get(f"/people/{gone}/merge/{keep}").text.split())
+        assert "a comparison with an earlier analysis run lists them as new" in page and "questions on Ask with the answers move" in page
         return page.partition('data-key="goes">')[2].partition("</ul>")[0]
     assert said() == ""
     conn.execute("""INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload)
                     VALUES ('label', 'lbl', %s, 'local', 'm', 'v1', '{}')""", (gone,))
-    assert "readings of Ana" in said() and "picture" not in said()
+    job = conn.execute("""INSERT INTO jobs (queue, dedupe_key, type, scope, status) VALUES ('gpu', 'x', 'topics', jsonb_build_object('person_id', %s::bigint), 'awaiting_approval')
+                          RETURNING id""", (gone,)).fetchone()[0]
+    conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, person_ids)
+                    VALUES (%s, 'topics', 'x', '{}', '[]', %s)""", (job, [gone]))
+    assert "readings of Ana. They aren't made again until you track the merged person" in said()
+    assert "1 request that waits for your approval" in said() and "picture" not in said()
     conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (gone,))
     assert said() == ""  # they are made again
     for pid in (keep, gone):
         conn.execute("INSERT INTO person_photos (person_id, telegram_photo_id, bytes, mime) VALUES (%s, %s, 'x', 'image/jpeg')", (pid, pid))
     assert "profile picture of Ana. The merged person keeps one" in said()
     conn.execute("UPDATE persons SET excluded = true, tracked = false WHERE id = %s", (gone,))
-    assert "pictures of Ana and Ana, as the merged person stays kept out" in said() and "readings" in said()
+    assert "pictures of Ana Tan and Ana, as the merged person stays kept out" in said()
+    assert "until you include and track the merged person" in said()
     people_merge.merge(conn, keep, gone)
     assert count(conn, "SELECT count(*) FROM person_photos") == 0
+
+
+def test_a_rating_of_the_one_who_stays_isnt_replaced_by_the_others(conn):
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import checks, people_merge
+    s = _seed(conn)
+    batch = conn.execute("INSERT INTO check_batches (kind, purpose, title) VALUES ('traits', 'x', 'invented') RETURNING id").fetchone()[0]
+    for n, (pid, score) in enumerate(((s["api_person"], 5), (s["html_person"], 1))):
+        fid = conn.execute("""INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload)
+                              VALUES ('label', %s, %s, 'local', 'm', 'v1', '{}') RETURNING id""", (f"l{n}", pid)).fetchone()[0]
+        conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, finding_id, subject, answer, answered_at)
+                        VALUES (%s, %s, %s, %s, 'x', %s, now())""", (batch, n, [pid], fid, Jsonb({"formality": {"score": score}})))
+    people_merge.merge(conn, s["api_person"], s["html_person"])
+    assert checks._formality_ratings(conn, batch) == {s["api_person"]: 5.0}
