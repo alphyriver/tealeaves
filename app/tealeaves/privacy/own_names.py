@@ -7,6 +7,9 @@ single-chat export was taken to be you by (which goes when that chat is deleted)
 
 They are no contact's names, so forgetting someone leaves them, and deleting a chat takes only the last kind. An account
 that you forgot as a person is the exception: its name goes and isn't kept again, as nothing of a forgotten person is.
+
+The account information of an export is kept before it is known whose it is (own_accounts.py). While that account belongs to
+someone else here, its names are theirs and get their stand-in (of_others), so that they are replaced in every text either way.
 """
 from __future__ import annotations
 
@@ -72,9 +75,29 @@ def keep_connected(conn) -> None:
         keep(conn, account[0], account[1], [account[2]])
 
 
+_THEIRS = """FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = 'user' || o.user_id
+             AND h.person_id IS DISTINCT FROM %(me)s"""
+
+
+def of_others(conn) -> list[tuple[int, str, str]]:
+    """(person, "name" or "username", value) of each kept name whose account is someone else's here."""
+    return [r for r in conn.execute(f"SELECT h.person_id, o.kind, o.value FROM own_names o, LATERAL (SELECT h.person_id {_THEIRS}) h "
+                                    "ORDER BY o.kept_at, o.kind, o.value", {"me": db.me_person_id(conn)}) if _is_name(r[2])]
+
+
+def of_account(conn, platform_user_id: str) -> str | None:
+    """What this account or name of yours is called, or None where only its number is known."""
+    if platform_user_id.startswith("name:"):
+        return platform_user_id.removeprefix("name:")
+    row = conn.execute("""SELECT value FROM own_names WHERE kind = 'name' AND 'user' || user_id = %s
+                          ORDER BY kept_at DESC, value LIMIT 1""", (platform_user_id,)).fetchone()
+    return row and row[0]
+
+
 def known(conn) -> tuple[list[str], list[str]]:
     """(your names, your usernames without the @), from everything above."""
-    found = conn.execute("SELECT kind, value FROM own_names ORDER BY kept_at, kind, value").fetchall()
+    found = conn.execute(f"""SELECT o.kind, o.value FROM own_names o WHERE NOT EXISTS (SELECT 1 {_THEIRS})
+                             ORDER BY o.kept_at, o.kind, o.value""", {"me": db.me_person_id(conn)}).fetchall()
     if (account := _connected(conn)) and not _forgotten(conn, account[0]):
         found += [("name", account[1]), ("username", account[2])]
     ids = [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND person_id = %s "

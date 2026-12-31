@@ -1,0 +1,9 @@
+{# Whether a sender in an export is you too (#550): the import's page, Import, and a page of its own ask it the same way. #}
+{% macro who(q) %}<b>{{ q.name }}</b>{% if q.number %} (Telegram id {{ q.number }}){% endif %}{% endmacro %}
+
+{# here: the page itself says what a yes takes along, so it can be given there. #}
+{% macro answers(q, here=false) %}<div class="whose">
+{% if q.confirm and not here %}<a class="button-link" href="/import/whose/{{ q.id }}">Yes, that's me too</a>
+{% else %}<form method="post" action="/import/whose/{{ q.id }}" data-once><input type="hidden" name="answer" value="yes">{% if here %}<input type="hidden" name="confirmed" value="1">{% endif %}<button{{ ' class="danger"'|safe if q.confirm }}>Yes, that's me too</button></form>{% endif %}
+{% if q.answer == 'ask' %}<form method="post" action="/import/whose/{{ q.id }}" data-once><input type="hidden" name="answer" value="no"><button>No, it's someone else's</button></form>{% endif %}
+</div>{% endmacro %}

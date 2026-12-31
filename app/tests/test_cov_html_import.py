@@ -137,11 +137,13 @@ def test_an_export_with_no_pages_is_refused(tmp_path):
         th.parse_html_export(tmp_path, TZ)
 
 
-def test_owner_from_me_names_only_when_that_name_spoke(tmp_path):
-    root = _write(tmp_path / "club", {"messages.html": GROUP})
-    assert th.parse_html_export(root, TZ, ["Nobody Here", " Bo  Tan "])[1] == "name:Bo Tan"
-    assert th.parse_html_export(root, TZ, ["Nobody Here"])[1] is None
-    assert th.parse_html_export(root, TZ)[1] is None
+@needs_db
+@pytest.mark.parametrize("names, yours", [(["Nobody Here", " Bo  Tan "], ["name:Bo Tan"]), (["Nobody Here"], []), ([], [])])
+def test_owner_from_me_names_only_when_that_name_spoke(conn, tmp_path, names, yours):
+    c = cfg.Config.load(conn)
+    c.data["me"]["names"] = names
+    th.import_dir(conn, _write(tmp_path / "club", {"messages.html": GROUP}), c)
+    assert [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE yours = 'sure'")] == yours
 
 
 def test_export_hash_covers_every_page_and_its_place(tmp_path):

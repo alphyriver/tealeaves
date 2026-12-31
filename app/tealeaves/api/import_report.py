@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from .. import people_actions
+from .. import own_accounts, people_actions
 from ..privacy.forget import PREFIX
 
 # Why a chat was skipped: (one, more than one, why, what decides it: its address and the words of the link)
@@ -40,6 +40,7 @@ OTHER = ("other attachment", "other attachments")
 KINDS = {"direct": ("one-to-one chat", "one-to-one chats"), "group": ("group", "groups"), "channel": ("channel", "channels"),
          "bot": ("chat with a bot", "chats with bots"), "saved": ("chat with yourself", "chats with yourself")}
 SAME_NAME_ROWS = 8
+CHAT_ROWS = 20
 
 
 def _count(n: int, words: tuple) -> str:
@@ -90,6 +91,7 @@ def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
             "before": left_out.get("before", 0), "since": _setting_day(since),
             "forgotten": left_out.get("forgotten", 0),
             "owner": rep.get("owner"), "guess": _guess(conn, rep.get("owner_guess")),
+            "asked": own_accounts.question(conn, rep["asked"]) if rep.get("asked") else None,
             "unread": [_count(n, words) for words, n in sorted(others.items(), key=lambda x: (-x[1], x[0]))],
             "same_name": _same_name(conn, rep.get("same_name") or [])}
 
@@ -102,6 +104,14 @@ def _guess(conn, guess: dict | None) -> dict | None:
     row = conn.execute("SELECT title FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s "
                        "AND deleted_at IS NULL", (guess["chat"],)).fetchone()
     return guess | {"number": guess["id"].removeprefix("user"), "title": row and row[0]}
+
+
+def chats_of(conn, iid: int) -> dict:
+    """The chats an import added messages to that are still here, each with its own page, where Delete is: {"rows", "more"}."""
+    rows = [{"id": i, "title": title, "messages": n} for i, title, n in conn.execute(
+        """SELECT ch.id, ch.title, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE m.import_id = %s AND ch.deleted_at IS NULL GROUP BY ch.id ORDER BY count(*) DESC, ch.id""", (iid,))]
+    return {"rows": rows[:CHAT_ROWS], "more": len(rows[CHAT_ROWS:])}
 
 
 def _same_name(conn, groups: list[list[int]]) -> list[dict]:

@@ -1,7 +1,10 @@
-{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_demo.html" import off, why %}{% block title %}Import{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_demo.html" import off, why %}{% from "_whose.html" import answers, who %}{% block title %}Import{% endblock %}{% block body %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Two ways to bring chats in: connect Telegram once for nightly pulls, or upload an export. Then <a href="/chats">choose which chats are pulled</a>.</p>
 {{ problems(unread) }}
+{% if asked %}<div id="whose">{% for q in asked %}<div class="notice" role="status" data-key="whose-{{ q.id }}"><p class="title">Is {{ q.name }} also you?</p>
+<p>An export you uploaded is from {{ who(q) }}. Until you answer, {{ q.name }} counts as someone else.</p>
+{{ answers(q) }}</div>{% endfor %}</div>{% endif %}
 
 <h2 id="telegram">Telegram</h2>
 {{ problems(paused, 'telegram') }}
@@ -84,7 +87,7 @@ TELEGRAM_API_HASH=your api_hash</pre></div></li>
 </ol>
 <p class="key">Messages already imported are skipped, so uploading the same export twice changes nothing. <a href="/chats#imports">Follow an upload's progress</a></p>
 <details class="folded"><summary>Other kinds of export</summary>
-<p><b>One chat.</b> In Telegram Desktop, open the chat, then its three-dot menu, then Export chat history. Upload only exports you made yourself: in a one-to-one chat, the other sender can be taken as you. A group on its own doesn't say which are yours: upload your account data too, or connect Telegram.</p>
+<p><b>One chat.</b> In Telegram Desktop, open the chat, then its three-dot menu, then Export chat history. Upload only exports you made yourself: while tealeaves doesn't know you, the other sender in a one-to-one chat is taken as you. Once it does, the import's page asks about any other account. A group on its own doesn't say which are yours: upload your account data too, or connect Telegram.</p>
 <p><b>A folder, zipped.</b> Upload the whole export folder as a .zip. Only chat data is read from it; photos and files are skipped.</p>
 <p><b>HTML.</b> A messages.html works too, but it carries no ids for people, so someone who also comes in through a pull or a JSON export can show up as two people. In group chats, your own messages are recognised only if your display name is one of your names. <a href="/settings/account">Set your names</a></p>
 <p><b>A very large export.</b> Copying it straight into the inbox folder on the server is quicker than uploading it.</p></details>

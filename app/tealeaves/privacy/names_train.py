@@ -151,6 +151,9 @@ def name_forms(conn) -> dict[str, set[int]]:
     for pid, (display, nicks, usernames) in people.items():
         for f in person_forms(display, nicks, usernames):
             forms[f].add(pid)
+    for pid, kind, value in own_names.of_others(conn):  # an export's account that is someone else's here (#550)
+        for f in person_forms(value, None, None) if kind == "name" else person_forms(None, None, [value]):
+            forms[f].add(pid)
     if (me := db.me_person_id(conn)) is not None:  # your own (#548): unmarked, they would be taught as ordinary words
         names, usernames = own_names.known(conn)
         for f in set().union(person_forms(None, None, usernames), *(person_forms(n, None, None) for n in names)):

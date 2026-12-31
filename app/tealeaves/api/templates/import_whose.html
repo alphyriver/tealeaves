@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% from "_whose.html" import answers, who %}
+{% block title %}Is {{ q.name }} also you?{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/import">Import</a>{% if iid %} / <a href="/import/history/{{ iid }}">The export</a>{% endif %}</p>{% endblock %}
+{% macro n(v, one) %}{{ "{:,}".format(v) }} {{ one }}{{ 's' if v != 1 }}{% endmacro %}
+{% block body %}
+{% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">An export you uploaded is from {{ who(q) }}, who {% if q.answer == 'no' %}you said is someone else{% else %}isn't you here{% endif %}. It can be another account of yours, or someone else's export.</p>
+<h2>If it is you</h2>
+<ul class="prose">
+<li>{% if q.messages %}{{ n(q.messages, 'message') }} from {{ q.name }} {{ 'counts' if q.messages == 1 else 'count' }} as yours{% if q.before %}, {{ '{:,}'.format(q.before) }} of them from before this export{% endif %}.{% else %}Messages from {{ q.name }} count as yours from then on.{% endif %}</li>
+<li>Summaries of the conversations with these messages are written again, and the figures are counted again.</li>
+<li>The entry of {{ q.name }} on the People page is deleted{% if q.lost %}, with {{ q.lost[:-1]|join(', ') ~ ' and ' ~ q.lost[-1] if q.lost|length > 1 else q.lost[0] }}{% endif %}. This can't be undone: the way back is a backup from before.</li>
+</ul>
+<h2>If it isn't</h2>
+<p class="prose">That sender stays someone else, and no later export asks about them again. The import's page then lists the chats it added, so that you can delete them.</p>
+{{ answers(q, here=true) }}
+<p><a href="{{ '/import/history/' ~ iid if iid else '/import' }}">Decide later</a></p>
+{% endblock %}
