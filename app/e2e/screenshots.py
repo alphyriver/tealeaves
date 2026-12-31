@@ -472,7 +472,7 @@ def _whose(seeded: dict, answer: str | None) -> None:
         if answer:
             _REPORT["handle"] = conn.execute("UPDATE handles SET yours = %s WHERE person_id = %s RETURNING id",
                                              (answer, seeded["people"]["Mei Ling Tan"])).fetchone()[0]
-            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint) WHERE id = %s",
+            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint, 'someone_elses', 1) WHERE id = %s",
                          (_REPORT["handle"], _REPORT["shown"]))
 
 
@@ -517,6 +517,22 @@ def _kept_out(on: bool) -> None:
         if on:
             conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
                             VALUES ('telegram', 'demo-deleted', 'direct', true, 'deleted', now() - interval '9 days')""")
+
+
+def _not_yours(seeded: dict, on: bool) -> None:
+    """Someone else's chat with one of your contacts, from an export of theirs (#668), or none."""
+    from tealeaves import db
+    mei, darren = seeded["people"]["Mei Ling Tan"], seeded["people"]["Darren Koh"]
+    with db.tx() as conn:
+        conn.execute("DELETE FROM chats WHERE platform_chat_id = 'demo-theirs@2'")
+        if on:
+            _REPORT["not_yours"] = conn.execute(
+                """INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, account, skipped_reason)
+                   SELECT 'telegram', 'demo-theirs@2', 'direct', p.display_name, p.id, (SELECT min(id) FROM handles WHERE person_id = %s), 'other_account'
+                   FROM persons p WHERE p.id = %s RETURNING id""", (darren, mei)).fetchone()[0]
+            conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
+                            SELECT %s, n, CASE WHEN n %% 2 = 0 THEN %s ELSE %s END, now() - make_interval(days => 40 - n), 'Example text'
+                            FROM generate_series(1, 9) n""", (_REPORT["not_yours"], darren, mei))
 
 
 def _uploaded(on: bool) -> None:
@@ -1004,13 +1020,14 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chats-selected-dark", "/chats", {"select": 3, "uploaded": True, "kept_out": True, "dark": True}),
         ("chats-kept-out", "/chats?show=out", {"kept_out": True}),
         ("chats-kept-out-dark", "/chats?show=out", {"kept_out": True, "dark": True}),
-        ("chats-left-out", "/chats?show=left", {}),
+        ("chats-left-out", "/chats?show=left", {"not_yours": True}),
         ("chats-changed", "/chats?done=no&at=c" + str(chat), {}),
         ("chats-read-only", "/chats", {"session": "user", "deploy": True}),
         ("chat", f"/chats/{chat}", {}),
         ("chat-dark", f"/chats/{chat}", {"dark": True}),
         ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
+        ("chat-not-yours", "/chats/not-yours", {"not_yours": True}),  # someone else's chat with a contact of yours (#668)
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
         ("person-merged", f"/people/{mei}", {"merged": True, "open": "[data-key=merges] > summary"}),
@@ -1279,6 +1296,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _reader_switched(setup.get("reader_switched"))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
+    _not_yours(seeded, setup.get("not_yours", False))
     _uploaded(setup.get("uploaded", False))
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
@@ -1286,6 +1304,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _whose(seeded, setup.get("whose"))
     for n, which in enumerate(("first", "second")):
         path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
+    path = path.replace("/chats/not-yours", f"/chats/{_REPORT.get('not_yours')}")
     return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
 
 

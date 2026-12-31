@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from .. import chats as chat_store
+from .. import chat_accounts, chats as chat_store
 from .. import readiness, telegram_account as tg
 
 # What can happen to a chat, as the forms send it: the pull's switch on or off, Keep out (chats.excluded), Include again.
@@ -18,7 +18,9 @@ MOST = 500  # chats the bar's buttons take at once
 SHOWS = ("all", "night", "no", "out", "left")
 LEFT_OUT_WHY = {"channel": "Channels aren't conversations with people, so they aren't analysed.",
                 "bot": "Chats with bots aren't analysed.",
-                "saved_messages": "Saved Messages are notes to yourself, so they aren't analysed."}
+                "saved_messages": "Saved Messages are notes to yourself, so they aren't analysed.",
+                chat_accounts.SECOND: "Another account of yours has this group too, and its copy counts. With both, each message would "
+                                      "count twice."}
 UP_TO_DATE = timedelta(minutes=5)  # Telegram's time for the last message and the stored one can differ a little
 
 
@@ -79,6 +81,9 @@ def _state(row: dict, limit: int) -> tuple[str, str, str]:
         return "out", "Kept out", (f"Its {n:,} message{'s stay' if n != 1 else ' stays'} stored but left out of "
                                    "analysis." if n else "No pull or upload brings it in.")
     if row["pull"] == "left":
+        if row["left_for"] == chat_accounts.OTHER:
+            whose = f"{row['owner']}'s account" if row["owner"] else "an account that isn't yours, as far as it shows"
+            return "left", "Not yours", f"This is the chat as {whose} has it, so nothing here counts or reads it."
         return "left", "Left out", LEFT_OUT_WHY.get(row["left_for"]) or (f"More than {limit} people, so it isn't analysed. "
                                                                   "The limit is in Settings.")
     if row["now"]:
@@ -113,11 +118,12 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
                   first_seen_at > now() - interval '7 days'
                     AND first_seen_at > (SELECT min(first_seen_at) FROM telegram_dialogs) + interval '1 hour'
            FROM telegram_dialogs""")}
+    signed_in = chat_accounts.signed_in(conn)
     stored = conn.execute(
-        f"""SELECT ch.id, ch.platform, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, ch.size_confirm_needed,
+        f"""SELECT ch.id, ch.platform, split_part(ch.platform_chat_id, '@', 1), ch.platform_chat_id LIKE '%%@%%', ch.account, ch.kind, ch.title, ch.member_count, ch.size_confirm_needed,
                   ch.excluded, ch.skipped_reason, ch.deleted_at, coalesce(s.n, 0), s.last, coalesce(s.api, false),
-                  s.uploaded, ch.counterpart_person_id
-           FROM chats ch LEFT JOIN (
+                  s.uploaded, ch.counterpart_person_id, o.display_name
+           FROM chats ch LEFT JOIN handles h ON h.id = ch.account LEFT JOIN persons o ON o.id = h.person_id LEFT JOIN (
                SELECT m.chat_id, count(*) AS n, max(m.sent_at) AS last, bool_or(i.source = 'api') AS api,
                       max(i.started_at) FILTER (WHERE i.source <> 'api') AS uploaded
                FROM messages m LEFT JOIN imports i ON i.id = m.import_id {'WHERE m.chat_id = %(only)s' if only is not None else ''}
@@ -128,7 +134,7 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
         return d.astimezone(tz) if d else None
 
     def row(dialog, cid=None, pid=None, kind=None, title=None, members=None, confirm=False, excluded=False, reason=None,
-            deleted=None, n=0, last=None, api=False, uploaded=None, person=None) -> dict:
+            deleted=None, n=0, last=None, api=False, uploaded=None, person=None, owner=None) -> dict:
         pullable = on = new = False
         newest = None
         if dialog:
@@ -137,14 +143,14 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
             title = title if cid else d_title
             pullable = tg.pullable(d_kind, d_members, limit)
             on = pullable and tg.wanted(mode, pid, {pid} if include else set(), {pid} if exclude else set())
-        left = bool(reason and (reason in chat_store.LEFT_OUT or reason.startswith("group_size>"))) or (
+        left = bool(reason and (reason in (*chat_store.LEFT_OUT, *chat_accounts.APART) or reason.startswith("group_size>"))) or (
             cid is None and not pullable)
         gone = deleted is not None
         if kind == "saved" and not gone:
             title = title or "Saved Messages"
         pull = "out" if excluded or gone else "left" if left else "night" if on else "no"
         out = {"id": cid, "pid": pid, "key": f"c{cid}" if cid else f"t{pid}", "title": title,
-               "left_for": reason or {"saved": "saved_messages"}.get(kind, kind),
+               "owner": owner, "left_for": reason or {"saved": "saved_messages"}.get(kind, kind),
                "kind": kind_name(kind, members), "members": members, "person": person, "messages": n,
                "last_stored": local(last), "newest": local(newest), "last": local(max(filter(None, (last, newest)), default=None)),
                "once": bool(uploaded and not api),  # only ever uploaded, so nothing newer comes by itself
@@ -156,9 +162,12 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
         return out
 
     out = []
-    for cid, platform, pid, *rest in stored:
-        dialog = dialogs.pop(pid, None) if platform == "telegram" else None
-        out.append(row(dialog, cid, pid, *rest))
+    # As telegram_listed_chat() has it: the chat of the account you signed in with, or the one from before with that id
+    mine = {r[0] for r in conn.execute("SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE account = %s", (signed_in,))}
+    for cid, platform, pid, apart, account, *rest in stored:
+        listed = platform == "telegram" and (account is not None and account == signed_in or pid not in mine and not apart
+                                             and (account is None or signed_in is None))
+        out.append(row(dialogs.pop(pid, None) if listed else None, cid, pid, *rest))
     out += [row(d, pid=pid) for pid, d in dialogs.items()]
     out.sort(key=lambda r: (r["deleted"] is not None, -r["messages"], -(r["last"].timestamp() if r["last"] else 0),
                             r["id"] or 0, r["pid"]))

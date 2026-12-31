@@ -39,17 +39,39 @@ you answer, that sender counts as someone else. It asks too where an HTML export
 else's here, as a contact can have the same name. Where that sender only wrote in a group, the export can still be your
 own, so it asks "Is Sam you?" instead, with their name.
 
-- **Yes, that's me too** joins them to you: an account you no longer use, or an earlier name. Their messages count as yours. Their
+- **Yes, that's me too** joins them to you: an account you no longer use, or an earlier name. Their messages count as yours, and
+    so do [the chats of that account](#two-accounts-with-the-same-contact). Their
     entry on the People page goes. If more than this export hangs on it, such as notes, an earlier chat or questions on Ask, a page
     first says what goes, and asks again if that changes while it is open.
     A yes can't be undone yet.
 - **No, it's someone else's** leaves them as they are, and no later export with the same Telegram id asks about them again while
     they are here. An HTML export has only names, so it can still ask once, and a no to that one covers the name. Where the
-    export is theirs, the import's page then lists the chats it added messages to. One that also holds messages from your other imports is marked,
-    as deleting it removes those too.
+    export is theirs, the import's page then lists the chats it added messages to. One that also holds messages from your other imports,
+    such as a large group you are both in, is marked, as deleting it removes those too.
 
 An HTML export shows names only. In a one-to-one chat, a name you already have here counts as you without asking. A
 Telegram pull and the Telegram user id under Settings, Account never ask, as you signed in or typed it yourself.
+
+### Two accounts with the same contact
+
+Telegram numbers messages for each account on its own. So your chat with someone and another account's chat with them are two
+chats here, each with its own messages (#668). Large groups and channels have one numbering for everyone, and stay one chat.
+
+- **Two accounts of yours:** the contact's page adds up both chats, so it shows one history.
+- **An account that isn't yours,** or that you haven't answered about yet: its chats are stored and listed on the Chats page as
+    "Not yours", and nothing counts or reads them. They still belong to the contact: forgetting them deletes these chats too. Forgetting the
+    person whose account it is deletes that account's chats.
+- **A small group** that two accounts are in has the same messages twice. Your own copy counts. A second account of yours adds
+    no second copy, and the import's page says so.
+- **Delete** with "Keep it out of future imports" holds for that account's chat. Deleting someone else's never stops yours.
+
+An export of one chat doesn't always say whose it is. Then the times decide: where the messages that both have were sent at
+the same moments, it is the same chat. Where they have none in common, the messages go into the chat that is there, and the
+import's page says so, as they can't be taken apart later.
+
+Before 0.14.0, both accounts' messages went into one chat, and where they had the same number, only one was kept. Such a chat stays
+as it is, as nothing stored says which message was whose. When your own export or pull brings your chat whole, the mixed one
+stops counting. To put it right for good, delete the mixed chat, without "Keep it out of future imports", and upload a newer export from each account.
 
 ### If someone else was taken as you
 

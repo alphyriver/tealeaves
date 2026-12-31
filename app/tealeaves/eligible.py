@@ -11,6 +11,9 @@ counterpart, so p comes from a LEFT JOIN and may be empty.
 
 CHAT = "(NOT ch.excluded AND ch.skipped_reason IS NULL AND ch.deleted_at IS NULL)"
 PERSON = "(p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))"
+# Not a chat of an account that isn't yours, nor a second copy of a group (chat_accounts.py), for what else counts all that is
+# stored with someone, also from a chat you keep out.
+YOURS = "(ch.skipped_reason IS NULL OR position('@' in ch.platform_chat_id) = 0)"
 CONVERSATION = f"({CHAT} AND {PERSON})"
 
 

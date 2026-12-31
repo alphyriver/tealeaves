@@ -9,7 +9,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, models
+from ... import config as cfg, db, eligible, jobs, models
 from ...privacy import gate, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
@@ -84,9 +84,9 @@ def _sample(conn, c, text: str):
     """(stored, sent out) for the anonymiser section: your own text, or a message picked from your chats."""
     if not text:
         row = conn.execute(
-            """SELECT m.body FROM messages m JOIN chats ch ON ch.id = m.chat_id
+            f"""SELECT m.body FROM messages m JOIN chats ch ON ch.id = m.chat_id
                LEFT JOIN persons p ON p.id = m.sender_person_id
-               WHERE NOT ch.excluded AND ch.deleted_at IS NULL AND coalesce(NOT p.excluded, true)
+               WHERE NOT ch.excluded AND {eligible.YOURS} AND ch.deleted_at IS NULL AND coalesce(NOT p.excluded, true)
                  AND m.media_type IS NULL AND length(m.body) BETWEEN 40 AND 280
                ORDER BY random() LIMIT 1""").fetchone()
         if not row:

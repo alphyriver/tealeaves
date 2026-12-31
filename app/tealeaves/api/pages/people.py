@@ -64,7 +64,7 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
     one-to-one chat with them, when you last talked, and the chats they are in. A chat that was skipped isn't
     counted (#312), but someone who is only in one stays on the list with no messages: this is where you forget them."""
     rows = conn.execute(
-        """WITH live AS (SELECT id, kind, title, counterpart_person_id, skipped_reason IS NULL AS counted FROM chats
+        f"""WITH live AS (SELECT id, kind, title, counterpart_person_id, skipped_reason IS NULL AS counted, {eligible.YOURS} AS yours FROM chats ch
                          WHERE NOT excluded AND deleted_at IS NULL),
                 theirs AS (SELECT m.sender_person_id AS pid, m.chat_id, count(*) AS n, max(m.sent_at) AS last
                            FROM messages m JOIN live ON live.id = m.chat_id
@@ -77,9 +77,9 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
            SELECT p.id, p.display_name, p.tracked, p.excluded, p.nicknames,
                   coalesce(sum(b.n) FILTER (WHERE live.counted), 0)::int,
                   coalesce(sum(b.mine_n) FILTER (WHERE live.counted), 0)::int, max(b.last) FILTER (WHERE live.counted),
-                  bool_or(live.kind = 'direct'),
+                  bool_or(live.kind = 'direct' AND live.yours),
                   array_agg(DISTINCT live.title || CASE WHEN live.counted THEN '' ELSE ' (not analysed)' END)
-                      FILTER (WHERE live.kind <> 'direct' AND live.title <> ''),
+                      FILTER (WHERE live.kind <> 'direct' AND live.title <> '' AND live.yours),
                   (count(DISTINCT b.chat_id) FILTER (WHERE live.counted))::int
            FROM both_ b JOIN persons p ON p.id = b.pid JOIN live ON live.id = b.chat_id
            WHERE p.id IS DISTINCT FROM %s AND p.forgotten_at IS NULL
@@ -338,14 +338,14 @@ def person(request: Request, pid: int):
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
         left = leftovers.can_stay(conn, cfg.Config.load(conn), person=True)
         stats = conn.execute(
-            """SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
+            f"""SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
                       min(m.sent_at), max(m.sent_at)
                FROM chats ch JOIN messages m ON m.chat_id = ch.id
-               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'""", (pid, pid)).fetchone()
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.YOURS}""", (pid, pid)).fetchone()
         sess = conn.execute(
-            """SELECT count(*), count(*) FILTER (WHERE s.initiator_is_me)
+            f"""SELECT count(*), count(*) FILTER (WHERE s.initiator_is_me)
                FROM sessions s JOIN chats ch ON ch.id = s.chat_id
-               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'""", (pid,)).fetchone()
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.YOURS}""", (pid,)).fetchone()
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]

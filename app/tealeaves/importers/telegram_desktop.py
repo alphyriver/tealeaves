@@ -38,6 +38,8 @@ KIND_MAP = {
     "private_channel": "channel",
     "public_channel": "channel",
 }
+SHARED_NUMBERS = {"private_group": False, "private_supergroup": True, "public_supergroup": True,
+                  "private_channel": True, "public_channel": True}
 
 
 def file_sha256(path: Path) -> str:
@@ -131,6 +133,7 @@ def parse_chat(chat: dict, tz: ZoneInfo, me_platform_id: str | None) -> ParsedCh
         member_count_source="distinct_senders",
         counterpart_platform_id=counterpart,
         counterpart_name=chat.get("name"),
+        shared_numbers=SHARED_NUMBERS.get(chat.get("type", "")),
         messages=msgs,
     )
 
@@ -206,6 +209,16 @@ def _with_you(chat: ParsedChat, ids: set[str], names: set[str]) -> bool:
         own_accounts.folded(m.sender_name) in names for m in chat.messages if m.sender_platform_id != chat.counterpart_platform_id)
 
 
+def _say_whose(chats: list[ParsedChat], said: str | None, name: str | None) -> None:
+    """Note on each chat whose account it is from: the export's own, or the sender its one-to-one chats show (#668)."""
+    found = None if said else one_to_one_owner(chats)
+    for ch in chats:
+        own = found or (None if said else one_to_one_owner([ch]))
+        ch.account = said or (own and own[0])
+        ch.account_name = name if said else own and next(
+            (m.sender_name for c in (own[1], ch) for m in c.messages if m.sender_platform_id == own[0] and m.sender_name), None)
+
+
 def _known_owner(conn, c: cfg.Config, chats: list[ParsedChat], said: str | None) -> Owner | None:
     """Who you are where tealeaves knows you already, or None. No other account becomes yours by its export then: it is
     asked about, whether the account information names it (said) or its one-to-one chats show it (#550)."""
@@ -275,6 +288,8 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
         if you.id is None:
             log.warning("no account owner id in the export and me.telegram_user_id not set: "
                         "your own messages cannot be told apart")
+        info = data.get("personal_information") or {}
+        _say_whose(chats, said, own_names.full_name(info.get("first_name"), info.get("last_name")))
         if told_by := you.told_by:  # kept with the import, so that its page can say who was taken as you
             name = next((m.sender_name for m in told_by.messages if m.sender_platform_id == you.id and m.sender_name), None)
             stats.owner_guess = {"id": you.id, "name": name, "chat": told_by.platform_chat_id, "kind": told_by.kind}

@@ -201,16 +201,16 @@ def event_lanes(events: list[dict], strip_px: float) -> list[int]:
 def clock(conn, pid: int, tz: ZoneInfo, limit: int = 1400) -> dict | None:
     """When you talk: a sample of the messages, placed by date (x) and time of day (y), in your time zone."""
     total = conn.execute(
-        """SELECT count(*), min(m.sent_at), max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-           WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'
+        f"""SELECT count(*), min(m.sent_at), max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.YOURS}
              AND coalesce(m.media_type, '') <> 'service'""", (pid,)).fetchone()
     n, first, last = total
     if not n or n < 20:
         return None
     step = max(1, math.ceil(n / limit))
     rows = conn.execute(
-        """SELECT m.sent_at, m.is_me FROM messages m JOIN chats ch ON ch.id = m.chat_id
-           WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'
+        f"""SELECT m.sent_at, m.is_me FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.YOURS}
              AND coalesce(m.media_type, '') <> 'service' AND m.id %% %s = 0""", (pid, step)).fetchall()
     span = (last - first).total_seconds() or 1
     dots = []

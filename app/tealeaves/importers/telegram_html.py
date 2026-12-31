@@ -256,6 +256,7 @@ def parse_html_export(root: Path, tz: ZoneInfo) -> tuple[list[ParsedChat], list[
         chats.append(chat)
         if me_name:
             others.append((chat.title, me_name))
+            chat.account, chat.account_name = f"name:{me_name}", me_name
     return chats, others
 
 
@@ -323,6 +324,10 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
         tz = cfg.tz(c)
         chats, others = parse_html_export(root, tz)
         me_id, how, ask, stats.asked_in_group = _owner(conn, c, chats, others)
+        if len(names := {ch.account for ch in chats if ch.account}) == 1:  # one account's, so its groups are too (#668)
+            for ch in chats:
+                ch.account = ch.account or next(iter(names))
+                ch.account_name = ch.account.removeprefix("name:")
         if me_id is None and ask is None:
             log.warning("HTML export: could not tell which sender is you; set me.names in the settings")
         write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c, stats, how, ask)

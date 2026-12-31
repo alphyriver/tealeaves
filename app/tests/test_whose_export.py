@@ -275,8 +275,12 @@ def test_after_a_no_a_chat_with_messages_of_yours_is_marked(conn, load):
     iid = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI], first=11)))
     _answer(_handle(conn, "user33")[0], "no")
     said = _text(f"/import/history/{iid}")
+    assert "Ari Stone , 2 messages" in said and "from others" not in said  # a chat of its own (#668)
+    load(_full(SAM, _chat(99, [SAM, ARI, SAM], "private_supergroup")))
+    iid = load(_full(ROBIN, _chat(99, [ROBIN, ARI], "private_supergroup", first=11)))
+    said = _text(f"/import/history/{iid}")
     assert "These chats came with it" not in said and "Delete removes those too" in said
-    assert "Ari Stone , 2 messages from this export and 3 from others" in said
+    assert "Book club , 2 messages from this export and 3 from others" in said
 
 
 def test_a_yes_first_says_what_else_hangs_on_a_contact(conn, load):
@@ -307,7 +311,7 @@ def test_an_import_that_was_stopped_has_its_question(conn, load, monkeypatch):
 def test_the_groups_of_a_full_export_count_its_own_account(conn, load):
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     load(_full(ROBIN, _chat(99, [KAI, ARI], "private_group")))
-    assert _one(conn, "SELECT member_count FROM chats WHERE platform_chat_id = '99'") == 3  # and you aren't in it
+    assert _one(conn, "SELECT member_count FROM chats WHERE platform_chat_id LIKE %s", "99@%") == 3  # and you aren't in it
 
 
 @pytest.mark.parametrize("theirs", [t for t, _ in THEIRS[:3]], ids=["html", "full", "one chat"])
@@ -349,7 +353,8 @@ def test_the_question_goes_with_the_person(conn, load):
     first = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
     second = load(_full(OLD_SAM, _chat(KAI, [OLD_SAM], first=31)))
     forget.forget(conn, _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'"))
-    chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Kai Moreau'"))
+    for (cid,) in conn.execute("SELECT id FROM chats WHERE title = 'Kai Moreau'").fetchall():
+        chats.delete(conn, cid)
     conn.commit()
     assert own_accounts.open_questions(conn) == []
     assert "Is this your export?" not in _text(f"/import/history/{first}") + _text(f"/import/history/{second}")
@@ -603,7 +608,7 @@ def test_settings_dont_call_you_by_an_account_that_nobody_has_here(conn, load):
 def test_an_export_read_before_brings_no_name_back(conn, load):
     from tealeaves import chats
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
-    theirs = _full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(99, [KAI, ARI], "private_group"))
+    theirs = _full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(99, [KAI, ARI], "private_supergroup"))
     load(theirs)
     _answer(_handle(conn, "user33")[0], "no")
     chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"))

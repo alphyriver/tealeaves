@@ -572,9 +572,10 @@ def test_an_import_with_someones_new_message_and_an_edit_lets_them_be_kept_out(a
     nothing_that_may_not(conn)
 
 
-def _import(a, chat_ids, edits=True, **who):
+def _import(a, chat_ids, edits=True, account=None, later=0, **who):
     """An import of these chats, one after the other, each with a new title. edits: every message was edited since. who: whose
-    it is, or whom it asks about, as write_chats takes them."""
+    it is, or whom it asks about, as write_chats takes them. account: whose chats they are, and later: by how many seconds
+    their messages were sent later, as another account has other messages under the same numbers (#668)."""
     c = cfg.Config.load(a.conn)
     iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
     a.conn.commit()
@@ -584,7 +585,8 @@ def _import(a, chat_ids, edits=True, **who):
         one = common.ParsedChat(platform_chat_id=str(other or 777), kind="direct" if other else "group", title="Another title",
                                 counterpart_platform_id=f"user{other}" if other else None,
                                 member_count=None if other else 3, member_count_source=None if other else "api")
-        one.messages = [common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=name, sent_at=at,
+        one.account = account
+        one.messages = [common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=name, sent_at=at + timedelta(seconds=later),
                                              body=f"edited {i}" if edits else body, edited_at=at + timedelta(days=90) if edits else None)
                         for i, who, name, at, body in a.conn.execute(
                             """SELECT m.platform_message_id, 'user' || m.sender_person_id, p.display_name, m.sent_at, m.body FROM messages m
@@ -820,7 +822,11 @@ def test_a_yes_and_keeping_them_out_do_not_wait_for_each_other(archive, conn):
     nothing_that_may_not(conn)
 
 
+STRANGER = "user999999"
 AT_ONCE = {
+    "import of someone else's account": lambda a: _import(a, _all_chats(a)[::-1], me="user999998", account=STRANGER, later=37),
+    "import that shows whose a chat is": lambda a: _import(a, _all_chats(a), me="user999998", account=STRANGER),
+    "import of your own copy": lambda a: _import(a, _all_chats(a), me="user999998", account="user999998", later=37),
     "import that asks": lambda a: _import(a, _all_chats(a)[::-1], ask=f"user{a.ben}"),
     "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
@@ -872,7 +878,7 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
         conn.commit()
     nothing_that_may_not(conn)
     conn.commit()
-    for chat in (archive.with_ada, archive.with_ben, archive.group):
+    for (chat,) in conn.execute("SELECT id FROM chats ORDER BY id").fetchall():
         build_sessions(conn, chat, 3)
     as_from_nothing(conn)
 

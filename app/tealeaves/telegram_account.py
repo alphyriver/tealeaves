@@ -289,8 +289,7 @@ def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: in
     conn.execute(
         """INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at)
            VALUES (%(pid)s, %(kind)s,
-                   CASE WHEN EXISTS (SELECT 1 FROM chats WHERE platform = 'telegram' AND platform_chat_id = %(pid)s
-                                     AND deleted_at IS NOT NULL) THEN NULL ELSE %(title)s END,
+                   CASE WHEN EXISTS (SELECT 1 FROM chats WHERE id = telegram_listed_chat(%(pid)s) AND deleted_at IS NOT NULL) THEN NULL ELSE %(title)s END,
                    %(count)s, %(last)s)
            ON CONFLICT (platform_chat_id) DO UPDATE SET kind = EXCLUDED.kind, title = EXCLUDED.title,
                member_count = COALESCE(EXCLUDED.member_count, telegram_dialogs.member_count),
@@ -337,8 +336,7 @@ def waiting_new_chats(conn, group_limit: int) -> list[tuple[str, str]]:
     return [(r[0], r[1]) for r in conn.execute(
         """SELECT platform_chat_id, title FROM telegram_dialogs
            WHERE NOT include AND NOT exclude AND title IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.platform = 'telegram' AND c.excluded
-                             AND c.platform_chat_id = telegram_dialogs.platform_chat_id)
+             AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.excluded AND c.id = telegram_listed_chat(telegram_dialogs.platform_chat_id))
              AND first_seen_at > greatest(%s::timestamptz, coalesce(%s::timestamptz, %s::timestamptz))
              AND (kind = 'direct' OR (kind = 'group' AND (member_count IS NULL OR member_count <= %s)))
            ORDER BY first_seen_at DESC""", (first_pull, since, first_pull, group_limit)).fetchall()]
@@ -352,8 +350,7 @@ def pulled_count(conn, mode: str, group_limit: int) -> int:
     deleted never are)."""
     on = {"all": "true", "all_except": "NOT d.exclude"}.get(mode, "d.include")
     return conn.execute(f"""SELECT count(*) FROM telegram_dialogs d WHERE {PULLABLE} AND {on}
-                             AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.platform = 'telegram'
-                                             AND c.platform_chat_id = d.platform_chat_id
+                             AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = telegram_listed_chat(d.platform_chat_id)
                                              AND (c.deleted_at IS NOT NULL OR c.excluded))""",
                         {"limit": group_limit}).fetchone()[0]
 
