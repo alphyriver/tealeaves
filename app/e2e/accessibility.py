@@ -25,7 +25,7 @@ from e2e.screenshots import TEXT_SIZE, WIDTHS, arrange, pages, prepare, start
 NARROW = (320, 360, 375, 390, 412, 640)
 ENLARGED = ("150%", "200%")  # the sizes that text is set to on the phone's width and the narrowest, 200% last
 # And on a wide screen, where the menu stays beside the page. At 200% the pages of a person and of Apps are still wider (#670).
-ENLARGED_WIDE = ((1024, "150%", ()), (1280, "200%", ("person", "apps", "demo-person", "demo-apps")))
+ENLARGED_WIDE = ((1024, "150%", ()), (1280, "150%", ()), (1366, "150%", ()), (1280, "200%", ("person", "apps", "demo-person", "demo-apps")))
 
 AXE = """async () => (await axe.run(document, {resultTypes: ['violations'], runOnly: {type: 'tag',
     values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']}})).violations
@@ -236,6 +236,31 @@ class Accessibility(Checks):
         self.check("the menu opens again when a phone page gets room for it", p.locator(".menu ol a").first.is_visible())
         p.context.close()
 
+    def the_wide_tables(self) -> None:
+        """Chats and Checks beside the menu with text at 150%: what doesn't fit scrolls in a box of its own (#660)."""
+        for self.where, path, setup in (("chats", "/chats", {"select": 3}), ("checks", "/checks", {})):
+            p = self.open("desktop", path, setup, self.session)
+            p.evaluate(TEXT_SIZE, "150%")
+            boxes = p.evaluate("() => [...document.querySelectorAll('main table')].map((t) => t.scrollWidth - t.clientWidth)")
+            self.check("a table that doesn't fit scrolls by itself", max(boxes) > 0, boxes)
+            keys = self.tabbing(p)
+            self.check("Tab reaches every control in it, and brings it into view", keys == [], keys[:6])
+            for n, table in enumerate(p.locator("main table").all()):
+                if boxes[n] > 0 and not table.locator("a, button, input").count():  # then Tab stops at the box itself
+                    p.evaluate("() => { document.activeElement.blur(); scrollTo(0, 0); }")
+                    for _ in range(200):
+                        p.keyboard.press("Tab")
+                        if table.evaluate("(t) => t === document.activeElement"):
+                            break
+                    p.keyboard.press("ArrowRight")
+                    p.wait_for_timeout(500)
+                    self.check("the arrow keys scroll one without controls", table.evaluate("(t) => t.scrollLeft > 0"))
+            if setup:
+                p.locator(".chatlist tr").last.evaluate("(e) => e.scrollIntoView({block: 'end'})")
+                bar = p.locator(".pickbar").evaluate("(e) => { const b = e.getBoundingClientRect(); return [b.top, b.left, innerWidth - b.right]; }")
+                self.check("the bar for the selected chats stays in view", min(bar) >= 0 and bar[0] < 1, bar)
+            p.context.close()
+
     def the_header(self) -> None:
         """The name and the Menu button beside each other, at the ordinary size and with larger text (#660)."""
         self.where = "every page"
@@ -270,6 +295,7 @@ def main(argv=None) -> int:
         c.axe = Path(a.axe).read_text()
         c.past_the_menu()
         c.the_header()
+        c.the_wide_tables()
         for name, path, setup in pages(seeded):
             # every page is checked in both schemes, whole, and with enlarged text
             if setup.keys() & {"dark", "part", "text"} or a.only and name not in a.only:

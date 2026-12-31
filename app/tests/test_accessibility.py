@@ -77,12 +77,26 @@ def test_rows_change_for_enlarged_text_alone():
     """What stands beside something goes under it by the width of the page in its text's own size, so at the ordinary size
     nothing moves from 320 px on, nor from 761 px, where the menu stands beside the page (#660)."""
     css = _css()
-    phone, twice, wide = (float(w) * 16 for w in re.findall(r"@container page \(max-width: ([\d.]+)rem\)", css))
+    phone, twice, _, wide = (float(w) * 16 for w in re.findall(r"@container page \(max-width: ([\d.]+)rem\)", css))
     assert twice < phone < 320 - 2 * 24  # where you sign in, the page has 1.5rem at each side and is 30rem wide at most
     assert wide < (30 - 2 * 1.5) * 16 and "main.door { border-left: 0; max-width: 30rem; margin: 0 auto; padding: 3.5rem 1.5rem 4rem; }" in css
-    assert re.search(r"@media \(min-width: 761px\) \{[^\n]*\n  @container page", css) and wide < 761 - 15 * 16 - 2 * 0.04 * 761 - 1
+    assert re.search(r"@media \(min-width: 761px\) \{[^@]*@container page \(max-width: 48rem\) \{[^@]*@container page", css) and wide < 761 - 15 * 16 - 2 * 0.04 * 761 - 1
     assert "container: page / inline-size; padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem;" in css
     assert "display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh;" in css
+
+
+def test_chats_and_checks_scroll_in_a_box_that_moves_nothing_while_they_fit():
+    """This one holds at the ordinary size too, in a window up to about 1100 px: the rows stay as wide as the page (#660)."""
+    rule = re.search(r"@container page \(max-width: 48rem\) \{(.*?)\n  \}", _css(), re.S).group(1)
+    box, rows = re.findall(r"([^\n{]+) \{ ([^}]*)\}", rule)
+    assert box[0].strip() == "#chatlist table, table.checks" and rows[0].strip() == "#chatlist table > tbody, table.checks > tbody"
+    assert rows[1].strip() == "display: table; width: 100%;"
+    side = {k: float(v) for k, v in re.findall(r"(margin|padding)-inline: (-?[\d.]+)rem", box[1])}
+    assert "overflow-x: auto" in box[1] and side["margin"] == -side["padding"] < 0
+    # one body holds all of the rows, so the headings stay over their columns
+    for page, name in (("chats.html", "chatlist"), ("checks.html", "checks")):
+        for table in re.findall(rf'<table class="[^"]*\b{name}\b.*?</table>', (API / "templates" / page).read_text(), re.S):
+            assert "<thead" not in table and "<tbody" not in table
 
 
 def test_dates_and_long_names_break_where_they_should():

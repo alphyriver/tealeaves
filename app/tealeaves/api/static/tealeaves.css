@@ -803,7 +803,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .coverage .row > span:first-child { position: sticky; left: 0; width: max-content; }
   /* How far each metric is checked (#228): the metric with its status beside it, then who makes it and the figure. */
   table.metrics { display: block; overflow: visible; border-top: 1px solid var(--ink); }
-  table.metrics > thead { display: none; }
+  table.metrics tr:not(:has(> td)) { display: none; }
   table.metrics > tbody { display: block; }
   table.metrics tr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.15rem 0.75rem; align-items: center;
     padding: 0.6rem 0; border-bottom: 1px solid var(--vein); }
@@ -1196,7 +1196,7 @@ td.pick { width: 3rem; padding-right: 0; }
   .chatlist.picks tr, table.stacks.picks tr, .numbered li { grid-template-columns: minmax(0, 1fr); }
   .chatlist.picks td, .chatlist.picks td.pick, .chatlist.picks td.acts, table.stacks.picks td, table.stacks.picks td.pick { grid-column: 1; grid-row: auto; }
   /* and a panel, a step or a list has its words from edge to edge, so that the long ones stay whole */
-  .card, .note, .notice, .firstrun, .fu-later, .settings .role .switched { padding-inline: 0.3rem; }
+  .card, .note, .notice, .notice.calm-notice, .firstrun, .fu-later, .settings .role .switched { padding-inline: 0.3rem; }
   .loops li { padding-left: 1.1rem; }
   .steps li { padding-inline: 0; border-right: 0; }
   main :is(ul, ol):not([class], .setup > *), .settings .role .switched ul { padding-left: 0; list-style-position: inside; }
@@ -1213,6 +1213,12 @@ td.pick { width: 3rem; padding-right: 0; }
   main :is(button, a.button-link, label, .tag) { max-width: 100%; }  /* so that a long name in one breaks */
 }
 @media (min-width: 761px) {  /* the same on a wider screen, where the menu stays beside the page: a wide table scrolls by itself */
+  /* Chats and Checks have the widest. Their rows are a table inside the box, as wide as the box, so nothing moves while they
+     fit. The box is 0.25rem wider at each side than its rows, for the ring around what the keyboard reaches. */
+  @container page (max-width: 48rem) {
+    #chatlist table, table.checks { display: block; position: relative; width: auto; margin-inline: -0.25rem; padding-inline: 0.25rem; overflow-x: auto; }
+    #chatlist table > tbody, table.checks > tbody { display: table; width: 100%; }
+  }
   @container page (max-width: 26.9rem) {
     table { display: block; position: relative; overflow-x: auto; }  /* relative, so that what it hides for a screen reader scrolls with it */
     .attention, .ask, .register li, .register li:has(.strip), .register li:has(> .avatar), .register.picks li:has(> .avatar), .lifelog li:not(:has(form)),
