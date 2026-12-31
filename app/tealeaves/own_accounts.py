@@ -88,12 +88,25 @@ def someone_elses(conn, platform_user_id: str) -> bool:
                         (platform_user_id, db.me_person_id(conn))).fetchone()[0]
 
 
+def has_yours_on_it(conn, platform_user_id: str) -> bool:
+    """Whether something you added hangs on the person this sender is stored as, which joining them to you would take."""
+    return conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM handles h JOIN persons p ON p.id = h.person_id WHERE h.platform = 'telegram'
+                AND h.platform_user_id = %s AND p.forgotten_at IS NULL AND p.id IS DISTINCT FROM %s
+                AND (p.notes IS NOT NULL OR p.relationship_tag IS NOT NULL OR p.tracked OR p.excluded
+                     OR EXISTS (SELECT 1 FROM questions q WHERE q.person_id = p.id)
+                     OR EXISTS (SELECT 1 FROM annotations a WHERE a.person_id = p.id)
+                     OR EXISTS (SELECT 1 FROM follow_ups u WHERE u.person_id = p.id)
+                     OR EXISTS (SELECT 1 FROM person_merges m WHERE m.person_id = p.id)))""",
+        (platform_user_id, db.me_person_id(conn))).fetchone()[0]
+
+
 def question(conn, handle: int) -> dict | None:
     """What an import's page and the question's own page say about a sender it asked about: who they are, your answer
     ("ask" while there is none, "yes" or "no"), and what a yes joins to you and takes away, all of it (#550). "shown" stands
     for that list, so that a yes given to an older one is told apart. None when they are gone or forgotten."""
     row = conn.execute(
-        """SELECT h.platform_user_id, h.yours, p.id, p.display_name, p.tracked, p.notes IS NOT NULL, p.relationship_tag IS NOT NULL,
+        """SELECT h.platform_user_id, h.yours, p.id, p.display_name, p.tracked, p.notes, p.relationship_tag,
                   (SELECT count(*) FROM messages m WHERE m.sender_person_id = p.id),
                   (SELECT count(*) FROM messages m WHERE m.sender_person_id = p.id AND NOT EXISTS (
                      SELECT 1 FROM imports i WHERE i.id = m.import_id AND i.report->>'asked' = h.id::text)),
@@ -105,13 +118,14 @@ def question(conn, handle: int) -> dict | None:
                   p.excluded, (SELECT count(*) FROM questions qu WHERE qu.person_id = p.id),
                   EXISTS (SELECT 1 FROM person_merges pm WHERE pm.person_id = p.id),
                   EXISTS (SELECT 1 FROM person_photos ph WHERE ph.person_id = p.id) AND EXISTS (
-                    SELECT 1 FROM person_photos ph WHERE ph.person_id = %s)
+                    SELECT 1 FROM person_photos ph WHERE ph.person_id = %s),
+                  ARRAY(SELECT o.platform_user_id FROM handles o WHERE o.person_id = p.id AND o.id <> h.id ORDER BY o.id)
            FROM handles h JOIN persons p ON p.id = h.person_id
            WHERE h.id = %s AND h.platform = 'telegram' AND p.forgotten_at IS NULL""", (me := db.me_person_id(conn), handle)).fetchone()
     if row is None:
         return None
     (uid, yours, pid, name, tracked, notes, tag, messages, before, read, saved, chats_before, kept_out, questions, merged,
-     photo) = row
+     photo, others) = row
     q = {"id": handle, "number": uid.removeprefix("user") if uid.startswith("user") else None}
     if pid == me:
         return q | {"answer": "yes", "name": own_names.of_account(conn, uid)}
@@ -122,10 +136,12 @@ def question(conn, handle: int) -> dict | None:
     lost = [words for there, words in ((notes, "your notes"), (tag, "the tag"), (tracked, "tracking"),
                                        (photo, "their picture"), (merged, "the list of who was merged into them"),
                                        (read, "what was read from their conversations")) if there]
-    goes = {"before": before, "lost": lost, "saved": saved, "chats": chats_before, "questions": questions, "kept_out": kept_out}
+    goes = {"before": before, "lost": lost, "saved": saved, "chats": chats_before, "questions": questions, "kept_out": kept_out,
+            "others": ["Telegram id " + o.removeprefix("user") if o.startswith("user") else "the name " + o.removeprefix("name:")
+                       for o in others]}
     return q | goes | {"answer": "no" if yours == NO else "ask", "person": pid, "name": name, "messages": messages,
                        "confirm": any(goes.values()),
-                       "shown": hashlib.sha256(json.dumps([pid, name, goes], sort_keys=True).encode()).hexdigest()[:32]}
+                       "shown": hashlib.sha256(json.dumps([pid, name, goes, notes, tag], sort_keys=True).encode()).hexdigest()[:32]}
 
 
 def open_questions(conn) -> list[dict]:

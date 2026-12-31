@@ -101,10 +101,15 @@ def of_account(conn, platform_user_id: str) -> str | None:
     return row and row[0]
 
 
-def known(conn) -> tuple[list[str], list[str]]:
-    """(your names, your usernames without the @), from everything above."""
-    found = conn.execute(f"""SELECT o.kind, o.value FROM own_names o WHERE NOT EXISTS (SELECT 1 {_THEIRS})
-                             ORDER BY o.kept_at, o.kind, o.value""", {"me": db.me_person_id(conn)}).fetchall()
+def known(conn, only_yours: bool = False) -> tuple[list[str], list[str]]:
+    """(your names, your usernames without the @), from everything above. The names of an export's account that nobody has here
+    are among them, so that they are replaced too; only_yours leaves them out once an account
+    is stored as yours, for a list of what you are called."""
+    found = conn.execute(f"""SELECT o.kind, o.value FROM own_names o WHERE NOT EXISTS (SELECT 1 {_THEIRS}) AND (NOT %(only)s OR EXISTS (
+                               SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = 'user' || o.user_id)
+                               OR NOT EXISTS (SELECT 1 FROM handles h WHERE h.platform = 'telegram' AND h.person_id = %(me)s
+                                                AND h.platform_user_id LIKE 'user%%'))
+                             ORDER BY o.kept_at, o.kind, o.value""", {"me": db.me_person_id(conn), "only": only_yours}).fetchall()
     if (account := _connected(conn)) and not _forgotten(conn, account[0]):
         found += [("name", account[1]), ("username", account[2])]
     ids = [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND person_id = %s "

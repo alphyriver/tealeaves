@@ -10,6 +10,7 @@
 <h2>If it is you</h2>
 <ul class="prose">
 <li>{% if q.messages %}{{ n(q.messages, 'message') }} from {{ q.name }} {{ 'counts' if q.messages == 1 else 'count' }} as yours{% if q.before %}, {{ '{:,}'.format(q.before) }} of them from other imports{% endif %}.{% else %}Messages from {{ q.name }} count as yours from then on.{% endif %}</li>
+{% if q.others %}<li>{{ q.others[:-1]|join(', ') ~ ' and ' ~ q.others[-1] if q.others|length > 1 else (q.others[0][0]|upper ~ q.others[0][1:]) }} {{ 'become' if q.others|length > 1 else 'becomes' }} yours too, as {{ q.name }} is known by {{ 'them' if q.others|length > 1 else 'it' }} here.</li>{% endif %}
 {% if q.kept_out %}<li>{{ q.name }} is kept out now. These messages would be read and counted like your others.</li>{% endif %}
 {% if q.chats %}<li>{{ 'Your one-to-one chat with ' ~ q.name ~ ' becomes a chat' if q.chats == 1 else 'Your one-to-one chats with ' ~ q.name ~ ' become chats' }} with yourself.</li>{% endif %}
 {% if q.saved %}<li>Life events and follow-ups saved with {{ q.name }} become yours.</li>{% endif %}

@@ -420,27 +420,31 @@ def test_a_yes_names_the_rest_that_goes(conn, load):
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
     pid, other = _contact(conn, "user33", excluded=True), _one(conn, "INSERT INTO persons (display_name) VALUES ('Robbie') RETURNING id")
+    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'user77')", (other,))
     people_merge.merge_all(conn, [pid, other], pid)
     for who in (pid, db.me_person_id(conn)):
         conn.execute("INSERT INTO person_photos (person_id, telegram_photo_id, mime, bytes) VALUES (%s, 1, 'image/png', 'x')", (who,))
     conn.commit()
     said = _text(_answer(_handle(conn, "user33")[0], "yes").headers["location"])
     assert "Robin Vale is kept out now. These messages would be read and counted like your others." in said
+    assert "Telegram id 77 becomes yours too, as Robin Vale is known by it here." in said
     assert "with their picture and the list of who was merged into them. This can't be undone" in said
 
 
-@pytest.mark.parametrize("then", ["notes", "merge", "question"])
+@pytest.mark.parametrize("then", ["notes", "other notes", "merge", "a silent one", "question"])
 def test_a_yes_to_an_older_list_is_asked_again(conn, load, then):
     from tealeaves import people_merge
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
-    handle, pid = _handle(conn, "user33")[0], _contact(conn, "user33", relationship_tag="friend")
+    handle, pid = _handle(conn, "user33")[0], _contact(conn, "user33", relationship_tag="friend", notes="swims" if then == "other notes" else None)
     page = _web().get(f"/import/whose/{handle}").text
     shown = re.search(r'name="shown" value="(\w+)"', page).group(1)
-    if then == "notes":
+    if "notes" in then:
         _contact(conn, "user33", notes="met at the pool")
     elif then == "question":
         conn.execute("INSERT INTO questions (question, person_id) VALUES ('Where do we swim?', %s)", (pid,))
+    elif then == "a silent one":  # who has no message, and becomes yours too
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'user88')", (pid,))
     else:
         ari = _contact(conn, "user44")
         people_merge.merge_all(conn, [pid, ari], people_merge.keeper(conn, [pid, ari]))
@@ -450,6 +454,66 @@ def test_a_yes_to_an_older_list_is_asked_again(conn, load, then):
     assert "changed since you opened this page, so nothing was saved" in _text(to)
     _yes(conn, handle)
     assert _handle(conn, "user33")[1:] == (True, "sure")
+
+
+def test_a_yes_waits_for_what_is_being_added(conn, load):
+    """Notes that aren't saved yet when you press Yes."""
+    import threading
+
+    import psycopg
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    handle, pid, to = _handle(conn, "user33")[0], _contact(conn, "user33"), []
+    pressed = threading.Thread(target=lambda: to.append(_answer(handle, "yes").headers["location"]))
+    with psycopg.connect(os.environ["DATABASE_URL"]) as other:
+        other.execute("UPDATE persons SET notes = 'met at the pool' WHERE id = %s", (pid,))
+        pressed.start()
+        pressed.join(1.5)
+        assert to == []
+    pressed.join(20)
+    assert to == [f"/import/whose/{handle}"] and _handle(conn, "user33")[1:] == (False, "ask")
+
+
+@pytest.mark.parametrize("theirs, uid", [((ARI, [ROBIN, ARI]), "name:Robin Vale"), (_full(ROBIN, _chat(ARI, [ROBIN, ARI])), "user33"),
+                                         (_chat(ARI, [ROBIN, ARI]), "user33")], ids=["html", "full", "one chat"])
+def test_nobody_you_forgot_becomes_you(conn, load, theirs, uid):
+    """Also while nobody is known."""
+    from tealeaves.privacy import forget
+    load((KAI, [ROBIN, ARI, SAM]) if uid.startswith("name:") else _chat(99, [ROBIN, ARI, SAM], "private_group"))
+    forget.forget(conn, _contact(conn, uid))
+    conn.commit()
+    iid = load(theirs)
+    assert _mine(conn) == [] and _asked(conn, iid) is None
+    assert _one(conn, "SELECT count(*) FROM messages WHERE import_id = %s", iid) == 1  # Ari's
+
+
+@pytest.mark.parametrize("notes", [None, "met at the pool"])
+def test_the_first_full_export_asks_only_where_you_added_something(conn, load, notes):
+    load(_chat(99, [ROBIN, ARI, SAM], "private_group"))
+    pid = _contact(conn, "user33", notes=notes)
+    iid = load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    assert _asked(conn, iid) == ("user33" if notes else None) and _mine(conn) == ([] if notes else ["user33"] * 2)
+    assert _one(conn, "SELECT count(*) FROM persons WHERE id = %s", pid) == bool(notes)
+
+
+def test_settings_dont_call_you_by_an_account_that_nobody_has_here(conn, load):
+    """Nothing of the export was stored, or its owner wrote nothing: the name is replaced, but it isn't shown as yours."""
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ROBIN, [ROBIN], "saved_messages")))
+    said = _text("/settings/account")
+    assert "Sam Orlo" in said and "Robin" not in said
+
+
+def test_an_export_read_before_brings_no_name_back(conn, load):
+    from tealeaves import chats
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    theirs = _full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(99, [KAI, ARI], "private_group"))
+    load(theirs)
+    chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE title = 'Ari Stone'"))
+    conn.commit()
+    load(theirs)
+    assert _one(conn, "SELECT status FROM imports ORDER BY id DESC LIMIT 1") == "duplicate"
+    assert _one(conn, "SELECT count(*) FROM own_names WHERE user_id = 33") == 0
 
 
 def test_handles_that_became_yours_together_say_so(conn, load):

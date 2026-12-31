@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from .. import config as cfg, own_accounts
 from ..privacy import own_names
-from ..privacy.forget import suppression_key
+from ..privacy.forget import is_forgotten, suppression_key
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, keep_guess, queue_post_import,
                      start_import, write_chats)
 
@@ -228,12 +228,15 @@ def _known_owner(conn, c: cfg.Config, chats: list[ParsedChat], said: str | None)
 def _first_owner(conn, chats: list[ParsedChat], said: str | None) -> Owner:
     """Who you are where tealeaves knows nobody yet: the export's account, or else the sender its one-to-one chats show. A
     sender whom an earlier import stored as another person is left as they are: only an export or a setting that names you
-    may join two people into one. Someone you said isn't you isn't taken, and the import's page says so."""
+    may join two people into one, and the page asks first where something you added hangs on that person. Someone you said isn't
+    you isn't taken, and the import's page says so, nor is someone you forgot."""
     uid, chat = (said, None) if said is not None else one_to_one_owner(chats) or (None, None)
     if uid is None or own_accounts.refused(conn, uid):
         return Owner(ask=uid)
     if said is not None:
-        return Owner(said, own_accounts.EXPORT)
+        if is_forgotten(conn, "telegram", said):
+            return Owner()
+        return Owner(ask=said) if own_accounts.has_yours_on_it(conn, said) else Owner(said, own_accounts.EXPORT)
     taken = {r[0] for r in conn.execute(
         "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
         ([uid, suppression_key("telegram", uid)],))}
@@ -249,7 +252,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
         iid = start_import(conn, "telegram", "desktop_json", path.name, fh)
         finish_import(conn, iid, None, "duplicate", f"same file as import {dup[0]}")
         with open(path, "rb") as f:  # an import before 0.13.0 didn't keep your name (#548)
-            own_names.keep_from_export(conn, account_information(f))
+            own_names.keep_from_known_export(conn, account_information(f))
         conn.commit()
         log.info("this export was already imported (import %s); nothing to do", dup[0])
         return {"import_id": iid, "status": "duplicate", "messages_new": 0}

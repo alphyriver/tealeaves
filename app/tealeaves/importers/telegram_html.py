@@ -26,6 +26,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg, db, own_accounts
+from ..privacy.forget import is_forgotten
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, queue_post_import,
                      start_import, write_chats)
 
@@ -277,7 +278,7 @@ def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str,
     knows = own_accounts.sure_ids(conn, c) or own_accounts.handles(conn)
     votes = Counter(n for title, n in others if not (knows and own_accounts.folded(title) in names))
     top = next(iter(ours), None) or next((n for n, _ in votes.most_common(1)), None)
-    if top and not knows and not refused(top) and not theirs(top):
+    if top and not knows and not refused(top) and not theirs(top) and not is_forgotten(conn, "telegram", f"name:{top}"):
         return f"name:{top}", own_accounts.GUESS, None
     seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {title for title, _ in others}
     spoke = [n for n in typed if n in seen and not refused(n)]

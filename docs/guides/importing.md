@@ -26,7 +26,8 @@ doesn't show which messages are yours, and the import's page says so. Upload you
 ticked, connect Telegram and pull, or set your Telegram user id under Settings, Account: the messages become yours at that
 import or pull.
 
-If an earlier version already stored you as a second person, the same three join the two. Uploading the same file again
+If an earlier version already stored you as a second person, the same three join the two. Where you added something to that
+person, such as notes, the export's page asks first. Uploading the same file again
 does nothing, and a one-to-one export alone never joins people.
 
 ### An export from another account
