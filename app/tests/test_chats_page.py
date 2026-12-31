@@ -213,7 +213,7 @@ def test_keeping_a_direct_chat_out_works_its_person_out_again(conn):
         _choose(pull, chat=ids["Ben"])
         queued = {(t, s.get("person_id")) for t, s in conn.execute("SELECT type, scope FROM jobs")}
         assert {("track_changed", ben), ("open_loops", ben), ("topics", ben), ("person_labels", ben),
-                ("rollups", None), ("self_profile", None)} | (
+                ("rollups", None), ("index_passages", None), ("self_profile", None)} | (
                     {("classify", None)} if pull == "night" else set()) == queued, pull  # its messages have no mood yet (#599)
 
 

@@ -156,7 +156,8 @@ class GaveWay(Exception):
 
     def __init__(self, to: str, progress: dict):
         self.progress = progress
-        super().__init__("gave way to " + ("a question" if to == "ask" else "the search index") + ", and carries on after it")
+        what = {"ask": "a question", "embed_sessions": "the search index"}.get(to, to)
+        super().__init__(f"gave way to {what}, and carries on after it")
 
 
 INDEX_AFTER = timedelta(minutes=5)  # how long a new summary waits for its indexing at most, while others are written. It
@@ -181,6 +182,13 @@ def goes_first(conn, job_id: int, leave: tuple[str, ...]) -> str | None:
              AND (o.priority, o.id) < (j.priority, j.id) ORDER BY o.priority, o.id LIMIT 1""",
         (job_id, INDEX_AFTER, list(leave))).fetchone()
     return row[0] if row else None
+
+
+def others_first(conn, job_id: int) -> bool:
+    """Whether claim() would take another job of this queue before this running one, were it waiting."""
+    return conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM jobs o, jobs j WHERE j.id = %s AND o.queue = j.queue AND o.status = 'pending'
+             AND o.run_after <= now() AND (o.priority, o.id) < (j.priority, j.id))""", (job_id,)).fetchone()[0]
 
 
 def give_way(conn, job_id: int, e: GaveWay) -> None:
