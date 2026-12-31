@@ -1,11 +1,11 @@
 """MCP server for AI clients (streamable HTTP, bearer token, on your own network only).
 
-The reviewing model sees pseudonyms (Person_017) and Self, never names. Every response passes pseudonymise() and is
+The reviewing model sees pseudonyms (Person_017) and Self for the names that are found; a name can be missed. Every response passes pseudonymise() and is
 written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
 except the outbound log and the call record, and never return message text.
 
 The check tools (#41, check_jobs) are the exception, in their own scope ("Checks by the reviewing model"): check_next serves the
-items of the reviewing model's Checks batches (conversations with stand-ins in place of every name, never a subject line), the
+items of the reviewing model's Checks batches (conversations with stand-ins for the names that are found, never a subject line), the
 first of each kind held for your approval, and check_submit saves the reviewing model's answers on those items and nowhere else.
 A refused answer is recorded in mcp_calls as refused, with the reason.
 
@@ -820,7 +820,7 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
                     read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 
-@server.tool(description="Topics the local model found in conversations, with stand-ins: each with its person, how "
+@server.tool(description="Topics a model found in conversations, with stand-ins: each with its person, how "
                          "many conversations it came up in and when it last did, most frequent first. person: a token "
                          "or all. 20 come a page; pass next_cursor as cursor for the next. Answers only while the "
                          "privacy checks in tealeaves pass.")

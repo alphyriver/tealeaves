@@ -20,8 +20,8 @@ See [importing your chats](guides/importing.md).
 ## Your chats and privacy
 
 **Does anything leave my server?** Nothing from your chats, until you connect something. Inside your network, a model server on
-another machine gets the real names. Outside it, a model of your own, an outside model or an AI client gets stand-ins in place of
-names, but a detailed story can still point to a person. Wherever they run, a VictoriaMetrics that you connect gets figures, and
+another machine gets the real names. Outside it, a model of your own, an outside model or an AI client gets stand-ins for the names
+the app finds. A name [can be missed](reference/privacy.md#known-limits), and a detailed story can still point to a person. Wherever they run, a VictoriaMetrics that you connect gets figures, and
 an S3 server gets encrypted profile pictures: see [every outside connection](reference/privacy.md#every-outside-connection).
 
 **Will others see that I use it?** A Telegram pull only reads. It never sends a message or marks one as read, and it shows up only in

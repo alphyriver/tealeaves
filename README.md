@@ -119,7 +119,7 @@ You need a machine with Docker and Compose. No graphics card is needed to start.
 | **After an import** | Who you talk to, when, who starts, how fast each of you answers, and how that changes over the years | Nothing extra |
 | **For the people you track** | Summaries of conversations, what you talk about, follow-ups (what one of you still has to do), and how each of you comes across, with the quotes behind it | A [language model](docs/install/local-models.md) on your own hardware. A graphics card makes it fast enough for a long history |
 | **When you ask** | Answers to questions about your chats, from their summaries | The same model |
-| **In other apps** | [Grafana dashboards](docs/guides/dashboards.md), and an [MCP server](docs/guides/outside-models-and-mcp.md) that lets an AI client ask about your chats, with names replaced | Grafana, or an AI client |
+| **In other apps** | [Grafana dashboards](docs/guides/dashboards.md), and an [MCP server](docs/guides/outside-models-and-mcp.md) that lets an AI client ask about your chats, with stand-ins for the names the app finds | Grafana, or an AI client |
 
 Readings of a person come from a model and can be wrong. Each one shows its evidence, and the [metrics reference](docs/reference/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says how far to trust it.
 
