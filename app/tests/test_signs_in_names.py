@@ -320,6 +320,14 @@ def test_such_a_find_counts_with_a_sign_that_is_no_space(conn, nobody):
         assert not a.known_left(text) and a.clean_text(text, False)[0] == text
 
 
+def test_such_a_find_with_a_space_in_it_counts_with_any_sign(conn, nobody):
+    a = nobody()
+    tok = a.token_for("person", "sun\u2028the\u3000-rose", "presidio")
+    a._names = None
+    for text in ("sun\u2028the\u3000-rose", "sun the rose", "SUN\u00a0the\u2014rose"):
+        assert a.clean_text(f"ok {text}, @{text}x {text}", False)[0].count(tok) == 2
+
+
 def test_a_find_that_can_be_a_name_is_found_with_any_sign(conn, nobody):
     a = nobody()
     finds = ("Grace\u2014Lee", "An\u2014Lee", "Rose\u2014Hope", "I-Will", "Pellix\u2014Will", "Hope-Garden\ufe0f")

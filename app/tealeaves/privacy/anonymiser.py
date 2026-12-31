@@ -1232,7 +1232,7 @@ class Anonymiser:
         self._as_one: set[str] = set()  # known names in which a _ or a - is no space
         self._as_saved: set[str] = set()  # saved finds that count only with the signs they were written with
         self._no_dots: set[str] = set()  # saved finds of everyday words, which are read with the dots that they have and no others
-        self._joined: set[str] = set()  # saved finds of everyday words that count only with a sign between them that isn't a space
+        self._joined: set[str] = set()  # saved finds of everyday words that count only with a sign in them that isn't a space
         self._parted: set[str] = set()  # saved finds that would be refused without the signs in them that don't show
         self._by_capitals: list[tuple[str, str, str, str]] = []  # words that are a name only by their capitals, as _surfaces
         self._written: set[tuple[str, str]] = set()  # (a known name in lower case, its stand-in)
@@ -1504,8 +1504,9 @@ class Anonymiser:
         ordinary = {v for v, *_x in saved
                     if not re.search(_DOT, v) and all(w in STOPWORDS or ordinary_phrase(w) for w in words_of(v))}
         self._no_dots -= names_too
-        self._joined = no_spaces - with_spaces - names_too
-        self._as_one = (usernames | ordinary) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
+        self._joined = {v for v in no_spaces - with_spaces - names_too
+                        if any(re.search("[ \n]", run) is None for run in _BETWEEN_WORDS.findall(v))}
+        self._as_one = (usernames | ordinary - self._joined) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
         entries = [(f, tok, "known", "person") for f, tok in entries] + saved
         entries.sort(key=lambda e: -len(e[0]))
