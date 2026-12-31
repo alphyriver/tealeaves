@@ -459,6 +459,18 @@ def _imported(seeded: dict, how: str | None) -> None:
                     "same_name": twice}),)).fetchone()[0]
 
 
+def _whose(seeded: dict, answer: str | None) -> None:
+    """A sender in the import a page is about who may be you (#550): not answered yet ("ask"), or someone else ("no")."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE handles SET yours = NULL WHERE yours IN ('ask', 'no')")
+        if answer:
+            _REPORT["handle"] = conn.execute("UPDATE handles SET yours = %s WHERE person_id = %s RETURNING id",
+                                             (answer, seeded["people"]["Mei Ling Tan"])).fetchone()[0]
+            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint) WHERE id = %s",
+                         (_REPORT["handle"], _REPORT["shown"]))
+
+
 _REPORT = {}
 # What an upload's page adds where the export didn't say who you are (#528)
 _SAID = {"own": {"owner": "unknown"},
@@ -1002,6 +1014,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-one", "/import/history/shown", {}),
         ("import-one-own-messages", "/import/history/shown", {"imported": "own"}),
         ("import-one-taken-as-you", "/import/history/shown", {"imported": "guess"}),
+        ("import-one-whose", "/import/history/shown", {"whose": "ask"}),
+        ("import-one-whose-dark", "/import/history/shown", {"whose": "ask", "dark": True}),
+        ("import-one-whose-not", "/import/history/shown", {"whose": "no"}),
+        ("import-whose", "/import/whose/shown", {"whose": "ask"}),
+        ("import-asks", "/import", {"whose": "ask"}),
+        ("overview-asks", "/", {"whose": "ask"}),
         ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
         ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
         ("import-one-running", "/import/history/shown", {"imported": "running"}),
@@ -1255,9 +1273,10 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
     _imported(seeded, setup.get("imported"))
+    _whose(seeded, setup.get("whose"))
     for n, which in enumerate(("first", "second")):
         path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
-    return path.replace("/history/shown", f"/history/{_REPORT['shown']}")
+    return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
 
 
 def arrange(page, setup: dict) -> None:

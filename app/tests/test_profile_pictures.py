@@ -116,11 +116,12 @@ def test_initials_come_from_the_first_and_last_word(name, shown):
 
 
 def test_nothing_that_sends_data_out_knows_about_pictures():
-    """Only the pull and the importer's housekeeping, the web pages, keeping someone out, Forget and merging touch the table or its module,
+    """Only the pull and the importer's housekeeping, the web pages, keeping someone out, Forget, merging and what joining a second
+    account of yours takes along touch the table or its module,
     and the recovery checklist, which asks only whether any picture is kept: not the MCP server, the work tasks, the outbound path, the metrics push or the run export."""
     uses = re.compile(r"person_photos|import .*\bphotos\b")
     assert {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if uses.search(p.read_text())} == {
-        "photos.py", "importers/telegram_api.py", "importer_service.py", "people_merge.py", "people_actions.py", "privacy/forget.py",
+        "photos.py", "importers/telegram_api.py", "importer_service.py", "people_merge.py", "own_accounts.py", "people_actions.py", "privacy/forget.py",
         "recovery.py", "demo.py",   # the demo only draws invented ones
         *(f"api/pages/{page}.py" for page in ("chats", "people", "settings", "shared", "status", "you"))}
 

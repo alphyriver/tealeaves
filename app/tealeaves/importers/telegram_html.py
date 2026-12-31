@@ -9,7 +9,8 @@ only their display names. So:
   (sender id "name:<display name>"). An HTML import therefore dedupes against later HTML imports of
   the same chat, but not against JSON exports or the Telegram API pull, which use real ids.
 - a chat whose title is one of exactly one or two sender names is a direct chat with that person, and
-  the other name is you. In group chats your name comes from those direct chats or, failing that, from
+  the other name is you while tealeaves doesn't know you. After that only a name of yours is, and the import's page asks
+  about any other (own_accounts.py). In group chats your name comes from those direct chats or, failing that, from
   me.names in the settings.
 - message edits are not in HTML exports, so edited_at stays empty.
 """
@@ -24,7 +25,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .. import config as cfg, db
+from .. import config as cfg, db, own_accounts
+from ..privacy.forget import is_forgotten
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, queue_post_import,
                      start_import, write_chats)
 
@@ -242,23 +244,49 @@ def parse_chat_dir(folder: Path, tz: ZoneInfo) -> tuple[ParsedChat, str | None]:
     return chat, me_name
 
 
-def parse_html_export(root: Path, tz: ZoneInfo, me_names: list[str] | None = None) -> tuple[list[ParsedChat], str | None]:
-    """Parse every chat folder under root. Your sender id is the name the direct chats agree on, else
-    the first of me_names that appears in any chat."""
+def parse_html_export(root: Path, tz: ZoneInfo) -> tuple[list[ParsedChat], list[tuple[str, str]]]:
+    """Parse every chat folder under root. Returns the chats, and for each direct chat its title and the name of the other
+    sender, who may be you."""
     folders = chat_dirs(root)
     if not folders:
         raise ValueError("not a Telegram Desktop HTML export: no messages.html found")
-    chats, votes = [], Counter()
+    chats, others = [], []
     for f in folders:
         chat, me_name = parse_chat_dir(f, tz)
         chats.append(chat)
         if me_name:
-            votes[me_name] += 1
-    me = votes.most_common(1)[0][0] if votes else None
-    if me is None:
-        seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name}
-        me = next((_norm(n) for n in (me_names or []) if _norm(n) in seen), None)
-    return chats, (f"name:{me}" if me else None)
+            others.append((chat.title, me_name))
+    return chats, others
+
+
+def _owner(conn, c: cfg.Config, chats: list[ParsedChat], others: list[tuple[str, str]]
+           ) -> tuple[str | None, str | None, str | None, bool]:
+    """(your sender id, by what it is known to be yours, the sender id to ask about), each None where there is none, and
+    whether the one to ask about only wrote somewhere in it, such as in a group, so that the export needn't be theirs. A name of yours in the place of
+    the other sender of a direct chat is you, also when the contact shares one. Someone else there is taken as you only while
+    tealeaves knows nobody; after that the import's page asks (#550), but for a chat with you: there that sender is your
+    contact. A name that an earlier import stored as another person's is never taken, as a contact can have your name: the
+    page asks about it."""
+    names, typed = own_accounts.names(conn, c), [_norm(n) for n in c.get("me.names") or []]
+
+    def refused(name: str) -> bool:
+        return own_accounts.refused(conn, f"name:{name}")
+
+    def theirs(name: str) -> bool:
+        return own_accounts.someone_elses(conn, f"name:{name}")
+    ours = [n for n, _ in Counter(n for _, n in others).most_common() if own_accounts.folded(n) in names and not refused(n)]
+    if mine := next((n for n in ours if not theirs(n)), None):
+        return f"name:{mine}", own_accounts.SURE if mine in typed else own_accounts.GUESS, None, False
+    knows = own_accounts.sure_ids(conn, c) or own_accounts.handles(conn)
+    votes = Counter(n for title, n in others if not (knows and own_accounts.folded(title) in names))
+    top = next(iter(ours), None) or next((n for n, _ in votes.most_common(1)), None)
+    if top and not knows and not refused(top) and not theirs(top) and not is_forgotten(conn, "telegram", f"name:{top}"):
+        return f"name:{top}", own_accounts.GUESS, None, False
+    seen = {m.sender_name for ch in chats for m in ch.messages if m.sender_name} - {ch.title for ch in chats if ch.kind == "direct"}
+    spoke = [n for n in typed if n in seen and not refused(n)]
+    me = next((f"name:{n}" for n in spoke if not theirs(n)), None)
+    wrote = None if top or me else next(iter(spoke), None)
+    return me, me and own_accounts.SURE, (top or wrote) and f"name:{top or wrote}", wrote is not None
 
 
 def export_hash(root: Path) -> str:
@@ -293,11 +321,12 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
     stats = ImportStats()
     try:
         tz = cfg.tz(c)
-        chats, me_id = parse_html_export(root, tz, c.get("me.names") or [])
-        if me_id is None:
+        chats, others = parse_html_export(root, tz)
+        me_id, how, ask, stats.asked_in_group = _owner(conn, c, chats, others)
+        if me_id is None and ask is None:
             log.warning("HTML export: could not tell which sender is you; set me.names in the settings")
-        write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c, stats)
-        if me_id is None and _may_be_you(conn, [ch for ch in chats if ch.platform_chat_id in stats.chats]):
+        write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c, stats, how, ask)
+        if me_id is None and stats.asked is None and _may_be_you(conn, [ch for ch in chats if ch.platform_chat_id in stats.chats]):
             stats.owner = "unknown"
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)

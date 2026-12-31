@@ -165,8 +165,8 @@ def test_an_upload_that_breaks_halfway_counts_the_chats_before(conn, tmp_path, m
             td.import_file(conn, path, _config())
         else:  # the same chats, however they were read
             from tealeaves.importers import telegram_html as th
-            parsed, me = td.parse_export(chats, cfg.tz(_config()), None)
-            monkeypatch.setattr(th, "parse_html_export", lambda *a: (parsed, me))
+            parsed, _ = td.parse_export(chats, cfg.tz(_config()), None)
+            monkeypatch.setattr(th, "parse_html_export", lambda *a: (parsed, []))
             th.import_dir(conn, tmp_path, _config())
     iid = conn.execute("SELECT max(id) FROM imports").fetchone()[0]
     page = _page(iid)
