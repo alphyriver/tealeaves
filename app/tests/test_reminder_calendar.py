@@ -50,7 +50,7 @@ def test_a_repeating_rule_library_reads_it():
 
 def test_one_made_again_takes_the_place_of_the_first():
     first, again, other = (_read(reminder.calendar_entry(["SU"], time(18, 0), address, AT + timedelta(minutes=minutes))) for address, minutes in
-                           (("https://tea.example.com", 0), ("https://tea.example.com/", 5), ("https://other.example.com", 5)))
+                           (("https://tea.example.com", 0), ("HTTPS://Tea.Example.com:443/", 0.1), ("https://other.example.com", 5)))
     assert first["UID"] == again["UID"] != other["UID"] and int(again["SEQUENCE"]) > int(first["SEQUENCE"])
 
 
@@ -59,9 +59,15 @@ def test_a_long_address_goes_on_in_the_next_line():
     assert _read(reminder.calendar_entry(["SU"], time(18, 0), address, AT))["URL"] == address + "/follow-ups/next"
 
 
+@pytest.mark.parametrize("address, url", [("https://b\u00fccher.example", "https://xn--bcher-kva.example"), ("http://[FD00::1]:8000/", "http://[fd00::1]:8000"),
+                                          (" https://tea:8443 ", "https://tea:8443"), ("http://tea:443", "http://tea:443")])
+def test_an_address_is_written_in_one_way(address, url):
+    assert reminder.link(address) == url + "/follow-ups/next"
+
+
 @pytest.mark.parametrize("address", ["", "tea.example.com", "javascript:alert(1)", "ftp://tea.example.com", "https://", "https://me:secret@tea.example.com",
                                      "https://tea.example.com/?key=1", "https://tea.example.com/#x", "https://tea.example.com/people", "https://tea.example.com:port",
-                                     "https://tea.example.com\r\nATTACH:x", "https://tea example.com", "https://[::1", "https://" + "a" * 200 + ".example"])
+                                     "https://tea.example.com\r\nATTACH:x", "https://tea example.com", "https://[::1", "https://a;b,c", "https://-", "https://a|b{}`^`", "https://" + "a" * 200 + ".example"])
 def test_an_address_that_isnt_one_is_refused(address):
     with pytest.raises(ValueError, match="address that you open tealeaves with"):
         reminder.calendar_entry(["SU"], time(18, 0), address, AT)
@@ -78,7 +84,7 @@ def test_the_page_makes_the_file_and_says_what_is_missing(conn):
     found = _read(r.text)
     assert found["RRULE"] == "FREQ=WEEKLY;BYDAY=MO,FR" and found["DTSTART"].endswith("T073000")
     good = {"day": ["MO"], "at": "07:30", "address": "https://tea.example.com"}
-    for wrong, says in (({"day": []}, "Tick at least one day."), ({"at": "25:00"}, "Say at what time, such as 18:00."), ({"at": "noon"}, "Say at what time"),
+    for wrong, says in (({"day": []}, "Tick at least one day."), ({"at": "25:00"}, "Say at what time, such as 18:00."), *(({"at": at}, "Say at what time") for at in ("noon", "1800Z", "18.30", "18-05", "")),
                         ({"address": "tea"}, "Give the address that you open tealeaves with")):
         r = c.get("/follow-ups/calendar/follow-ups.ics", params=good | wrong)
         assert r.status_code == 400 and says in _flat(r.text) and ('value="MO" checked' in r.text) == ("day" not in wrong)

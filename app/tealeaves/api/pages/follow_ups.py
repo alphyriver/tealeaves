@@ -2,6 +2,7 @@
 which page it came from and leads back there, with what happened and an Undo."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, time, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from zoneinfo import ZoneInfo
@@ -97,7 +98,7 @@ def calendar_file(request: Request, day: list[str] = Query([]), at: str = "", ad
     with db.tx() as conn:
         now = datetime.now(ZoneInfo(_tz_name(conn)))
     try:
-        when = time.fromisoformat(at) if len(at) == 5 else None
+        when = time.fromisoformat(at) if re.fullmatch(r"[0-9]{2}:[0-9]{2}", at) else None
     except ValueError:
         when = None
     if when is None:

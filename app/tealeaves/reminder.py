@@ -3,6 +3,8 @@
 address of the page with the next three, never a name, a text or how many there are."""
 from __future__ import annotations
 
+import ipaddress
+import re
 import uuid
 from datetime import datetime, time, timedelta, timezone
 from urllib.parse import urlsplit
@@ -14,23 +16,28 @@ ADDRESS_MOST = 200
 
 
 def link(address: str) -> str:
-    """The page with the next three, at the address under which the owner reaches tealeaves. ValueError when that isn't the address
-    of a website: http or https and a host, perhaps with a port, and nothing else that could hold a password or a search."""
-    address = address.strip()
+    """The page with the next three, at the address under which the owner reaches tealeaves, written in one way whatever way it was
+    typed. ValueError when that isn't the address of a website: http or https and a host, perhaps with a port, and nothing else
+    that could hold a password or a search."""
     try:
-        at = urlsplit(address)
-        ok = at.scheme in ("http", "https") and at.hostname and at.port != 0 and at.path in ("", "/")
-    except ValueError:  # a port that is none, or half an IPv6 address
+        at = urlsplit(address.strip())
+        host, port = at.hostname or "", at.port
+        if ":" in host:
+            host = f"[{ipaddress.IPv6Address(host)}]"
+        else:
+            host = host.encode("idna").decode()  # a name with other letters, as the browser asks for it
+        ok = at.scheme in ("http", "https") and at.path in ("", "/") and not (at.query or at.fragment or "@" in at.netloc) \
+            and len(address) <= ADDRESS_MOST and address.strip().isprintable() and (host[0] == "[" or re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", host))
+    except (ValueError, IndexError):  # a port that is none, half an IPv6 address, or no host at all
         ok = False
-    if not ok or "@" in at.netloc or at.query or at.fragment or len(address) > ADDRESS_MOST or not address.isascii() \
-            or not address.isprintable() or any(c in address for c in ' \\"<>'):
+    if not ok:
         raise ValueError("give the address that you open tealeaves with, such as https://tealeaves.example.com")
-    return f"{at.scheme}://{at.netloc}{PAGE}"
+    return f"{at.scheme}://{host}{f':{port}' if port not in (None, {'http': 80, 'https': 443}[at.scheme]) else ''}{PAGE}"
 
 
 def calendar_entry(days: list[str], at: time, address: str, now: datetime) -> str:
-    """The file: an entry that repeats on these days (keys of DAYS) at this time, in the time of wherever the device is, with an
-    alarm. now: in the owner's time zone; the first one is the next of these days from then on. One made again for the same address
+    """The file: an entry that repeats on these days (keys of DAYS) at this time, with an alarm. Its time names no zone,
+    which means that of wherever the device is; some calendars take their own zone. now: in the owner's time zone; the first one is the next of these days from then on. One made again for the same address
     takes the place of the earlier one in a calendar that goes by the entry's id."""
     days = [d for d in DAYS if d in days]
     if not days:
@@ -41,7 +48,7 @@ def calendar_entry(days: list[str], at: time, address: str, now: datetime) -> st
     stamp = now.astimezone(timezone.utc)
     return "".join(_fold(line) + "\r\n" for line in (
         "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//tealeaves//Follow-ups//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT",
-        f"UID:{uuid.uuid5(uuid.NAMESPACE_URL, url)}", f"DTSTAMP:{stamp:%Y%m%dT%H%M%SZ}", f"SEQUENCE:{int(stamp.timestamp()) // 60}",
+        f"UID:{uuid.uuid5(uuid.NAMESPACE_URL, url)}", f"DTSTAMP:{stamp:%Y%m%dT%H%M%SZ}", f"SEQUENCE:{int(stamp.timestamp())}",
         f"DTSTART:{first:%Y%m%dT%H%M%S}", "DURATION:PT15M", f"RRULE:FREQ=WEEKLY;BYDAY={','.join(days)}",
         "SUMMARY:Follow-ups", f"DESCRIPTION:{_text(url)}", f"URL:{url}", "TRANSP:TRANSPARENT", "CLASS:PRIVATE",
         # A length of time, as some calendars leave out an alarm that gives a moment
