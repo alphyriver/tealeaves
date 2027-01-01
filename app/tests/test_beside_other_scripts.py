@@ -392,3 +392,31 @@ def test_a_held_out_name_beside_any_script_without_spaces_is_seen():
 def test_the_synthetic_measurement_counts_one_that_is_left():
     from tealeaves.__main__ import _left
     assert _left("Zorbina Quellmark", "和quellmark吃") and not _left("Zorbina", "和Person_001吃") and not _left("Zorbina", "zorbinas")
+
+
+@needs_db
+def test_a_name_that_is_a_word_goes_only_where_the_name_model_finds_it(conn):
+    """Saved, it would go from every later text (#8)."""
+    class ByTheSentence:
+        def find(self, texts):
+            return [[(m.start(1), m.end(1), 0.9) for m in re.finditer(r"ask (\w+)", t)] for t in texts]
+    a = _anon(conn, detector=ByTheSentence())
+    for text, out in {"ask grace, by the grace of god": "ask [NAME], by the grace of god", "ask will if it will rain": "ask [NAME] if it will rain",
+                      "ask Mark's wife": "ask [NAME]'s wife", "ask the man": "ask the man", "ask can": "ask can",
+                      "the grace period": "the grace period"}.items():
+        assert a.clean_text(text, False)[0] == out, text
+    assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'known'").fetchone()[0] == 0
+    clean = a.pseudonymise({"user": "ask grace about the grace period"}, "local:labels", sweep=False, numbered=True)
+    assert clean.payload == {"user": "ask [NAME_1] about the grace period"} and clean.put_back("[NAME_1] knows") == "grace knows"
+    tok = a.person_token(_person(conn, "Grace Ottoline"))
+    a._names = None
+    assert a.clean_text("ask grace ottoline", False)[0] == f"ask {tok}"
+
+
+@needs_db
+def test_presidio_alone_finds_no_name_that_is_a_word(conn, monkeypatch):
+    """It doesn't tell the two apart."""
+    from types import SimpleNamespace
+    a = _anon(conn)
+    monkeypatch.setattr(a, "_presidio_finds", lambda text: [SimpleNamespace(start=4, end=9, entity_type="PERSON")])
+    assert a.clean_text("ask grace", False)[0] == "ask grace"

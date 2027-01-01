@@ -22,6 +22,7 @@ from . import names
 LANGUAGES = {"en": "English", "de": "German", "es": "Spanish", "ms": "Malay", "id": "Indonesian", "zh": "Chinese",
              "ja": "Japanese", "mixed": "Mixed"}
 CHATS = Path(__file__).resolve().parents[2] / "tests" / "names_by_language.jsonl"
+ONLY_WORDS = CHATS.with_name("names_that_are_words.txt")  # a message a line, in which grace, mark and will are no names
 
 
 def read(path: Path = CHATS) -> list[dict]:
@@ -115,6 +116,18 @@ def measure(anon: an.Anonymiser, rows: list[dict], sweep: bool) -> tuple[dict[st
         for s, e in other_words(text, row["at"]):
             n.update(words=1, words_lost=any(a < e and s < b for a, b in gone))
     return counts, missed, 1000 * seconds / len(rows)
+
+
+def only_words(anon: an.Anonymiser, sweep: bool, path: Path = ONLY_WORDS) -> Counter:
+    """How many words that are names too go from messages in which they are none: in all, and by the name finder."""
+    n = Counter()
+    for text in path.read_text(encoding="utf-8").splitlines():
+        gone = replaced(text, anon.clean_steps(text, sweep, caps=True)[1]) or []
+        found = anon._name_model_spans(text)
+        for m in re.finditer(r"[^\W\d_]+", text):
+            if m.group(0).lower() in an.NAMED_LIKE_WORDS:
+                n.update(words=1, gone=_in(gone, text, *m.span()), by_model=_in(found, text, *m.span()))
+    return n
 
 
 def lowest(counts: dict[str, Counter]) -> float:

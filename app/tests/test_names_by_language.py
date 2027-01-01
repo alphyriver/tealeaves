@@ -1,5 +1,6 @@
 """The invented chats in several languages (#8), and what anonymiser-eval --by-language counts on them."""
 import json
+import re
 import sys
 from collections import Counter
 
@@ -173,3 +174,17 @@ def test_gliner_2_needs_the_gpu_image(conn, secrets, chats, monkeypatch):
     for args, said in ([], "needs the GPU image"), (["--model", "x/y"], "gliner2 can't be loaded here"):
         with pytest.raises(SystemExit, match=said):
             _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2", *args)
+
+
+def test_words_that_are_names_too_are_counted_where_they_are_only_words(conn, secrets, no_presidio, chats, monkeypatch, capsys):
+    _code, out = _measured(conn, chats, monkeypatch, capsys)
+    assert re.search(r"only words: \d+ of 113 replaced \(\d+%\)\.", out)
+    _code, out = _measured(conn, chats, monkeypatch, capsys, Finds("grace"))
+    assert ", 6 of them found by the name finder." in out
+
+
+def test_the_messages_with_only_words_have_no_name():
+    lines = by.ONLY_WORDS.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == len(set(lines)) >= 100
+    for line in lines:
+        assert any(w in anonymiser.NAMED_LIKE_WORDS for w in re.findall(r"[^\W\d_]+", line.lower())), line

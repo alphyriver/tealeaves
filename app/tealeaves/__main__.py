@@ -288,6 +288,7 @@ def _eval_by_language(a):
                 detector, _split, model = _name_detector(conn, c, kind)
             anon = Anonymiser(conn, c, llm=None if a.no_sweep else LLM(c, conn), name_detector=detector, saves=False)
             counts, missed, seconds = names_by_language.measure(anon, rows, sweep=not a.no_sweep)
+            words = names_by_language.only_words(anon, sweep=not a.no_sweep)
         except ImportError as e:
             sys.exit(f"anonymiser-eval: {kind} can't be loaded here: {e}")
         except (names.NameModelUnavailable, PresidioUnavailable, OSError, ValueError) as e:
@@ -299,6 +300,9 @@ def _eval_by_language(a):
            "no model of your own" if a.no_sweep else "your own model"]
     print(f"{names_by_language.table(counts, detector is not None)}\n\nWith {'; '.join(ran)}. {len(rows)} short messages, read one "
           f"after the other. 1,000 like these take about {seconds:.0f} s.")
+    print(f"Words that are names too, such as grace, mark and will, in messages where they are only words: {words['gone']} of "
+          f"{words['words']} replaced ({words['gone'] / words['words']:.0%})"
+          + (f", {words['by_model']} of them found by the name finder" if detector is not None else "") + ".")
     if without := sum(n["without_own_model"] for n in counts.values()):
         print(f"{without} messages were read without your own model, as it didn't answer or isn't known to be on your network.")
     for m in missed if a.missed else []:

@@ -498,6 +498,9 @@ COMMON_WORDS = {
     "sky", "sun", "kim", "ben", "dan", "the", "and", "can", "lee", "tan", "lim", "ong", "ng", "goh", "teo",
     "chan", "wong", "ho", "chua", "koh", "low", "yeo", "sim", "toh", "boon", "ah",
 }  # surnames and everyday words are only matched as part of a full name, never alone
+# Those of them that the name model can find alone (#8): it reads the sentence, so it tells "ask grace" from "grace period". Such a
+# find is replaced there and never saved, or the word would go from every later text.
+NAMED_LIKE_WORDS = frozenset(COMMON_WORDS - {"the", "and", "can"})
 # English function words and chat particles. A Presidio or sweep find that is one of these (spaCy sometimes tags
 # "for" as a person) is never saved, so it can't replace that word in every later text (#51).
 STOPWORDS = frozenset("""
@@ -2296,6 +2299,10 @@ class Anonymiser:
             surface = text[s:e]
             if _one_syllable(surface, view):
                 spans.append((s, e, "person", "[NAME]", "name_model"))
+                continue
+            if _shown(surface).lower() in NAMED_LIKE_WORDS:
+                if not guarded.around(s, e) and not _mid_word(text, s, e, view):
+                    spans.append((s, e, "name", "[NAME]", "name_model"))
                 continue
             if (parts := self._in_parts(text, s, e, "name_model", stand_ins, headers, guarded, view)) is not None:
                 spans += parts
