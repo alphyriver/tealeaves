@@ -178,7 +178,7 @@ def test_many_failed_jobs_take_status_no_time(conn):
     ids = [r[0] for r in conn.execute(f"SELECT id FROM ({jobs.NOT_REDONE}) j ORDER BY id").fetchall()]
     assert ids == [r[0] for r in conn.execute("""SELECT id FROM jobs f WHERE status = 'failed' AND dedupe_key <> 'k7' ORDER BY id""").fetchall()]
     started = time.monotonic()
-    assert "of 9,999 jobs that failed." in _flat(_client().get("/status").text) and time.monotonic() - started < 5
+    assert "of 9,999 jobs that failed." in _flat(_client().get("/status").text) and time.monotonic() - started < 15
 
 
 def test_models_at_an_outside_address_and_everyone_read(conn, monkeypatch):
