@@ -55,8 +55,14 @@ def full_name(first, last) -> str:
 
 def keep(conn, user_id, name: str | None, usernames=(), sure: bool = False) -> bool:
     """Keep what the Telegram account user_id, which is yours, is called. Whether any of it wasn't kept before. sure: you gave
-    its id yourself, so it is yours also when you forgot it as a person."""
-    if not str(user_id or "").isdecimal() or not sure and _forgotten(conn, user_id):
+    its id yourself, so it is yours also when you forgot it as a person. Nobody can be forgotten from here until the
+    transaction ends, so a Forget that came first is seen, and a later one finds these names."""
+    from .. import chats  # here: it reads this module
+
+    if not str(user_id or "").isdecimal():
+        return False
+    chats.hold_people(conn)
+    if not sure and _forgotten(conn, user_id):
         return False
     found = {("name", (name or "").strip())} | {("username", str(u or "").strip().lstrip("@")) for u in usernames}
     return _store(conn, [(int(user_id), kind, value) for kind, value in sorted(found)])

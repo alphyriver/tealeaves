@@ -4,6 +4,7 @@ names only. Needs DATABASE_URL (see conftest.py).
 import json
 import os
 import re
+import threading
 import types
 from pathlib import Path
 
@@ -340,6 +341,33 @@ def test_a_yes_while_an_import_stores_a_chat_changes_nothing_and_says_so(conn, l
         to = _answer(handle, "yes").headers["location"]
     assert to.startswith(f"/import/whose/{handle}?error=") and _handle(conn, "user33")[1:] == (False, "ask")
     assert "your answer wasn't saved" in _text(to)
+
+
+def test_a_name_is_kept_only_after_a_forget_that_came_first(conn, load, tmp_path):
+    """Their export is read while they are being forgotten: it waits, and then knows it."""
+    import psycopg
+
+    from tealeaves.privacy import forget, own_names
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    pid = _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'")
+    path, c, imported = tmp_path / "theirs", cfg.Config.load(conn), []
+    path.write_text(json.dumps(_full(ROBIN, _chat(ARI, [ROBIN, ARI, ROBIN]))))
+    conn.commit()
+
+    def read():
+        with psycopg.connect(os.environ["DATABASE_URL"]) as importer:
+            telegram_desktop.import_file(importer, path, c)
+            imported.append(True)
+    forget.forget(conn, pid)
+    reading = threading.Thread(target=read)
+    reading.start()
+    reading.join(1.5)
+    waited = not imported
+    conn.commit()
+    reading.join(60)
+    assert waited and imported and _one(conn, "SELECT count(*) FROM own_names WHERE abs(user_id) = 33") == 0
+    assert own_names.known(conn) == (["Sam Orlo"], ["sam_11"])
 
 
 def test_the_question_goes_with_the_person(conn, load):
