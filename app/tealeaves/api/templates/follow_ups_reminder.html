@@ -5,7 +5,7 @@
 {% set DID = {'saved': 'Saved.', 'removed': 'The address is deleted, and no message is sent.'} %}
 {% if request.query_params.get('did') in DID %}<p class="ok" role="status">{{ DID[request.query_params.get('did')] }}</p>{% endif %}
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
-<p class="lede">It says only “3 things to follow up on”, and a link.</p>
+<p class="lede">It says how many things there are, with a link.</p>
 <form class="eventform" method="post" action="/follow-ups/reminder" data-once>
 <label class="tick span2"><input type="checkbox" name="on" value="1"{% if given.on %} checked{% endif %}> Send me a message</label>
 <fieldset class="field whenline"><legend>On these days</legend><span class="choice days">
