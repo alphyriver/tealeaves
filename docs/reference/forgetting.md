@@ -36,6 +36,10 @@ This goes from the database:
     Such text can quote what the model was asked. Since 0.13.0 only the kind of error and its HTTP status are stored. The upgrade
     itself changes no stored error, so the older ones stay until you first forget someone or delete a chat. That also takes the
     harmless reasons of older failed runs, such as a model that was too slow, as nothing tells them apart from the others.
+- What an AI client gave as its model with an answer to a check is replaced by "another model" wherever it doesn't look like the
+    name of one. Since 0.14.0 it is only kept when it does.
+- Their stand-in is taken out of the records of what connected apps asked for. Those records have no other word that says whom a
+    call was about.
 
 That includes every account's one-to-one chat with them, also one that isn't yours and doesn't count (#668). Where an export of
 their own account was uploaded, the chats that came with it go too, whoever they are with, and a later import of that account's
@@ -62,7 +66,7 @@ What was forgotten is recognised by what the export or the pull knew the person 
 
 ### Their name in other people's messages
 
-Their name forms (the name, its parts, nicknames and usernames) are also kept as keyed hashes, with a key derived from
+Their name forms (the name, its parts, nicknames, usernames, and what their chat was called) are also kept as keyed hashes, with a key derived from
 `pseudonym.key`, in a table that holds little else: no link to the "Forgotten person" or to anyone, and no date. Other people's
 messages that mention them stay, and without these hashes a later training run of the name model would read those mentions as
 ordinary words and learn to miss exactly the names that should never leave. Training hashes the words of each message, and the runs
@@ -73,13 +77,13 @@ Nothing says that it was someone you forgot: the outbound log counts it with the
 a connected app's own search words and the box for trying a text are left out of this check, as a word missing there would say so.
 Some of their names aren't found, and are treated like a stranger's:
 
-- **Everyday words.** Forget keeps no hash of them. One that is mostly a surname (Good, Little) is replaced only with a capital
-    inside a sentence.
+- **Everyday words.** Forget keeps no hash of one that stands alone. One that is mostly a surname (Good, Little) is replaced only
+    with a capital inside a sentence. So is a whole name of such words (Will Young), which is kept since 0.14.0.
 - **People you forgot before 0.12.0.** Nothing of their names was kept.
 - **People deleted with a chat.** Nothing of their names is kept, on purpose.
 - **Names of two Latin letters** (Jo), and a single Chinese character.
 - **Some ways of writing a name, for people you forgot before 0.14.0.** A name saved with a low line, a dot or another sign in it or
-    beside it (Zorbina_Vexley) is found only as it was saved.
+    beside it (Zorbina_Vexley) is found only as it was saved, and one with accents only where they are typed.
 
 Two-letter names in Hangul, kana, Thai and the like are kept since 0.13.0 only (#537): those of someone forgotten before that are
 gone, so they can't be left out. The checks also save the names that they find, encrypted and without saying whose they are. Forget
@@ -93,7 +97,9 @@ log says how many it deleted. That can't be undone.
 Telegram's ids are numbers, so a plain hash could be checked by trying all of them. Since 0.14.0 the hashes are under a key made
 from `pseudonym.key`, which is in no backup (#596). Whoever has only the database or a backup can't tell whom you forgot. Whoever
 has `pseudonym.key` as well can still check an id. The first start of 0.14.0 puts the hashes of everyone you forgot earlier under
-the key too. Backups made before that still hold the plain ones until they are gone.
+the key too. Backups made before that still hold the plain ones until they are gone. So can a copy of the database's volume:
+Postgres leaves what a row held before in the table's file until it writes that file anew (`VACUUM FULL`). A `pg_dump` doesn't
+have it.
 
 Without the key, or with another one, nobody you forgot can be recognised, and an import would bring them back. So exports and
 Telegram pulls then wait, and nobody else can be forgotten. Import and Status say why, and
@@ -103,7 +109,8 @@ recognising those people. Where you forgot nobody, no import needs the key, only
 far were saved with.
 
 Once the hashes are under the key, a version before 0.14.0 that is started on the same database can add no chat and no import, as it
-would recognise nobody.
+would recognise nobody. An export that it took from the inbox goes to `failed/`:
+[upload it again](../install/updating.md#going-back).
 
 Each hash of a name also says which key it needs, and the dashboards' role can't read the table. While a hash needs a key that isn't
 here, no text that needs stand-ins leaves, as nobody could say whether such a name is in it. Requests, Privacy checks says so, and

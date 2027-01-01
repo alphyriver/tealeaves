@@ -9,7 +9,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 from test_check_jobs import _archive, _as, _caller, keys  # noqa: E402, F401 - fixtures
 from test_check_jobs import _cfg as _checks_cfg  # noqa: E402
-from test_cov_mcp_server import archive, secrets  # noqa: E402, F401 - fixtures
+from test_cov_mcp_server import _prepared, archive, secrets  # noqa: E402, F401 - fixtures
 from test_every_check import (SENT, SWEPT, TEXT, Model, Names, _nothing_left, every_check, everywhere)  # noqa: E402, F401 - fixtures
 
 from tealeaves import config as cfg  # noqa: E402
@@ -172,6 +172,7 @@ def test_connected_apps_have_a_level_of_their_own(conn, everywhere, checks):
         server.summaries()
     assert "had tea with" not in json.dumps(server.person_profile(everywhere))
     _on(conn, apps="own_decision")
+    _prepared(conn)
     for out in (server.summaries(), server.person_profile(everywhere), server.search("tea")):
         assert "had tea with" in json.dumps(out)
         _nothing_left(out)
