@@ -308,13 +308,17 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                         async for m in client.iter_messages(ent, min_id=min_id, reverse=True, limit=None,
                                                             wait_time=1):
                             got = _msg(m)
-                            if len(page) >= 100 and got.sent_at != page[-1].sent_at:  # an album isn't cut (chat_accounts._copies)
+                            if len(page) >= 100 and got.sent_at != page[-1].sent_at:
                                 _write_page(conn, base, page, me_id, iid, c, total)
                                 min_id = int(page[-1].platform_message_id)
                                 page = []
                             page.append(got)
                             if page[-1].sender_platform_id and getattr(m, "sender", None) is not None:
                                 seen.setdefault(page[-1].sender_platform_id, m.sender)
+                            if len(page) >= 100 and not _can_cut(conn, base):
+                                _write_page(conn, base, page, me_id, iid, c, total)
+                                min_id = int(page[-1].platform_message_id)
+                                page = []
                         break
                     except FloodWaitError as e:
                         log.warning("FloodWait %ss on a chat (%s); sleeping", e.seconds, kind)
@@ -511,10 +515,15 @@ def _cancel_on_sigterm():
     return restore
 
 
+def _can_cut(conn, base: ParsedChat) -> bool:
+    """Whether a page mustn't end inside an album: beside a small group from before, all of a second has to be seen at once
+    (chat_accounts._copies)."""
+    return base.kind == "group" and chat_accounts.has_left(conn, "telegram", base.platform_chat_id)
+
+
 def _in_hand(conn, base: ParsedChat, page: list[ParsedMessage]) -> list[ParsedMessage]:
-    """What is stored of a page that ends early. Beside a small group from before, not the messages of its last second, as the rest
-    of an album can follow (chat_accounts._copies). They are read again."""
-    if base.kind != "group" or not chat_accounts.has_left(conn, "telegram", base.platform_chat_id):
+    """What is stored of a page that ends early: without its last second where that can be cut, which is read again."""
+    if not _can_cut(conn, base):
         return page
     return [m for m in page if m.sent_at != page[-1].sent_at]
 
