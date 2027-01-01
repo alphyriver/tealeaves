@@ -167,7 +167,7 @@ label { cursor: pointer; }
 .fu-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0.35rem 0 0.5rem; font: 0.9rem/1.5 var(--sans); }
 .fu-acts > form { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; }
 .fu-acts button, .fu-later button { font-size: 0.85rem; padding: 0.3rem 0.7rem; min-height: 34px; }
-.fu-acts > .folded { margin: 0; }
+.fu-acts > .folded { margin: 0; min-width: 0; max-width: 100%; }
 .fu-acts > .folded[open] { flex-basis: 100%; }
 .fu-date { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; margin: 0.4rem 0; }
 .fu-date label, .fu-date input { min-width: 0; max-width: 100%; }  /* a date is wider than a small phone with large text */
