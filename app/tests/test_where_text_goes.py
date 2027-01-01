@@ -48,7 +48,7 @@ def test_your_own_model_has_no_limit_here_and_says_so_where_it_can_cost_money(co
     _used(conn, "local", 7000, ago="40 days")  # another month's
     own = _rows(conn, monkeypatch, place)["own"]
     assert own["at"] == at and own["gets"] == f"Your chats, with {'the real names' if names else 'stand-ins'}" and own["used"] == "1,500 tokens"
-    assert own["limit"] == ("None" if names else "None here. The monthly budget doesn't count it, so set a limit with its provider.")
+    assert own["limit"] == ("None" if names else "None. The monthly budget doesn't count it, so set one with its provider.")
     cfg.set_ui_setting(conn, "analysis.own_model_reads", "stand_ins")
     assert _rows(conn, monkeypatch, place)["own"]["gets"] == "Your chats, with stand-ins"
 

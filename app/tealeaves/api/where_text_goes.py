@@ -61,7 +61,7 @@ def _own(conn, c, since) -> dict:
     names = place == "lan" and c.get("analysis.own_model_reads") != "stand_ins"
     return row | {"at": {"lan": "On your network", "outside": "Outside your network"}.get(place, "Where it runs isn't known"),
                   "gets": "Your chats, with the real names" if names else "Your chats, with stand-ins",
-                  "limit": "None" if place == "lan" else "None here. The monthly budget doesn't count it, so set a limit with its provider.",
+                  "limit": "None" if place == "lan" else "None. The monthly budget doesn't count it, so set one with its provider.",
                   "used": _tokens(read)}
 
 
