@@ -28,7 +28,7 @@ import or pull.
 
 If an earlier version already stored you as a second person, the same three join the two. Where you added something to that
 person, such as notes, the export's page asks first. Uploading the same file again
-does nothing, and a one-to-one export alone never joins people. If you had tealeaves forget that person, an export alone no
+adds nothing, and a one-to-one export alone never joins people. If you had tealeaves forget that person, an export alone no
 longer makes them you: set your Telegram user id under Settings, Account first, then upload a newer export.
 
 ### An export from another account
@@ -114,7 +114,20 @@ says whose it was. It also stays when you forget that person later.
 An account you signed in with, or one that is in your settings, has to be taken out there first. When you sign in or add your
 Telegram user id after an export was read, tealeaves asks by itself about a sender it had taken for you before.
 
-Messages from before 0.14.0 don't always say which account sent them. Those stay yours, and the page says how many there are.
+**Messages from before 0.14.0** don't say which account sent them, so at first they stay yours. The exports do say it. Press **Read
+the exports again**, on the same page or under **Settings, Account**, before you take anyone back:
+
+- It reads the exports that are still in the inbox's `done` folder. One that isn't there any more can be uploaded again. Import
+    says so, and lists no new import then.
+- With Telegram connected, the next pull asks Telegram about the rest.
+- It only notes who sent what. No message is added or changed, and nothing starts or stops counting by it.
+- What no export has, or has with another time or sender, stays yours. The page says how many messages that is.
+- An older group with their messages goes on counting, as nothing tells whether you are in it too. The page names it. If you aren't
+    in it, keep it out on the Chats page.
+- So does a chat with a contact in which some messages say nothing of who sent them, or in which you wrote nothing. The page says so.
+    If it isn't yours, delete it on the Chats page.
+
+If you took someone back before that, **Settings, Account** says so once an export shows that more is theirs, and gives it back too.
 
 **HTML exports** work too, with less detail. They carry no ids for people, only names, so someone who also comes in through
 JSON or a pull can show up as two people, and edits aren't recorded. In a one-to-one chat the app works out which name is

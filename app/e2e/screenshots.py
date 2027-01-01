@@ -543,8 +543,9 @@ def _not_yours(seeded: dict, on: bool) -> None:
                             SELECT %s, n, %s, now() - make_interval(days => 400 - n), 'Example text' FROM generate_series(1, 3) n""", (_REPORT["before"], mei))
 
 
-def _taken(seeded: dict, on: bool) -> None:
-    """Someone who was taken as you from the first export, before you signed in to your own account (#547), or nobody."""
+def _taken(seeded: dict, on: bool | str) -> None:
+    """Someone who was taken as you from the first export, before you signed in to your own account (#547), or nobody. "older":
+    before 0.14.0, so nothing says yet who sent their messages (#550)."""
     from tealeaves import db
     with db.tx() as conn:
         me, mei = db.me_person_id(conn), seeded["people"]["Mei Ling Tan"]
@@ -559,9 +560,9 @@ def _taken(seeded: dict, on: bool) -> None:
                                    SELECT 'telegram', 'demo-taken', 'direct', display_name, id, %s FROM persons WHERE id = %s RETURNING id""",
                                 (_REPORT["taken"], mei)).fetchone()[0]
             conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_as, sent_at, body)
-                            SELECT %(c)s, n, CASE WHEN n %% 2 = 0 THEN %(mei)s ELSE %(me)s END, n %% 2 = 1, CASE WHEN n %% 2 = 1 THEN %(h)s::bigint END,
+                            SELECT %(c)s, n, CASE WHEN n %% 2 = 0 THEN %(mei)s ELSE %(me)s END, n %% 2 = 1, CASE WHEN n %% 2 = 1 AND NOT %(older)s THEN %(h)s::bigint END,
                                    now() - make_interval(days => 40 - n), 'Example text' FROM generate_series(1, 9) n""",
-                         {"c": chat, "mei": mei, "me": me, "h": _REPORT["taken"]})
+                         {"c": chat, "mei": mei, "me": me, "h": _REPORT["taken"], "older": on == "older"})
 
 
 def _uploaded(on: bool) -> None:
@@ -1242,6 +1243,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-account-yours", "/settings/account", {"taken": True}),
         ("settings-not-me", "/settings/account/not-me/shown", {"taken": True}),
+        ("settings-not-me-older", "/settings/account/not-me/shown", {"taken": "older"}),
         ("settings-not-me-dark", "/settings/account/not-me/shown", {"taken": True, "dark": True}),
         ("settings-account-remove-names", "/settings/account",  # it asks first (#623)
          {"your_names": ["Test Owner", "Testy", "T. O."], "press": ".yaml-note p button"}),

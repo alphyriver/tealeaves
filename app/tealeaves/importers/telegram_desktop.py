@@ -20,7 +20,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
-from .. import config as cfg, own_accounts
+from .. import config as cfg, own_accounts, who_sent
 from ..privacy import own_names
 from ..privacy.forget import is_forgotten, suppression_key
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, keep_guess, queue_post_import,
@@ -275,16 +275,28 @@ def _called_there(chats: list[ParsedChat], uid: str) -> set[str]:
     return {" ".join(m.sender_name.split()) for ch in chats for m in ch.messages if m.sender_platform_id == uid and m.sender_name}
 
 
+def parsed(path: Path, c: cfg.Config) -> list[ParsedChat]:
+    """The chats of an export, with whose account each is from, for reading it again (who_sent.py)."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    chats, _ = parse_export(data, cfg.tz(c), c.get("me.telegram_user_id"))
+    _say_whose(chats, account_id(data), None)
+    return chats
+
+
 def import_file(conn, path: Path, c: cfg.Config) -> dict:
     fh = file_sha256(path)
     dup = conn.execute(
         "SELECT id FROM imports WHERE file_hash = %s AND status = 'done' LIMIT 1", (fh,)
     ).fetchone()
     if dup:
-        iid = start_import(conn, "telegram", "desktop_json", path.name, fh)
-        finish_import(conn, iid, None, "duplicate", f"same file as import {dup[0]}")
         with open(path, "rb") as f:  # an import before 0.13.0 didn't keep your name (#548)
             own_names.keep_from_known_export(conn, account_information(f))
+        conn.commit()
+        if who_sent.any_unknown(conn) and (found := who_sent.read(conn, parsed(path, c))):
+            log.info("this export was read again (import %s): it says who sent %d older messages of yours", dup[0], found)
+            return {"import_id": dup[0], "status": "read again", "messages_new": 0}
+        iid = start_import(conn, "telegram", "desktop_json", path.name, fh)
+        finish_import(conn, iid, None, "duplicate", f"same file as import {dup[0]}")
         conn.commit()
         log.info("this export was already imported (import %s); nothing to do", dup[0])
         return {"import_id": iid, "status": "duplicate", "messages_new": 0}
@@ -323,6 +335,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)
         conn.commit()
+        who_sent.after_an_import(conn, chats)
         return {"import_id": iid, "status": "done", "messages_new": stats.messages_new,
                 "messages_updated": stats.messages_updated, "messages_seen": stats.messages_seen,
                 "chats_skipped": stats.chats_skipped}

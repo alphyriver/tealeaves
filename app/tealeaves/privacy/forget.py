@@ -312,6 +312,7 @@ def forget(conn, pid: int) -> dict:
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
     app_index.forget_people(conn, [pid])
+    own_accounts.give_back(conn, pid)
     search_history.clear_all(conn)  # also where they had no chat of their own: a name can stand there in any spelling (#295)
     own, own_ids = _own_chats(conn, pid)
     names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
