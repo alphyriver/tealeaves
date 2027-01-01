@@ -298,10 +298,11 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
 
 def _with_names(conn, anon, payload: dict) -> tuple[dict, set[int]]:
     """payload with the name of everyone whose stand-in is in it, as names: {"Person_017": "Ana Lim"}, and who they are. The
-    stand-ins stay what an app asks with. Nobody you keep out or forgot is among them."""
+    stand-ins stay what an app asks with. Nobody you keep out or forgot is among them, and no contact without a name."""
     tokens = sorted(set(re.findall(r"\bPerson_\d{3,}\b", json.dumps(payload, ensure_ascii=False, default=str))))
     people = {t: pid for t in tokens if (pid := anon.person_for_token(t)) is not None}
-    names = dict(conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND NOT excluded AND forgotten_at IS NULL",
+    names = dict(conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND NOT excluded AND forgotten_at IS NULL "
+                              "AND display_name !~* '^unknown '",
                               ([*people.values()],)).fetchall())
     called = {t: names[pid] for t, pid in people.items() if names.get(pid)}
     return ({**payload, "names": called} if called else payload), {people[t] for t in called}

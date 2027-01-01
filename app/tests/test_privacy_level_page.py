@@ -227,6 +227,15 @@ def test_switching_a_check_off_asks_for_the_password_where_a_level_is_raised(app
     a.post(PAGE + "outside", data={"to": "as_written", "password": PASSWORD})
     a.post(save, data=off)                                    # As written has none of them
     assert _checks(conn) == off
+    a.post(save, data=CHECKS)
+    a.post(PAGE + "apps", data={"to": "as_written", "password": PASSWORD})  # but for the label tasks of apps, with stand-ins on every level
+    page = " ".join(a.post(save, data=off).text.split())
+    assert "More names can leave then, as the label tasks of connected apps go with the checks that are on." in page and _checks(conn) == CHECKS
+    a.post(PAGE + "outside", data={"to": "careful"})
+    a.post(PAGE + "outside", data={"to": "own_decision", "password": PASSWORD})
+    assert f"{ASKS}the outside model and the label tasks of connected apps go" in " ".join(a.post(save, data=off).text.split())
+    a.post(save, data=off | {"password": PASSWORD})
+    assert _checks(conn) == off
 
 
 def test_going_back_to_the_file_asks_too(app, conn, tmp_path, monkeypatch):

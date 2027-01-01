@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Switch {{ off|join(' and ') }} off?{% endblock %}{% block crumb %}<p class="crumb"><a href="/settings/{{ sec.id }}">{{ sec.title }}</a></p>{% endblock %}
 {% block body %}
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
-<p class="lede">More names can leave then, as My own decision is on for {{ ways|join(' and ') }}.</p>
+<p class="lede">More names can leave then, as {{ why }}.</p>
 <form method="post" action="{{ action }}" data-once>
 {% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 {% if password %}<p><label for="password">Your password</label><br><input type="password" id="password" name="password" autocomplete="current-password" required></p>

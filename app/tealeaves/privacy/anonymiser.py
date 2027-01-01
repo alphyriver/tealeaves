@@ -2868,8 +2868,8 @@ class Anonymiser:
                 return True
         return bool(self._gone_in(text, accents_apart))
 
-    def detokenise(self, text: str) -> str:
-        """Swap tokens back to real names, for showing an outside model's answer to you locally."""
+    def detokenise(self, text: str, only_self: bool = False) -> str:
+        """Swap tokens back to real names, for showing an outside model's answer to you locally. only_self: yours alone."""
         from ..db import me_person_id
 
         me = me_person_id(self.conn)
@@ -2879,6 +2879,8 @@ class Anonymiser:
             tok = m.group(0)
             if tok == SELF_TOKEN:
                 return me_name[0] if me_name else tok
+            if only_self:
+                return tok
             row = self.conn.execute(
                 """SELECT ps.real_value_enc, ps.person_id, p.display_name FROM pseudonyms ps
                    LEFT JOIN persons p ON p.id = ps.person_id WHERE ps.token = %s""", (tok,)).fetchone()
