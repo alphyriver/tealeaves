@@ -639,3 +639,16 @@ def test_settings_say_the_names_that_no_setting_gave(conn):
     _client().post("/settings/account", data={"me.names": "zephyrine quillfeather, Zeph", "me.telegram_user_id": ""})
     page = _flat(_client().get("/settings/account").text)
     assert "2 names, Telegram not connected" in page and "Used too" not in page   # the one that is set isn't said twice
+
+
+# ---------- a contact without a name ----------
+
+def test_a_contact_without_a_name_has_a_stand_in_as_the_others_do(conn):
+    ids = [conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (n,)).fetchone()[0]
+           for n in ("Unknown user12345", "Unknown 1234", "Unknown caller", "Unknown")]
+    a = _anon(conn)
+    one, two = (a.person_token(pid) for pid in ids[:2])
+    text = "[Day 0 Wed 18:35] Unknown user12345: hi\n[Day 0 Wed 18:36] Unknown 1234: an unknown caller, 1234 or 12345"
+    out = a.clean_text(text, False)[0]
+    assert out == text.replace("Unknown user12345", one).replace("Unknown 1234", two)
+    assert a.clean_text("Unknown 12345 and unknown", False)[0] == "Unknown 12345 and unknown"  # a longer number is another's

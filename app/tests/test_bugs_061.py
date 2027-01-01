@@ -66,14 +66,14 @@ def _person(conn, name, nicknames=()):
 
 @needs_db
 def test_the_word_unknown_and_a_bare_id_are_not_names(conn):
-    _person(conn, "Unknown 8123")
+    one = _person(conn, "Unknown 8123")
     _person(conn, "Unknown")
     nameless = _person(conn, "Unknown 8124", nicknames=["Big Kev"])
     a = _anon(conn)
     out, reps = a.clean_text("The cause is unknown; Unknown 8123 joined, ticket 8123. Big Kev came.", False)
-    tok = a.person_token(nameless)
-    assert out == f"The cause is unknown; Unknown 8123 joined, ticket 8123. {tok} came."
-    assert [r.token for r in reps] == [tok]
+    toks = [a.person_token(one), a.person_token(nameless)]
+    assert out == f"The cause is unknown; {toks[0]} joined, ticket 8123. {toks[1]} came."
+    assert [r.token for r in reps] == toks
 
 
 class FlakyModel:
