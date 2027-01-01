@@ -12,6 +12,7 @@
 {% if chat.findings %}<li>The {{ "{:,}".format(chat.findings) }} {{ 'summaries and results' if chat.findings != 1 else 'summary or result' }} made from them, and answers to your questions that read them</li>{% endif %}
 {% if chat.follow_ups %}<li>{{ "{:,}".format(chat.follow_ups) }} follow-up{{ 's' if chat.follow_ups != 1 }} saved from the chat</li>{% endif %}
 {% if chat.people %}<li>{{ chat.people|length }} {{ 'person who appears' if chat.people|length == 1 else 'people who appear' }} in no other chat, with notes and nicknames: {{ chat.people|join(', ') }}</li>{% endif %}
+<li>The recent searches of every account</li>
 </ul>
 {% if not chat.people %}<p>Everyone in this chat also appears in another chat, so nobody else is deleted.</p>{% endif %}
 {% with heading='h2' %}{% include "_can_stay.html" %}{% endwith %}

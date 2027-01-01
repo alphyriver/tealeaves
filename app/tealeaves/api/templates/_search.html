@@ -1,13 +1,35 @@
 {# The box that searches your messages (#295). It posts, so that what is typed is in no address (#280). people: whom to choose
-   from, as (id, name), on the Search page; elsewhere person is the one whose page it is, as (id, name), or nobody. #}
+   from, as (id, name), on the Search page; elsewhere person is the one whose page it is, as (id, name), or nobody.
+   recent.js opens the account's last searches under it. #}
 {% macro box(label, typed='', people=none, chosen=none, person=none) -%}
 <form class="find searchbox" role="search" method="post" action="/search"{% if request.state.account %} data-account="{{ request.state.account.id }}"{% endif %}>
 <label for="search-q">{{ label }}</label>
-<input type="search" id="search-q" name="q" value="{{ typed }}" maxlength="300" required autocomplete="off">
-{% if people %}<span class="labelled"><label for="search-person">Start with</label> <select id="search-person" name="person"><option value="">Anyone</option>
+<div class="asked"><input type="search" id="search-q" name="q" value="{{ typed }}" maxlength="300" required autocomplete="off"></div>
+{{ whose() }}{% if people %}<span class="labelled"><label for="search-person">Start with</label> <select id="search-person" name="person"><option value="">Anyone</option>
 {% for id, name in people %}<option value="{{ id }}"{{ ' selected' if id == chosen }}>{{ name }}</option>
 {% endfor %}</select></span>
 {% elif person %}<input type="hidden" name="person" value="{{ person[0] }}">{% endif %}
 <button class="primary">Search</button>
 </form>
+<script src="{{ asset('recent.js') }}" defer></script>
 {%- endmacro %}
+
+{# The account whose page this is, so that nothing goes to the recent searches of another one that signed in since. #}
+{% macro whose() %}{% if request.state.account %}<input type="hidden" name="account" value="{{ request.state.account.id }}">{% endif %}{% endmacro %}
+
+{# The recent searches where no script runs: ordinary forms. #}
+{% macro recently(recent) %}
+<section id="recent" aria-labelledby="h-recent"><h2 id="h-recent">Recent searches</h2>
+{% if recent.demo %}<p class="key">{{ recent.demo }}</p>
+{% elif not recent.kept %}<p class="key">Your searches aren't kept.</p>
+{% elif not recent.searches %}<p class="key">None yet.</p>{% endif %}
+{% if recent.searches %}<ul class="recently">
+{% for typed in recent.searches %}<li><form method="post" action="/search">{{ whose() }}<input type="hidden" name="q" value="{{ typed }}"><button class="link">{{ typed }}</button></form>
+{% if not recent.demo %}<form method="post" action="/search/recent/remove">{{ whose() }}<input type="hidden" name="q" value="{{ typed }}"><button class="link">Remove<span class="visually-hidden"> {{ typed }}</span></button></form>{% endif %}</li>
+{% endfor %}</ul>{% endif %}
+{% if not recent.demo %}<div class="acts">
+{% if recent.searches %}<form method="post" action="/search/recent/clear">{{ whose() }}<button>Clear all</button></form>{% endif %}
+<form method="post" action="/search/recent/keep">{{ whose() }}{% if not recent.kept %}<input type="hidden" name="on" value="1">{% endif %}<button>{{ 'Stop keeping my searches' if recent.kept else 'Keep my searches' }}</button></form>
+</div>{% endif %}
+</section>
+{% endmacro %}

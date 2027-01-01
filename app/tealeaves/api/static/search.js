@@ -17,12 +17,13 @@
     form.q.value = search.q;
     if (form.person) form.person.value = search.person;
     const answer = await fetch("/search", { method: "POST", headers: { "X-Tealeaves-Live": "1" },
-      body: new URLSearchParams({ q: search.q, person: search.person }) }).catch(() => null);
+      body: new URLSearchParams({ q: search.q, person: search.person, again: "1" }) }).catch(() => null);
     if (answer && answer.status === 401) document.dispatchEvent(new CustomEvent("tl:signed-out"));
     if (!answer || !answer.ok || form.q.value !== search.q) return;  // the words are in the box, to press Search
     const page = new DOMParser().parseFromString(await answer.text(), "text/html").getElementById("search");
     if (!page) return;
     document.getElementById("search").replaceWith(document.adoptNode(page));
+    document.dispatchEvent(new CustomEvent("tl:searchbox"));  // a new box, for recent.js
     scrollTo({ top: search.top || 0, behavior: "instant" });
   }
 

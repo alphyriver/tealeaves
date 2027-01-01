@@ -326,6 +326,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <li>Your chats with them, both sides</li>
 <li>Their messages in group chats</li>
 <li>Every summary, label and figure about them, their picture, and your questions about them</li>
+<li>The recent searches of every account</li>
 {% if p.saved %}<li>{{ "{:,}".format(p.saved) }} follow-up{{ 's' if p.saved != 1 }} saved from your chats with them</li>{% endif %}
 </ul>
 {% with heading='h3' %}{% include "_can_stay.html" %}{% endwith %}

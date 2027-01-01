@@ -6,7 +6,7 @@ The backup service makes an encrypted copy of the database every night. It runs 
 
 At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, for example `TZ=America/New_York`), it:
 
-1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match. It leaves out the index of the words in your messages, which is made again after a restore. A dump you make with `pg_dump` yourself has it, unless you leave it out too;
+1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match. It leaves out the index of the words in your messages, which is made again after a restore, and each account's recent searches. A dump you make with `pg_dump` yourself has both, unless you leave them out too;
 2. encrypts the dump with [age](https://age-encryption.org) to your public key, `BACKUP_AGE_RECIPIENT` in `.env`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;
 3. keeps one copy every seven days in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes (a copy, where the disk has no hard links);
 4. deletes all but the newest 7 daily and 4 weekly copies. `BACKUP_KEEP_DAILY` (at least 1) and `BACKUP_KEEP_WEEKLY` (0 for none) in `.env` change how many; run `docker compose up -d backup` after changing them;

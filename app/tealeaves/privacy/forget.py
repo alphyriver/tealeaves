@@ -7,6 +7,7 @@ What goes:
   conversations' summaries and embeddings (they read those messages); the group's conversations are
   rebuilt from what is left;
 - questions asked about them, and questions whose answers read a conversation they were in;
+- the recent searches of every account, as their name can stand there in any spelling (#295);
 - their profile picture, findings, the follow-ups you saved with them, rollups, pseudonyms, annotations, graph edges, chat memberships and
   waiting jobs about them;
 - the error text that runs and jobs kept from model servers before 0.13.0, whoever they were about, which the page has
@@ -39,7 +40,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from .. import ask, chats, db, jobs, photos
+from .. import ask, chats, db, jobs, photos, search_history
 from ..model_errors import ERRORS
 from . import outbound, own_names
 
@@ -250,6 +251,7 @@ def forget(conn, pid: int) -> dict:
     for platform, cid in sorted(_own_chats(conn, pid)[1]):
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
+    search_history.clear_all(conn)  # also where they had no chat of their own: a name can stand there in any spelling (#295)
     own, own_ids = _own_chats(conn, pid)
     names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)
