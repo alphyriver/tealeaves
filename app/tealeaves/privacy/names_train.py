@@ -846,6 +846,10 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
     key = forgotten_key()
     if key is None and not st.groups:  # checked now, not after hours of training
         raise SystemExit("pseudonym.key can't be read, and the names held out are kept hashed with it")
+    gone = Forgotten.load(conn)
+    if gone.waiting or gone.hashes and not gone.key:  # as for a text that would leave (#598)
+        raise SystemExit("the training leaves out the names of people you forgot, and can't look for all of them with the "
+                         "pseudonym.key that it has now. Privacy checks says more")
     threshold = names.thresholds(c, "trained")[0]
     groups: list[Group] = []
     if st.groups:  # whatever the measurement needs is checked now, not after hours of training

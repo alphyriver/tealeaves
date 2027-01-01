@@ -61,6 +61,7 @@ decides nothing about what may be sent.
     Your contacts' names, nicknames and usernames in your messages are the examples, so you label nothing. It holds 20% of
     your contacts out, fine-tunes a small multilingual model on the GPU, prints how many names of the held-out people it
     finds, and writes the weights to `/models/names/v1`. If you have few chats, [train in groups](#with-few-chats) instead.
+    While the names of people you forgot wait for an earlier `pseudonym.key`, it doesn't start, and Privacy checks says what to do.
 3. **Compare it with the baseline:**
     ```bash
     docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
