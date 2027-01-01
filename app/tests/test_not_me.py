@@ -166,7 +166,7 @@ def test_the_page_says_what_goes_and_a_later_change_is_asked_again(conn, load): 
     now = not_me.preview(conn, cfg.Config.load(conn), handle)["shown"]
     conn.commit()
     r = _web().post(url, data={"shown": now})
-    assert "Robin Vale is someone else again, with 6 messages." in r.text and "You said that you aren" in r.text
+    assert "They are someone else again, with 6 messages." in r.text and "You said that you aren" in r.text
     assert not _handle(conn, "user33")[1] and _one(conn, "SELECT count(*) FROM questions") == 0
 
 
@@ -197,7 +197,7 @@ def test_what_was_read_with_them_as_you_goes_and_is_made_again(conn, load):  # n
     conn.execute("DELETE FROM jobs")
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    for says in ("written again, and the figures counted again. So is your own profile.", "The topics, suggested follow-ups and readings of Ari Stone.", "1 question on Ask",
+    for says in ("Summaries of your shared chats and the figures are made again.", "Your own profile is written again.", "The topics, suggested follow-ups and readings of Ari Stone.", "1 question on Ask",
                  "The picture kept as yours"):
         assert says in page, says
     _back(conn, "user33")
@@ -273,7 +273,7 @@ def test_messages_from_before_that_say_nothing_stay_yours(conn, load):  # noqa: 
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     mine = _one(conn, "SELECT count(*) FROM messages WHERE is_me")
-    assert "No message is known to be from Robin Vale" in page and f"{mine} messages of yours from before tealeaves 0.14.0" in page
+    assert "No message is known to be from Robin Vale" in page and f"{mine} messages from before 0.14.0, as nothing says which account sent them" in page
     _back(conn, "user33")
     assert _one(conn, "SELECT count(*) FROM messages WHERE is_me") == mine
 
@@ -530,7 +530,7 @@ def test_the_page_names_the_rest_that_goes(conn, load):  # noqa: F811
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     assert "2 answers or open questions in Checks" in page and "1 follow-up that you kept from Robin Vale's chats isn't listed any more" in page
-    assert "nor whether you kept them out" in page
+    assert "Notes, a tag and tracking from before don't come back." in page and "kept out" not in page.lower()
     conn.execute("DELETE FROM jobs")
     _back(conn, "user33")
     assert _one(conn, "SELECT count(*) FROM check_items") == 0
@@ -626,7 +626,7 @@ def test_later_messages_are_read_again_for_a_kept_follow_up(conn, load):  # noqa
     conn.execute("INSERT INTO follow_up_reads VALUES (%s, %s)", (kept, last))
     conn.execute("INSERT INTO follow_up_read_to (follow_up_id, chat_id, read_id) VALUES (%s, %s, %s)", (kept, chat, last))
     conn.commit()
-    assert "1 follow-up that you kept from messages of Robin Vale. Look whether the next step is still yours." in _text(
+    assert "1 follow-up from messages of Robin Vale. Is the next step still yours?" in _text(
         f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     _back(conn, "user33")
     robin = _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'")
@@ -644,3 +644,132 @@ def test_a_name_you_typed_leaves_the_question(conn, load):  # noqa: F811
     for typed in ([], ["Sam Orlo"]):
         c.data["me"]["names"] = typed
         assert [y["called"] for y in not_me.in_doubt(conn, c)] == [["Robin Vale"]]
+
+
+class _InBetween:
+    """A connection on which something else happens just before the statement with this number."""
+
+    def __init__(self, conn, number, happens):
+        self.conn, self.left, self.happens = conn, number, happens
+
+    def __getattr__(self, name):
+        return getattr(self.conn, name)
+
+    def execute(self, *args, **more):
+        self.left -= 1
+        if self.left == 0:
+            self.happens()
+        return self.conn.execute(*args, **more)
+
+
+@pytest.mark.parametrize("wrong, uid, back", [
+    ([(ARI, [ROBIN, ARI])], "name:Robin Vale", True), ([_chat(ARI, [ROBIN, ARI])], "user33", True), ([THEIRS], "user33", True),
+    ([YOURS, THEIRS], "user33", True), ([THEIRS], "user33", False)],
+    ids=["a guess from html", "a guess from one chat", "a first full export", "a wrong yes", "a yes again"])
+def test_their_name_is_replaced_at_every_moment(conn, load, cleaned, wrong, uid, back):  # noqa: F811
+    """The names are read in several statements: whoever becomes you or someone else between two of them is replaced all the same."""
+    import psycopg
+
+    from tealeaves.privacy.anonymiser import Anonymiser
+    c, number, happened = cfg.Config.load(conn), 0, [True]
+    while happened:  # until it has fewer statements
+        number, happened = number + 1, []
+        _emptied(conn)
+        for data in wrong:
+            load(data)
+        if len(wrong) > 1:
+            _join(conn, uid)
+        if not back:
+            _back(conn, uid)
+        handle = _handle(conn, uid)[0]
+
+        def happens():
+            happened.append(True)
+            with psycopg.connect(os.environ["DATABASE_URL"]) as other:
+                other.execute("SET lock_timeout = '5s'")
+                if back:
+                    not_me.take_back(other, c, handle, not_me.preview(other, c, handle)["shown"])
+                else:
+                    own_accounts.say_yes(other, c, handle, own_accounts.question(other, handle)["shown"])
+        anonymiser = Anonymiser(_InBetween(conn, number, happens), c)
+        try:
+            anonymiser._known_names()
+        except ForeignKeyViolation:  # they were a person, who is gone before they have a stand-in: nothing is sent, and the job runs again
+            conn.rollback()
+            assert not back
+            continue
+        anonymiser.conn = conn
+        out = anonymiser.clean_text("Robin Vale and Vale came" + (", says @robin_33." if THEIRS in wrong else "."), False)[0]
+        conn.rollback()
+        assert re.fullmatch(r"(Self|Person_\d+) and (Self|Person_\d+) came(, says (Self|Person_\d+))?\.", out), (number, out)
+    assert number > 8
+
+
+def test_the_page_counts_every_request_that_goes(conn, load):  # noqa: F811
+    """As the delete finds them (outbound.purge_previews): also those that don't name their conversations, and the decided ones."""
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    _here(conn)
+    handle = _handle(conn, "user33")[0]
+    chat, session = conn.execute("""SELECT ch.id, s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE ch.platform_chat_id = '33'""").fetchone()
+    kai, with_kai = conn.execute("""SELECT ch.counterpart_person_id, s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+                                    WHERE split_part(ch.platform_chat_id, '@', 1) = '22'""").fetchone()
+    job = conn.execute("INSERT INTO jobs (type, scope, status, queue, dedupe_key) VALUES ('session_summary', %s, 'awaiting_approval', 'gpu', 'x') RETURNING id", (Jsonb({"chat_id": chat}),)).fetchone()[0]
+    me = db.me_person_id(conn)
+    for kind, people, sessions, job_id, status in (
+            ("person_labels", [], [session], None, "pending"), ("self_profile", [], [], None, "pending"), ("self_profile", [], [999999], None, "approved"),
+            ("session_summary", [], [with_kai], job, "pending"), ("person_labels", [me], [], None, "rejected"),
+            ("person_labels", [kai], [with_kai], None, "pending")):  # the last one stays
+        conn.execute("""INSERT INTO outbound_pending (job_type, destination, payload, replacements, person_ids, session_ids, job_id, status)
+                        VALUES (%s, 'claude', '{}', '[]', %s, %s, %s, %s)""", (kind, people, sessions, job_id, status))
+    conn.commit()
+    page = _text(f"/settings/account/not-me/{handle}")
+    assert "3 requests waiting for your approval." in page and "2 requests that you decided." in page
+    _back(conn, "user33")
+    assert [r[0] for r in conn.execute("SELECT person_ids FROM outbound_pending")] == [[kai]]
+
+
+@pytest.mark.parametrize("noted", [True, False])
+def test_someone_kept_out_before_a_yes_is_kept_out_again(conn, load, noted):  # noqa: F811
+    from tealeaves import people_actions
+    load(YOURS)
+    load(THEIRS)
+    robin = _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'")
+    people_actions.act(conn, "exclude", [robin])
+    conn.commit()
+    _join(conn, "user33")
+    if not noted:  # by a version that didn't
+        conn.execute("UPDATE handles SET kept_out = NULL")
+        conn.commit()
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert ("Robin Vale is kept out again." in page, "Keep them out again on their page." in page) == (noted, not noted)
+    them = _back(conn, "user33")["person"]
+    assert _one(conn, "SELECT excluded FROM persons WHERE id = %s", them) is noted
+    assert _one(conn, "SELECT count(*) FROM jobs WHERE type = 'index_passages'") == 1
+    # and who wasn't isn't
+    people_actions.act(conn, "include", [them])
+    conn.commit()
+    _join(conn, "user33")
+    assert "kept out" not in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}").lower()
+    assert not _one(conn, "SELECT excluded FROM persons WHERE id = %s", _back(conn, "user33")["person"])
+
+
+def test_a_second_click_says_what_is_so_and_no_address_has_their_name(conn, load, monkeypatch):  # noqa: F811
+    from urllib.parse import unquote_plus
+
+    from tealeaves import chats
+    monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    handle = _handle(conn, "user33")[0]
+    url = f"/settings/account/not-me/{handle}"
+    assert "This can take a few minutes." in _text(url)
+    shown = not_me.preview(conn, cfg.Config.load(conn), handle)["shown"]
+    chats.hold_people(conn, alone=True)  # the first click is at work
+    to = _web().post(url, data={"shown": shown}, follow_redirects=False).headers["location"]
+    conn.commit()
+    assert unquote_plus(to) == f"{url}?error=tealeaves is busy with an import or another change. Look again in a few minutes."
+    to = _web().post(url, data={"shown": shown}, follow_redirects=False).headers["location"]
+    assert "someone else again" in unquote_plus(to) and not re.search("robin|vale", to, re.IGNORECASE)

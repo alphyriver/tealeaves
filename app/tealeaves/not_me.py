@@ -14,13 +14,13 @@ import hashlib
 import json
 import logging
 
-from . import ask, chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, photos
+from . import ask, chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, photos
 from .importers.telegram_html import title_hash
 from .privacy import outbound, own_names
 
 log = logging.getLogger(__name__)
 
-BUSY = "An import is storing a long chat right now, so nothing was changed. Try again in a few minutes."
+BUSY = "tealeaves is busy with an import or another change. Look again in a few minutes."
 SIGNED_IN, SETTING, NAME = "signed in", "setting", "name"  # why one can't be taken back here
 
 
@@ -242,7 +242,9 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
         "SELECT id, title, kind, skipped_reason IS NULL FROM chats ch WHERE id = ANY(%s) AND deleted_at IS NULL", (at["chats"],))}
     readings, people = _read_by(conn, at)
     stop, back = [i for i in at["own"] if i in titles and titles[i][2]], _stood_back(conn, at, handles, me)[0]
-    counting = [i for i in at["chats"] if i in titles and i not in at["own"] and (titles[i][2] or i in back)]
+    joined, kept_out = conn.execute("SELECT bool_or(came_with IS NOT NULL), CASE WHEN bool_or(kept_out) THEN true WHEN bool_or(kept_out IS NULL) THEN NULL ELSE false END "
+                                    "FROM handles WHERE id = ANY(%s)", ([h for h, _ in handles],)).fetchone()
+    counting = [i for i in at["chats"] if i in titles and i not in at["own"] and (titles[i][2] or i in back) and not (kept_out and i in at["with"])]
     again = {r[0] for r in conn.execute("""SELECT p.display_name FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id
                                            WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.id = ANY(%s)""", (stop,))}
     stays = [n for n in conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
@@ -254,19 +256,19 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
         return conn.execute(f"SELECT count(*) FROM {sql}", p).fetchone()[0]
 
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
-            "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
+            "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in titles and (titles[i][2] or i in back) for i in at["with"]),
             "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
             "left_out": _left_out(conn, stop, handles, me), "again": bool(counting),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
             "profile": any(kind == "self_profile" for kind in readings.values()), "you_stay": count("handles WHERE person_id = %(me)s AND NOT id = ANY(%(h)s)") > 0,
             "questions": count("questions WHERE read_session_ids && %(s)s::bigint[]"),
             "checks": count("check_items WHERE session_id = ANY(%(s)s) OR finding_id = ANY(%(f)s)"),
-            "requests": count("outbound_pending WHERE status = 'pending' AND session_ids && %(s)s::bigint[]"),
+            "requests": outbound.made_from(conn, [], at["sessions"]),
             "follow_ups": count("follow_ups WHERE chat_id = ANY(%(stop)s) AND state IN ('kept', 'snoozed')"),
             "kept": count("""follow_ups u WHERE u.state IN ('kept', 'snoozed') AND NOT u.chat_id = ANY(%(stop)s) AND EXISTS (
                              SELECT 1 FROM follow_up_messages l JOIN messages m ON m.id = l.message_id WHERE l.follow_up_id = u.id AND l.role = 'source' AND """ + _THEIRS + ")"),
             "picture": _picture(conn, handles, me), "signed_in": count("telegram_account WHERE id = 1 AND user_id IS NOT NULL") > 0, "nicknames": stays,
-            "joined": conn.execute("SELECT bool_or(came_with IS NOT NULL) FROM handles WHERE id = ANY(%(h)s)", p).fetchone()[0],
+            "joined": joined, "kept_out": kept_out,
             "unknown": count("messages WHERE sender_person_id = %(me)s AND sent_as IS NULL")}
     return out | goes | {"shown": hashlib.sha256(json.dumps([out["called"], goes, at["chats"]]).encode()).hexdigest()[:32]}
 
@@ -341,7 +343,7 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     back, stay_out = _stood_back(conn, at, handles, me)
     if q["left_out"]:  # the same files can be uploaded again, for your copy
         conn.execute("UPDATE imports SET file_hash = NULL WHERE file_hash IS NOT NULL")
-    conn.execute("UPDATE handles SET person_id = %(them)s, yours = 'no', came_with = NULL WHERE id = ANY(%(h)s)", p)
+    conn.execute("UPDATE handles SET person_id = %(them)s, yours = 'no', came_with = NULL, kept_out = false WHERE id = ANY(%(h)s)", p)
     conn.execute("UPDATE chats SET counterpart_person_id = %s, kind = 'direct' WHERE id = ANY(%s)", (them, at["with"]))
     # One that has yours too is as one from before, which two accounts were mixed in: it counts as long as anything is left in it
     conn.execute("""UPDATE chats ch SET pulled_to = CASE WHEN shared_numbers THEN 0 END, mixed = NOT shared_numbers, account = CASE WHEN shared_numbers THEN (
@@ -370,5 +372,7 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     if again:
         jobs.enqueue(conn, "post_import", {"chat_ids": again, "reason": "not_me"}, priority=35)
         chats.requeue(conn, again, classify=bool(counts))
+    if q["kept_out"]:
+        people_actions.act(conn, "exclude", [them])
     log.info("an account that counted as yours is person %s: %s messages in %s chats", them, moved, len(at["wrote"]))
     return {"person": them, "name": name, "messages": moved}
