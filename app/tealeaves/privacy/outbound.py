@@ -438,6 +438,31 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     return "held"
 
 
+# A row o of outbound_pending that purge_previews deletes
+_MADE_FROM = """(o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigint[]
+               OR ((o.session_ids = '{}' OR EXISTS (SELECT 1 FROM unnest(o.session_ids) u(id)
+                                                      WHERE NOT EXISTS (SELECT 1 FROM sessions g WHERE g.id = u.id)))
+                   AND (o.job_type = 'self_profile' OR o.person_ids && ARRAY(
+                       SELECT DISTINCT ch.counterpart_person_id FROM sessions x JOIN chats ch ON ch.id = x.chat_id
+                        WHERE x.id = ANY(%(s)s::bigint[]) AND ch.counterpart_person_id IS NOT NULL)))
+               OR o.job_id IN (SELECT j.id FROM jobs j
+                                WHERE j.scope->>'person_id' = ANY(%(p)s::bigint[]::text[])
+                                   OR j.scope->>'chat_id' IN (SELECT chat_id::text FROM sessions
+                                                               WHERE id = ANY(%(s)s::bigint[])))
+               OR (jsonb_typeof(o.replacements) = 'array' AND EXISTS (
+                       SELECT 1 FROM jsonb_array_elements(o.replacements) r
+                         JOIN pseudonyms ps ON ps.token = r->>'token'
+                        WHERE ps.person_id = ANY(%(p)s::bigint[]))))"""
+
+
+def made_from(conn, person_ids=(), session_ids=()) -> tuple[int, int]:
+    """How many requests purge_previews would delete: (those waiting, those decided)."""
+    if not person_ids and not session_ids:
+        return 0, 0
+    return conn.execute(f"""SELECT count(*) FILTER (WHERE o.status = 'pending'), count(*) FILTER (WHERE o.status <> 'pending')
+                            FROM outbound_pending o WHERE {_MADE_FROM}""", {"p": [*person_ids], "s": [*session_ids]}).fetchone()
+
+
 def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     """Delete the requests on the Requests page made from these people's or conversations' text, waiting or decided
     (#275): a row linked to one of them, an outside model request of a job about one of these people or about a
@@ -455,21 +480,7 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     conn.execute("SELECT 1 FROM persons WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (p,))
     conn.execute("SELECT 1 FROM sessions WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (s,))
     gone = conn.execute(
-        """DELETE FROM outbound_pending o
-            WHERE o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigint[]
-               OR ((o.session_ids = '{}' OR EXISTS (SELECT 1 FROM unnest(o.session_ids) u(id)
-                                                      WHERE NOT EXISTS (SELECT 1 FROM sessions g WHERE g.id = u.id)))
-                   AND (o.job_type = 'self_profile' OR o.person_ids && ARRAY(
-                       SELECT DISTINCT ch.counterpart_person_id FROM sessions x JOIN chats ch ON ch.id = x.chat_id
-                        WHERE x.id = ANY(%(s)s::bigint[]) AND ch.counterpart_person_id IS NOT NULL)))
-               OR o.job_id IN (SELECT j.id FROM jobs j
-                                WHERE j.scope->>'person_id' = ANY(%(p)s::bigint[]::text[])
-                                   OR j.scope->>'chat_id' IN (SELECT chat_id::text FROM sessions
-                                                               WHERE id = ANY(%(s)s::bigint[])))
-               OR (jsonb_typeof(o.replacements) = 'array' AND EXISTS (
-                       SELECT 1 FROM jsonb_array_elements(o.replacements) r
-                         JOIN pseudonyms ps ON ps.token = r->>'token'
-                        WHERE ps.person_id = ANY(%(p)s::bigint[])))
+        f"""DELETE FROM outbound_pending o WHERE {_MADE_FROM}
            RETURNING o.job_id""", {"p": p, "s": s}).fetchall()
     # And the answers kept for jobs that go on (#477), by what they were made from and whom they name.
     conn.execute(

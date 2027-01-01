@@ -17,7 +17,7 @@ profile pictures. [Forgetting and deleting](forgetting.md) says how any of it go
 | Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `BACKUP_AGE_RECIPIENT` holds the public key |
 
 Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym
-table and the Telegram login can't be read.
+table, the Telegram login and the address of the reminder's service can't be read.
 
 ## What the dashboards can read
 
@@ -40,6 +40,13 @@ to connected apps, outside models or the dashboards. Service messages, chats tha
 out wrote in groups aren't in it. Only the Search page uses it. What you type there is in no address or error, and in no log unless
 you turn on Postgres' own log of slow queries. Your browser's tab keeps the last search until you close the tab, sign out or someone
 else signs in.
+
+## The index by meaning
+
+For the same passages of a few messages, the server keeps what the search model made of them: 1,024 numbers each, which can give away
+what was written, so they are treated like the messages. They go with the messages, in the same step: with Forget, Delete, keeping
+someone or a chat out, and an edit. They are in no nightly backup, no connected app or outside model gets them, and the dashboards'
+role can't read them. No page searches them yet.
 
 ## Recent searches
 

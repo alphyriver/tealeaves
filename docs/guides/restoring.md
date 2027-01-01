@@ -131,6 +131,7 @@ The database is back to the time of the backup, and so is everything you decided
 - **Forget people again.** Anyone you forgot after the backup is back, with their messages, and so is a chat you deleted.
 - **Check who can sign in.** In **Settings > Account**, under Sign-in, an account you turned away can come back in, the built-in
     admin and single sign-on are on or off as they were, and devices you signed out are signed in again.
+- **Check the [reminder](reminder.md).** A service whose address you deleted or changed gets its message again.
 - **Check the other settings** you changed since, above all whether any job may use an outside model.
 
 Then start the rest with `docker compose up -d`, and:

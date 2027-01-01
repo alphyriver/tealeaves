@@ -25,7 +25,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .. import config as cfg, db, own_accounts
+from .. import config as cfg, db, own_accounts, who_sent
 from ..privacy import id_key
 from ..privacy.forget import is_forgotten
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, queue_post_import,
@@ -322,10 +322,27 @@ def _may_be_you(conn, chats: list[ParsedChat]) -> bool:
     return bool(senders) and not senders & mine
 
 
+def parsed(root: Path, c: cfg.Config) -> list[ParsedChat]:
+    """The chats of an export, with whose account each is from, for reading it again (who_sent.py)."""
+    chats, _ = parse_html_export(root, cfg.tz(c))
+    _say_whose(chats)
+    return chats
+
+
+def _say_whose(chats: list[ParsedChat]) -> None:
+    if len(names := {ch.account for ch in chats if ch.account}) == 1:  # one account's, so its groups are too (#668)
+        for ch in chats:
+            ch.account = ch.account or next(iter(names))
+            ch.account_name = ch.account.removeprefix("name:")
+
+
 def import_dir(conn, root: Path, c: cfg.Config) -> dict:
     id_key.check(conn)
     fh = export_hash(root)
     dup = conn.execute("SELECT id FROM imports WHERE file_hash = %s AND status = 'done' LIMIT 1", (fh,)).fetchone()
+    if dup and who_sent.any_unknown(conn) and (found := who_sent.read(conn, parsed(root, c))):
+        log.info("this export was read again (import %s): it says who sent %d older messages of yours", dup[0], found)
+        return {"import_id": dup[0], "status": "read again", "messages_new": 0}
     if dup:
         iid = start_import(conn, "telegram", "desktop_html", root.name, fh)
         finish_import(conn, iid, None, "duplicate", f"same export as import {dup[0]}")
@@ -338,10 +355,7 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
         tz = cfg.tz(c)
         chats, others = parse_html_export(root, tz)
         me_id, how, ask, stats.asked_in_group, forgotten = _owner(conn, c, chats, others)
-        if len(names := {ch.account for ch in chats if ch.account}) == 1:  # one account's, so its groups are too (#668)
-            for ch in chats:
-                ch.account = ch.account or next(iter(names))
-                ch.account_name = ch.account.removeprefix("name:")
+        _say_whose(chats)
         if me_id is None and ask is None and not forgotten:
             log.warning("HTML export: could not tell which sender is you; set me.names in the settings")
         write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c, stats, how, ask)
@@ -352,6 +366,7 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)
         conn.commit()
+        who_sent.after_an_import(conn, chats)
         return {"import_id": iid, "status": "done", "messages_new": stats.messages_new,
                 "messages_updated": stats.messages_updated, "messages_seen": stats.messages_seen,
                 "chats_skipped": stats.chats_skipped, "owner_known": me_id is not None}

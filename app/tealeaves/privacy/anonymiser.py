@@ -1535,10 +1535,16 @@ class Anonymiser:
         number_apart: set[str] = set()  # those with a _ before or after a number, that are found without it in any case as well
         as_called: set[str] = set()  # nicknames, and what you typed as yours: matched whole
         made_up: set[tuple[str, str]] = set()  # (a form that no name is stored with, its stand-in)
+
+        def whose() -> tuple[list, ...]:
+            return (*own_names.known(self.conn), own_names.of_others(self.conn), self.conn.execute(
+                "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall(), people_merge.other_names(self.conn))
+
+        # Before the people and after them: whoever becomes you or stops being you meanwhile (#547) is yours or a person in one of the two
+        earlier = whose()
         rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
-        handles = self.conn.execute(
-            "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall()
         tokens = self._person_tokens([pid for pid, *_ in rows])
+        names, own_usernames, of_others, handles, merged = (list(dict.fromkeys(now + was)) for now, was in zip(whose(), earlier, strict=True))
 
         def add(name: str, tok: str) -> None:
             """A display name in every form that is matched. "Unknown 12345" is the importer's placeholder for someone with
@@ -1608,8 +1614,9 @@ class Anonymiser:
             as_called.update(nicknames)
         # Both names of someone who was merged are theirs, and so are the parts of both. After everyone's names of today, so that one
         # somebody else has stays theirs
-        for pid, name in people_merge.other_names(self.conn):
-            add(name, tokens[pid])
+        for pid, name in merged:
+            if pid in tokens:
+                add(name, tokens[pid])
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         mine = [n for n in (as_stored(composed(n or "")).strip() for n in self.c.get("me.names") or []) if n]
         entries += [(n, SELF_TOKEN) for n in mine]
@@ -1619,12 +1626,12 @@ class Anonymiser:
         for chat_id, title in unlinked_titles(self.conn):
             add(title, self.token_for("person", f"{CHAT_TITLE}{chat_id}", "known"))
         for pid, username in handles:
-            if username.strip("@ "):
+            if username.strip("@ ") and pid in tokens:
                 add_username(username, tokens[pid])
         # The names your accounts have, and their parts, as those you typed (#548). After the contacts', so that one you share stays theirs.
-        names, own_usernames = own_names.known(self.conn)
-        for pid, kind, value in own_names.of_others(self.conn):  # an export's account that is someone else's here (#550)
-            (add if kind == "name" else add_username)(value, tokens[pid])
+        for pid, kind, value in of_others:  # an export's account that is someone else's here (#550)
+            if pid in tokens:
+                (add if kind == "name" else add_username)(value, tokens[pid])
         # Not one such as "My Other Phone", which is matched whole only, as a nickname is
         typed = [n for n in self.c.get("me.names") or [] if not all(w in STOPWORDS or ordinary_phrase(w) for w in (n or "").lower().split())]
         for name in names:

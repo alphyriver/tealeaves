@@ -19,19 +19,25 @@ APP = Path(__file__).resolve().parents[1]
 # After the others, one at a time: the first reads how far the whole server has written, and the second drops a database
 # while every migrate() looks at all of them.
 ALONE = {"test_settings_writes.py", "test_cov_db.py"}
-SECONDS = {"test_models_on_your_network.py": 60, "test_status_steps.py": 48, "test_settings_read_strictly.py": 40,
-           "test_long_lists.py": 33, "test_person_order.py": 28, "test_model_missing.py": 27, "test_follow_ups.py": 27,
-           "test_model_test.py": 26, "test_cov_cli.py": 26, "test_whose_export.py": 26, "test_check_status.py": 26,
-           "test_names_train.py": 26, "test_gone_stays_gone.py": 24, "test_model_download.py": 22, "test_run_pins.py": 21,
-           "test_every_check.py": 19, "test_demo_notice.py": 18, "test_backups.py": 17, "test_overview.py": 16,
-           "test_check_jobs.py": 16, "test_ask.py": 14, "test_cov_desktop_import.py": 12, "test_chats_page.py": 12,
-           "test_people_selection.py": 12, "test_sign_in.py": 12}  # the slow ones, as measured for #671; the rest go by size
+SECONDS = {"test_search_index.py": 157, "test_models_on_your_network.py": 65, "test_chats_by_account.py": 64,
+           "test_signs_in_names.py": 55, "test_own_model_capitals.py": 53, "test_settings_read_strictly.py": 53,
+           "test_status_steps.py": 50, "test_search.py": 49, "test_demo_notice.py": 45, "test_search_forms.py": 43,
+           "test_long_lists.py": 40, "test_whose_export.py": 37, "test_cov_cli.py": 36, "test_person_order.py": 33,
+           "test_check_status.py": 31, "test_names_train.py": 30, "test_model_missing.py": 28,
+           "test_model_download.py": 27, "test_model_test.py": 27, "test_gone_stays_gone.py": 25,
+           "test_follow_ups.py": 24, "test_overview.py": 20, "test_cov_desktop_import.py": 18,
+           "test_recent_searches.py": 18, "test_every_check.py": 17, "test_screenshots_workflow.py": 15,
+           "test_check_jobs.py": 14, "test_ask.py": 13, "test_chats_page.py": 13, "test_labels.py": 12,
+           "test_people_selection.py": 12, "test_sign_in.py": 12, "test_written_onto.py": 12,
+           "test_chats_in_any_order.py": 11, "test_demo_copy.py": 11, "test_backups.py": 10,
+           "test_cov_mcp_server.py": 10, "test_model_switch.py": 10, "test_readiness.py": 10,
+           "test_settings_misread.py": 10}  # the slow ones, as measured for #703; the rest go by size
 
 
 def split(files: list[Path], shards: int) -> list[list[Path]]:
     """files in shards that take about as long: the longest first, each to the shard with the least so far."""
     def cost(f: Path) -> float:
-        return SECONDS.get(f.name) or f.stat().st_size / 5000
+        return SECONDS.get(f.name) or f.stat().st_size / 4500
     out: list[list[Path]] = [[] for _ in range(shards)]
     for f in sorted(files, key=lambda f: (-cost(f), f.name)):
         min(out, key=lambda s: sum(map(cost, s))).append(f)

@@ -30,7 +30,7 @@ WAITING_OK = ("/waiting", "/sign-out")
 READ_ONLY = ("GET", "HEAD")
 # The only posts a user may make (#190, #600). A search changes nothing but the account's own recent ones (#295)
 USER_POSTS = ("/sign-out", "/rows", "/search", "/search/recent/remove", "/search/recent/clear", "/search/recent/keep")
-ADMIN_PAGES = re.compile(r"^/(settings|apps|integrations|status/recovery)(/|$)|^/chats/\d+/delete$|^/people/\d+/merge(/|$)")
+ADMIN_PAGES = re.compile(r"^/(settings|apps|integrations|status/recovery)(/|$)|^/chats/\d+/delete$|^/people/\d+/merge(/|$)|^/follow-ups/reminder(/|$)")
 USER_REFUSED = b"Only an admin can change tealeaves. This account can read every page.\n"
 
 

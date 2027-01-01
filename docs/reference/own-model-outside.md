@@ -75,8 +75,14 @@ gateway where the model runs before every call, and sends nothing when that addr
 looked up from here, or when the gateway doesn't say (#408):
 
 - **The embedding model** (`local-embed`) reads each conversation summary, each question on the Ask page, each search from a
-    connected app, and topic names. Without it, questions and search by meaning are off, topics aren't grouped, and Status, Ask and
-    the Server settings say why. Once the model is on your network, summaries written meanwhile are indexed, and topics are grouped.
+    connected app, topic names, and your messages (below). Without it, questions and search by meaning are off, topics aren't
+    grouped, and Status, Ask and the Server settings say why. Once the model is on your network, summaries written meanwhile are
+    indexed, and topics are grouped.
+- **Your messages** go to that same model, for an index by meaning: those of everyone in your chats, groups included, whether you
+    track them or not. It gets a few neighbouring messages at a time, with no name, date or chat title beside them. Chats and people
+    you keep out, and chats that don't count, are never sent: what a request holds is read just before it. Of a passage with a very
+    long message, only the first 4,000 characters are sent. Without a graphics card, or where the app can't tell whether there is one
+    (any model server but an Ollama), nothing is sent until you press **Start** in Settings, Models.
 - **`model-bakeoff` and `slots-check`** send conversations as they are, so they stop when a model they would use is outside.
 
 While the gateway itself doesn't answer, nothing is sent either, and the work waits. A gateway that is there but too slow to say

@@ -15,7 +15,7 @@ model server" below is where the first two run: the [bundled Ollama](#the-bundle
 | Model | What it does | Do you need it? | Where it runs |
 | --- | --- | --- | --- |
 | Reading model | Writes summaries, topics, follow-ups and ratings, and answers your questions | Yes, for anything beyond counts and mood | Your model server |
-| Search model | Finds the conversations closest to a question, and groups topics that mean the same | Yes, for Ask | Your model server |
+| Search model | Finds the conversations closest to a question, groups topics that mean the same, and indexes your messages by meaning | Yes, for Ask | Your model server |
 | Mood model | Scores the mood of each message | Optional. It needs an NVIDIA GPU; [without one](#without-an-nvidia-gpu), a word list scores mood | In tealeaves |
 | Name model | Finds names, so they can be replaced before anything leaves ([guide](../guides/name-model.md)) | Only to send text to an outside model or an AI client | In tealeaves, trained on your chats |
 
