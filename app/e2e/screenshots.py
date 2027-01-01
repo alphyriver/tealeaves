@@ -592,6 +592,26 @@ def _half_searchable(on: bool) -> None:
                             DELETE FROM passages WHERE session_id IN (SELECT session_id FROM old)""")
 
 
+def _by_meaning(how: str | None) -> None:
+    """The index by meaning of the messages (#295) on a machine without a graphics card: "asks", before Start is pressed, or
+    "running", with the newest third of the passages in it."""
+    from tealeaves import config as cfg
+    from tealeaves import db, embedding, passage_vectors
+    with db.tx() as conn:
+        conn.execute("DELETE FROM passage_vectors")
+        conn.execute("DELETE FROM settings WHERE key LIKE 'state.passage_vectors%'")
+        if how is None:
+            return
+        cfg.set_state(conn, passage_vectors.CARD, False)
+        if how == "running":
+            model = embedding.current(conn)
+            cfg.set_state(conn, passage_vectors.START, model)
+            cfg.set_state(conn, passage_vectors.PACE, {"model": model, "passages": 100, "seconds": 400})
+            conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector)
+                            SELECT id, %s, repeat('1', 1024)::bit(1024), array_fill(1, ARRAY[1024])::halfvec(1024) FROM passages
+                            ORDER BY started_at DESC LIMIT (SELECT count(*) / 3 FROM passages)""", (model,))
+
+
 def _held_run(on: bool) -> None:
     """The newest summary run stopped for a question (#429), or as the seed left it."""
     from tealeaves import db
@@ -750,6 +770,19 @@ def _three_next(seeded: dict, on: bool, done: bool = False) -> None:
             conn.execute("""UPDATE follow_ups SET due = %s, due_by = %s, state = %s, snoozed_until = %s, changed_at = now(),
                               created_at = now() - interval '1 day' * %s WHERE id = %s""",  # with 0 it isn't one you dealt with today
                          (due, due and "you", state, today + timedelta(days=14) if state == "snoozed" else None, int(state != "snoozed"), fid))
+
+
+def _reminder_set(on: bool) -> None:
+    """A message that goes to a service at a made-up address (#593): the last one was turned down and a test arrived. Nothing is sent,
+    as no importer runs here."""
+    from tealeaves import db, reminder
+    with db.tx() as conn:
+        conn.execute("DELETE FROM reminder_messages")
+        conn.execute("DELETE FROM reminder")
+        if on:
+            reminder.save(conn, True, ["SU", "WE"], *reminder.USUAL[1:], reminder.MORNING, "https://tealeaves.example.com", "ntfys://ntfy.example.com/tea")
+            conn.execute("""INSERT INTO reminder_messages (day, tries, tried_at, result) VALUES
+                              (now()::date, 3, now(), 'no_answer'), (NULL, 1, now(), 'sent')""")
 
 
 def _setup_list(on: bool) -> None:
@@ -1040,6 +1073,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("follow-ups-next-done", "/follow-ups/next", {"three_done": True}),
         ("follow-ups-calendar", "/follow-ups/calendar", {}),
         ("follow-ups-calendar-dark", "/follow-ups/calendar", {"dark": True}),
+        ("follow-ups-reminder", "/follow-ups/reminder", {}),
+        ("follow-ups-reminder-set", "/follow-ups/reminder", {"reminder_set": True}),
+        ("follow-ups-reminder-set-dark", "/follow-ups/reminder", {"reminder_set": True, "dark": True}),
         ("follow-up-new", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {}),
         ("follow-up-new-dark", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {"dark": True}),
         ("you-style", "/you/style", {}),
@@ -1216,6 +1252,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-tested", "/settings/models", {"models": "tested", "open": "#reader .tested summary"}),
         ("settings-models-test-failed", "/settings/models", {"models": "test-failed", "open": "#reader .tested summary"}),
         ("status-model-test-failed", "/status", {"models": "test-failed"}),
+        ("settings-models-by-meaning", "/settings/models", {"models": "ready", "by_meaning": "asks"}),
+        ("settings-models-by-meaning-running", "/settings/models", {"models": "ready", "by_meaning": "running"}),
+        ("status-by-meaning", "/status", {"models": "ready", "by_meaning": "asks"}),
         ("settings-models-switched", "/settings/models", {"models": "ready", "reader_switched": "offered", "indexing_again": True}),
         ("settings-models-switched-dark", "/settings/models",
          {"models": "ready", "reader_switched": "offered", "indexing_again": True, "dark": True}),
@@ -1391,6 +1430,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("read_in_part", lambda on: _read_in_part(seeded, on))
     when("indexing_again", _indexing_again)
     when("half_searchable", _half_searchable)
+    when("by_meaning", _by_meaning, None)
     when("recent", _recent, ())
     when("nothing_read", _nothing_read)
     when("held_run", _held_run)
@@ -1401,6 +1441,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("merged", lambda on: _merged(seeded, on))
     when("nothing_open", lambda on: _nothing_open(seeded, on))
     when("three_next", lambda on: _three_next(seeded, on))
+    when("reminder_set", _reminder_set)
     when("three_done", lambda on: _three_next(seeded, on, done=True))
     when("keep_out", lambda on: _keep_out(seeded["chat"], on))
     when("skip_group", _skip_group, None)

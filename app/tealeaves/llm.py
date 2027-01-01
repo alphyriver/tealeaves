@@ -695,6 +695,8 @@ class LLM:
             data = r.json()
             usage = _tokens(data)
             made = [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
+            if len(made) != len(texts):  # which vector is whose can't be told
+                raise ValueError
         except ODD:
             self._usage("local", self.embed_alias, "embed", usage, False, time.monotonic() - t0)
             raise OddAnswer(model_errors.SEARCH_MODEL + model_errors.ODD_ANSWER) from None

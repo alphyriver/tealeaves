@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, logs, model_download, model_switch, models, photos, readiness, recovery, schedules
+from ... import config as cfg, db, health, jobs, logs, model_download, model_switch, models, photos, readiness, recovery, reminder, schedules
 from ... import telegram_account as tg
 from ...analysis import retrieval
 from ... import words as vocab
@@ -50,6 +50,8 @@ def _problems(conn, tz) -> list[dict]:
         if download["model"]:
             out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]), "also": retrieval.on(c),
                         "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
+    if wrong := reminder.in_words(conn)["wrong"]:  # it says nothing by itself when it doesn't come (#593)
+        out.append({"kind": "reminder", "why": wrong})
     if not models.set_up(conn, c):  # nothing is wrong with a model that was never there (#586)
         return [*out, {"kind": "no_model"}]
     out += [{**s, **({"last_ok": _since_day(s["last_ok"].astimezone(tz), now)} if s.get("last_ok") else {})}
@@ -233,6 +235,7 @@ JOB_WHAT = {
     "person_labels": "Describing how someone writes", "self_profile": "Your own profile",
     "post_import": "Reading an import", "classify": "Scoring moods", "rollups": "Counting messages",
     "embed_sessions": "Indexing conversations for search", "index_passages": "Indexing the words in messages",
+    "embed_passages": "Indexing messages by meaning",
     "metrics_push": "Sending figures to Grafana",
     "track_changed": "Starting on a newly tracked person", "ask": "Answering a question", "model_test": "Testing a model",
 }

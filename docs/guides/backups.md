@@ -110,9 +110,10 @@ start and never changes it, so one copy is enough:
 People's names and messages in a restored database read as before without it. But the stand-ins made so far can't be turned
 back into names, and nothing goes to the reviewing model or a connected app while saved name finds can't be read.
 
-**`session.key`** encrypts the Telegram login and the single sign-on client secret saved on the Settings page. Copy it once, the
-same way as `pseudonym.key`. If you lose it, nothing in the chats is lost: sign in to Telegram again on the Import page, and
-enter the client secret again in Settings.
+**`session.key`** encrypts the Telegram login, the single sign-on client secret saved on the Settings page, and the address of the
+service that sends your [reminder](reminder.md). Copy it once, the same way as `pseudonym.key`. If you lose it, nothing in the
+chats is lost: sign in to Telegram again on the Import page, and enter the client secret again in Settings and the address on the
+reminder's page.
 
 [On a new server](restoring.md#on-a-new-server) says where the copies go.
 
@@ -126,7 +127,8 @@ Decrypt the backup on the computer that has the private key, and restore it with
 
 The service runs `pg_dump` from the same Postgres image as the server, so the versions match, and encrypts the dump with age to
 your public key as it is written. The index of the words in your messages is left out and made again after a restore.
-Each account's recent searches are left out too. A dump you make with `pg_dump` yourself has both, unless you leave them out.
+So is their index by meaning, which takes longer: [how long](../install/requirements.md#indexing-by-meaning). Without a graphics card, press **Start** in Settings, Models.
+Each account's recent searches are left out too. A dump you make with `pg_dump` yourself has all of these, unless you leave them out.
 
 It runs as the image's `postgres` user (uid 999), not root, and reads only two secrets: `postgres_password` and
 `backup_age_recipient`. It can't read `pseudonym.key` or `session.key`. Two backups never run at once, and a backup stopped
