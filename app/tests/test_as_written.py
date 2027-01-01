@@ -257,15 +257,27 @@ def test_the_instructions_name_nobody_who_is_kept_out(conn, checks, job):
     from tealeaves.analysis import llm_jobs
     chat, pid = _seed(conn, name="Milo Quorvix's mum")
     _person(conn, "Milo Quorvix", excluded=True)
+    _person(conn, "Day Hansen", excluded=True)   # the app's own words stay, as "Day 14" for a date
     _summarise(conn, chat)
     _on(conn, outside="as_written")
-    _set(conn, analysis__outside__enabled=True, analysis__outside__require_preview="never", analysis__label_min_words=10,
+    _set(conn, analysis__outside__enabled=True, analysis__outside__require_preview="never", analysis__label_min_words=10, anonymiser__dates="relative",
          **{f"analysis__routes__{job}": "outside"})
     llm = FakeLLM()
     getattr(llm_jobs, f"job_{job}")(llm_jobs.Ctx(conn, cfg.Config.load(conn), llm, job_id=_job(conn)), {"person_id": pid})
     sent = [m["content"] for call in llm.calls if call["route"] == "outside" for m in call["messages"]]
     assert sent and "quorvix" not in json.dumps(sent).lower() and "{" not in sent[0].split("\n")[0]
     assert job == "self_profile" or "[NAME]'s mum" in sent[0]
+    assert "[NAME] 14" not in sent[0] and (job != "open_loops" or "Day 14" in sent[0])
+
+
+def test_instructions_that_say_nothing_of_their_names_are_read_as_text(conn, archive, checks):
+    from tealeaves.analysis import llm_jobs
+    _on(conn, outside="as_written")
+    _ask_outside(conn, text="a key")
+    ctx = llm_jobs.Ctx(conn, cfg.Config.load(conn), Model(), job_id=_job(conn))
+    ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user, **k: None})()
+    ctx.run("session_summary", "Summarise this for Cleo Example.", "a key", [])
+    assert SENT[-1][1][0]["content"] == "Summarise this for [NAME]."
 
 
 def test_an_answer_is_kept_as_it_came(conn, archive, checks):

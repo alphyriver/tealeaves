@@ -107,7 +107,12 @@ class Filled(str):
 
 
 def fill(template: str, **kw) -> Filled:
-    told, text = {k: str(v) for k, v in kw.items()}, template
+    """owner, other and subject are names. Anything else is the app's own, and goes into the template."""
+    told = {k: str(v) for k, v in kw.items() if k in ("owner", "other", "subject")}
+    for k, v in kw.items():
+        if k not in told:
+            template = template.replace("{" + k + "}", str(v))
+    text = template
     for k, v in told.items():
         text = text.replace("{" + k + "}", v)
     out = Filled(text)
@@ -190,10 +195,11 @@ class Ctx:
     def by_a_model(self, route: str, text: str) -> str:
         """A summary, note or follow-up as a prompt on this route has it: one with stand-ins says Self for you there too, as
         its instructions do, also where it was written while you were called Me (#548)."""
-        if db.NO_NAME not in text or not self._with_stand_ins(route) or (
-                route == "outside" and not db.unnamed(self.me_name) and level.now(self.conn, "outside") >= level.AS_WRITTEN):
-            return text  # the last: you have a name by now, and it goes as it is
-        return self.anon.owner_as_self(text)
+        if db.NO_NAME not in text or not self._with_stand_ins(route) or (said := self.anon.owner_as_self(text)) == text:
+            return text
+        if route == "outside" and not db.unnamed(self.me_name) and level.now(self.conn, "outside") >= level.AS_WRITTEN:
+            return text  # you have a name by now, and it goes as it is
+        return said
 
     def model_for(self, route: str) -> str:
         """The model a finding would record now, for a job's key and for what is still to do; a finding records the one
@@ -292,9 +298,11 @@ class Ctx:
             on = level.now(self.conn, "outside")
             try:
                 if on >= level.AS_WRITTEN:
-                    if isinstance(instructions, Filled):  # the names in them are read as text, the app's own words aren't
+                    # The names in the instructions are read as text, and the app's own words aren't. Others than fill()'s are text
+                    if own := isinstance(instructions, Filled):
                         prompt |= {"system": instructions.template, "told": instructions.told}
-                    clean = self.anon.as_written(prompt, purpose=f"outside:{job_type}", way="outside", own=frozenset({"system"}), transcripts=headed)
+                    clean = self.anon.as_written(prompt, purpose=f"outside:{job_type}", way="outside", own=frozenset({"system"} if own else ()),
+                                                 transcripts=headed)
                 else:
                     clean = self.anon.pseudonymise(prompt, purpose=f"outside:{job_type}", every_check=True, own={"system": _prompt_words()},
                                                    numbered=True, transcripts=headed, own_decision="outside" if on >= level.OWN_DECISION else None)
@@ -1253,7 +1261,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
     cap = topic_groups.max_topics(ctx.c)
     groups = topic_groups.cluster(vectors, topic_groups.max_distance(ctx.c), cap)
-    version, system = load_prompt("topic_group")
+    version, template = load_prompt("topic_group")
+    system = fill(template)
     bud = ctx.budget("topics", system, "topic_group")
     named: dict[str, set[int]] = {}
     unnamed, named_by = 0, ""
