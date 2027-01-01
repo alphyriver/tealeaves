@@ -25,12 +25,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from .. import chat_accounts, chats as chat_store, config as cfg, db, own_accounts
+from .. import chat_accounts, chats as chat_store, config as cfg, db, own_accounts, who_sent
 from .. import photos
 from .common import (ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
                      write_chats)
@@ -243,6 +244,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             conn.execute("UPDATE imports SET chats_total = %s WHERE id = %s",
                          (sum(1 for d in dialogs if _wanted(d.entity)), iid))
             conn.commit()
+            ask_who = who_sent.state(conn).get("pull")
             for dialog in dialogs:
                 ent = dialog.entity
                 kind = _kind(ent)
@@ -324,8 +326,13 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 if place.chat_id is not None:
                     chat_accounts.read_to(conn, place.chat_id, max(min_id, place.since or 0))
                     conn.commit()
+                    if ask_who:
+                        await _who_sent(client, conn, ent, base, place.chat_id)
                 total.chats[pid] = kind  # read to its end, whether or not there was anything new in it
             _progress_end(conn, iid, done)
+            if ask_who:
+                who_sent.note(conn, pull=False)
+                conn.commit()
             finish_import(conn, iid, total, "done")
             queue_post_import(conn, iid, total)
             conn.commit()
@@ -410,6 +417,23 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
     place = _decide(conn, base, whose, sent, ends, {str(n) for n in numbers})
     conn.commit()
     return place
+
+
+async def _who_sent(client, conn, ent, base: ParsedChat, chat_id: int) -> None:
+    """Ask Telegram for the messages of yours in this chat from before 0.14.0 that nothing says the account of (who_sent.py)."""
+    from telethon.errors import FloodWaitError
+
+    numbers, reading = who_sent.missing(conn, chat_id), who_sent.Reading(conn)
+    conn.commit()
+    while numbers:
+        try:
+            found = [_msg(m) for m in await client.get_messages(ent, ids=numbers[:100]) if m]
+        except FloodWaitError as e:
+            await _wait_out_flood(conn, e.seconds)
+            continue
+        reading.read(replace(base, messages=found))
+        numbers = numbers[100:]
+    reading.end()
 
 
 def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, ends: tuple | None,

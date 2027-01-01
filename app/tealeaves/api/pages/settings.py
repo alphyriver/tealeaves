@@ -7,12 +7,13 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, model_switch, model_test, models, not_me, own_accounts, photos, readiness, rebuild, schedules
+from ... import config as cfg, db, jobs, model_switch, model_test, models, not_me, own_accounts, photos, readiness, rebuild, schedules, who_sent
 from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
 from ...privacy import gate, outbound, own_names
 from .. import demo_off, guard, settings_page, signin
+from . import not_me as not_me_page
 from .shared import _go, render
 from .status import _day_and_time
 
@@ -33,6 +34,9 @@ def _settings(request: Request, section: str, index: bool):
                "place": gate.reader_place(c) if section == "sharing" else "",
                "yours": not_me.yours(conn, c) if section == "account" else [],
                "refused": own_accounts.refused_ones(conn) if section == "account" else [],
+               "left_over": not_me.left_over(conn) if section == "account" else {},
+               "unknown_sender": who_sent.unknown(conn) if section == "account" else 0,
+               "who": not_me_page.reading(conn, c) if section == "account" else {},
                "at": _times(conn, c) if section == "schedules" else {},
                "model": models.set_up(conn, c),
                "roles": models.roles(conn, c) if section == "models" else [],

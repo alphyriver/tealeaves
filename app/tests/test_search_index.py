@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, not_me, own_accounts, people_actions, people_merge, readiness, search_index as si
+from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, not_me, own_accounts, people_actions, people_merge, readiness, search_index as si, who_sent
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.api.pages import chats as chats_pages
 from tealeaves.importers import common, telegram_api
@@ -572,14 +572,11 @@ def test_an_import_with_someones_new_message_and_an_edit_lets_them_be_kept_out(a
     nothing_that_may_not(conn)
 
 
-def _import(a, chat_ids, edits=True, account=None, later=0, **who):
+def _import(a, chat_ids, edits=True, account=None, later=0, again=False, **who):
     """An import of these chats, one after the other, each with a new title. edits: every message was edited since. who: whose
     it is, or whom it asks about, as write_chats takes them. account: whose chats they are, and later: by how many seconds
     their messages were sent later, as another account has other messages under the same numbers (#668)."""
-    c = cfg.Config.load(a.conn)
-    iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
-    a.conn.commit()
-    parsed = []
+    c, parsed = cfg.Config.load(a.conn), []
     for chat in chat_ids:
         other = {a.with_ada: a.ada, a.with_ben: a.ben}.get(chat)
         one = common.ParsedChat(platform_chat_id=str(other or 777), kind="direct" if other else "group", title="Another title",
@@ -592,6 +589,10 @@ def _import(a, chat_ids, edits=True, account=None, later=0, **who):
                             """SELECT m.platform_message_id, 'user' || m.sender_person_id, p.display_name, m.sent_at, m.body FROM messages m
                                JOIN persons p ON p.id = m.sender_person_id WHERE chat_id = %s ORDER BY m.sent_at DESC, m.id DESC""", (chat,))]
         parsed.append(one)
+    a.conn.commit()
+    if again:  # only to find out who sent them (#550)
+        return who_sent.read(a.conn, parsed)
+    iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
     a.conn.commit()
     stats = common.write_chats(a.conn, "telegram", "desktop_json", parsed, who.pop("me", None), iid, c, **who)
     common.queue_post_import(a.conn, iid, stats)
@@ -861,7 +862,8 @@ AT_ONCE = {
     "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
     "delete": lambda a: chats.delete(a.conn, a.group), "keep people out": lambda a: people_actions.act(a.conn, "exclude", [a.ben, a.ada]), "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
-    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no, "not me": _not_me}
+    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no, "not me": _not_me,
+    "exports read again": lambda a: _import(a, _all_chats(a)[::-1], account=f"user{a.me}", again=True)}
 
 
 @needs_db
@@ -874,6 +876,9 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
         _ask_about(archive, archive.ben)
     if "not me" in (one, two):  # Ben became you by a wrong yes
         _yes(archive)
+    if "exports read again" in (one, two):  # what is yours is from before 0.14.0
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (archive.me, f"user{archive.me}"))
+        conn.execute("UPDATE messages SET sent_as = NULL")
     if "let chats in" in (one, two):
         chats.keep_out_all(conn, [archive.group, archive.with_ada])
     conn.commit()

@@ -1,0 +1,11 @@
+{# Messages of yours from before 0.14.0, whose sender an export can still tell (who_sent.py, #550). n: how many. w: how far reading them again is. #}
+{% macro who_sent(n, w, can_edit, back='') -%}
+<div data-key="who-sent">
+<p>{{ "{:,}".format(n) }} message{{ 's' if n != 1 }} of yours from before tealeaves 0.14.0 {{ "doesn't" if n == 1 else "don't" }} say which account sent {{ 'it' if n == 1 else 'them' }}.
+{%- if w.waits %} The exports are being read again now, which can take a few minutes. <a href="">Load this page again</a> then.</p>
+{%- else %}
+{%- if w.done %} The exports were read again {{ w.at }}{% if w.failed %}, but that stopped on an error. The importer's log says which.{% elif not w.files %}, and none was left in the inbox's <code>done</code> folder.{% else %}, and told it for {{ "{:,}".format(w.found) }}.{% if w.unreadable %} {{ w.unreadable }} of the {{ w.files }} files couldn't be read. The importer's log says why.{% endif %}{% endif %} An export that isn't in the <code>done</code> folder any more can be uploaded again on <a href="/import">Import</a>.{% if w.pull %} The next Telegram pull asks Telegram about the rest.{% endif %}
+{%- else %} The exports do. Reading them again finds it out, and changes nothing else.{% endif %}</p>
+{% if can_edit %}<form class="inline" method="post" action="/settings/account/who-sent"><input type="hidden" name="back" value="{{ back }}"><button>Read the exports again</button></form>{% endif %}
+{%- endif %}</div>
+{%- endmacro %}
