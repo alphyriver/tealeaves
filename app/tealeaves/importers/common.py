@@ -357,16 +357,17 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         other = pc.counterpart_platform_id if pc.kind == "direct" else None
         whose = _whose(conn, resolver, pc, me_pid, known)
         reason = gone(conn, platform, pc, whose, me_pid)
+        later: list[int] = []  # chats that get another id, at the end
         if reason is None:
             place = chat_accounts.place(conn, platform, pc.platform_chat_id, pc.kind, pc.shared_numbers, whose, me_pid,
-                                        sent := said(pc.messages, resolver.known), pc.apart, bare=not pc.messages)
+                                        sent := said(pc.messages, resolver.known), pc.apart, bare=not pc.messages, later=later)
             if place.chat_id is None and place.reason:  # nothing is stored that is neither read nor counted
                 reason = _skip_reason(pc, c, excluded_chat_ids) or (
                     chat_accounts.SECOND if place.reason == chat_accounts.SECOND and pc.shared_numbers is False else None)
             elif place.is_theirs and not _skip_reason(pc, c, excluded_chat_ids):
                 resolver.resolve(pc.account, pc.account_name)
                 place.platform_chat_id, place.reason, changed = chat_accounts.note(
-                    conn, place.chat_id, own_accounts.handle(conn, pc.account, platform), me_pid)
+                    conn, place.chat_id, own_accounts.handle(conn, pc.account, platform), me_pid, later=later)
                 place.changed += changed
             total.recounted.update(place.changed)
             for cid in place.changed:  # as below, for an import that is stopped
@@ -379,9 +380,10 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             for m in pc.messages:
                 stats.saw(m.sent_at)
             total.add(stats)
+            chat_accounts.swap_ids(conn, later, None, None)
             conn.commit()
             continue
-        skipped = reason
+        skipped, chat_id = reason, None
         if skipped is None:
             # Someone new is added only once the chat is to be stored (#583)
             counterpart = resolver.known(other)
@@ -393,6 +395,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         if skipped:
             total.skip(pc.platform_chat_id, skipped)
             log.info("skipping a chat (%s): %s", pc.kind, skipped)
+            chat_accounts.swap_ids(conn, later, place.takes_id if chat_id else None, chat_id)
             conn.commit()
             continue
         if other and counterpart is None:
@@ -417,7 +420,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         stats.chats[pc.platform_chat_id] = pc.kind
 
         members: dict[int, list[datetime]] = {}
-        changed, added = False, []
+        changed, added, edited = False, [], []
         for m in pc.messages:
             if new is not None and m.platform_message_id not in new:
                 stats.messages_seen += 1
@@ -455,6 +458,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                     if m.media_type and m.media_type != "service":
                         stats.unread[m.media_type] += 1
                 else:
+                    edited.append(m.platform_message_id)
                     stats.messages_updated += 1
                     _mark_recompute(conn, chat_id, m.platform_message_id)
                 stats.changed_chat_ids.add(chat_id)
@@ -475,7 +479,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                       OR chat_members.first_seen IS NULL OR chat_members.last_seen IS NULL""",
                 (chat_id, pid, first, last),
             )
-        left, here = chat_accounts.take_out(conn, chat_id, added)
+        left, here = chat_accounts.take_out(conn, chat_id, added + edited)
         stats.messages_new -= len(here & set(added))  # they were in a chat from before
         stats.changed_chat_ids.update(others, left)
         if reason is not None:  # it counts no more: all that was read of it has to change
@@ -488,6 +492,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (import_id, chat_id))
         _keep_asked(conn, import_id, resolver.asked, total)
+        chat_accounts.swap_ids(conn, later, place.takes_id, chat_id)
         conn.commit()
         stats.new_people = set(resolver.added)
         total.add(stats)
@@ -499,7 +504,7 @@ def said(messages: list[ParsedMessage], known) -> chat_accounts.Sent:
     """What an import says of its messages, to tell them from others with their numbers. known: the person with a platform id, if
     there is one already."""
     return {m.platform_message_id: chat_accounts.Said(
-        m.sent_at if m.timed or m.media_type == "service" else None, (known(m.sender_platform_id) or 0) if m.sender_platform_id else None, m.body, m.edited_at is not None,
+        m.sent_at if m.timed or m.media_type == "service" else None, (known(m.sender_platform_id) or 0) if m.sender_platform_id else None, m.body, m.edited_at,
         m.media_type == "service")
         for m in messages}
 

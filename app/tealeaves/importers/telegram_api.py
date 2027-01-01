@@ -390,13 +390,13 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
             break
         except FloodWaitError as e:
             await _wait_out_flood(conn, e.seconds)
-    place = _decide(conn, base, whose, found, len(found) == len(numbers) > 0)
+    place = _decide(conn, base, whose, found, [str(n) for n in numbers])
     conn.commit()
     return place
 
 
 def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, found: list[ParsedMessage],
-            whole: bool = False) -> chat_accounts.Place:
+            asked: list[str]) -> chat_accounts.Place:
     """What an import does as it stores a chat (common.write_chats), before there is a message to store."""
     pid, me = base.platform_chat_id, db.me_person_id(conn)
     chat_store.hold_people(conn)
@@ -405,7 +405,7 @@ def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, found: list[Pars
     chat_store.hold_words(conn)  # what doesn't count any more leaves the index of words
     sent = said(found, dict(conn.execute("SELECT platform_user_id, person_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
                                          ([m.sender_platform_id for m in found],)).fetchall()).get)
-    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, me, sent, whole=whole)
+    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, me, sent, asked=asked)
     if place.chat_id is not None:
         place.since = chat_accounts.pull_from(conn, "telegram", pid, whose, me, sent)
     if place.changed:

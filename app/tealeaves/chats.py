@@ -172,7 +172,7 @@ def let_in_all(conn, chat_ids) -> list[int]:
         """UPDATE chats SET excluded = false, skipped_reason = NULL
            WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
     chat_accounts.settle(conn, db.me_person_id(conn), changed, let_in=True)  # someone else's still doesn't count
-    if left := {mixed for cid in changed for mixed in chat_accounts.take_out(conn, cid)[0]}:
+    if left := {mixed for cid in changed for mixed in chat_accounts.take_out(conn, cid, again=True)[0]}:
         group_again(conn, left | set(changed))
     if changed:
         requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
