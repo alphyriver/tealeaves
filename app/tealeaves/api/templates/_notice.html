@@ -23,12 +23,37 @@
 {% call notice("No language model is set up.", "Everything that is counted works without one. Summaries, topics, suggested follow-ups, ratings, search by meaning and Ask need one. What you import now is read once you add one.", 'calm', 'no-model') %}{% if flag %}<p>If you started the bundled Ollama with <code>--profile ollama</code>, it hasn't answered yet. Put <code>COMPOSE_PROFILES=ollama</code> in <code>.env</code> and run <code>docker compose up -d</code>, and this page says what it waits for.</p>{% endif %}<a class="button-link" href="/settings/models">Add a model</a>{% endcall %}
 {%- endmacro %}
 
-{# The problems that pause work, as notices: a setting that keeps chats out but can't be read, Telegram signed out, Telegram asking to wait, a model server down
+{# How to put an earlier pseudonym.key back. Its last steps: what the page says once that is done, and what else is left. #}
+{% macro earlier_key(done, page, more='') -%}
+<details class="folded"><summary>How to put the earlier key back</summary>
+<p>You need your copy of the earlier key. Run these in the folder with your <code>docker-compose.yml</code>.</p>
+<ol class="numbered">
+<li><div><p>Print the key in use now, and keep it until everything works:</p>
+<pre>docker compose exec api cat /run/secrets/tealeaves/pseudonym.key</pre></div></li>
+<li><div><p>Write the earlier one in its place, and restart the services that read it:</p>
+<pre>printf '%s' 'the-earlier-key' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/pseudonym.key'
+docker compose restart api mcp worker importer</pre>
+<p>If <code>PSEUDONYM_KEY</code> in <code>.env</code> has a value, change that too, so that the two agree.</p></div></li>
+<li><p><a href="/{{ page }}">Load this page again.</a> {{ done }}</p></li>
+{% if more %}<li><p>{{ more }}</p></li>{% endif %}
+</ol>
+<p>With <code>app/docker-compose.yml</code>, step 2 is different: replace the file <code>app/secrets/pseudonym.key</code>, then restart the same services in <code>app/</code>.</p></details>
+{%- endmacro %}
+
+{# The problems that pause work, as notices: a setting that keeps chats out but can't be read, who you forgot can't be told without the key, Telegram signed out, Telegram asking to wait, a model server down
    or without its model, models still downloading, your own model waiting for the name check, the embedding model outside your network. #}
 {% macro problems(list, here='') -%}
 {% for p in list %}
 {% if p.kind == 'unread' and p.setting.looks_like %}{% set u = p.setting %}{{ notice("Nothing is imported, because a setting seems to be misspelled.", u.misspelled ~ " Going on could bring in what that line is meant to keep out. Correct it or take it out" ~ (", then run docker compose up -d." if u.in_env else ". What waits is imported within a minute."), 'bad', 'unread-' ~ loop.index) }}
 {% elif p.kind == 'unread' %}{% set u = p.setting %}{% call notice("Nothing is imported, because a setting can't be read.", "It says what stays out, so going on without it could bring in what you want to keep out. Exports and Telegram pulls wait, and nothing is lost. In " ~ (".env, " if u.in_env else "config.yaml, ") ~ u.set_as ~ " can't be read. " ~ ("Write it like this, with your own values, then run docker compose up -d." if u.in_env else "Write it like this, with your own values, under the one " ~ u.under ~ " of the file. What waits is imported within a minute.") ~ u.choices ~ (" The id of a chat is a number, without the -100 or the minus sign that some apps put in front." if '1234' in u.example), 'bad', 'unread-' ~ loop.index) %}<pre>{{ u.example }}</pre>{% endcall %}
+{% elif p.kind == 'forgotten' %}{% set who = "The ids of " ~ "{:,}".format(p.people) ~ (" person" if p.people == 1 else " people") if p.people else "The ids of chats with people" %}
+{% set why = {"no_key": "There is no pseudonym.key that works, and the ids of people you forgot are kept under it. Put your copy of it back.",
+   "other_key": who ~ " you forgot were saved with a different pseudonym.key. Put the earlier key back.",
+   "names": who ~ " you forgot can only go under this database's own pseudonym.key, and names that tealeaves found were saved with a different one. Put the earlier key back. If it is gone, retire those names on Names found, under Requests.",
+   "not_yet": "The ids of people you forgot couldn't be put under their key. The importer's log says why, and it tries again every minute."}[p.why] if not p.importer or p.why == "not_yet"
+   else "The import service can't read pseudonym.key, which the ids of people you forgot are kept under. A compose file from before 0.14.0 doesn't give it that key: take the new one, as docs/install/updating.md says (docs/install/older-installs.md with app/docker-compose.yml), and run docker compose up -d." if p.why == "no_key"
+   else "The import service still has an earlier pseudonym.key. Run docker compose restart importer." %}
+{% call notice("Imports are paused, because tealeaves can't tell who you forgot.", why ~ " Files you upload and Telegram pulls wait until then" ~ ("." if p.importer else ", and nobody else can be forgotten."), 'bad', 'forgotten') %}{% if not p.importer and p.why != "not_yet" %}{% if p.why == "names" %}<a class="button-link" href="/requests/names">See Names found</a>{% endif %}{{ earlier_key("If this message is gone, you are done. If it now speaks of the import service, give that a minute. Otherwise write the key again.", here or "import") }}{% endif %}{% endcall %}
 {% elif p.kind == 'signed_out' %}{% call notice("Telegram signed tealeaves out.", "Pulls are paused. This happens when the session is ended from another device or expires. Messages already pulled stay.", 'bad', 'signed-out') %}{% if here != 'telegram' %}<a class="button-link primary-link" href="/import#telegram">Log in again</a>{% else %}<span class="muted">Log in below to carry on.</span>{% endif %}{% endcall %}
 {% elif p.kind == 'flood' %}{{ notice("Waiting " ~ p.minutes ~ " minute" ~ ('s' if p.minutes != 1 else '') ~ ", as Telegram asked.", "Telegram limits how fast chats can be read. The pull carries on by itself at " ~ p.until ~ ".", '', 'flood') }}
 {% elif p.kind == 'gpu_hold' %}{{ notice("GPU jobs are paused for " ~ p.by ~ ".", "Questions, mood scoring, summaries and other jobs on the GPU wait until it ends, then carry on by themselves. If it stops without saying so, they carry on at " ~ p.until ~ " at the latest.", '', 'gpu-hold') }}

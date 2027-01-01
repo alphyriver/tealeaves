@@ -47,6 +47,24 @@ def _no_network():
         yield
 
 
+@pytest.fixture(scope="session")
+def _a_key(tmp_path_factory):
+    """A secrets folder with nothing but a pseudonym.key, as every install has one."""
+    from cryptography.fernet import Fernet
+    folder = tmp_path_factory.mktemp("secrets")
+    (folder / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def _forgotten_under_a_key(_a_key):
+    """Nobody can be forgotten without that key (#596). A test with secrets of its own sets SECRETS_DIR again."""
+    with pytest.MonkeyPatch.context() as patch:  # its own: a test's monkeypatch has to be undone before the fixtures here
+        if "SECRETS_DIR" not in os.environ:
+            patch.setenv("SECRETS_DIR", str(_a_key))
+        yield
+
+
 def migrated(c) -> bool:
     """Whether every migration is in this database: migrate() writes more than a test keeps, each time (#671)."""
     from importlib import resources

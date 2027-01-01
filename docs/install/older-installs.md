@@ -44,7 +44,8 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
     docker compose exec -T postgres pg_dump -U tealeaves -Fc tealeaves > tealeaves.dump
     ```
 
-3. Check out the new version's tag.
+3. Check out the new version's tag. Its `docker-compose.yml` gives `importer` the file `pseudonym.key` from 0.14.0 on. If you run a
+    changed copy of an older one, add that line, or imports pause if you ever forgot anyone.
 4. From the `app` folder, add the secret files a new version mounts. The script keeps the files you have. Without it,
     `docker compose up` can stop with "bind source path does not exist":
 

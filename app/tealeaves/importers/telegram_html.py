@@ -26,6 +26,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg, db, own_accounts, who_sent
+from ..privacy import id_key
 from ..privacy.forget import is_forgotten
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, queue_post_import,
                      start_import, write_chats)
@@ -336,6 +337,7 @@ def _say_whose(chats: list[ParsedChat]) -> None:
 
 
 def import_dir(conn, root: Path, c: cfg.Config) -> dict:
+    id_key.check(conn)
     fh = export_hash(root)
     dup = conn.execute("SELECT id FROM imports WHERE file_hash = %s AND status = 'done' LIMIT 1", (fh,)).fetchone()
     if dup and who_sent.any_unknown(conn) and (found := who_sent.read(conn, parsed(root, c))):

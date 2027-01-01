@@ -14,7 +14,7 @@ from ... import chats as chat_store, check_status, config as cfg, db, eligible, 
 from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
-from ...privacy import forget as forget_store, gate
+from ...privacy import forget as forget_store, gate, id_key
 from .. import figures, overview
 from .follow_ups import local_days, note as decision_note
 from .shared import _go, _int_or_none, _page_of, _today, render, TRACKED_PEOPLE
@@ -483,6 +483,11 @@ def set_nicknames(pid: int, nicknames: str = Form("")):
     return _go(f"/people/{pid}?msg=Nicknames+saved.", "/people")
 
 
+CANT_FORGET = "Nobody can be forgotten now, and nothing was deleted. What is kept of a forgotten person, so that no import brings them back, is kept under pseudonym.key. "
+WHY_NOT = {id_key.NO_KEY: "There is none here that works.", id_key.NAMES: "The one here isn't the one that the names found so far were saved with.",
+           id_key.OTHER_KEY: "The one here isn't the one used before.", id_key.NOT_YET: "Something stops tealeaves from putting those forgotten before under it, and its log says what."}
+
+
 @router.post("/people/{pid}/forget")
 def forget(pid: int, confirm: str = Form("")):
     if confirm.strip().lower() != "forget":
@@ -502,6 +507,9 @@ def forget(pid: int, confirm: str = Form("")):
                 return RedirectResponse("/people?error=No+such+person.", status_code=303)
     except chat_store.Busy as e:
         return _go(f"/people/{pid}?error=" + quote_plus(str(e)), "/people")
+    except id_key.CantTell as e:  # Import has the steps where someone was forgotten before, and Names found where nobody was
+        where = " Requests, Names found, says what to do." if e.trouble.why == id_key.NAMES or not e.trouble.kept else " Import says what to do."
+        return _go(f"/people/{pid}?error=" + quote_plus(CANT_FORGET + WHY_NOT[e.trouble.why] + where), "/people")
     still_there = push.forget_people(c, [pid])
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
            "and later imports leave this person out." + still_there + leftovers.words(left))

@@ -831,14 +831,18 @@ def test_an_import_goes_on_when_a_chat_it_stored_is_deleted_with_its_people(conn
 
 def _migrate(conn):
     from importlib import resources
+
+    from tealeaves.privacy import id_key
     conn.execute((resources.files("tealeaves.migrations") / "061_forgotten_ids.sql").read_text())
+    id_key.update(conn)  # as the start does after it (#596)
 
 
 def _older(conn, uid, name="Forgotten person"):
     """Someone forgotten with an older version: only the person's own id is hashed."""
+    from tealeaves.privacy import id_key
     pid = _one(conn, "INSERT INTO persons (display_name, excluded, forgotten_at) VALUES (%s, true, now()) RETURNING id", name)
     conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)",
-                 (pid, forget.suppression_key("telegram", f"user{uid}")))
+                 (pid, id_key.plain("telegram", f"user{uid}")))
     return pid
 
 
@@ -940,8 +944,9 @@ def test_the_upgrade_hides_the_ids_and_names_of_people_forgotten_before(conn, tm
 
 @needs_db
 def test_the_upgrade_drops_an_empty_stub_whose_hash_is_there_already(conn):
+    from tealeaves.privacy import id_key
     _older(conn, ANA)
-    hashed = _chat(conn, forget.chat_key("telegram", str(ANA)), reason="forgotten", deleted=True)
+    hashed = _chat(conn, id_key.plain("telegram", f"chat:{ANA}"), reason="forgotten", deleted=True)
     _chat(conn, ANA, reason="forgotten", deleted=True)
     _migrate(conn)
     assert conn.execute("SELECT id FROM chats").fetchall() == [(hashed,)]
@@ -1002,8 +1007,10 @@ def test_an_error_of_the_upgrade_quotes_no_id(conn):
 def test_a_forgotten_bots_chat_from_before_can_be_deleted_on_its_page(conn, tmp_path, monkeypatch, keep_out):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
+    from tealeaves.privacy import id_key
     monkeypatch.setenv("TEALEAVES__FILTERS__INCLUDE_BOTS", "true")
     _older(conn, BOT)
+    id_key.update(conn)
     chat = _chat(conn, BOT, "bot", title="Tide Bot")
     conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body) VALUES (%s, '1', true, now(), 'hello')", (chat,))
     conn.commit()

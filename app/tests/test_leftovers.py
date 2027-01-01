@@ -5,6 +5,7 @@ import re
 from html import unescape
 
 import pytest
+from cryptography.fernet import Fernet
 
 from test_cov_llm_jobs import _cfg
 from test_forget import _seed
@@ -15,6 +16,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 @pytest.fixture
 def ana(conn, tmp_path, monkeypatch):
     """Ana, with a chat and a group, on an install that never made a backup, an export or a request."""
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())  # Forget needs it (#596)
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     for key, folder in (("IMPORT__INBOX_DIR", "inbox"), ("EXPORTS__RUNS_DIR", "runs")):
         monkeypatch.setenv(f"TEALEAVES__{key}", str(tmp_path / folder))

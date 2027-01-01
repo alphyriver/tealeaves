@@ -9,7 +9,7 @@ from importlib import resources
 from urllib.parse import quote
 
 import psycopg
-from psycopg import sql
+from psycopg import conninfo, sql
 from psycopg.types.json import Jsonb  # noqa: F401  (re-exported)
 
 from . import config as cfg
@@ -29,9 +29,12 @@ def dsn() -> str:
 
 
 def connect(autocommit: bool = False) -> psycopg.Connection:
-    """keepalives: a statement on a connection that the network lost fails after a minute, and doesn't wait for hours (#511)."""
-    return psycopg.connect(dsn(), autocommit=autocommit, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
-                           tcp_user_timeout=60_000)
+    """keepalives: a statement on a connection that the network lost fails after a minute, and doesn't wait for hours (#511).
+    options: this version knows that the ids of forgotten people are under a key. One that doesn't may add no chat (071, #596)."""
+    url = dsn()
+    options = f"{conninfo.conninfo_to_dict(url).get('options') or os.environ.get('PGOPTIONS', '')} -c tealeaves.forgotten_ids=keyed".strip()
+    return psycopg.connect(url, autocommit=autocommit, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
+                           tcp_user_timeout=60_000, options=options)
 
 
 @contextmanager
@@ -62,6 +65,9 @@ def wait_for_db(timeout: int = 90) -> None:
 
 def migrate() -> list[str]:
     """Apply migrations in tealeaves/migrations in name order. Safe to run from every container."""
+    from . import chats  # here: they read this module while they load
+    from .privacy import id_key
+
     applied: list[str] = []
     with connect() as conn:
         conn.execute("SELECT pg_advisory_lock(424242)")
@@ -73,6 +79,10 @@ def migrate() -> list[str]:
             files = sorted(
                 p for p in resources.files("tealeaves.migrations").iterdir() if p.name.endswith(".sql")
             )
+            if done and any(f.name not in done for f in files):
+                # An import of the version before can still run: it has this for each chat, and then rows of the tables that change
+                # here, in another order (#596)
+                chats.hold_people(conn, alone=True)
             for f in files:
                 if f.name in done:
                     continue
@@ -87,6 +97,7 @@ def migrate() -> list[str]:
             if pw:
                 conn.execute(sql.SQL("ALTER ROLE grafana_ro PASSWORD {}").format(sql.Literal(pw)))
             grafana_search_path(conn)
+            id_key.update_at_start(conn)  # before config.yaml's list is read, whose ids are hashed too
             cfg.sync_yaml_to_settings(conn)
             cfg.archive_id(conn)  # made at the first start, so every backup from then on carries it (#231)
             note_first_start(conn)

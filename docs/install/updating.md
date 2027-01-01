@@ -7,6 +7,9 @@ says what to expect.
 These steps are for an install from the released compose file. If you run `app/docker-compose.yml` from a copy of the
 repository, follow [its own steps](older-installs.md#updating-it) instead, whichever version you have.
 
+> **To 0.14.0, take the new compose file** (step 3), also where you keep one of your own. It gives the import service
+> `pseudonym.key`. Without it, imports pause if you ever forgot anyone. Nothing is lost, and they go on once it has the key.
+
 1. **Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/releases)** of every version since yours.
     "Before you upgrade" and "After you upgrade" at the top say when a release changes the compose file, removes data, or needs a step of its own. From 0.12.0 on, a version without them needs none. Older notes can name a step further down.
 2. **Take a [backup](../guides/backups.md),** and [copy it to another place](../guides/backups.md#copying-a-backup-off-the-server),
@@ -86,7 +89,8 @@ Two faults in 0.12.0 can stop the backup in step 2. 0.13.0 fixes both, and neith
 ## Going back
 
 An older version can't use the database once a newer one has started, because the newer one changes it. So going back means
-going back to the backup from step 2, and losing what was imported and analysed since:
+going back to the backup from step 2, and losing what was imported and analysed since. From 0.14.0 on, an older version that is
+started on the newer database imports nothing, and an export that it took from the inbox goes to `failed/`: upload that one again.
 
 1. **Put the older version's compose file back.** Setting `TEALEAVES_TAG` in the new file isn't enough: the new file can use
     commands that the older version doesn't have, and it looks for the images at an address that has none before 0.13.0.

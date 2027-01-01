@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block title %}Names found{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/requests#checks">Requests</a></p>{% endblock %}
+{% from "_notice.html" import earlier_key %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
@@ -10,19 +11,8 @@
 </table>
 {% if ordinary.no_key %}<p class="bad" role="alert" data-key="no-key">There is no pseudonym.key that works, so no saved find can be read and nothing that needs stand-ins goes out. If you just put a key back, check that you copied all of it: 44 characters, with the = at the end.</p>
 {% elif ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the earlier pseudonym.key back or, if it is gone, retire {{ 'it' if ordinary.unreadable == 1 else 'them' }}. Until then nothing goes to the reviewing model or a connected app.</p>{% endif %}
-{% if ordinary.unreadable or ordinary.no_key %}<details class="folded"><summary>How to put the earlier key back</summary>
-<p>You need your copy of the earlier key. Run these in the folder with your <code>docker-compose.yml</code>.</p>
-<ol class="numbered">
-<li><div><p>Print the key in use now, and keep it until everything works:</p>
-<pre>docker compose exec api cat /run/secrets/tealeaves/pseudonym.key</pre></div></li>
-<li><div><p>Write the earlier one in its place, and restart the services that read it:</p>
-<pre>printf '%s' 'the-earlier-key' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/pseudonym.key'
-docker compose restart api mcp worker</pre>
-<p>If <code>PSEUDONYM_KEY</code> in <code>.env</code> has a value, change that too, so that the two agree.</p></div></li>
-<li><p><a href="/requests/names">Load this page again.</a> If there is no message above, you are done. If it says that no key works, write the key again.</p></li>
-<li><p>If it says that finds can't be read, it counts what was saved with the newer key, which can't be read now. Retire that with the button below.</p></li>
-</ol>
-<p>With <code>app/docker-compose.yml</code>, step 2 is different: replace the file <code>app/secrets/pseudonym.key</code>, then restart the same services in <code>app/</code>.</p></details>{% endif %}
+{% if ordinary.unreadable or ordinary.no_key %}{{ earlier_key("If there is no message above, you are done. If it says that no key works, write the key again.", "requests/names",
+   "If it says that finds can't be read, it counts what was saved with the newer key, which can't be read now. Retire that with the button below.") }}{% endif %}
 {% if ordinary.unreadable %}<form method="post" action="/requests/names/unreadable" class="stack"><p class="key">Retire only what no key you have can read. {{ 'Its name is' if ordinary.unreadable == 1 else 'Their names are' }} no longer replaced in every text until a check finds {{ 'it' if ordinary.unreadable == 1 else 'them' }} again.</p>
 <div><button>Retire the find{{ 's' if ordinary.unreadable != 1 }} that can't be read</button></div></form>{% endif %}
 <h2 id="batch">Retire a batch of finds</h2>

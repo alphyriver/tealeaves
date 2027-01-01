@@ -22,6 +22,7 @@ import re
 import unicodedata
 
 from .. import db
+from . import id_key
 
 _UNKNOWN = re.compile(r"unknown(?:\s+\S+)?", re.IGNORECASE)
 _CJK = re.compile(r"[\u3400-\u9fff]")
@@ -41,12 +42,14 @@ def _is_name(value: str) -> bool:
 
 
 def _forgotten(conn, user_id) -> bool:
-    """Whether you forgot this account as a person, and it isn't known to be yours since."""
+    """Whether you forgot this account as a person, or that can't be told, and it isn't known to be yours since."""
     from .forget import suppression_key
 
-    return conn.execute("""SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s)
-                             AND NOT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s AND person_id = %s)""",
-                        (suppression_key("telegram", f"user{user_id}"), f"user{user_id}", db.me_person_id(conn))).fetchone()[0]
+    there, yours = conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s),
+                  EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s AND person_id = %s)""",
+        (suppression_key("telegram", f"user{user_id}"), f"user{user_id}", db.me_person_id(conn))).fetchone()
+    return not yours and (there or id_key.trouble(conn) is not None)
 
 
 def full_name(first, last) -> str:

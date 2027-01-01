@@ -18,9 +18,9 @@ What goes:
   log keeps only a hash, counts and size of what was sent.
 
 What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
-rewritten to suppression_key() hashes. An import that meets one of their ids resolves it to the
-tombstone, and importers.common.write_chats then leaves their messages and their direct chats out. The
-hash needs the original id to match, so the tombstone itself names nobody.
+rewritten to suppression_key() hashes, which are under a key made from pseudonym.key (id_key.py). An import that meets one
+of their ids resolves it to the tombstone, and importers.common.write_chats then leaves their messages and their direct chats
+out. The hash needs the original id and the key to match, so the tombstone itself names nobody.
 
 A one-to-one chat's id is the person's own, so the stubs keep only chat_key() of it, Telegram's chat list loses its row,
 and the id is taken out of the settings, imports, runs and jobs that have it, with the name where an error or a file name
@@ -29,34 +29,29 @@ has it and it can't be anyone else's (#584). Migration 061 did the same for peop
 Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
 anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
 mentions in other people's messages out of what it learns instead of teaching their names as ordinary words
-(#255). Without pseudonym.key nothing is kept.
+(#255). Without pseudonym.key nobody can be forgotten (#596).
 
 A trained name model still holds what it learned from their names until it is trained again; the privacy gate's
 name model check counts the people forgotten since it was trained (gate.forgotten_since, #255).
 """
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
 
 from psycopg.types.json import Jsonb
 
-from .. import ask, chats, checks, db, jobs, photos, search_history
+from .. import ask, chats, checks, db, jobs, photos, runs, search_history
 from ..mcp_server import tokens
 from ..model_errors import ERRORS
-from . import outbound, own_names
+from . import id_key, outbound, own_names
 from .anonymiser import UNSPACED
+from .id_key import PREFIX
 
-PREFIX = "forgotten:"
-
-
-# Plain SHA-256 on purpose: a key that gets lost would let everyone forgotten come back at the next import. It hides an id
-# from whoever reads a page or a row, not from someone who has the database or a backup and tries every number there is
-# (docs/reference/privacy.md, "Forgetting someone").
 
 def suppression_key(platform: str, platform_user_id: str) -> str:
-    return PREFIX + hashlib.sha256(f"{platform}:{platform_user_id}".encode()).hexdigest()
+    """What is kept of a forgotten person's id: a hash under a key that isn't in the database (id_key.py, #596)."""
+    return id_key.hide(platform, platform_user_id)
 
 
 def chat_key(platform: str, platform_chat_id: str) -> str:
@@ -99,10 +94,12 @@ def hide_excluded(conn, exclude):
 
 
 def hide_chats(conn, conf: dict) -> dict:
-    """A run's settings as they may be stored with it (hide_excluded)."""
+    """A run's settings as they may be stored with it (hide_excluded). Without the list while it can't be told whose a chat is."""
     filters = conf.get("filters")
     if not isinstance(filters, dict) or not filters.get("exclude"):
         return conf
+    if id_key.trouble(conn) is not None:
+        return {**conf, "filters": {k: v for k, v in filters.items() if k != "exclude"}}
     return {**conf, "filters": {**filters, "exclude": hide_excluded(conn, filters["exclude"])}}
 
 
@@ -162,13 +159,16 @@ def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
         if cid in groups:  # nothing says which of the two is meant
             continue
         conn.execute("UPDATE imports SET current_chat = NULL WHERE current_chat = %s", (cid,))
-        conn.execute(
+        changed = conn.execute(
             """UPDATE analysis_runs SET config = jsonb_set(config, '{filters,exclude,chats}',
                       (SELECT jsonb_agg(CASE WHEN x #>> '{}' = %(id)s THEN to_jsonb(%(key)s::text) ELSE x END ORDER BY n)
                        FROM jsonb_array_elements(config #> '{filters,exclude,chats}') WITH ORDINALITY AS l(x, n)))
                WHERE jsonb_typeof(config #> '{filters,exclude,chats}') = 'array'
                  AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(config #> '{filters,exclude,chats}') v
-                             WHERE v = %(id)s)""", {"id": cid, "key": key})
+                             WHERE v = %(id)s)
+               RETURNING id, config""", {"id": cid, "key": key}).fetchall()
+        for rid, conf in changed:  # a run's fingerprint is that of what is kept with it
+            conn.execute("UPDATE analysis_runs SET config_hash = %s WHERE id = %s", (runs.config_hash(conf), rid))
     if row := conn.execute("SELECT value FROM settings WHERE key = 'filters.exclude'").fetchone():
         if (hidden := hide_excluded(conn, row[0])) != row[0]:
             conn.execute("UPDATE settings SET value = %s WHERE key = 'filters.exclude'", (Jsonb(hidden),))
@@ -294,10 +294,12 @@ def forgotten_ids(conn) -> set[int]:
     return {r[0] for r in conn.execute("SELECT id FROM persons WHERE forgotten_at IS NOT NULL")}
 
 
+@id_key.one_key()
 def forget(conn, pid: int) -> dict:
     """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
 
-    Raises chats.Busy when an import stores one chat for longer than a page waits. The caller removes their VictoriaMetrics
+    Raises chats.Busy when an import stores one chat for longer than a page waits, and id_key.CantTell, before anything is
+    changed, without the key that the ids of those forgotten before are under: no single key could read them all then. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
     from .. import app_index, config as cfg, own_accounts, people_merge  # here: it reads this module while it loads
@@ -305,6 +307,7 @@ def forget(conn, pid: int) -> dict:
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
     chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
+    id_key.ready(conn)
     if not conn.execute("SELECT 1 FROM persons WHERE id = %s", (pid,)).fetchone():
         raise LookupError(pid)
 

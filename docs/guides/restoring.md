@@ -80,9 +80,9 @@ You need the backup, [decrypted](#decrypt-the-backup), and your copies of two ke
     and volumes.
 
 3. **Put your keys in, before the first start:** set your copies of `pseudonym.key` and `session.key` as `PSEUDONYM_KEY` and
-    `SESSION_KEY` in `.env`. Also set `GRAFANA_DB_PASSWORD` if your Grafana should
-    keep the password it has, and `MCP_TOKEN` if apps still use the server token. The other keys can be new, as the backup doesn't
-    hold the database passwords.
+    `SESSION_KEY` in `.env`. With another `pseudonym.key`, imports pause if you ever forgot anyone. Also set
+    `GRAFANA_DB_PASSWORD` if your Grafana should keep the password it has, and `MCP_TOKEN` if apps still use the server token. The
+    other keys can be new, as the backup doesn't hold the database passwords.
 
     With `app/docker-compose.yml`, copy them into `app/secrets/` as files instead, and run `sudo bash tools/make_secrets.sh`; it keeps
     them.

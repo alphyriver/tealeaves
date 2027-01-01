@@ -306,6 +306,7 @@ services:
     volumes:
       - data:/data
       - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }   # to recognise who you forgot
       - { <<: *key, target: /run/secrets/tealeaves/session.key, volume: { subpath: session.key } }
       - { <<: *key, target: /run/secrets/tealeaves/telegram_api_id, volume: { subpath: telegram_api_id } }
       - { <<: *key, target: /run/secrets/tealeaves/telegram_api_hash, volume: { subpath: telegram_api_hash } }

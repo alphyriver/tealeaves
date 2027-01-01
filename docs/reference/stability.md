@@ -109,6 +109,8 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 `067_call_records.sql` deletes no row. It takes the words that connected apps sent out of the records of their calls and keeps how long
 they were, and it takes the quotes out of why an answer to a check was refused. Neither can be undone. It also adds the table that an
 app's search uses, which is filled in the background.
+`071_forgotten_ids_key.sql` removes nothing. At the first start after it, the app replaces the hashes of the people you forgot with ones
+under a key ([privacy](privacy.md#forgetting-someone)).
 
 ## MCP tools
 

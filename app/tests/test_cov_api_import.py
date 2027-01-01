@@ -26,7 +26,8 @@ START = datetime(2020, 1, 1, tzinfo=timezone.utc)
 def secrets(tmp_path, monkeypatch):
     d = tmp_path / "secrets"
     d.mkdir()
-    (d / "session.key").write_text(Fernet.generate_key().decode())
+    for name in ("session.key", "pseudonym.key"):
+        (d / name).write_text(Fernet.generate_key().decode())
     (d / "telegram_api_id").write_text("12345\n")
     (d / "telegram_api_hash").write_text("abcdef\n")
     monkeypatch.setenv("SECRETS_DIR", str(d))

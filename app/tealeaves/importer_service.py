@@ -34,7 +34,7 @@ from . import config as cfg
 from . import db, logs, photos, reminder, schedules, who_sent
 from .importers import export_archive, inbox as inbox_files, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
-from .privacy import own_names
+from .privacy import id_key, own_names
 
 log = logging.getLogger(__name__)
 _stopping = False
@@ -194,7 +194,8 @@ def _move_on(path: Path, inbox: Path, w: _Waiting) -> None:
 
 
 def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
-    """Import one entry and move it on. Returns the import's result, or None where there is none."""
+    """Import one entry and move it on. Returns the import's result, or None where there is none. Raises id_key.CantTell, and
+    leaves the entry where it is, when it can't be told who was forgotten."""
     if (w := _stuck.get(path)) is not None and w.seen == _signature(path):
         if not w.copied:
             _move_on(path, inbox, w)
@@ -211,6 +212,8 @@ def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
     try:
         res = import_path(path, c, inbox / ".extract")
         log.info("import result: %s", res)
+    except id_key.CantTell:
+        raise
     except Exception as e:
         log.error("import of %s failed: %s\n%s", _called(path), logs.what(e), logs.where(e))
         if isinstance(e, export_archive.ExportArchiveError):
@@ -225,7 +228,7 @@ def names_in_read_exports(conn, inbox: Path) -> None:
     """Once: your name from the exports that were read before it was kept (#548), as far as they are still in done/. Only
     the start of each is read. When the folder or a file couldn't be opened, all are looked at again at the next start; one
     that is no export, or is damaged, won't get better."""
-    if cfg.get_state(conn, OWN_NAMES_READ):
+    if cfg.get_state(conn, OWN_NAMES_READ) or id_key.trouble(conn) is not None:  # or one could be of someone you forgot
         return
     try:
         paths = sorted((inbox / "done").iterdir())
@@ -311,6 +314,9 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
         try:
             if (res := _take(path, inbox, c)) is not None:
                 results.append(res)
+        except id_key.CantTell as e:  # it waits with the ones after it, and is read from its start then
+            log.warning("%s waits in the inbox: %s", _called(path), e)
+            break
         except Exception as e:  # one entry never stops the ones after it
             log.error("%s in the inbox couldn't be handled: %s\n%s", _called(path), logs.what(e), logs.where(e))
     return results
@@ -393,6 +399,10 @@ def _main(stop: threading.Event) -> None:
         if schedules.pull_schedule(c) != schedule:  # changed on the settings page
             schedule, next_pull = schedules.pull_schedule(c), _next_pull(c, tz)
             log.info("pull schedule is now %s (next %s)", schedule, next_pull)
+        if _forgotten_cant_be_told(c):  # exports, a pull that was asked for and the nightly one wait until their key is back (#596)
+            _housekeep_photos(c)
+            _idle(int(c.get("import.inbox_poll_seconds") or 60))
+            continue
         if c.unread:  # exports, a pull that was asked for and the nightly one wait until it is corrected (#639, #640)
             _housekeep_photos(c)
             _idle(int(c.get("import.inbox_poll_seconds") or 60))
@@ -407,14 +417,21 @@ def _main(stop: threading.Event) -> None:
             log.error("the exports in done/ couldn't be read again: %s\n%s", logs.what(e), logs.where(e))
             with db.tx() as conn:  # not each round
                 who_sent.note(conn, done=who_sent.now(), failed=True)
-        if (requested := pull_requested()) is not None:
-            _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1])
+        if (requested := pull_requested()) is not None and not _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1]):
+            with db.tx() as conn:
+                cfg.set_state(conn, "telegram_pull_started_for", None)
         if next_pull and datetime.now(tz) >= next_pull:
-            if c.get("import.platforms.telegram.api_pull"):
-                _pull(c, "nightly Telegram API pull", "schedule")
-            next_pull = _next_pull(c, tz)
+            if not c.get("import.platforms.telegram.api_pull") or _pull(c, "nightly Telegram API pull", "schedule"):
+                next_pull = _next_pull(c, tz)
         _housekeep_photos(c)
         _idle(int(c.get("import.inbox_poll_seconds") or 60))
+
+
+def _forgotten_cant_be_told(c: cfg.Config) -> bool:
+    """Whether nothing may be imported, as tealeaves can't tell who you forgot (privacy/id_key.py). Looked at each round, so
+    that what waits goes on by itself once it can."""
+    with db.tx() as conn:
+        return id_key.note_paused(conn, int(c.get("import.inbox_poll_seconds") or 60)) is not None
 
 
 def _next_pull(c: cfg.Config, tz) -> datetime | None:
@@ -435,7 +452,8 @@ def _housekeep_photos(c: cfg.Config) -> None:
         log.error("profile picture housekeeping failed: %s\n%s", logs.what(e), logs.where(e))
 
 
-def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> None:
+def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> bool:
+    """Whether the pull is over, one way or another. Not when it can't be told who was forgotten: then it is still to come."""
     global _stopping
     if _stopping:  # a SIGTERM arrived during the inbox scan: don't start anything new
         raise SystemExit(0)
@@ -447,8 +465,12 @@ def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> None:
             raise SystemExit(0)
     except SystemExit:
         raise
+    except id_key.CantTell as e:
+        log.warning("%s waits: %s", what, e)
+        return False
     except Exception as e:
         log.error("Telegram API pull failed: %s\n%s", logs.what(e), logs.where(e))
+    return True
 
 
 def _on_sigterm(signum, frame) -> None:

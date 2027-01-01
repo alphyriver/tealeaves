@@ -1310,11 +1310,15 @@ class Config:
 def sync_yaml_to_settings(conn) -> None:
     """Mirror config.yaml into the settings table. Rows the web UI changed are left alone, and so are rows whose
     value is the same already, so a start with nothing changed writes nothing (#104)."""
+    from .privacy import id_key
     from .privacy.forget import hide_excluded
 
     flat = flatten(load_yaml())
     if "filters.exclude" in flat:  # the file can still list the chat of someone forgotten
-        flat["filters.exclude"] = hide_excluded(conn, flat["filters.exclude"])
+        if id_key.trouble(conn) is not None:  # nothing says which of them is: what is stored stays (#596)
+            del flat["filters.exclude"]
+        else:
+            flat["filters.exclude"] = hide_excluded(conn, flat["filters.exclude"])
     # Read first and upsert only what differs: an upsert that changes nothing still locks its row, which is a WAL
     # record of its own.
     have = dict(conn.execute("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(flat),)).fetchall())

@@ -20,8 +20,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
+from .. import chats as chat_store
 from .. import config as cfg, own_accounts, who_sent
-from ..privacy import own_names
+from ..privacy import id_key, own_names
 from ..privacy.forget import is_forgotten, suppression_key
 from .common import (ImportStats, ParsedChat, ParsedMessage, fail_import, finish_import, keep_guess, queue_post_import,
                      start_import, write_chats)
@@ -284,6 +285,7 @@ def parsed(path: Path, c: cfg.Config) -> list[ParsedChat]:
 
 
 def import_file(conn, path: Path, c: cfg.Config) -> dict:
+    id_key.check(conn)
     fh = file_sha256(path)
     dup = conn.execute(
         "SELECT id FROM imports WHERE file_hash = %s AND status = 'done' LIMIT 1", (fh,)
@@ -307,6 +309,8 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         said = account_id(data)
+        chat_store.hold_people(conn)  # so that nobody is forgotten between the two
+        id_key.check(conn)
         own_names.keep_from_export(conn, data.get("personal_information"), sure=said in own_accounts.sure_ids(conn, c))
         conn.commit()  # before write_chats, which waits for a Forget: that can wait for these names
         tz = cfg.tz(c)

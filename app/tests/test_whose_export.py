@@ -350,8 +350,6 @@ def test_a_yes_while_an_import_stores_a_chat_changes_nothing_and_says_so(conn, l
 
 def test_a_name_is_kept_only_after_a_forget_that_came_first(conn, load, tmp_path):
     """Their export is read while they are being forgotten: it waits, and then knows it."""
-    import psycopg
-
     from tealeaves.privacy import forget, own_names
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
@@ -361,7 +359,7 @@ def test_a_name_is_kept_only_after_a_forget_that_came_first(conn, load, tmp_path
     conn.commit()
 
     def read():
-        with psycopg.connect(os.environ["DATABASE_URL"]) as importer:
+        with db.connect() as importer:
             telegram_desktop.import_file(importer, path, c)
             imported.append(True)
     forget.forget(conn, pid)

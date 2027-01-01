@@ -62,7 +62,7 @@ def telegram(monkeypatch):
     from tealeaves import telegram_account
     from tealeaves.importers import telegram_api
 
-    monkeypatch.setattr(cfg, "read_secret", lambda name: "1")
+    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "1")
     monkeypatch.setattr(telegram_api, "load_session", lambda conn=None: "")
     monkeypatch.setattr(telegram_account, "logged_in_session", lambda conn: "session")
     return monkeypatch

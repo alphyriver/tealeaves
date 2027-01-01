@@ -20,6 +20,7 @@ from typing import Any, Callable, Protocol
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import chat_accounts, chats, config as cfg
+from .privacy import id_key
 from .privacy.forget import is_forgotten
 
 # How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Chats page;
@@ -296,11 +297,13 @@ def logged_in_session(conn) -> str | None:
     return decrypt(s["session_enc"]) if s.get("session_enc") else None
 
 
+@id_key.one_key()
 def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: int | None,
                   last_message_at: datetime | None, account: int | None = None) -> None:
     """account: whose list it is (handles.id), where that is known. Someone else can be signed in by now."""
     # A chat you deleted is listed without its title, and one with a forgotten person isn't listed: its id is theirs.
     chats.hold_people(conn)
+    id_key.check(conn)
     if kind in ("direct", "bot") and is_forgotten(conn, "telegram", f"user{pid}"):
         conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = %s AND kind IN ('direct', 'bot')", (pid,))
         return
@@ -378,6 +381,9 @@ def selection(conn) -> tuple[set[str], set[str]]:
     return {r[0] for r in rows if r[1]}, {r[0] for r in rows if r[2]}
 
 
+CANT_LIST = "The list can't be read now, because tealeaves can't tell who you forgot. The notice above says what to do."
+
+
 async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
     """Lists your chats from Telegram into telegram_dialogs. Messages are not fetched here."""
     from .importers import telegram_api
@@ -385,6 +391,8 @@ async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
     session = logged_in_session(conn)
     if not session:
         raise LoginError("Log in to Telegram first.")
+    if id_key.trouble(conn) is not None:  # the list would have those you forgot
+        raise LoginError(CANT_LIST)
     account = chat_accounts.signed_in(conn)
     client = client_factory(session)
     await client.connect()
@@ -400,6 +408,9 @@ async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
                                     getattr(ent, "participants_count", None), getattr(dialog, "date", None), account)
             conn.commit()
             n += 1
+    except id_key.CantTell as e:  # since this began
+        conn.rollback()
+        raise LoginError(CANT_LIST) from e
     finally:
         await client.disconnect()
     return n
