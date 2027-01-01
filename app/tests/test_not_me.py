@@ -373,8 +373,8 @@ def _odd(chat):
 
 def test_a_group_that_stood_back_for_theirs_counts_again(conn, load):  # noqa: F811
     """An export of one group doesn't say whose it is, so it didn't count beside the copy of the account that was you."""
-    load(_group(SAM, KAI, SAM, first=9))
     load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), _odd(_group(ROBIN, SAM, ROBIN, first=9))))
+    load(_group(SAM, KAI, SAM, first=9))
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     _join(conn, "user11")
     assert [c[1:4] for c in _chats(conn) if c[0] == "700"] == [("user33", "group", None), (None, "group", "other_account")]
@@ -420,10 +420,26 @@ def test_your_copy_of_a_group_that_was_left_out_can_be_uploaded_again(conn, load
     assert [_one(conn, status, load(yours)) for _ in range(2)] == ["done", "duplicate"]
     assert [c[1] for c in _chats(conn) if c[0] == str(GROUP)] == ["user33"]
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    assert "An export that came later can hold your own copy of Book club. It was left out while Robin Vale's counted" in page
+    assert "Your own copy of Book club isn't here: it was left out while Robin Vale's counted" in page
     _back(conn, "user33")
     assert _one(conn, status, load(yours)) == "done"
     assert [c[1:4:2] for c in _chats(conn) if c[0] == str(GROUP)] == [("user11", None), ("user33", "other_account")]
+
+
+def test_your_copy_of_a_group_from_before_can_be_uploaded_again(conn, load):  # noqa: F811
+    """It went when theirs came whole, as both have the same messages."""
+    load(YOURS)
+    conn.execute("UPDATE chats SET account = NULL, mixed = true")
+    conn.commit()
+    group = _group(SAM, ROBIN, KAI)
+    load(_full(ROBIN, {**group, "messages": [{**m, "id": m["id"] + 40} for m in group["messages"]]}))
+    _join(conn, "user33")
+    assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL") == 3
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert "Your own copy of Book club isn't here" in page
+    _back(conn, "user33")
+    assert _one(conn, "SELECT status FROM imports WHERE id = %s", load(YOURS)) == "done"
+    assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL") == 3
 
 
 def test_no_export_is_named_where_none_left_a_group_out(conn, load):  # noqa: F811
