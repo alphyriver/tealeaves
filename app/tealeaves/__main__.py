@@ -10,6 +10,7 @@
   telegram-login            log in for the Telegram API pull from a terminal (the web UI's Import page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   anonymiser-eval --archive measure it on your own chats, with your contacts' names standing in for unknown names
+  anonymiser-eval --by-language measure it on invented chats in several languages, with names in small letters apart (#8)
   names                     run the name-detection model service the anonymiser asks
   names-train               train the name-detection model on your archive, once (a one-off job, not the worker)
   model-bakeoff             summarise the same conversations with two local models, for the Checks page
@@ -257,6 +258,49 @@ def _name_detector(conn, c, kind: str):
 BUILTIN_SET_REGIONS = ("sg",)
 
 
+def _eval_by_language(a):
+    """#8: the invented chats of names_by_language.py. It prints the table and keeps nothing."""
+    from . import config as cfg
+    from . import db
+    from .llm import LLM
+    from .privacy import names, names_by_language
+    from .privacy.anonymiser import Anonymiser, PresidioUnavailable
+
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        own = c.data.setdefault("anonymiser", {})
+        own["llm_sweep"] = not a.no_sweep
+        own["regions"] = []  # the same for everyone who runs it
+        kind = _name_model_kind(c, a.name_model)
+        try:
+            rows = names_by_language.read(Path(a.file) if a.file else names_by_language.CHATS)
+            if kind == "gliner2":
+                detector = names_by_language.Gliner2Detector(a.model or names_by_language.GLINER_2,
+                                                             float(c.get("anonymiser.name_model.threshold") or 0.5),
+                                                             str(c.get("anonymiser.name_model.device") or "cpu"))
+            else:
+                if a.model:
+                    own.setdefault("name_model", {})["gliner_model"] = a.model
+                detector, _split, _model = _name_detector(conn, c, kind)
+            anon = Anonymiser(conn, c, llm=None if a.no_sweep else LLM(c, conn), name_detector=detector, saves=False)
+            counts, missed, seconds = names_by_language.measure(anon, rows, _left, sweep=not a.no_sweep)
+        except ImportError:
+            sys.exit(f"anonymiser-eval: {kind} isn't installed here")
+        except (names.NameModelUnavailable, PresidioUnavailable, ValueError) as e:
+            sys.exit(f"anonymiser-eval: stopped: {e}")
+        finally:
+            conn.rollback()
+    ran = ["Presidio" if c.get("anonymiser.presidio", True) else "no Presidio", "the capitalised words",
+           f"{detector.kind} {detector.name}" if detector else "no name finder",
+           "no model of your own" if a.no_sweep else "your own model"]
+    print(f"{names_by_language.table(counts, detector is not None)}\n\nWith {', '.join(ran)}. "
+          f"1,000 messages took {seconds:.0f} s, one after the other.")
+    for m in missed if a.missed else []:
+        print(f"  {m['lang']}: missed {m['name']!r} in {m['text']!r}")
+    total = sum(n["names"] for n in counts.values())
+    sys.exit(0 if not total or sum(n["caught"] for n in counts.values()) / total >= a.min else 1)
+
+
 def cmd_anonymiser_eval(a):
     """Recall = share of the labelled identifying strings that no longer appear after anonymising."""
     from . import config as cfg
@@ -265,6 +309,10 @@ def cmd_anonymiser_eval(a):
     from .privacy import gate, names, names_train
     from .privacy.anonymiser import Anonymiser, PresidioUnavailable
 
+    if a.by_language:
+        return _eval_by_language(a)
+    if a.model or a.missed or a.name_model == "gliner2":
+        sys.exit("anonymiser-eval: --model, --missed and gliner2 go with --by-language")
     if a.archive:
         with _stopping_cleanly(), db.connect() as conn:
             c = cfg.Config.load(conn)
@@ -958,9 +1006,13 @@ def main(argv=None):
     s.add_argument("--min", type=float, default=0.0, help="exit 1 if recall is below this (0 to 1)")
     s.add_argument("--archive", action="store_true",
                    help="measure on your own chats: contacts' first names stand in for unknown names, counts only")
+    s.add_argument("--by-language", action="store_true",
+                   help="measure on invented chats in eight languages, with the names in small letters apart (#8)")
+    s.add_argument("--model", help="with --by-language: another GLiNER or GLiNER 2 model, by its name on Hugging Face")
+    s.add_argument("--missed", action="store_true", help="with --by-language: also list the names that weren't caught")
     s.add_argument("-n", type=int, default=300, help="messages to check with --archive (default 300)")
-    s.add_argument("--name-model", choices=["service", "trained", "gliner", "none"],
-                   help="with --archive: the name-detection model to measure (#67): the names service (the default "
+    s.add_argument("--name-model", choices=["service", "trained", "gliner", "gliner2", "none"],
+                   help="with --archive or --by-language: the name-detection model to measure (#67): the names service (the default "
                         "when anonymiser.name_model.enabled is on), the trained weights or GLiNER loaded here, or none")
     s.add_argument("--no-wait", action="store_true",
                    help="with a model loaded here on the GPU: stop if the GPU queue isn't empty, instead of waiting")
