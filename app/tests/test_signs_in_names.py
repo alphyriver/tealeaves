@@ -86,6 +86,38 @@ def test_words_that_say_nothing_about_who_stay(conn, nobody, name, text):
     assert a.clean_text(f"ok {name}", False)[0] == f"ok {a.person_token(pid)}"
 
 
+@pytest.mark.parametrize("name,text,out", [
+    ("Chan 2", "chan 20 people", "[NAME] 20 people"), ("Tan_2", "ok tan 20, Tan 20", "ok [NAME] 20, [NAME] 20"), ("Jo_2", "jo-204", "[NAME]-204"),
+    ("Jo 2", "jo\n20", "[NAME]\n20"), ("2_Tan", "12 tan", "12 [NAME]"), ("Lim.Tan 2", "tan_24", "[NAME]_24"), ("Tan 2", "a tan 2, tan 20", "a {}, [NAME] 20"),
+])
+def test_a_surname_beside_a_longer_number_than_its_own(conn, nobody, name, text, out):
+    """In lower case too: with its own number it is the contact, and alone it has to have a capital."""
+    tok = nobody().person_token(_person(conn, name))
+    a = nobody()
+    assert a.known_left(text) and a.clean_text(text, False)[0] == out.format(tok)
+    assert not a.known_left(out.format(tok)) and an.composed(text).count("\n") == out.count("\n")
+
+
+@pytest.mark.parametrize("name", ["Will 2", "An 2", "May 2", "Tan 2", "2 Rose", "Chan Quorlen"])
+@pytest.mark.parametrize("text", ["we will 20 times", "an 20 minute walk", "a tan, tan 3, tan 300", "by may 21", "12 rose bushes", "chan 20", "call @tan_20"])
+def test_words_beside_a_number_stay(conn, nobody, name, text):
+    _person(conn, name)
+    a = nobody()
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+
+
+def test_a_find_that_is_written_like_a_stand_in(conn, nobody):
+    """A longer number is another one, and isn't taken apart."""
+    a = nobody()
+    for find in ("Person_1", "handle 2"):
+        a.token_for("person", find, "presidio")
+    a._names = None
+    text = "Person_12, person 10 and Handle_24"
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    cleaned = a.clean_text("Person_1, PERSON_1 and Person_12", False)[0]
+    assert cleaned.endswith(" and Person_12") and a.detokenise(cleaned) == "Person_1, Person_1 and Person_12"
+
+
 def test_a_contact_written_like_the_placeholder_holds_nothing_back():
     assert not name_left("an unknown user", ["unknown_user"]) and not name_left("Unknown User", ["unknown_user "])
     assert all(name_left(f"ask {form}", ["unknown_user"]) for form in ("unknown_user", "UNKNOWN-USER", "@unknown_user"))

@@ -227,6 +227,7 @@ _BETWEEN_WORDS = re.compile(f"(?<=[^{_ANY}])[{_ANY}]+(?=[^{_ANY}])")
 _SIGNS_AROUND = re.compile(f"([{_ANY}]*)(.*?)([{_ANY}]*)", re.DOTALL)
 _LOW_LINES = re.compile(f"(?<=[^{_ANY}])_+(?=[^{_ANY}])")
 _ON_A_LINE = re.compile(f"[^{_ANY}](?:[^\n]*[^{_ANY}])?")
+MOST_SIGNS = 20  # between a word and a number that are one name
 HIDDEN = "\xad"  # what signs_read() has for a sign that doesn't show
 _IN_A_WORD = re.compile(rf"(?<=\w){HIDDEN}+(?=\w)")
 # The dots that are written between two names without a space: "Rose.Hill", and the middle dots of Chinese and Japanese
@@ -456,6 +457,7 @@ _STAND_IN_WORD = rf"(?:(?:Person|Place|Org|Handle|Name)_[0-9]{{3,}}|Self){WORD_E
 LABELS = ("ADDRESS", "CODE", "DATE", "EMAIL", "ID", "NAME", "PHONE", "POSTCODE", "URL")
 TOKEN_RE = re.compile(WORD_START + _STAND_IN_WORD + rf"|\[(?:{'|'.join(LABELS)}|NAME_[0-9]+)\]")
 _NUMBERED_NAME = re.compile(r"\[NAME_\d+\]", re.IGNORECASE)
+_LIKE_NUMBERED = re.compile(rf"(?:person|place|org|handle|name)[{_ANY}]+[0-9]+", re.IGNORECASE)  # in a text that may say anything
 _NUMBERED = re.compile(r"(?:person|place|org|handle|name)_[0-9]{3,}", re.IGNORECASE)
 
 SG_TOWNS = {
@@ -1190,6 +1192,22 @@ def _capital_fits(text: str, s: int, e: int) -> bool:
     return first[:1].isupper() and first != "I" and not starts_sentence(text[max(0, s - 200):], min(s, 200))
 
 
+def _longer_number_fits(text: str, s: int, e: int, number: str, after: bool) -> bool:
+    """Whether text[s:e], a word of a name that has this number right after it (or before it), has a longer one there with that in
+    it: "tan" in "tan 20", of "Tan 2"."""
+    if after:
+        return re.compile(rf"[{_ANY}]{{1,{MOST_SIGNS}}}{number}\d").match(text, e) is not None
+    return re.search(rf"\d{number}[{_ANY}]{{1,{MOST_SIGNS}}}$", text[max(0, s - MOST_SIGNS - len(number) - 1):s]) is not None
+
+
+def _numbers_beside(name: str, surnames: set[str]) -> set[tuple[str, str, bool]]:
+    """(a word, the number beside it in a name, whether that comes after it) for each of its surnames that is no everyday word:
+    alone it is found only with a capital, and so nothing would say that "tan 20" has it in it."""
+    parts = name.split()
+    return {(w, n, after) for a, b in zip(parts, parts[1:]) for w, n, after in ((a, b, True), (b, a, False))
+            if w in surnames and re.fullmatch("[0-9]+", n) and not _a_word(w.lower())}
+
+
 def _starts_with_capital(text: str, s: int, e: int) -> bool:
     """Whether text[s:e] starts with a capital, or in a script that has none."""
     return not text[s].islower() and _short_name_fits(text, s, e)
@@ -1269,8 +1287,10 @@ class Anonymiser:
         self._as_saved: set[str] = set()  # saved finds that count only with the signs they were written with
         self._no_dots: set[str] = set()  # saved finds of everyday words, which are read with the dots that they have and no others
         self._joined: set[str] = set()  # saved finds of everyday words that count only with a sign in them that isn't a space
+        self._numbered: set[str] = set()  # saved finds such as "Person_1", which is none in "Person_12"
         self._parted: set[str] = set()  # saved finds that would be refused without the signs in them that don't show
         self._by_capitals: list[tuple[str, str, str, str]] = []  # words that are a name only by their capitals, as _surfaces
+        self._by_numbers: list[tuple[str, str, bool]] = []  # surnames in a name with a number (_numbers_beside)
         self._written: set[tuple[str, str]] = set()  # (a known name in lower case, its stand-in)
         self._need_capital: set[tuple[str, str]] = set()  # (part of a name you typed, Self), found only with a capital
         self._like_stand_ins: set[str] = set()  # known names, in lower case, with the form of a stand-in (#649)
@@ -1394,6 +1414,7 @@ class Anonymiser:
         names_too: set[str] = set()  # the names in entries that aren't usernames
         no_words: set[str] = set()   # those of them in which a _ or a - is no space all the same
         by_capitals: set[tuple[str, str, str, str]] = set()  # words such as "Do A", found only as _capital_fits says
+        numbers: set[tuple[str, str, bool]] = set()  # _numbers_beside
         made_up: set[tuple[str, str]] = set()  # (a form that no name is stored with, its stand-in)
         rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
         handles = self.conn.execute(
@@ -1436,6 +1457,7 @@ class Anonymiser:
             by_capitals.update((words, tok, "known", "person") for f in only_words if any(ch.isalpha() for ch in f)
                                for words in _with_capitals(f))
             exact.update(surnames)
+            numbers.update(_numbers_beside(name, surnames))
             if stored != name:  # "Lệ" has four characters with its accents apart: enough to be matched in any case
                 longer = {composed(f) for f in _name_parts(stored)[0]} - forms
                 # Two letters of Hangul or kana are too much of a piece of other words for that: only in a text like it.
@@ -1495,7 +1517,7 @@ class Anonymiser:
         saved: list[tuple[str, str, str, str]] = []
         no_spaces: set[str] = set()  # those of everyday words that were written with another sign than a - or a _
         with_spaces: set[str] = set()
-        self._as_saved, self._parted, self._no_dots = set(), set(), set()
+        self._as_saved, self._parted, self._no_dots, self._numbered = set(), set(), set(), set()
         unreadable = 0
 
         def add_find(value: str, tok: str, kind: str) -> None:
@@ -1505,6 +1527,8 @@ class Anonymiser:
             if refused_find(value, self.loc):
                 return
             read = as_stored(value)
+            if _LIKE_NUMBERED.fullmatch(read):
+                self._numbered |= {value, read}
             if read != value:
                 self._as_saved.add(value)
                 saved.append((value, tok, "saved", kind))
@@ -1546,6 +1570,7 @@ class Anonymiser:
         ordinary = {v for v, *_x in saved
                     if not re.search(_DOT, v) and all(w in STOPWORDS or ordinary_phrase(w) for w in words_of(v))}
         self._no_dots -= names_too
+        self._numbered -= names_too | usernames
         self._joined = {v for v in no_spaces - with_spaces - names_too
                         if any(re.search("[ \n]", run) is None for run in _BETWEEN_WORDS.findall(v))}
         self._as_one = (usernames | ordinary - self._joined) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
@@ -1556,7 +1581,7 @@ class Anonymiser:
         for surface, tok, src, kind in entries:
             out.append((self._finder(surface, tok), tok, src, kind))
         out += [(given_name_finder(g), tok, "known", "person") for g, tok in given]
-        self._by_capitals = sorted(by_capitals)
+        self._by_capitals, self._by_numbers = sorted(by_capitals), sorted(numbers)
         out += self._capital_finders()
         self._surfaces = entries + [(f, tok, "known", "person") for f, tok in in_apart]
         self._names_apart = None
@@ -1574,15 +1599,20 @@ class Anonymiser:
                              as_written=surface in self._as_saved, parted=surface in self._parted, dots=surface not in self._no_dots)
         if (surface, tok) in self._need_capital:
             return replace(finder, fits=_starts_with_capital)
+        if surface in self._numbered:
+            return replace(finder, fits=lambda text, _s, e: not _DIGIT.match(text, e))
         if surface in self._joined:
             fits = finder.fits
             return replace(finder, fits=lambda text, s, e: _is_joined(text, s, e) and (fits is None or fits(text, s, e)))
         return finder
 
     def _capital_finders(self) -> list[tuple[NameFinder, str, str, str]]:
-        """What finds the parts of a name that are only words such as "do" and "a", by their capitals."""
+        """What finds the parts of a name that are only words such as "do" and "a", by their capitals; and a surname in any case
+        where it has a longer number beside it than in the name."""
         return [(replace(name_finder(words, any_case=False), fits=_capital_fits), tok, src, kind)
-                for words, tok, src, kind in self._by_capitals]
+                for words, tok, src, kind in self._by_capitals] + [
+            (replace(name_finder(w), fits=functools.partial(_longer_number_fits, number=number, after=after)), "[NAME]", "known", "person")
+            for w, number, after in self._by_numbers]
 
     def _a_name(self, stand_in: re.Match) -> bool:
         """Whether this is one of the known names instead."""
