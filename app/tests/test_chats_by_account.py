@@ -1808,3 +1808,58 @@ def test_your_copy_doesnt_count_in_what_your_second_account_has_emptied(conn, lo
     _yes(conn, WORK)
     load(_full(ME, _club(ME, 10)))
     assert _counting(conn, CLUB) == ["one", "three", "two"]
+
+
+def test_a_pull_reads_what_someone_elses_kept_out_of_the_old_chat(conn, load, pull):
+    """Robin's took two numbers there. Once they are gone it looks like yours alone, with two missing."""
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 9)])
+    robins_too = _msgs((ROBIN, ARI), ["Robin's 5", "Robin's 6"], first=5, day=4)
+    load(_full(ME, _chat(ARI, [*yours[:4], *robins_too, *yours[6:]])))
+    _as_before(conn)
+    conn.execute("UPDATE chats SET pulled_to = 8")
+    load(_full(ROBIN, _chat(ARI, robins_too)))
+    pull(ME, {ARI: yours})
+    assert _counting(conn) == [m["text"] for m in yours]
+
+
+def test_no_shift_in_time_where_one_message_says_otherwise():
+    def pairs(*shifts):
+        return [chat_accounts.Pair(str(i), s, True, False, True, f"text {i}", 1 + i % 2, False) for i, s in enumerate(shifts)]
+    assert chat_accounts._zones(pairs(28800, 28800, 28800, 0), 2) == {0, 28800}
+    assert chat_accounts._zones(pairs(28800, 28800, 28800, 28840), 2) == {0}
+
+
+def test_one_of_an_album_stays_also_when_you_let_the_group_in_again(conn, load):
+    full = _alike(_msgs((ME, ROBIN), [f"m{i}" for i in range(1, 11)]), 4, 6, "ok")
+    load(_full(ME, mine, _chat(CLUB, full, "private_group")))
+    _as_before(conn)
+    load(_full(ME, _chat(CLUB, [m for m in full if m["id"] != 5], "private_group")))
+    cid = _chat_id(conn, ME, CLUB)
+    chats.keep_out_all(conn, [cid])
+    chats.let_in_all(conn, [cid])
+    conn.commit()
+    assert _in_group(conn) == 10
+
+
+def test_one_of_an_album_stays_where_the_others_number_was_taken(conn, load, before_accounts):
+    """Nothing says whether it is yours or the same as the other one, which came under another number."""
+    full = _alike(_msgs((ME, ROBIN), [f"m{i}" for i in range(1, 11)]), 4, 6, "ok")
+    before_accounts(lambda: load(_full(WORK, works, _chat(CLUB, _msgs((WORK,), ["from Work's copy"], first=6, day=5), "private_group"))))
+    before_accounts(lambda: load(_full(ME, mine, _chat(CLUB, full, "private_group"))))
+    load(_full(ME, _chat(CLUB, [m for m in full if m["id"] != 5], "private_group")))
+    assert _counting(conn, CLUB).count("ok") == 2
+
+
+def test_a_pull_reads_what_your_second_accounts_kept_out_of_the_old_chat(conn, load, pull, before_accounts):
+    """Nothing in it shows that two accounts are in there, as both are you."""
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 9)])
+    at_work = [dict(m, text=f"work {m['id']}", date_unixtime=str(int(m["date_unixtime"]) + 7), **{"from": NAMES[w], "from_id": f"user{w}"})
+               for m, w in zip(yours[4:6], (WORK, ARI))]
+    load(_full(WORK, _chat(KIM, _msgs((WORK, KIM), ["hi Kim"]))))
+    _yes(conn, WORK)
+    before_accounts(lambda: load(_full(WORK, _chat(ARI, at_work))))
+    before_accounts(lambda: load(_full(ME, _chat(ARI, yours))))
+    load(_full(ME, _chat(ARI, yours[:3])))
+    for _ in range(2):
+        pull(ME, {ARI: yours})
+    assert {m["text"] for m in yours} <= set(_counting(conn))
