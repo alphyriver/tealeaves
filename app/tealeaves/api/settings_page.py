@@ -103,6 +103,7 @@ SECTIONS = [
             "When jobs may ask a language model: summaries, ratings, topics, follow-ups and the questions you ask. Outside "
             "these hours they wait, which leaves the graphics card free. The hours can go over midnight.",
             [Field("analysis.llm_hours", "hours", "Hours for analysis")]),
+        Row("reminder", "Reminder", "A message that there are follow-ups to look at, to your phone or by email."),
         Row("backups", "Backups", "An encrypted copy of the whole database, every night, by the backup service."),
     ]),
     Section("analysis", "Analysis", "What the worker writes, and for whom.", [

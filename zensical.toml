@@ -54,6 +54,7 @@ nav = [
   ] },
   { "Running it" = [
     "guides/backups.md",
+    "guides/reminder.md",
     "guides/signing-in.md",
     "guides/reverse-proxy.md",
     "guides/dashboards.md",

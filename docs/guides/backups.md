@@ -153,7 +153,7 @@ Three keys are kept away from the backups. Each one is kept on its own and recov
 
 To recover it, set the copy as `PSEUDONYM_KEY` in `.env` on the new server before the first start, as in [On a new server](#on-a-new-server).
 
-**`session.key`** encrypts the Telegram login and the single sign-on client secret saved on the Settings page. Copy it once, the same way as `pseudonym.key`. If you lose it, nothing in the chats is lost: sign in to Telegram again on the Import page, and enter the client secret again in Settings.
+**`session.key`** encrypts the Telegram login, the single sign-on client secret saved on the Settings page and the address of the [reminder](reminder.md)'s service. Copy it once, the same way as `pseudonym.key`. If you lose it, nothing in the chats is lost: sign in to Telegram again on the Import page, and enter the client secret again in Settings, and the address on the reminder's page.
 
 ## The drill
 

@@ -23,6 +23,7 @@ import logging
 import os
 import shutil
 import signal
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,7 +31,7 @@ from pathlib import Path
 
 
 from . import config as cfg
-from . import db, logs, photos, schedules
+from . import db, logs, photos, reminder, schedules
 from .importers import export_archive, inbox as inbox_files, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
 from .privacy import own_names
@@ -313,6 +314,14 @@ def pull_requested() -> tuple[str, str] | None:
 
 
 def main() -> None:
+    stop = threading.Event()  # ends the reminder's thread with this one
+    try:
+        _main(stop)
+    finally:
+        stop.set()
+
+
+def _main(stop: threading.Event) -> None:
     db.wait_for_db()
     db.migrate()
     with db.tx() as conn:
@@ -327,6 +336,7 @@ def main() -> None:
         c = cfg.Config.load(conn)
         names_in_read_exports(conn, Path(c.get("import.inbox_dir") or "/data/inbox"))
     inbox_files.clear_extracted(Path(c.get("import.inbox_dir") or "/data/inbox"))
+    threading.Thread(target=reminder.run, args=(stop,), name="reminder", daemon=True).start()  # an import can take hours (#593)
     tz = cfg.tz(c)
     schedule, next_pull = schedules.pull_schedule(c), _next_pull(c, tz)
     log.info("importer up; inbox %s; API pull %s (next %s)", c.get("import.inbox_dir"),

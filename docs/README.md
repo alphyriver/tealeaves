@@ -54,6 +54,7 @@ and you can note what is still open. With a language model, it also writes summa
 | Page | What it covers |
 |---|---|
 | [Backups](guides/backups.md) | The nightly encrypted backup, restoring, a new server, keeping the keys |
+| [A reminder that comes to you](guides/reminder.md) | In your calendar, on your phone or by email |
 | [Signing in](guides/signing-in.md) | The built-in admin, single sign-on, getting back in |
 | [Behind a reverse proxy](guides/reverse-proxy.md) | HTTPS with nginx, Caddy or Traefik, for the web app and the MCP server |
 | [Dashboards](guides/dashboards.md) | Grafana and VictoriaMetrics, in the stack or your own |

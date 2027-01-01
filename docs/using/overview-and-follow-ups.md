@@ -81,7 +81,6 @@ person or in another app. Read the conversation before you act on one.
 
 ## What it can't do yet
 
-tealeaves sends no reminders itself. A date or a snooze changes only what the pages show, so you see it when you open the app, for
-example from the entry in your calendar.
+A date or a snooze sends nothing by itself. To be told when something is due, set up [a reminder](../guides/reminder.md).
 
 **Next:** [read a conversation](conversations.md), or see [everything with one person](person.md).
