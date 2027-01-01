@@ -3,7 +3,7 @@
 <p class="lede">Two ways to bring chats in: connect Telegram once for nightly pulls, or upload an export. Then <a href="/chats">choose which chats are pulled</a>.</p>
 {{ problems(unread) }}
 {% for y in doubted %}<div class="notice" role="status" data-key="doubt-{{ y.id }}"><p class="title">Is {{ y.called[0] }} also you?</p>
-<p>tealeaves took them for you from an export, before it knew you as {{ y.surely }}. Their messages count as yours.</p>
+<p>An export made them you, before tealeaves knew you as {{ y.surely }}.</p>
 {% if not (request.state.account and request.state.account.access == 'user') %}<div class="whose"><form method="post" action="/settings/account/me/{{ y.id }}" data-once><input type="hidden" name="back" value="import"><button>Yes, that's me too</button></form>
 <a class="button-link" href="/settings/account/not-me/{{ y.id }}">No, this isn't me</a></div>{% endif %}</div>{% endfor %}
 {% if asked %}<div id="whose">{% for q in asked %}<div class="notice" role="status" data-key="whose-{{ q.id }}"><p class="title">Is {{ q.name }} also you?</p>
@@ -74,7 +74,7 @@ TELEGRAM_API_HASH=your api_hash</pre></div></li>
 
 <h2 id="upload">Upload an export</h2>
 {% set q = request.query_params %}{% set ue = q.get('upload_error') %}{% set dup = q.get('duplicate') %}
-{% if q.get('read_again') %}<p class="ok">This export was imported before, so nothing of it is added. The importer reads it again {{ 'once the setting above is corrected' if unread else 'within a minute' }} for one thing: which account sent your messages from before tealeaves 0.14.0. <a href="/settings/account#yours">See Settings, Account</a></p>{% endif %}
+{% if q.get('read_again') %}<p class="ok">This export was imported before, so nothing is added. It is read again {{ 'once the setting above is corrected' if unread else 'within a minute' }}, to see which account sent your older messages. <a href="/settings/account#yours">See Settings, Account</a></p>{% endif %}
 {% if q.get('uploaded') %}<p class="ok">Export saved. The importer picks it up {{ 'once the setting above is corrected' if unread else 'within a minute' }}. <a href="/chats#imports">See the latest imports</a></p>{% endif %}
 {% if ue %}<div class="notice bad-notice" role="alert"><p class="title">{{ "That zip can't be opened." if ue == 'bad_zip' else "An import is storing a long chat right now." if ue == 'busy' else "That file isn't a Telegram export." }}</p>
 <p>{% if ue == 'bad_zip' %}It may be cut short or damaged. Make the zip again, or upload the export's result.json on its own.{% elif ue == 'busy' %}This export was already imported, and your name couldn't be read from it now. Upload it again in a few minutes.{% else %}Upload the result.json from a Telegram Desktop export, the whole export folder as a .zip, or its messages.html.{% endif %}</p>

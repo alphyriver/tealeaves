@@ -121,7 +121,7 @@ def test_someone_taken_back_before_the_exports_were_read_gives_the_rest_back_too
     assert _all(conn) == before
     assert "You said that you aren't Robin Vale, but" in _text("/settings/account") and "Give them back" in _text("/settings/account")
     page = _text(f"/settings/account/not-me/{handle}")
-    assert "You said already that you aren't Robin Vale" in page and "The picture kept as yours" not in page
+    assert "An export told that older messages are Robin Vale's too" in page and "The picture kept as yours" not in page
     people = _one(conn, "SELECT count(*) FROM persons")
     _back(conn, "user33")
     assert _one(conn, "SELECT count(*) FROM persons") == people
@@ -164,8 +164,8 @@ def test_the_page_says_which_older_chats_go_on_counting(conn, load, done):  # no
     done(_full(ROBIN, newest, _chat(OLD_SAM, [OLD_SAM] * 2)))
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     _back(conn, "user33")
-    assert "The chat with Ari Stone goes on counting, as nothing says which account sent some of the messages" in page
-    assert "1 older chat in which only the other side wrote goes on counting" in page
+    assert "The chat with Ari Stone, as nothing says who sent some of the messages" in page
+    assert "1 older chat in which only the other side wrote. Delete" in page
 
 
 def test_a_second_account_of_yours_loses_nothing_while_the_question_is_open(conn, load, done):  # noqa: F811
@@ -256,7 +256,7 @@ def test_a_group_goes_on_counting_as_nothing_tells_whether_you_are_in_it(conn, l
     before = _all(conn)
     done(theirs)
     assert _all(conn) == before
-    assert "The group Quill Club goes on counting" in _text(f"/settings/account/not-me/{_handle(conn, uid)[0]}")
+    assert "The group Quill Club. If you aren't in it" in _text(f"/settings/account/not-me/{_handle(conn, uid)[0]}")
     _back(conn, uid)
     counts = "SELECT count(*) FROM chats WHERE title = 'Quill Club' AND skipped_reason IS NULL"
     assert _one(conn, counts) == 1
@@ -348,7 +348,7 @@ def test_the_import_page_takes_the_same_file_again_for_it(conn, load, done, wrap
     assert "duplicate=" in post()
     _older(conn)
     assert "read_again=1" in (to := post())
-    assert "which account sent your messages from before" in _text(to.partition("#")[0])
+    assert "which account sent your older messages" in _text(to.partition("#")[0])
     monkeypatch.setattr(svc.time, "sleep", lambda s: None)
     (done.folder.parent / "failed").mkdir()
     assert [r["status"] for r in svc.scan_inbox(cfg.Config.load(conn))] == ["read again"]
@@ -405,7 +405,7 @@ def test_the_page_says_how_far_it_is(conn, load, done, monkeypatch):  # noqa: F8
     load(YOURS)
     _older(conn)
     here = f"/settings/account/not-me/{_handle(conn, 'user11')[0]}"
-    assert "The exports do. Reading them again finds it out" in _text(here)
+    assert "Reading the exports again finds it out" in _text(here)
     r = _web().post("/settings/account/who-sent", data={"back": str(_handle(conn, "user11")[0])}, follow_redirects=False)
     assert r.headers["location"] == here
     asked = who_sent.state(conn)
@@ -416,7 +416,7 @@ def test_the_page_says_how_far_it_is(conn, load, done, monkeypatch):  # noqa: F8
     (done.folder / "notes.txt").write_text("x")
     done(_full(SAM, _chat(KAI, [SAM, KAI])), press=False)
     page = _text(here)
-    assert "were read again today at" in page and "1 of the 2 files couldn't be read" in page and "can be uploaded again on Import" in page
+    assert "were read again today at" in page and "1 of the 2 files couldn't be read" in page and "You can upload an export again on Import" in page
     for f in done.folder.iterdir():
         f.unlink()
     done()
