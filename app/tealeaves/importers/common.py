@@ -207,12 +207,14 @@ class PersonResolver:
             return self.cache[platform_user_id]
         if platform_user_id == self.me_platform_id:
             return self.me_person_id
-        # A forgotten person keeps a hashed handle, so their id maps to the tombstone. An id that is yours beside that is one
-        # you gave yourself, and counts; a name from an HTML export never is (telegram_html._owner)
+        # A forgotten person keeps a hashed handle, so their id maps to the tombstone, also where they came back while its key was gone
+        # (#596). An id that is yours beside that is one you gave yourself, and counts; a name from an HTML export never is
+        # (telegram_html._owner)
         row = self.conn.execute(
-            "SELECT person_id FROM handles WHERE platform = %s AND platform_user_id = ANY(%s) ORDER BY (platform_user_id = %s) = %s LIMIT 1",
-            (self.platform, [platform_user_id, suppression_key(self.platform, platform_user_id)], platform_user_id,
-             platform_user_id.startswith("name:"))).fetchone()
+            """SELECT person_id FROM handles WHERE platform = %(w)s AND platform_user_id = ANY(%(i)s)
+               ORDER BY platform_user_id = %(u)s AND (person_id <> %(me)s OR %(n)s) LIMIT 1""",
+            {"w": self.platform, "i": [platform_user_id, suppression_key(self.platform, platform_user_id)], "u": platform_user_id,
+             "me": self.me_person_id, "n": platform_user_id.startswith("name:")}).fetchone()
         if row:
             self.cache[platform_user_id] = row[0]
             return row[0]

@@ -22,6 +22,7 @@ from tealeaves.privacy import forget, id_key
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
+LONGER = (*GROUP[:3], [*GROUP[3], (ANA, "Ana Vell"), (BEN, "Ben Orlo")])   # the group, exported later
 KEYED = re.compile(r"forgotten:[0-9a-f]{12}:[0-9a-f]{64}")
 
 
@@ -917,6 +918,38 @@ def test_who_came_back_can_be_forgotten_again_with_the_earlier_key(conn, tmp_pat
     _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
     _nobody_is_back(conn, times=2)
     assert _one(conn, "SELECT count(*) FROM handles WHERE platform_user_id LIKE 'forgotten:%%'") == 1
+
+
+def test_who_came_back_gets_no_new_messages_once_the_earlier_key_is_back(conn, tmp_path, keys, monkeypatch, capsys):
+    """Their group messages too: what the docs say of people you forgot holds again. Everyone else's are added."""
+    right = keys()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    keys()
+    _gone(monkeypatch, capsys, "the key is gone")
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    keys(right)
+    db.migrate()
+
+    def by(name):
+        return _one(conn, "SELECT count(*) FROM messages m JOIN persons p ON p.id = m.sender_person_id WHERE p.display_name = %s", name)
+    ana, ben = by("Ana Vell"), by("Ben Orlo")
+    assert ana and ben
+    _import(conn, _export(tmp_path, ONE_TO_ONE, LONGER))
+    assert by("Ana Vell") == ana and by("Ben Orlo") == ben + 1
+
+
+@pytest.mark.parametrize("why, says", [(id_key.NO_KEY, "take the new one"), (id_key.OTHER_KEY, "restart importer")])
+def test_the_command_says_what_the_importer_waits_for(conn, tmp_path, keys, monkeypatch, capsys, why, says):
+    """With an older compose file the importer has no key, and this command does."""
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    right = (keys.folder / "pseudonym.key").read_text()
+    keys(None if why == id_key.NO_KEY else "")
+    assert id_key.note_paused(conn).why == why
+    conn.commit()
+    keys(right)
+    assert says in _gone(monkeypatch, capsys, "the key is gone") and cfg.get_state(conn, id_key.GIVEN_UP) is None
 
 
 def test_an_id_in_config_yaml_isnt_written_back_by_it(conn, tmp_path, keys, monkeypatch, capsys):

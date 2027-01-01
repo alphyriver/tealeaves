@@ -898,8 +898,13 @@ def cmd_forgotten_key(a):
 
     db.migrate()
     with db.connect() as conn:
-        t, told = id_key.trouble(conn), id_key.waits_for(conn)
+        t, told, said = id_key.trouble(conn), id_key.waits_for(conn), id_key.for_pages(conn)
         conn.commit()
+        if t is None and said:  # the import service alone: it has no key, or an earlier one
+            raise SystemExit("Nothing is lost, but the import service " + (
+                "can't read pseudonym.key, so imports wait. Its compose file is from before 0.14.0: take the new one, as docs/install/updating.md says "
+                "(docs/install/older-installs.md with app/docker-compose.yml), and run docker compose up -d." if said["why"] == id_key.NO_KEY
+                else "still has an earlier pseudonym.key, so imports wait. Run docker compose restart importer."))
         if t is None:
             return print("Nothing to do: no import waits for an earlier key.")
         if t.why == id_key.NO_KEY:
