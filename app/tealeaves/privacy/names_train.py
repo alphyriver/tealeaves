@@ -139,6 +139,8 @@ def person_forms(display: str | None, nicknames, usernames, forgotten: bool = Fa
 def name_forms(conn) -> dict[str, set[int]]:
     """Each name the archive knows, lower-cased, with the people it belongs to (person_forms). Forgotten people are
     left out: their names are gone. Someone known only by the title of a chat you keep out is there by the chat's id, below 0."""
+    from .. import people_merge  # here: it reads the anonymiser while it loads
+
     people: dict[int, list] = {-chat_id: [title, None, []] for chat_id, title in an.unlinked_titles(conn)}
     for pid, display, nicks in conn.execute(
             "SELECT id, display_name, nicknames FROM persons WHERE forgotten_at IS NULL"):
@@ -150,6 +152,9 @@ def name_forms(conn) -> dict[str, set[int]]:
     forms: dict[str, set[int]] = defaultdict(set)
     for pid, (display, nicks, usernames) in people.items():
         for f in person_forms(display, nicks, usernames):
+            forms[f].add(pid)
+    for pid, name in people_merge.other_names(conn):  # what someone was called before they were merged
+        for f in person_forms(name, None, None):
             forms[f].add(pid)
     for pid, kind, value in own_names.of_others(conn):  # an export's account that is someone else's here (#550)
         for f in person_forms(value, None, None) if kind == "name" else person_forms(None, None, [value]):

@@ -1403,6 +1403,7 @@ class Anonymiser:
         """(what finds it, stand-in, source, kind) for every name the app knows, longest first."""
         if self._names is not None:
             return self._names
+        from .. import people_merge
         from ..db import me_person_id, name_gone, unnamed
 
         me = me_person_id(self.conn)
@@ -1484,6 +1485,10 @@ class Anonymiser:
             nicknames = {as_stored(composed(n)) for n in nicks or [] if n and not n.lower().startswith("unknown ")} - {""}
             entries += [(n, tok) for n in nicknames]
             names_too.update(nicknames)
+        # Both names of someone who was merged are theirs, and so are the parts of both. After everyone's names of today, so that one
+        # somebody else has stays theirs
+        for pid, name in people_merge.other_names(self.conn):
+            add(name, tokens[pid])
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         mine = [n for n in (as_stored(composed(n or "")).strip() for n in self.c.get("me.names") or []) if n]
         entries += [(n, SELF_TOKEN) for n in mine]
