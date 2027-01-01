@@ -50,7 +50,8 @@ def items(conn, c) -> list[Item]:
         _key("pseudonym.key", "The key to the stand-ins", older,
              "It turns the stand-ins used so far, such as Person_001, back into names. Without it your chats still "
              "read as before, but those stand-ins can't be turned back, and nothing goes to an outside model or a "
-             "connected app while the names found so far can't be read.")]
+             "connected app while the names found so far can't be read. If you forgot anyone, nothing is imported either, "
+             "as nobody you forgot can be recognised.")]
     saved = [x for x, there in (("the Telegram login", tg.state(tg.DbStore(conn)) == "logged_in"),
                                 ("the single sign-on secret", _saved_sign_on(conn))) if there]
     if saved:

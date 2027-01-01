@@ -52,7 +52,7 @@ the same line in `.env`, so take that line out first. By hand, a second file out
 docker compose --env-file .env --env-file /path/to/keys.env up -d
 ```
 
-Set `ADMIN_PASSWORD`, and copies of `PSEUDONYM_KEY` and `SESSION_KEY`, among the keys, and a new server comes up with the same
+[Keeping the keys](../guides/backups.md#keeping-the-keys) says which of them need a copy of their own. Set `ADMIN_PASSWORD`, and copies of `PSEUDONYM_KEY` and `SESSION_KEY`, among the keys, and a new server comes up with the same
 sign-in and can read a restored backup.
 
 ## When a value can't be read

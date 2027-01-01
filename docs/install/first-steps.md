@@ -15,7 +15,7 @@ step is only here. Status says at any time which parts are ready, and what the o
     ```
 
     You should see one line of 44 characters. Keep it apart from the backups, for example in your password manager.
-    [Keeping the keys](../guides/backups.md#keeping-the-keys) has the other two.
+    [Keeping the keys](../guides/backups.md#keeping-the-keys) has a list of what else to keep.
 
 2. **Turn on backups** before you bring in everything. Each night's backup is recorded as failed until it has a public key to
     encrypt to: [backups](../guides/backups.md#setting-it-up) makes one and takes the first copy. Status then shows when the last
