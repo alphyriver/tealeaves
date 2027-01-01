@@ -6,7 +6,12 @@
 #   python app/tools/security_exceptions.py check     # what CI runs first
 
 # pip-audit, over the locked Python packages (app/requirements/*.txt). id: the advisory (GHSA-..., PYSEC-..., CVE-...).
-pip_audit: []
+pip_audit:
+  - id: CVE-2026-137940
+    reason: >-
+      A crafted TIFF can crash a program that divides whole numbers with Pillow's ImageMath. Pillow is used only in CI, for the
+      pictures of the app's own pages, and nothing calls ImageMath. Every version has it, and older ones have more.
+    review_by: 2027-01-31
 
 # Trivy, over the built images. id: the vulnerability; optional paths limit it to files in the image.
 trivy: []
