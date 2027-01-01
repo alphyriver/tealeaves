@@ -357,7 +357,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         other = pc.counterpart_platform_id if pc.kind == "direct" else None
         whose = _whose(conn, resolver, pc, me_pid, known)
         reason = gone(conn, platform, pc, whose, me_pid)
-        later: list[int] = []  # chats that get another id, at the end
+        later = chat_accounts.Later()
         if reason is None:
             place = chat_accounts.place(conn, platform, pc.platform_chat_id, pc.kind, pc.shared_numbers, whose, me_pid,
                                         sent := said(pc.messages, resolver.known), pc.apart, bare=not pc.messages, later=later)
@@ -380,7 +380,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             for m in pc.messages:
                 stats.saw(m.sent_at)
             total.add(stats)
-            chat_accounts.swap_ids(conn, later, None, None)
+            _end(conn, import_id, total, later)
             conn.commit()
             continue
         skipped, chat_id = reason, None
@@ -395,7 +395,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         if skipped:
             total.skip(pc.platform_chat_id, skipped)
             log.info("skipping a chat (%s): %s", pc.kind, skipped)
-            chat_accounts.swap_ids(conn, later, place.takes_id if chat_id else None, chat_id)
+            _end(conn, import_id, total, later, chat_id, place.takes_id if chat_id else None)
             conn.commit()
             continue
         if other and counterpart is None:
@@ -479,12 +479,12 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                       OR chat_members.first_seen IS NULL OR chat_members.last_seen IS NULL""",
                 (chat_id, pid, first, last),
             )
-        left, here = chat_accounts.take_out(conn, chat_id, added + edited)
+        left, here = _end(conn, import_id, total, later, chat_id, place.takes_id, added + edited)
         stats.messages_new -= len(here & set(added))  # they were in a chat from before
         stats.changed_chat_ids.update(others, left)
         if reason is not None:  # it counts no more: all that was read of it has to change
             total.recounted.update(left)
-        for cid in {*others, *left}:
+        for cid in others:
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, cid))
         if changed:
             # In the same transaction as the messages, so an import stopped after this commit still knows the chat
@@ -492,12 +492,20 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (import_id, chat_id))
         _keep_asked(conn, import_id, resolver.asked, total)
-        chat_accounts.swap_ids(conn, later, place.takes_id, chat_id)
         conn.commit()
         stats.new_people = set(resolver.added)
         total.add(stats)
     total.new_people |= resolver.added
     return total
+
+
+def _end(conn, import_id: int, total: ImportStats, later: chat_accounts.Later, *chat) -> tuple[set[int], set[str]]:
+    """chat_accounts.at_the_end, and note what changed by it, as for an import that is stopped."""
+    left, counted, here = chat_accounts.at_the_end(conn, later, *(chat or (None, None)))
+    total.recounted.update(counted)
+    for cid in left:
+        conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, cid))
+    return left, here
 
 
 def said(messages: list[ParsedMessage], known) -> chat_accounts.Sent:

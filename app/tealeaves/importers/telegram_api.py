@@ -307,17 +307,18 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                     try:
                         async for m in client.iter_messages(ent, min_id=min_id, reverse=True, limit=None,
                                                             wait_time=1):
-                            page.append(_msg(m))
-                            if page[-1].sender_platform_id and getattr(m, "sender", None) is not None:
-                                seen.setdefault(page[-1].sender_platform_id, m.sender)
-                            if len(page) >= 100:
+                            got = _msg(m)
+                            if len(page) >= 100 and got.sent_at != page[-1].sent_at:  # an album isn't cut (chat_accounts._copies)
                                 _write_page(conn, base, page, me_id, iid, c, total)
                                 min_id = int(page[-1].platform_message_id)
                                 page = []
+                            page.append(got)
+                            if page[-1].sender_platform_id and getattr(m, "sender", None) is not None:
+                                seen.setdefault(page[-1].sender_platform_id, m.sender)
                         break
                     except FloodWaitError as e:
                         log.warning("FloodWait %ss on a chat (%s); sleeping", e.seconds, kind)
-                        if page:
+                        if page := _in_hand(conn, base, page):
                             _write_page(conn, base, page, me_id, iid, c, total)
                             min_id = int(page[-1].platform_message_id)
                             page = []
@@ -339,7 +340,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     except asyncio.CancelledError:
         log.warning("Telegram pull stopped for a restart; keeping what it fetched")
         conn.rollback()
-        if page and base is not None:
+        if base is not None and (page := _in_hand(conn, base, page)):
             _write_page(conn, base, page, me_id, iid, c, total)
         _progress_end(conn, iid, max(done - 1, 0))
         finish_import(conn, iid, total, "failed", STOPPED)
@@ -508,6 +509,14 @@ def _cancel_on_sigterm():
         loop.remove_signal_handler(signal.SIGTERM)
         signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
     return restore
+
+
+def _in_hand(conn, base: ParsedChat, page: list[ParsedMessage]) -> list[ParsedMessage]:
+    """What is stored of a page that ends early. Beside a small group from before, not the messages of its last second, as the rest
+    of an album can follow (chat_accounts._copies). They are read again."""
+    if base.kind != "group" or not chat_accounts.has_left(conn, "telegram", base.platform_chat_id):
+        return page
+    return [m for m in page if m.sent_at != page[-1].sent_at]
 
 
 def _write_page(conn, base: ParsedChat, page, me_id, iid, c, total: ImportStats) -> None:

@@ -28,7 +28,7 @@
 {% if r.off %}{{ n(r.off, 'more chat') if r.found else n(r.off, 'chat') }} in your Telegram list {{ "isn't" if r.off == 1 else "aren't" }} switched on, so nothing was asked for. <a href="/chats?show=no">Choose what to pull</a>{% endif %}</p>
 {% if r.someone_elses %}<p class="prose" data-key="someone-elses">{{ n(r.someone_elses, 'of them is', 'of them are') }} from an account that isn't yours, as far as tealeaves knows. {{ 'It is' if r.someone_elses == 1 else 'They are' }} on <a href="/chats?show=left">Chats</a>, but nothing counts or reads {{ 'it' if r.someone_elses == 1 else 'them' }}{{ ' unless you say below that the account is yours' if asked and asked.answer != 'yes' }}.{% if not asked %} Is it your own? Then connect Telegram and pull, or upload an export with <b>Account information</b> ticked.{% endif %}</p>{% endif %}
 {% if r.unsure %}<p class="prose" data-key="unsure">Nothing says whose account {{ n(r.unsure, 'of them is', 'of them are') }} from, so {{ 'its' if r.unsure == 1 else 'their' }} messages went into the chat that was here. A later import can move them out.</p>{% endif %}
-{% if r.beside %}<p class="prose" data-key="beside">{{ n(r.beside, 'of them has', 'of them have') }} older messages here that {{ "Telegram doesn't have any more" if pull else "aren't in this export" }}. They stay in a chat of their own, and both count.</p>{% endif %}
+{% if r.beside %}<p class="prose" data-key="beside">{{ n(r.beside, 'of them has', 'of them have') }} older messages here that {% if pull %}Telegram doesn't have any more{% else %}aren't in this export{% endif %}. They stay in a chat of their own, and both count.</p>{% endif %}
 </section>{% endif %}
 
 <section data-key="messages">

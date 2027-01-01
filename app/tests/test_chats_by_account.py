@@ -2103,13 +2103,7 @@ def test_an_import_that_gives_your_chat_its_id_waits_for_nobody_in_a_circle(conn
     """Another import adds someone whom this one meets too, and ends with the index of words."""
     load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ROBIN, ARI), ["Robin's 50"], first=50, day=2)])))
     _as_before(conn)
-
-    def adds_kim(o):
-        chats.hold_people(o)
-        pid = o.execute("INSERT INTO persons (display_name) VALUES ('Kim Sato') RETURNING id").fetchone()[0]
-        o.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (pid, f"user{KIM}"))
-        chats.hold_words(o)
-    _beside(conn, monkeypatch, "move_out", adds_kim, lambda: load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((KIM,), ["hi"], first=60, day=3)]))))
+    _beside(conn, monkeypatch, "move_out", _adds_kim, lambda: load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((KIM,), ["hi"], first=60, day=3)]))))
     assert _one(conn, "SELECT h.platform_user_id FROM chats ch JOIN handles h ON h.id = ch.account WHERE ch.platform_chat_id = %s", str(ARI)) == f"user{ME}"
 
 
@@ -2122,14 +2116,143 @@ def test_the_size_of_someone_elses_group_says_nothing_about_what_is_left_of_your
     assert _counting(conn, CLUB) == sorted(words)
 
 
-def test_the_update_notes_whose_the_last_pull_was(conn, load, pull):
-    """Else the first pull after it would read every large group from the start."""
-    large = _large([f"m{i}" for i in range(1, 21)], (KIM, ARI))["messages"]
-    _signed_in(conn, ME)
-    pull(ME, {LARGE: large})
+def _updates(conn):
+    """As migration 066 leaves it."""
     conn.execute("UPDATE chats SET account = NULL, pulled_to = NULL, mixed = true, shared_numbers = false")
     conn.execute("DELETE FROM settings WHERE key = 'state.telegram_pulled_as'")
     sql = (Path(db.__file__).parent / "migrations" / "066_chats_by_account.sql").read_text()
     conn.execute(sql[sql.index("INSERT INTO settings"):sql.index("-- The stored chat that Telegram")])
     conn.commit()
+
+
+def test_the_update_notes_whose_the_last_pull_was(conn, load, pull):
+    """Else the first pull after it would read every large group from the start."""
+    large = _large([f"m{i}" for i in range(1, 21)], (KIM, ARI))["messages"]
+    _signed_in(conn, ME)
+    conn.execute("UPDATE telegram_account SET logged_in_at = %s", (START,))
+    pull(ME, {LARGE: large})
+    _updates(conn)
     assert pull(ME, {LARGE: large})[1] == {LARGE: 20}
+
+
+@pytest.mark.parametrize("cut", ["at the page's end", "by a wait", "not at all"])
+def test_an_album_isnt_cut_while_nothing_says_how_many_there_were(conn, load, before_accounts, pull, monkeypatch, cut):
+    """Pictures 100 to 102. You deleted the second in Telegram, and the only copy of it has another account's number. A page has 100."""
+    from tealeaves.importers import telegram_api
+    at = 99 if cut == "at the page's end" else 50
+    full = _album(_msgs((ME, ROBIN), [f"m{i}" for i in range(1, 131)]), at, n=3)
+    before_accounts(lambda: load(_full(ROBIN, robins, _chat(CLUB, [dict(full[at + 1], id=5000)], "private_group"))))
+    load(_full(ME, mine))
+    if cut == "by a wait":
+        from telethon.errors import FloodWaitError
+        waited, message = [], telegram_api._msg
+
+        def waits(m):
+            if m.id == at + 3 and not waited:
+                waited.append(m.id)
+                raise FloodWaitError(request=None, capture=0)
+            return message(m)
+        monkeypatch.setattr(telegram_api, "_msg", waits)
+    pull(ME, {CLUB: [m for m in full if m["id"] != at + 2]})
+    assert _one(conn, """SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+                         WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL AND m.body IS NULL""") == 3
+
+
+def _adds_kim(o):
+    """Another import adds someone, and ends with the index of words."""
+    chats.hold_people(o)
+    pid = o.execute("INSERT INTO persons (display_name) VALUES ('Kim Sato') RETURNING id").fetchone()[0]
+    o.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (pid, f"user{KIM}"))
+    chats.hold_words(o)
+
+
+def test_an_import_whose_chat_counts_from_now_on_waits_for_nobody_in_a_circle(conn, load, monkeypatch):
+    """What the other chats from before have of it is taken out at its end, as that takes the index of words."""
+    club = _chat(CLUB, _msgs((ME, ROBIN, ARI), ["one", "two", "three", "four", "five"], first=10), "private_group")
+    load(_full(ME, mine, club | {"messages": club["messages"][:3]}))
+    _as_before(conn)
+    load(club | {"messages": club["messages"][3:]})
+    load(club | {"n": 2})
+    yours = club | {"messages": club["messages"] + _msgs((KIM,), ["hi"], first=60, day=3)}
+    _beside(conn, monkeypatch, "move_out", _adds_kim, lambda: load(_full(ME, yours)))
+    assert _counting(conn, CLUB) == sorted(["one", "two", "three", "four", "five", "hi"])
+
+
+def _second_of_yours(conn, load, messages):
+    """A group from before, your copy of it without the last one, and your second account's with other numbers."""
+    load(_full(WORK, _chat(KIM, _msgs((WORK, KIM), ["hi Kim"]))))
+    load(_full(ME, mine, _chat(CLUB, messages, "private_group")))
+    conn.execute("UPDATE chats SET account = NULL, mixed = true WHERE platform_chat_id = %s", (str(CLUB),))
+    conn.commit()
+    load(_full(ME, _chat(CLUB, messages[:-1], "private_group")))
+
+
+def test_one_that_stayed_isnt_taken_after_your_other_copy_goes(conn, load):
+    full = _alike(_msgs((ME, ROBIN), [f"m{i}" for i in range(1, 51)]), 4, 50, "ok")
+    full = [m for m in full if m["id"] in (1, 2, 3, 5, 45)]
+    _second_of_yours(conn, load, full)
+    load(_full(WORK, _chat(CLUB, [dict(m, id=m["id"] + 900) for m in full[:3]], "private_group")))
+    _yes(conn, WORK)
+    yours, works_ = _chat_id(conn, ME, CLUB), _chat_id(conn, WORK, CLUB)
+    for choose, cid in ((chats.keep_out_all, yours), (chats.keep_out_all, works_), (chats.let_in_all, works_), (chats.let_in_all, yours)):
+        choose(conn, [cid])
+        conn.commit()
+    chats.delete(conn, works_, keep_out=False)
+    conn.commit()
+    assert _counting(conn, CLUB).count("ok") == 2
+
+
+@pytest.mark.parametrize("how", ["allowed again", "its size"])
+def test_a_copy_that_begins_to_count_leaves_nothing_twice(conn, load, client, how):
+    words = ["one", "three", "two"]
+    _second_of_yours(conn, load, [_club(ME, 10, words=words)["messages"][i] for i in (0, 1, 2)])
+    load(_full(WORK, _club(WORK, 500, words=words)))
+    yours, works_ = _chat_id(conn, ME, CLUB), _chat_id(conn, WORK, CLUB)
+    if how == "its size":
+        client.post(f"/chats/{works_}/confirm-size", data={"members": 900})
+    _yes(conn, WORK)
+    chats.keep_out_all(conn, [yours])
+    if how == "allowed again":
+        chats.keep_out_all(conn, [works_])
+        chats.let_in_all(conn, [works_])
+    conn.commit()
+    if how == "its size":
+        client.post(f"/chats/{works_}/confirm-size", data={"members": 9})
+    assert _counting(conn, CLUB) == words
+
+
+def test_a_deleted_html_group_doesnt_stop_another_one_with_its_title(conn, load_html):
+    both = (NAMES[ME], NAMES[WORK])
+    office = _msgs((WORK, KIM), ["office one", "office two", "office three"], first=70, day=3)
+    load_html(_chat(ARI, mine["messages"]), _chat(CLUB, _msgs((ME, KIM), ["home one", "home two"], first=10), name="Family"), names=both)
+    load_html(_chat(ARI, works["messages"]), _chat(CLUB, office[:2], name="Family"), names=both)
+    chats.delete(conn, _one(conn, "SELECT chat_id FROM messages WHERE body = 'home one'"))
+    conn.commit()
+    load_html(_chat(ARI, works["messages"]), _chat(CLUB, office, name="Family"), names=both)
+    assert _one(conn, "SELECT count(*) FROM messages WHERE body = 'office three'") == 1
+
+
+def test_a_pull_that_looked_up_nothing_doesnt_say_what_telegram_has(conn, load, pull, monkeypatch):
+    """One that is stopped before its first page has made room for your own chat, which has nothing to look up yet."""
+    from tealeaves.importers import telegram_api
+    load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ROBIN, ARI), ["Robin's 50"], first=50, day=2)])))
+    _as_before(conn)
+
+    def stops(*_a):
+        raise RuntimeError("stopped")
+    with monkeypatch.context() as m:
+        m.setattr(telegram_api, "_write_page", stops)
+        with pytest.raises(RuntimeError):
+            pull(ME, {ARI: mine["messages"]})
+    conn.rollback()
+    assert not pull(ME, {ARI: mine["messages"]})[2]["beside"] and _counting(conn) == sorted([*MINE, "Robin's 50"])
+
+
+def test_an_account_that_signed_in_and_never_pulled_reads_a_large_group_from_the_start(conn, load, pull):
+    large = _large([f"m{i}" for i in range(1, 31)], (KIM, ARI))["messages"]
+    _signed_in(conn, WORK)
+    pull(WORK, {LARGE: large[10:20]})
+    load(_full(ME, mine))
+    _signed_in(conn, ME)
+    _updates(conn)
+    assert pull(ME, {LARGE: large})[1] == {LARGE: 0}
