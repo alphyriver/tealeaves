@@ -70,8 +70,12 @@ def cmd_push_metrics(a):
 
 def cmd_telegram_login(a):
     from .importers import telegram_api
+    from .telegram_account import LoginError
 
-    asyncio.run(telegram_api.interactive_login(Path(a.out) if a.out else None))
+    try:
+        asyncio.run(telegram_api.interactive_login(Path(a.out) if a.out else None))
+    except LoginError as e:
+        raise SystemExit(str(e)) from None
 
 
 def _left(s: str, out: str) -> bool:
