@@ -111,9 +111,10 @@ People's names and messages in a restored database read as before without it. Bu
 back into names, and nothing goes to the reviewing model or a connected app while saved name finds can't be read. If you ever
 forgot anyone, nothing is imported either, as nobody you forgot can be recognised.
 
-**`session.key`** encrypts the Telegram login and the single sign-on client secret saved on the Settings page. Copy it once, the
-same way as `pseudonym.key`. If you lose it, nothing in the chats is lost: sign in to Telegram again on the Import page, and
-enter the client secret again in Settings.
+**`session.key`** encrypts the Telegram login, the single sign-on client secret saved on the Settings page, and the address of the
+service that sends your [reminder](reminder.md). Copy it once, the same way as `pseudonym.key`. If you lose it, nothing in the
+chats is lost: sign in to Telegram again on the Import page, and enter the client secret again in Settings and the address on the
+reminder's page.
 
 [On a new server](restoring.md#on-a-new-server) says where the copies go.
 

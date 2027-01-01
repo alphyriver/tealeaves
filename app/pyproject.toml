@@ -19,6 +19,7 @@ dependencies = [
   "mcp>=2.3,<3",
   "pyarrow>=18",  # run exports (#9)
   "tzdata>=2024.2",  # current names for older time zone names (#625)
+  "apprise>=2.5,<3",  # sends the reminder; privacy and pictures are held on a short lead in tealeaves/notify.py (#593)
   "pyjwt[crypto]>=2.8",  # checks the sign-in provider's ID tokens (#6)
 ]
 
