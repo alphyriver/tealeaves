@@ -103,7 +103,8 @@ holds what it learned from their name.
 - It runs in a container of its own, with its own memory limit (`NAMES_JOB_MEMORY`, 10 GB by default).
 - It waits until no job is waiting for the GPU, then holds the GPU while it trains and measures, so questions, summaries and
     mood scoring wait. Status and Ask say so. Stopping the job (`docker stop`) lets go of the GPU and leaves no
-    half-written weights. If it is killed, for example when it runs out of memory, the hold runs out by itself three hours
-    after its last epoch, and the next run clears what was left. `--no-wait` stops instead of waiting.
+    half-written weights. While a run in groups measures, it can leave the new model without a figure (above). If it is
+    killed, for example when it runs out of memory, the hold runs out by itself three hours after its last epoch, and the
+    next run clears what was left. `--no-wait` stops instead of waiting.
 - Words that Presidio or the capitalised-word pass read as a name, but that aren't your contacts', are left out of training,
     so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.
