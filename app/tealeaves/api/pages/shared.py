@@ -43,7 +43,7 @@ templates.env.globals.update(is_demo=readiness.demo, demo_notice=demo_off.NOTICE
 def may_open(request: Request, href: str) -> bool:
     """Whether the account signed in here can open a page of the app: one that only reads is refused the admin pages (#511)."""
     account = getattr(request.state, "account", None)
-    return not account or account["access"] != "user" or signin.user_may("GET", href.split("#")[0])
+    return not account or account["access"] != "user" or signin.user_may("GET", re.split("[?#]", href)[0])
 
 
 templates.env.globals["may_open"] = may_open

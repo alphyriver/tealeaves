@@ -368,6 +368,10 @@ def test_the_notice_can_be_hidden_where_the_summaries_cant_be_kept(conn, gateway
     assert res.status_code == 303 and res.headers["location"].startswith("/status?msg=Hidden")
     assert "reading model changed" not in _page("/status") and "4 conversations show a summary by the earlier model" in _page("/settings/models")
     assert _by(conn) == {OLD: 4} and _switch(conn)["by_itself"] == 4  # nothing else changed
+    with monkeypatch.context() as m:  # on your network again: none is made again by itself, and they can be kept
+        m.setattr(gate, "reader_place", lambda c: "lan")
+        assert "None of them is made again unless you choose it" in _page("/status") and "Keep the summaries as they are" in _page("/status")
+        assert "Nothing+was+hidden" in _client().post("/settings/models/hide", follow_redirects=False).headers["location"]
     _client().post("/settings/models/again", data={"confirmed": "1"})
     assert "They are being made again" in _page("/status")  # asked for, so it says how far that is
     conn.execute("DELETE FROM jobs")

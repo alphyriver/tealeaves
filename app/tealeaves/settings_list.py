@@ -127,7 +127,7 @@ SETTINGS = [
       again="Every summary is indexed again."),
     S("analysis.models.outside", "models", "The gateway's name for the outside model", "Name for the outside model",
       again="If summaries are set to it, each chat's older ones are written again after its next import. " + SENDS),
-    S("analysis.embeddings", "models", "Index summaries, so that Ask, search and topics can go by meaning. Without it, a long list of topics isn't grouped", "Index of summaries"),
+    S("analysis.embeddings", "models", "Index summaries, so that Ask, search and topics can go by meaning. Without it, the bundled Ollama doesn't download the search model, and a long list of topics stays ungrouped", "Index of summaries"),
     S("analysis.model_slots", "models", "How many model jobs run at once, 1 to 4. The model server has to answer as many",
       "Model jobs at once"),
     S("analysis.context_tokens", "models", "The most tokens in one request, for a model server that doesn't say. Not set is "

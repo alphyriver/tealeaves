@@ -173,7 +173,7 @@ def jobs_ahead(conn, job_id: int | None) -> int:
 
 
 def slow_gateway(conn, job_id: int | None) -> bool:
-    """Whether a question that waits was put back because the model gateway took too long to answer (jobs.wait_for_gateway)."""
+    """Whether a question that waits was put back because the model gateway took too long to answer, or didn't say where the model runs (jobs.wait_for_gateway)."""
     return conn.execute("SELECT EXISTS (SELECT 1 FROM jobs WHERE id = %s AND status = 'pending' AND progress ? 'gateway_tries')",
                         (job_id,)).fetchone()[0]
 

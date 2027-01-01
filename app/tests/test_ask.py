@@ -491,11 +491,11 @@ def test_a_question_that_a_slow_gateway_put_back_says_so(conn, chat):
 
     def page():
         return " ".join(_client().get(f"/ask/{qid}").text.split())
-    assert "The model gateway is slow to answer. This question goes on by itself." in page() and "ahead of this question" not in page()
+    assert "The model gateway is slow to answer, or answers with an error. This question goes on by itself." in page() and "ahead of this question" not in page()
     conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (jid,))  # the next try
     conn.commit()
     assert "slow to answer" not in page() and "reading the closest conversation summaries now" in page()
-    conn.execute("UPDATE jobs SET status = 'pending', progress = NULL WHERE id = %s", (jid,))
+    jobs.wait_for_model(conn, jid, "the model server isn't answering", 60)  # the gateway answered by then
     conn.commit()
     assert "slow to answer" not in page() and "1 job ahead of this question" in page()
 
