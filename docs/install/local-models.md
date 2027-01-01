@@ -91,8 +91,8 @@ quantisation, and other servers may give only the model id.
 Keep the server on your own network, and the model gateway too. When an address is outside it, the app holds back by itself ([privacy](../reference/own-model-outside.md)):
 
 - **The reader's or the gateway's:** the app treats that model as an outside one. It reads stand-ins only, which can miss a name that
-    the app doesn't know, and nothing is sent to an outside model or the reviewing model. The same holds while the app can't tell
-    where the reader runs: the gateway gives no list of its models, or an address can't be looked up.
+    the app doesn't know, and on the privacy level Careful nothing is sent to an outside model or the reviewing model. The same
+    holds while the app can't tell where the reader runs: the gateway gives no list of its models, or an address can't be looked up.
 - **The embedding model's or the gateway's:** nothing is sent to that model, so questions and search by meaning are off.
 
 ### Each model on its own server

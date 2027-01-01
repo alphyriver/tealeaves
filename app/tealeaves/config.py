@@ -103,7 +103,9 @@ DEFAULTS: dict[str, Any] = {
         },
         # enabled: whether any job may use the outside model. None (unset) means "yes if any route is outside",
         # so a config.yaml written before this key keeps working; the settings page stores true or false.
-        "outside": {"enabled": None, "require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
+        # privacy_level: careful or own_decision (privacy/level.py, #595), and mcp.privacy_level for connected apps.
+        "outside": {"enabled": None, "privacy_level": "careful", "require_preview": "per_job_type",
+                    "monthly_token_budget": 2_000_000},
     },
     "anonymiser": {
         # regions (#204): the countries whose own patterns the anonymiser also runs, such as ["sg"] for Singapore's
@@ -147,7 +149,7 @@ DEFAULTS: dict[str, Any] = {
     },
     # internal_url (#17): where the API reaches the MCP server inside the stack, such as http://mcp:8081; set, the
     # The Apps page asks its /healthz each time it opens. Empty: the page goes by the MCP server's heartbeat.
-    "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": "", "internal_url": "",
+    "mcp": {"enabled": True, "privacy_level": "careful", "rate_limit_per_minute": 60, "public_url": "", "internal_url": "",
             "calls_keep_days": 180,  # the record of each call is kept this many days; 0 keeps it all (#252)
             "server_token": True},  # whether the mcp_token secret, if there is one, still works (#372)
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
@@ -164,6 +166,8 @@ DEFAULTS: dict[str, Any] = {
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page
 # (api/settings_page.py) says what each one does.
 UI_KEYS = {
+    "analysis.outside.privacy_level",
+    "mcp.privacy_level",
     "mcp.server_token",
     "analysis.routes.check_labels",
     "analysis.routes.check_short",
@@ -904,13 +908,17 @@ KEEPS_OUT = {
 SWITCH = (True, False)
 BUDGET = range(10 ** 18)  # 0 is no limit
 LIMIT, OLD_LIMIT = "analysis.outside.monthly_token_budget", "analysis.claude.monthly_token_budget"
+PRIVACY_LEVELS = ("careful", "own_decision")
 CAREFUL = {
     "analysis.outside.enabled": (SWITCH, False),
+    "analysis.outside.privacy_level": (PRIVACY_LEVELS, "careful"),
+    "mcp.privacy_level": (PRIVACY_LEVELS, "careful"),
     "analysis.outside.require_preview": (("always", "per_job_type", "never"), "always"),
     LIMIT: (BUDGET, DEFAULTS["analysis"]["outside"]["monthly_token_budget"]),
     "analysis.own_model_reads": (("names", "stand_ins"), "stand_ins"),
     "import.platforms.telegram.api_pull": (SWITCH, False),
     "anonymiser.presidio": (SWITCH, True),
+    "anonymiser.llm_sweep": (SWITCH, True),  # off lets text go without it on the privacy level own_decision
     "anonymiser.llm_sweep_mcp": (SWITCH, True),
     "anonymiser.name_model.enabled": (SWITCH, True),
     "anonymiser.dates": (("relative", "exact"), "relative"),

@@ -167,6 +167,30 @@ def test_only_while_an_app_may_search(people, conn):  # noqa: F811
     assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1 and _index(conn) == (7, False)
 
 
+def test_what_fewer_checks_read_is_read_again_by_all_of_them(people, conn, monkeypatch):  # noqa: F811
+    """On My own decision (#595) with the extra check off, an app can search. Back on Careful it is all made again first."""
+    from tealeaves.privacy import gate
+    swept, on = [], {"name_model", "extra_check"}
+    monkeypatch.setattr(anonymiser, "_sweep_cached", lambda *a, _real=anonymiser._sweep_cached: swept.append(1) or _real(*a))
+    monkeypatch.setattr(gate, "left_on", lambda c, way: frozenset(on))
+
+    def put_on(level):
+        cfg.set_ui_setting(conn, "mcp.privacy_level", level)
+        conn.commit()
+        swept.clear()
+    put_on("own_decision")
+    found = server.search("walk")["total"]   # every check is on, so nothing is another text
+    on.remove("extra_check")
+    swept.clear()
+    with pytest.raises(server.Refused, match="still being prepared"):
+        server.search("walk")
+    assert prepared(conn) >= found and server.search("walk")["total"] >= found and swept == []
+    put_on("careful")
+    with pytest.raises(server.Refused, match="still being prepared"):
+        server.search("walk")
+    assert prepared(conn) >= found and swept and server.search("walk")["total"] >= found
+
+
 def test_a_new_token_starts_it(people, conn):  # noqa: F811
     from test_apps_page import _client
     conn.execute("DELETE FROM app_summaries")

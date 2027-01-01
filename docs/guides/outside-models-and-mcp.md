@@ -11,7 +11,8 @@ and what left is listed on the Requests page. A name [can be missed](../referenc
 [privacy](../reference/privacy.md) before you turn one on.
 
 Free text, such as a conversation or a summary, goes out only while every privacy check passes. That needs the
-[name-detection model](name-model.md). **Test the checks** on the Requests page lists what is missing.
+[name-detection model](name-model.md). **Test the checks** on the Requests page lists what is missing. You can also
+[let text go without that](../reference/how-names-are-replaced.md#my-own-decision), and more names are missed then.
 
 ## Send a job to an outside model
 

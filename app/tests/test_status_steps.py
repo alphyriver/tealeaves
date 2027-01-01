@@ -489,7 +489,7 @@ def test_an_outside_job_waits_for_your_own_model_and_isnt_a_failed_try(conn, top
 
 
 @pytest.mark.parametrize("status, words", [("awaiting_approval", "for your OK"), ("waiting_budget", "for the outside model budget"),
-                                           ("waiting_gate", "for every privacy check to pass")])
+                                           ("waiting_gate", "for the privacy checks")])
 def test_the_first_line_says_what_a_job_set_aside_waits_for(conn, monkeypatch, status, words):
     monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
     _seed(conn)

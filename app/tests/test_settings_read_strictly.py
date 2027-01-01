@@ -136,7 +136,7 @@ def test_a_value_where_the_settings_under_a_name_belong(config_yaml, monkeypatch
     monkeypatch.setenv(cfg.env_name(ASKS), "never")
     c = cfg.Config.load()
     assert not cfg.outside_enabled(c) and c[ASKS] == "never"
-    assert c[BUDGET] == 2_000_000 and len(c.careful) == 2
+    assert c[BUDGET] == 2_000_000 and len(c.careful) == 3
     assert all(said.startswith("analysis.outside: false in config.yaml can't be read") for said in c.careful)
 
 
