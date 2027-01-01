@@ -772,3 +772,55 @@ def test_many_names_in_a_text_take_no_longer(conn, keys, monkeypatch, gate_open,
     start = time.perf_counter()
     cleaned = a.clean_text(text * 6000, False)[0]
     assert time.perf_counter() - start < 10 and cleaned != text * 6000  # half a second or less, but for CI
+
+
+# ---------- a name that nobody knows, with a sign in it that doesn't show ----------
+
+@pytest.mark.parametrize("sign", ["\u200b", "\xad", "\u2060\u200d"])
+@pytest.mark.parametrize("name", ["Vorpex", "Zoëlark", "Юлиава", "Carmenza", "Vorpexley"])
+def test_a_word_with_a_capital_goes_whole(conn, nobody, sign, name):
+    hidden = name[:3] + sign + name[3:6] + (sign + name[6:] if name[6:] else "")
+    a = nobody()
+    for form in (hidden, nfd(hidden)):
+        text = f"ok {form}, and {form.lower()}"
+        assert a.clean_text(text, False, True)[0] == "ok [NAME], and [NAME]"
+        a.new_request()
+        out = a.pseudonymise(text, "local:test", caps=True, numbered=True)
+        assert out.payload == "ok [NAME_1], and [NAME_1]" and out.put_back(out.payload) == an.composed(f"ok {form}, and {form}")
+        a.new_request()
+    assert a.clean_text(f"{name} and {hidden.lower()}", False, True)[0] == "[NAME] and [NAME]"
+
+
+def test_a_part_that_went_before_goes_too(conn, nobody):
+    """A sign in it can also be all that parts two names."""
+    assert nobody().clean_text("met Zorbin\u200bVexley, zorbin and vexley", False, True)[0] == "met [NAME], [NAME] and [NAME]"
+    assert nobody().clean_text("the Mark\u200bet, mark", False, True)[0] == "the [NAME]\u200bet, mark"  # "market"
+
+
+@pytest.mark.parametrize("text", ["any\xadthing else", "Some\xadthing else", "foot\u200bball", "می\u200cخواهم", "क्\u200dष", "To\u200bday", "a \u200bthing"])
+def test_ordinary_words_with_such_a_sign_stay(conn, nobody, text):
+    assert nobody().clean_text(text, False, True)[0] == text
+
+
+@pytest.mark.parametrize("check", ["presidio", "model", "sweep"])
+def test_a_find_in_the_clean_spelling_is_one_with_such_a_sign_too(conn, keys, monkeypatch, gate_open, check):  # noqa: F811
+    finds = {**dict.fromkeys(("presidio", "model", "sweep"), ()), check: ("vorpex",)}
+    for text in ("ask vorpex or vor\u200bpex", "ask vor\xadpex"):
+        cleaned = _anon(conn, monkeypatch, **finds).clean_text(text, True)[0]
+        assert "pex" not in cleaned and "vor" not in cleaned and len(set(an.TOKEN_RE.findall(cleaned))) == 1, cleaned
+
+
+def test_what_is_joined_to_a_name_goes_with_it(conn, nobody):
+    pid = _person(conn, "Pellix")
+    a = nobody()
+    tok = a.person_token(pid)
+    a.token_for("person", "Vexor", "presidio")
+    a._names = None
+    assert a.clean_text("Pellix\u200bvarn, zor\xadpellix\xadvarn", False)[0] == f"{tok}\u200b[NAME], [NAME]\xad{tok}\xad[NAME]"
+    assert a.clean_text("vexor\u200bquil", False)[0].endswith("\u200b[NAME]")
+    assert a.clean_text("pellix\u200bsaid, pellix\u200bSelf, pellix\u200bPerson_001", False)[0] == f"{tok}\u200bsaid, {tok}\u200bSelf, {tok}\u200bPerson_001"
+
+
+def test_a_stand_in_beside_such_a_sign_stays_one(conn, nobody):
+    out = nobody().clean_text("Person_001\u200bvarn, Self\u200bQuil, [NAME]\u200bvarn", False, True)[0]
+    assert out == "Person_001\u200bvarn, Self\u200b[NAME], [NAME]\u200bvarn"

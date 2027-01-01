@@ -279,14 +279,18 @@ def _between(run: str, spaces: bool = True, may_go: bool = True, dots: bool = Fa
     return f"(?:{signs}|{HIDDEN}*{_DOT}{HIDDEN}*)" if dots else signs
 
 
-def _written_with_signs(surface: str) -> str:
-    """A pattern for a find in a text that signs_read() has read, as an answer can have other signs than the text it quotes."""
+def _written_with_signs(surface: str, spread: bool = False) -> str:
+    """A pattern for a find in a text that signs_read() has read, as an answer can have other signs than the text it quotes.
+    spread: also with signs that don't show between its letters."""
+    def letters(part: str) -> str:
+        return f"{HIDDEN}*".join(map(re.escape, part)) if spread else re.escape(part)
+
     out, pos = [], 0
     surface = signs_read(surface)
     for run in _BETWEEN_WORDS.finditer(surface):
-        out += [re.escape(surface[pos:run.start()]), _between(run.group(0), spaces=False)]
+        out += [letters(surface[pos:run.start()]), _between(run.group(0), spaces=False)]
         pos = run.end()
-    return "".join([*out, re.escape(surface[pos:])])
+    return "".join([*out, letters(surface[pos:])])
 
 
 def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_written: bool = False,
@@ -586,6 +590,65 @@ def refused_find(surface: str, loc: "Locale | None" = None) -> bool:
             or all(w in STOPWORDS for w in s.split()))
 
 
+# A sign that doesn't show between two letters that either have capitals or are Chinese, Japanese or Korean. In other scripts, such
+# as Persian or Hindi, one is part of how words are spelled.
+_WITH_CAPITALS = _LATIN_LETTERS + r"\u0370-\u03ff\u1f00-\u1fff\u0400-\u052f\u0531-\u0587"
+_EAST_ASIAN = r"\u3041-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3"
+_NOT_SHOWN = HIDDEN + _SIGNS[HIDDEN]
+_HIDDEN_BETWEEN = re.compile("|".join(f"(?<=[{letters}])[{_NOT_SHOWN}]+(?=[{letters}])" for letters in (_WITH_CAPITALS, _EAST_ASIAN)))
+_REST_AFTER, _REST_BEFORE = re.compile(rf"(?:[{_NOT_SHOWN}]+[{_WITH_CAPITALS}]+)+"), re.compile(rf"(?:[{_WITH_CAPITALS}]+[{_NOT_SHOWN}]+)+\Z")
+
+
+def _as_shown(text: str) -> tuple[str, list[int]] | None:
+    """text without the signs that don't show inside its words (_HIDDEN_BETWEEN), and where each of its characters is in text. None
+    when it has none. One beside a stand-in stays, as that would be one word with what follows."""
+    if not _HIDDEN_BETWEEN.search(text):
+        return None
+    ends = {x for m in TOKEN_RE.finditer(text) for x in m.span()}
+    out = [m for m in _HIDDEN_BETWEEN.finditer(text) if ends.isdisjoint(m.span())]
+    if not out:
+        return None
+    left_out = {i for m in out for i in range(*m.span())}
+    where = [i for i in range(len(text)) if i not in left_out]
+    return "".join(text[i] for i in where), where
+
+
+def _in_written(spans, where: list[int]) -> list[tuple]:
+    """spans of what _as_shown() gave as spans of the text itself."""
+    return [(where[s], where[e - 1] + 1, *rest) for s, e, *rest in spans]
+
+
+def _shown(word: str) -> str:
+    return re.sub(f"[{_NOT_SHOWN}]", "", word)
+
+
+def _rest_of_words(text: str, spans: list[tuple], loc: Locale) -> list[tuple]:
+    """[NAME] for what a sign that doesn't show joins to a name of spans: the whole of it can be a longer name. Not where that, or
+    what is left of it, is an ordinary word."""
+    if not _HIDDEN_BETWEEN.search(text):
+        return []
+    stand_ins = [m.span() for m in TOKEN_RE.finditer(text)]
+    out = []
+    for s, e, kind, *_rest in spans:
+        if kind not in _NAME_KINDS:
+            continue
+        before, after = _REST_BEFORE.search(text, max(0, s - 100), s), _REST_AFTER.match(text, e, e + 100)
+        start, end = before.start() if before else s, after.end() if after else e
+        if not _may_be_a_name(_shown(text[start:end]).lower(), loc):
+            continue
+        for b, f in ((start, s), (e, end)):
+            while b < f and text[b] in _NOT_SHOWN:
+                b += 1
+            while b < f and text[f - 1] in _NOT_SHOWN:
+                f -= 1
+            if b < f and _may_be_a_name(_shown(text[b:f]).lower(), loc) and not _WORD_CHAR.match(text, end) \
+                    and not (start and _WORD_CHAR.match(text, start - 1)) and not any(b < pe and f > ps for ps, pe in stand_ins):
+                out.append((b, f, "name", "[NAME]", "caps"))
+    return out
+
+
+_NAME_KINDS = frozenset(("person", "place", "org", "handle", "name", "other"))
+_WORD_CHAR = re.compile(r"[\d_]")
 # The capitalised-word pass (#60), for all text from your conversations that leaves (gate.EVERY_CHECK): a capitalised word that isn't known
 # to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
 # than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
@@ -725,13 +788,13 @@ def structure_kept(raw: str, clean: str) -> bool:
 _CALLED_ME = re.compile(rf"(?<![\w@#/]){NO_NAME}(?![\w@])")
 
 
-def _any_stand_in(surface: str) -> str:
-    """A pattern for surface in what signs_read() returns, with any stand-in where it has one."""
+def _any_stand_in(surface: str, spread: bool = False) -> str:
+    """A pattern for surface in what signs_read() returns, with any stand-in where it has one. spread: as for _written_with_signs."""
     out, pos = [], 0
     for m in TOKEN_RE.finditer(surface):
-        out += [_written_with_signs(surface[pos:m.start()]), f"(?:{TOKEN_RE.pattern}|{re.escape(m.group(0))})"]
+        out += [_written_with_signs(surface[pos:m.start()], spread), f"(?:{TOKEN_RE.pattern}|{re.escape(m.group(0))})"]
         pos = m.end()
-    return "".join([*out, _written_with_signs(surface[pos:])])
+    return "".join([*out, _written_with_signs(surface[pos:], spread)])
 
 
 def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
@@ -1042,6 +1105,7 @@ def _beside_letters(text: str, s: int, e: int, source: str, stand_ins: list[re.M
 
 
 PRESIDIO_ENTITIES = ("PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS", "PHONE_NUMBER", "URL")
+_NAMED = ("PERSON", "LOCATION", "ORGANIZATION")
 PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
 NOT_STARTED = "it couldn't be started"
 PRESIDIO_RETRY_SECONDS = 300  # an engine that couldn't be built is tried again this much later
@@ -1069,6 +1133,14 @@ def presidio_finds(engine, text: str, entities) -> list:
 
 
 def caps_spans(text: str, loc: Locale = GENERAL, own: frozenset[str] = frozenset()) -> list[tuple]:
+    """_caps_spans of text, and of text without the signs that don't show in its words: "Vor", and also the whole word."""
+    spans = _caps_spans(text, loc, own)
+    if shown := _as_shown(text):
+        spans += set(_in_written(_caps_spans(shown[0], loc, own), shown[1])) - {*spans}
+    return spans
+
+
+def _caps_spans(text: str, loc: Locale, own: frozenset[str]) -> list[tuple]:
     """[NAME] for each capitalised word that isn't a stand-in, a known ordinary word (the common-words list,
     stopwords, the app's own wording, a town or country, a day, a month or a chat word) or part of a town name. A
     word that is also a common name (COMMON_WORDS: Grace, Mark, Will) is replaced even so. A word with 's or 't
@@ -1098,6 +1170,14 @@ def _may_be_a_name(w: str, loc: Locale) -> bool:
 
 
 def run_on_spans(raw: str, text: str, loc: Locale = GENERAL) -> list[tuple]:
+    """_run_on_spans of text, and of text without the signs that don't show in its words."""
+    spans = _run_on_spans(raw, text, loc)
+    if shown := _as_shown(text):
+        spans += set(_in_written(_run_on_spans((_as_shown(raw) or (raw,))[0], shown[0], loc), shown[1])) - {*spans}
+    return spans
+
+
+def _run_on_spans(raw: str, text: str, loc: Locale) -> list[tuple]:
     """[NAME] for each word that is written with no space beside other letters or a stand-in in text, if it was so in raw, the
     text before any check, in a run of letters that starts like a name: "vexley" and "KIT" in "Zorbina和vexley、KIT和Ann去".
     Before #489 such a run was one capitalised word and went whole, so whatever in it could be a name or a town still goes,
@@ -1815,9 +1895,23 @@ class Anonymiser:
         def free(s, e):
             return not any(s < pe and e > ps for ps, pe in protected)
 
-        for r in self._presidio_finds(text):
-            named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
-            s, e = _in_brackets(text, r.start, r.end) if named else (r.start, r.end)
+        # Both read a text with signs that don't show in its words without those too. What they find only so is saved as they read it
+        shown = _as_shown(text)
+
+        def with_hidden(finds) -> list[tuple]:
+            return [(s, e, *rest) for s, e, *rest in _in_written(finds, shown[1]) if _HIDDEN_BETWEEN.search(text[s:e])
+                    and not refused_find(_shown(text[s:e]), self.loc)]
+
+        def saved_as(s: int, e: int, kind: str, source: str, only_shown: bool) -> tuple:
+            return s, e, kind, self.token_for(kind, _shown(text[s:e]) if only_shown else text[s:e], source), source
+
+        found = [(r.start, r.end, r.entity_type) for r in self._presidio_finds(text)]
+        as_written = {x[:2] for x in found}
+        if shown:
+            found += with_hidden((r.start, r.end, r.entity_type) for r in self._presidio_finds(shown[0]) if r.entity_type in _NAMED)
+        for s, e, entity in found:
+            named, only_shown = entity in _NAMED, (s, e) not in as_written
+            s, e = _in_brackets(text, s, e) if named else (s, e)
             surface = text[s:e]
             if not free(s, e) and not named:
                 if not (around := _around_stand_ins(text, s, e, stand_ins, headers)):
@@ -1832,21 +1926,24 @@ class Anonymiser:
             if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                           or _mid_word(text, s, e, view)):
                 continue  # checked before token_for, so a refused find is never saved
-            if r.entity_type == "PERSON":
-                spans.append((s, e, "person", self.token_for("person", surface, "presidio"), "presidio"))
-            elif r.entity_type == "LOCATION":
-                spans.append((s, e, "place", self.token_for("place", surface, "presidio"), "presidio"))
-            elif r.entity_type == "ORGANIZATION":
-                spans.append((s, e, "org", self.token_for("org", surface, "presidio"), "presidio"))
-            elif r.entity_type == "EMAIL_ADDRESS":
+            if entity == "PERSON":
+                spans.append(saved_as(s, e, "person", "presidio", only_shown))
+            elif entity == "LOCATION":
+                spans.append(saved_as(s, e, "place", "presidio", only_shown))
+            elif entity == "ORGANIZATION":
+                spans.append(saved_as(s, e, "org", "presidio", only_shown))
+            elif entity == "EMAIL_ADDRESS":
                 spans.append((s, e, "email", "[EMAIL]", "presidio"))
-            elif r.entity_type == "PHONE_NUMBER":
+            elif entity == "PHONE_NUMBER":
                 spans.append((s, e, "phone", "[PHONE]", "presidio"))
-            elif r.entity_type == "URL":
+            elif entity == "URL":
                 spans.append((s, e, "url", "[URL]", "presidio"))
         # Every name the model finds is replaced and saved like a Presidio find, written in lower case too; the same
         # words are refused (a stopword, a common English word, a town, the app's own wording).
-        for s, e, _score in self._name_model_spans(text):
+        found = self._name_model_spans(text)
+        as_written = {x[:2] for x in found}
+        for s, e, _score in [*found, *(with_hidden(self._name_model_spans(shown[0])) if shown else ())]:
+            only_shown = (s, e) not in as_written
             s, e = _in_brackets(text, s, e)
             surface = text[s:e]
             if _one_syllable(surface, view):
@@ -1858,7 +1955,7 @@ class Anonymiser:
             if (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                     or _mid_word(text, s, e, view)):
                 continue
-            spans.append((s, e, "person", self.token_for("person", surface, "name_model"), "name_model"))
+            spans.append(saved_as(s, e, "person", "name_model", only_shown))
         return spans
 
     @staticmethod
@@ -1972,7 +2069,7 @@ class Anonymiser:
             return any(x[0] < y[1] and x[1] > y[0] and x[:2] != y[:2] for y in spans)
 
         def first_word(found: str) -> str:
-            return re.split("['’]", found)[0].lower()
+            return _shown(re.split("['’]", found)[0]).lower()
 
         def note_start(text: str, s: int, e: int) -> None:
             """note, but for an everyday word whose capital only says that a sentence starts."""
@@ -1994,6 +2091,8 @@ class Anonymiser:
             """form, which is what text has become, with its spans replaced. What was written onto one of them stands alone
             then, and is read again: a short known name on a number, or a number on a name (#567). beside: rest, or None where
             the words are only capitalised, as rest has them replaced in lower case too."""
+            if beside:
+                spans = spans + _rest_of_words(form, spans, self.loc)
             cleaned, reps = self._apply(form, spans, beside)
             if any(_ONTO.search(form[max(x[0] - 1, 0):x[0]] + form[x[1]:x[1] + 1]) for x in spans):
                 spans = self._known_spans(cleaned, view(text, cleaned)) + self._fixed_spans(cleaned)
@@ -2011,7 +2110,7 @@ class Anonymiser:
                     words += seen_apart.composed_spans(capitalised(text, seen_apart.text, after_digits=True))
                 spans = spans + [
                     (s, e, "person", "[NAME]" if numbered is None else number(read[s:e]), "caps") for s, e, *_ in words
-                    if any(x[0] < e and x[1] > s and (x[0] > s or x[1] < e) for x in spans)]
+                    if not _HIDDEN_BETWEEN.search(read, s, e) and any(x[0] < e and x[1] > s and (x[0] > s or x[1] < e) for x in spans)]
             return put(text, read, spans)
 
         out, originals = {}, {}
@@ -2035,7 +2134,8 @@ class Anonymiser:
                      and not any(y[4] in ("known", "saved") and _inside(*x[:2], [y[:2]]) for y in spans)
                      for _read, _view, spans in originals.values() for x in spans)
         parts = any(_a_part(x) for _read, _view, spans in originals.values() for x in spans)
-        new = around or (parts or len(out) > 1) and any(
+        hidden = any(map(_as_shown, (read for read, *_x in originals.values())))  # one of them can have a name with and without it
+        new = around or (parts or hidden or len(out) > 1) and any(
             r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
         self.swept = sweep and self.llm is not None and self._reader_here()
         finds: list[dict] = []
@@ -2093,10 +2193,16 @@ class Anonymiser:
                     here += not_in(run_on_spans(raw, form, self.loc), here)
                     if again:
                         kept = [m.span() for r in (TOKEN_RE, LINE_HEADER_RE, self.loc.place_re, APP_RE) for m in r.finditer(form)]
-                        here += not_in([(*m.span(), "name", "[NAME]", "caps") for m in again[v is not None].finditer(form)], kept + here)
+                        found_again = [(*m.span(), "name", "[NAME]", "caps") for m in again[v is not None].finditer(form)]
+                        if shown := _as_shown(form):
+                            found_again += _in_written([(*m.span(), "name", "[NAME]", "caps") for m in again[v is not None].finditer(shown[0])],
+                                                       shown[1])
+                        here += not_in(found_again, kept + here)
                 extra += not_in(v.composed_spans(here), extra) if v else here
             if numbered is not None:  # the word alone, so that "Zorbina's" and "Zorbina" are one
                 named = []
+                if _as_shown(cleaned):  # a part of a word that goes whole has no number of its own
+                    extra = [x for x in extra if not any(y[0] <= x[0] and x[1] <= y[1] and y[:2] != x[:2] for y in extra)]
                 for s, _e, kind, _token, source in sorted(extra):
                     word = re.split("['’]", cleaned[s:_e])[0]
                     named.append((s, s + len(word), kind, number(word), source))
@@ -2126,6 +2232,7 @@ class Anonymiser:
         stand_ins, headers = list(TOKEN_RE.finditer(text)), list(LINE_HEADER_RE.finditer(text))
         inside = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         read = signs_read(text)
+        spread = _IN_A_WORD.search(read) is not None
         for item in finds:
             surface = item.get("text")
             if not isinstance(surface, str):
@@ -2138,7 +2245,7 @@ class Anonymiser:
             kind = item.get("kind", "other")
             hits = []
             # Whichever stand-in is there: another one can have come in its place since the text was read
-            for m in re.finditer(_any_stand_in(surface), read):
+            for m in re.finditer(_any_stand_in(surface, spread), read):
                 if (parts := self._in_parts(text, *m.span(), "llm_sweep", stand_ins, headers, inside, view)) is not None:
                     spans += parts
                 elif not _inside(m.start(), m.end(), inside) and not _mid_word(text, m.start(), m.end(), view):
@@ -2226,7 +2333,8 @@ class Anonymiser:
         self.presidio_down, self._presidio_read = None, False
         leaves = self._leaves = leaves or purpose.startswith(name_model.LEAVES_SERVER) \
             or (purpose.startswith("local:") and not gate.reader_on_network(self.c))
-        self._ask_name_model([composed(t) for t in strings(payload)])
+        read = [composed(t) for t in strings(payload)]
+        self._ask_name_model(read + [shown[0] for t in read if (shown := _as_shown(t))])
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
         words: dict[str, str] = {}
