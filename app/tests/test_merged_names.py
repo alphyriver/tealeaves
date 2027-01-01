@@ -11,7 +11,7 @@ from test_check_jobs import keys  # noqa: E402, F401 - a fixture
 from test_chat_delete import _chat, _import  # noqa: E402
 
 from tealeaves import chats, config as cfg, db, people_merge  # noqa: E402
-from tealeaves.privacy import forget, names_train  # noqa: E402
+from tealeaves.privacy import forget, forgotten_names, names_train  # noqa: E402
 
 PARTS = "Robin came, vale said; Robin Vale, robin_vale"
 
@@ -74,15 +74,15 @@ def test_a_part_that_somebody_else_has_stays_theirs(conn, people):
 
 
 def test_forget_takes_both(conn, people, monkeypatch):
-    monkeypatch.setattr(names_train, "forgotten_key", lambda: b"k")
+    monkeypatch.setattr(forgotten_names, "forgotten_key", lambda: b"k")
     pid = _merge(conn, [people["Bobby Swim"], people["Robin Vale"]], "Bobby Swim")
     conn.execute("UPDATE persons SET nicknames = '{}'")
     forget.forget(conn, pid)
     conn.commit()
-    assert _clean(conn) == PARTS
+    assert _clean(conn) == "[NAME] came, [NAME] said; [NAME], [NAME]"  # found by the hashes that stay (#598)
     assert [_in_any_table(conn, w) for w in ("Robin", "Vale", "Bobby", "Swim")] == [[]] * 4
     hashes = {h for h, in conn.execute("SELECT hash FROM forgotten_name_hashes")}
-    assert {names_train.form_hash(b"k", f) for f in ("robin", "vale", "robin vale", "bobby")} <= hashes
+    assert {forgotten_names.form_hash(b"k", f) for f in ("robin", "vale", "robin vale", "bobby")} <= hashes
 
 
 def test_deleting_their_last_chat_takes_both(conn, people):
