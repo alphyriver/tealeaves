@@ -294,11 +294,10 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 # Start from the newest message older than the recheck window, so edits made in the
                 # last few days are fetched again and update the stored copy.
                 row = conn.execute(
-                    """SELECT max(platform_message_id::bigint) FROM messages
-                       WHERE chat_id = %s AND sent_at < now() - make_interval(days => %s)
-                         AND (%s::bigint IS NULL OR platform_message_id::bigint <= %s)""",
-                    (place.chat_id, recheck_days, place.since, place.since)).fetchone()
-                min_id = int(row[0] or 0)
+                    """SELECT max(platform_message_id::bigint) FILTER (WHERE sent_at < now() - make_interval(days => %s)), count(*) FROM messages
+                       WHERE chat_id = %s AND (%s::bigint IS NULL OR platform_message_id::bigint <= %s)""",
+                    (recheck_days, place.chat_id, place.since, place.since)).fetchone()
+                min_id = int(row[0] or (0 if row[1] else place.since) or 0)  # nothing of it is stored where all is from before filters.history_from
                 page = []
                 while True:
                     try:
@@ -401,8 +400,7 @@ def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, found: list[Pars
     pid, me = base.platform_chat_id, db.me_person_id(conn)
     chat_store.hold_people(conn)
     chat_store.hold(conn, "telegram", pid)
-    chat_store.hold_rows(conn, [r[0] for r in conn.execute(
-        "SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %s", (pid,))])
+    chat_store.hold_rows(conn, chat_accounts.with_id(conn, "telegram", pid))
     chat_store.hold_words(conn)  # what doesn't count any more leaves the index of words
     sent = said(found, dict(conn.execute("SELECT platform_user_id, person_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
                                          ([m.sender_platform_id for m in found],)).fetchall()).get)
@@ -411,6 +409,7 @@ def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, found: list[Pars
         place.since = chat_accounts.pull_from(conn, "telegram", pid, whose, me, sent)
     if place.changed:
         chat_store.requeue(conn, place.changed, classify=True)
+        chat_store.group_again(conn, place.changed)
     return place
 
 

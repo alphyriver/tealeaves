@@ -46,19 +46,18 @@ def _world(rnd, service=False, words=True):
         # Often a whole number of quarters of an hour apart, as the times of two places are
         at += timedelta(seconds=rnd.choice([rnd.randrange(1, 90_000), 900 * rnd.randrange(1, 100), rnd.randrange(1, 3)]))
         what, ok = rnd.choice([*ACCOUNTS, *ACCOUNTS, CLUB, CLUB, LARGE]), words and rnd.random() < 0.3
-        if what == CLUB:
-            for a in ACCOUNTS:
-                number[a] += 1
-            while len({number[a] for a in ACCOUNTS}) < 3:  # each account has a number of its own for the same message
-                number[rnd.choice(ACCOUNTS)] += 1
-            for a in ACCOUNTS:
-                add(a, CLUB, number[a], (ME, ROBIN, WORK)[k % 3], "ok" if ok else f"club {k}")
-        elif what == LARGE:
-            for a in ACCOUNTS:
-                add(a, LARGE, k + 1, (ME, ROBIN, WORK)[k % 3], "ok" if ok else f"large {k}")
-        else:
-            number[what] += 1
-            add(what, ARI, number[what], rnd.choice([what, ARI]), "ok" if ok else f"{what} {number[what]}")
+        who = rnd.choice([what, ARI]) if what in ACCOUNTS else (ME, ROBIN, WORK)[k % 3]
+        text = "ok" if ok else f"{ {CLUB: 'club', LARGE: 'large'}.get(what, what)} {k}"
+        for _ in range(rnd.choice([1] * 9 + [2, 3])):  # two or three of the same second, alike, as in an album
+            if what == CLUB:
+                for a in ACCOUNTS:
+                    number[a] += 1
+                while len({number[a] for a in ACCOUNTS}) < 3:  # each account has a number of its own for the same message
+                    number[rnd.choice(ACCOUNTS)] += 1
+            elif what != LARGE:
+                number[what] += 1
+            for a in ACCOUNTS if what in (CLUB, LARGE) else (what,):
+                add(a, what if what in (CLUB, LARGE) else ARI, len(out[a][LARGE]) + 1 if what == LARGE else number[a], who, text)
         if rnd.random() < 0.3:  # in a chat that isn't here
             number[rnd.choice(ACCOUNTS)] += rnd.randrange(1, 4)
     return out
@@ -116,7 +115,7 @@ class _Judge:
         self.conn, self.world, self.like, self.yours, self.steps, self.by_name = conn, world, like, {ME}, [], by_name
         self.had, self.brought, self.away = Counter(), {}, {None}
         # Before, an edit of another account's message with the same number took the place of the text: what it was isn't here any more
-        self.spoiled, self.numbers = set(), {}
+        self.spoiled, self.numbers, self.stored = set(), {}, {}
 
     def counted(self) -> Counter:
         """{(sender, text, when): how often it counts}"""
@@ -143,9 +142,21 @@ class _Judge:
         self.spoiled = {at for who, text, at in self.had if (at, text) not in true}
         self.numbers = {c: {r[0] for r in self.conn.execute("SELECT platform_message_id::int FROM messages m JOIN chats ch ON ch.id = m.chat_id "
                                                             "WHERE ch.platform_chat_id = %s", (str(c),))} for c in (ARI, CLUB, LARGE)}
+        self.stored = self._whose()
+
+    def _whose(self) -> dict:
+        """{account: how many of its messages are here under their own number, as counted() has them}"""
+        rows = {(int(n), _first_text(body), at) for n, body, at in self.conn.execute(
+            """SELECT m.platform_message_id, m.body, extract(epoch FROM m.sent_at)::bigint FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               WHERE m.media_type IS DISTINCT FROM 'service' AND m.body <> '' AND ch.skipped_reason IS NULL AND ch.platform_chat_id LIKE %s""", (self.like + "%",))}
+        self.conn.commit()
+        return {a: Counter(key for messages in chats.values() for m in messages if m["type"] == "message"
+                           for key in set(self._can_be(m)) if (m["id"], *key[1:]) in rows) for a, chats in self.world.items()}
 
     def says_yes(self, account):
-        self.had = Counter({(self._id(ME) if who == f"user{account}" else who, *rest): n for (who, *rest), n in self.had.items()})
+        def now_me(counter):
+            return Counter({(self._id(ME) if who == f"user{account}" else who, *rest): n for (who, *rest), n in counter.items()})
+        self.had, self.stored = now_me(self.had), {a: now_me(c) for a, c in self.stored.items()}
         self.yours.add(account)
         self.step("yes")
 
@@ -181,10 +192,14 @@ class _Judge:
                 if account in self.yours and (chat == ARI or account == ME):
                     for m in messages:
                         for key in set(self._can_be(m)) if m["type"] == "message" else ():
-                            may[key] += 1 if chat != CLUB or key not in edited else len(ACCOUNTS)  # a small group's edited one may count twice
+                            may[key] += 1 if chat != CLUB or key not in edited else len(ACCOUNTS) + 1  # a small group's edited one may count twice
+        # and so may two that are alike in the same second, where only some of them came with each account
+        alike = {key for chats in self.world.values() for key, n in Counter(key for m in chats[CLUB] for key in set(self._can_be(m))).items() if n > 1}
+        for key in alike:
+            may[key] *= len(ACCOUNTS)
         more = {k: (n, may[k], self.had[k]) for k, n in now.items() if n > max(may[k], self.had[k]) and k[2] not in self.spoiled}
         assert not more, str(("counts that shouldn't", more, self.steps))
-        gone = {k: n for k, n in self.had.items() if not now[k] and not self._theirs(k) and k[2] not in self.spoiled}
+        gone = {k: (now[k], n) for k, n in self.had.items() if now[k] < max(1, *(self.stored[a][k] for a in self.yours)) and not self._theirs(k) and k[2] not in self.spoiled}
         assert not gone, str(("counts no more", gone, self.steps))
 
     def _unmatched(self, missing, now) -> bool:

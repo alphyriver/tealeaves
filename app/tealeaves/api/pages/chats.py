@@ -238,7 +238,8 @@ def include_deleted_chat(chat_id: int, place: CameFrom):
             conn.execute(
                 """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
                    WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
-            chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
+            if counts := chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True):
+                chat_store.group_again(conn, counts)
     return _chats_back(place | {"show": "out"}, msg="Included again. The next import that has this chat brings it back.")
 
 
@@ -323,8 +324,11 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
                                             WHEN skipped_reason LIKE 'group\\_size>%%' THEN NULL
                                             ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
-        chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
+        chat_accounts.left_too(conn, chat_id, f"group_size>{limit}" if members > limit else None)
+        counts = chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
         chat_store.hold_words(conn)
+        if counts:
+            chat_store.group_again(conn, counts)
         jobs.enqueue(conn, "rollups", {}, priority=30)
         search_index.queue(conn)
     return _chats_back(place)

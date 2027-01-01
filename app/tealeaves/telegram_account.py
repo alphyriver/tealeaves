@@ -118,6 +118,8 @@ class DbStore:
         if "display_name" in fields:  # a login, or the end of one: your messages still have the name it had (#548)
             from .privacy import own_names
             own_names.keep_connected(self.conn)
+        if fields.get("user_id") not in (None, self.load()["user_id"]):  # another account can have more of a large group than the one before
+            self.conn.execute("UPDATE chats SET pulled_to = 0 WHERE shared_numbers AND pulled_to IS NOT NULL")
         cols = list(fields)
         self.conn.execute(
             f"INSERT INTO telegram_account (id, {', '.join(cols)}) VALUES (1, {', '.join(['%s'] * len(cols))}) "

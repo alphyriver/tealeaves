@@ -5,13 +5,14 @@ import asyncio
 import difflib
 import json
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
 
-from tealeaves import chat_accounts, chats, config as cfg, own_accounts, people_actions, people_merge, worker
+from tealeaves import chat_accounts, chats, config as cfg, db, own_accounts, people_actions, people_merge, worker
 from tealeaves.importers import common, telegram_desktop, telegram_html
 from tealeaves.privacy import forget
 
@@ -734,12 +735,19 @@ def test_someone_elses_chat_with_you_doesnt_count_twice_and_goes_with_them(conn,
     assert _one(conn, "SELECT count(*) FROM messages") == 0
 
 
-def test_a_group_that_two_copies_were_mixed_in_stays_as_it_is(conn, load):
-    load(_club(ME, 10))
-    load(_club(ROBIN, 500))  # nothing says whose either is
-    assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"] * 2}
+@pytest.mark.parametrize("first", ["it alone too", "your whole export"])
+def test_an_export_of_a_group_alone_adds_what_isnt_here_yet(conn, load, first):
+    """Nothing says whose it is, and both have the same messages."""
+    def counts():
+        return sorted(r[0] for r in conn.execute("SELECT m.body FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL"))
+    load(_club(ME, 10) if first == "it alone too" else _full(ME, mine, _club(ME, 10)))
+    for _ in range(2):
+        load(_club(ROBIN, 500, words=("one", "two", "three", "four")) | {"n": _})
+        assert counts() == ["four", "one", "three", "two"]
     load(_full(ROBIN, _club(ROBIN, 500)))
-    assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"] * 2, (ROBIN, OTHER): ["one", "two", "three"]}
+    assert counts() == ["four", "one", "three", "two"]
+    load(_full(ME, _club(ME, 10, words=("one", "two", "three", "four"))))
+    assert _stored(conn, CLUB) == {(ME, None): ["one", "two", "three", "four"], (ROBIN, OTHER): ["one", "two", "three"]}
 
 
 def test_an_export_that_only_isnt_someone_elses_counts(conn, load):
@@ -1561,12 +1569,12 @@ def test_the_chats_page_says_how_many_are_left_from_before(conn, load, client):
     load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ROBIN, ARI), ["Robin's 50", "Robin's 51"], first=50, day=2)])))
     _as_before(conn)
     old = _one(conn, "SELECT id FROM chats")
-    left = "These 2 messages are left from before the update to 0.14.0"
-    assert "from before the update" not in client.get(f"/chats/{old}").text
+    left = "These 2 messages are left from before 0.14.0"
+    assert "left from before" not in client.get(f"/chats/{old}").text
     load(_full(ME, mine))
     page = client.get(f"/chats/{old}").text
     assert left in page and "The rest counts here" in page
-    assert "from before the update" not in client.get(f"/chats/{_chat_id(conn, ME)}").text
+    assert "left from before" not in client.get(f"/chats/{_chat_id(conn, ME)}").text
 
 
 def test_what_is_left_of_a_group_that_is_too_large_is_left_out_too(conn, load):
@@ -1612,3 +1620,181 @@ def test_a_pull_that_was_stopped_goes_on_where_it_was(conn, load, pull, monkeypa
             pull(ME, {ARI: long})
     assert pull(ME, {ARI: long})[1] == {ARI: 100}
     assert _stored(conn) == {(ME, None): [m["text"] for m in long], ("?", None): ["Robin's 50", "Robin's 51"]}
+
+
+def _alike(ms, a, b, text):
+    """The messages from a to b are of one second, one sender and alike, as an album is."""
+    return [dict(m, **{k: ms[a][k] for k in ("date", "date_unixtime", "from", "from_id")}, text=text) if a <= i < b else m for i, m in enumerate(ms)]
+
+
+@pytest.mark.parametrize("by", ["a pull", "an export"])
+@pytest.mark.parametrize("text, n", [("", 2), ("ok", 3)])
+def test_one_of_an_album_that_you_deleted_in_telegram_goes_on_to_count(conn, load, pull, by, text, n):
+    full = _alike(_msgs((ME, ROBIN), [f"m{i}" for i in range(1, 11)]), 4, 4 + n, text)
+    load(_full(ME, mine, _chat(CLUB, full, "private_group")))
+    _as_before(conn)
+    now = [m for m in full if m["id"] != 5]
+    for again in range(2):
+        pull(ME, {CLUB: now}) if by == "a pull" else load(_full(ME, _chat(CLUB, now, "private_group")) | {"again": again})
+        assert _in_group(conn) == 10
+
+
+def test_nothing_is_taken_for_a_copy_where_another_account_has_more_alike(conn, load, before_accounts):
+    """Robin's has two of a second, yours one: one of them can be a message that you don't have."""
+    club = _alike(_msgs((ME, ROBIN), ["a", "b", "c", "d"]), 1, 3, "ok")
+    before_accounts(lambda: load(_full(ROBIN, robins, _chat(CLUB, [dict(m, id=m["id"] + 500) for m in club], "private_group"))))
+    load(_full(ME, mine, _chat(CLUB, [m for m in club if m["id"] != 3], "private_group")))
+    assert _counting(conn, CLUB) == ["a", "d", "ok", "ok", "ok"]
+
+
+def test_the_sender_has_to_be_the_same_too(conn, load):
+    load(_full(ME, _chat(ARI, _msgs((ROBIN, ARI), ["same words"]))))
+    _as_before(conn)
+    load(_full(ME, _chat(ARI, [*_msgs((ME, ARI), ["same words"]), *_msgs((ME, ARI), ["mine"], first=2, day=1)])))
+    assert _counting(conn) == ["mine", "same words", "same words"]
+
+
+def test_a_service_line_of_another_account_hides_no_message_of_yours(conn, load_html):
+    """An HTML export has no time for it, so only what it is says that the two are not the same."""
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 9)])
+    load_html(_chat(ARI, yours[:6]))
+    conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sent_at, body, media_type)
+                    SELECT id, '7', (SELECT max(sent_at) FROM messages), 'pinned a message', 'service' FROM chats""")
+    _as_before(conn)
+    load_html(_chat(ARI, yours))
+    assert _counting(conn, telegram_html.title_hash("Ari Lind")) == [*(f"mine {i}" for i in range(1, 9)), "pinned a message"]
+
+
+def test_a_service_line_with_other_words_is_no_other_message(conn, load, pull, monkeypatch):
+    """A pull has other words for a call than an export."""
+    from tealeaves.importers import telegram_api
+    now, real = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 13)]), telegram_api._msg
+    old = [{k: v for k, v in m.items() if k != "date_unixtime"} | {"date": (datetime.fromisoformat(m["date"]) + timedelta(hours=8)).isoformat()} for m in now]
+    old[9] |= {"type": "service", "action": "phone_call", "actor": old[9]["from"], "actor_id": old[9]["from_id"], "text": ""}
+    load(_full(ME, _chat(ARI, old)))
+    _as_before(conn)
+
+    def msg(m):
+        got = real(m)
+        if got.platform_message_id == "10":
+            got.media_type, got.body = "service", "MessageActionPhoneCall"
+        return got
+    monkeypatch.setattr(telegram_api, "_msg", msg)
+    pull(ME, {ARI: now})
+    assert len(_stored(conn)) == 1
+
+
+def test_a_pull_misses_nothing_after_an_export_that_doesnt_say_whose_it_is(conn, load, pull):
+    """It brought some that the last pull didn't have yet, and there are others between them."""
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 46)])
+    for m in yours[38:41]:
+        m |= {"from": NAMES[ARI], "from_id": f"user{ARI}"}
+    pull(ME, {ARI: yours[:33]})
+    assert load(_chat(ARI, yours[38:41]))["report"]["unsure"]
+    pull(ME, {ARI: yours})
+    assert _counting(conn) == sorted(m["text"] for m in yours)
+
+
+def test_what_is_left_and_kept_out_stops_no_other_account(conn, load):
+    load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ROBIN, ARI), ["Robin's 50", "Robin's 51"], first=50, day=2)])))
+    _as_before(conn)
+    load(_full(ME, mine) | {"again": 1})
+    chats.keep_out(conn, _one(conn, "SELECT id FROM chats WHERE account IS NULL"))
+    conn.commit()
+    _signed_in(conn, WORK)
+    load(_full(WORK, works))
+    assert _counting(conn) == sorted([*MINE, *WORKS])
+
+
+def test_the_size_that_you_confirm_is_also_that_of_what_is_left(conn, load, client):
+    words = ["one", "two", "three", "four"]
+    load(_full(ME, mine, _club(ME, 10, words=words)))
+    _as_before(conn)
+    load(_full(ME, _club(ME, 10, words=words[:3])))  # four is left
+    cfg.set_ui_setting(conn, "filters.group_size_limit", 2)
+    conn.commit()
+    load(_full(ME, _club(ME, 10, words=words[:3])) | {"again": 1})
+    assert _counting(conn, CLUB) == []
+    client.post(f"/chats/{_chat_id(conn, ME, CLUB)}/confirm-size", data={"members": 2})
+    assert _counting(conn, CLUB) == sorted(words)
+
+
+def _jobs(conn):
+    """The jobs that wait, as the worker runs them"""
+    for jid, scope in conn.execute("SELECT id, scope FROM jobs WHERE type = 'post_import' AND status = 'pending' ORDER BY id").fetchall():
+        worker.h_post_import(conn, cfg.Config.load(conn), jid, scope)
+        conn.execute("DELETE FROM jobs WHERE id = %s", (jid,))
+    conn.commit()
+
+
+def test_conversations_are_grouped_again_where_messages_left(conn, load):
+    """Your copy goes, Work's counts from then on, and takes out of the chat from before what was left there."""
+    words = ["one", "two", "three", "four"]
+    load(_full(ME, mine, _club(ME, 10, words=words)))
+    _as_before(conn)
+    load(_full(WORK, works, _club(WORK, 500, words=words)))
+    load(_full(ME, _club(ME, 10, words=words[:3])) | {"again": 1})
+    _yes(conn, WORK)
+    _jobs(conn)
+    chats.delete(conn, _chat_id(conn, ME, CLUB), keep_out=False)
+    conn.commit()
+    _jobs(conn)
+    assert _counting(conn, CLUB) == sorted(words)
+    assert _one(conn, "SELECT count(*) FROM chats ch WHERE account IS NULL AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id)") == 0
+    assert conn.execute("""SELECT s.id FROM sessions s WHERE message_count <> (
+        SELECT count(*) FROM messages WHERE chat_id = s.chat_id AND sent_at BETWEEN s.started_at AND s.ended_at)""").fetchall() == []
+
+
+def test_an_import_says_how_many_are_new(conn, load, before_accounts):
+    club = _alike(_msgs((ME, ROBIN), [f"m{i}" for i in range(1, 7)]), 2, 5, "ok")
+    before_accounts(lambda: load(_full(ROBIN, robins, _chat(CLUB, [dict(m, id=m["id"] + 500) for m in club], "private_group"))))
+    for part in (club[:3], club):
+        assert load(_full(ME, mine, _chat(CLUB, part, "private_group")))["messages_new"] >= 0
+
+
+def test_another_account_that_signs_in_reads_a_large_group_from_the_start(conn, pull):
+    """Who joined earlier has more of it than who was signed in before."""
+    from tealeaves.telegram_account import DbStore
+    whole = _large([f"m{i}" for i in range(1, 21)], (KIM, ARI))["messages"]
+    for account, messages in ((WORK, whole[10:]), (ME, whole)):
+        DbStore(conn).save(user_id=account)
+        conn.commit()
+        pull(account, {LARGE: messages})
+    assert len(_counting(conn, LARGE)) == 20
+
+
+def test_a_chat_from_before_the_history_starts_is_read_once(conn, pull):
+    cfg.set_ui_setting(conn, "filters.history_from", "2026-12-01")
+    conn.commit()
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 31)])
+    pull(ME, {ARI: yours})
+    assert pull(ME, {ARI: yours})[1] == {ARI: 30}
+
+
+@pytest.mark.parametrize("page", ["keep both out", "let yours in"])
+def test_a_page_and_an_import_of_the_same_chats_wait_for_each_other(conn, load, monkeypatch, page):
+    """Messages can go from one of them to another: the import holds them all, as the page does."""
+    load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ROBIN, ARI), ["Robin's 50", "Robin's 51"], first=50, day=2)])))
+    _as_before(conn)
+    load(_full(ME, mine) | {"again": 1})
+    yours, left = _chat_id(conn, ME), _one(conn, "SELECT id FROM chats WHERE account IS NULL")
+    failed, real = [], chat_accounts.take_out
+
+    def press():
+        with db.connect() as other:
+            try:
+                chats.keep_out_all(other, [yours, left]) if page == "keep both out" else chats.let_in_all(other, [yours])
+                other.commit()
+            except Exception as e:
+                failed.append(e)
+    pressed = threading.Thread(target=press)
+
+    def slow(c, *rest):
+        if c is conn and not pressed.ident:
+            pressed.start()
+            pressed.join(0.5)  # it waits for the import
+        return real(c, *rest)
+    monkeypatch.setattr(chat_accounts, "take_out", slow)
+    load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ME, ARI), ["x"], first=49, day=2), *_msgs((ROBIN, ARI), ["Robin's 50"], first=50, day=2)])))
+    pressed.join(20)
+    assert pressed.ident and not failed

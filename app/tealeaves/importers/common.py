@@ -353,6 +353,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         forgotten = forgotten_ids(conn)
         resolver.cache.clear()  # or deleted, or merged into someone else, or you said they are you
         chat_store.hold(conn, platform, pc.platform_chat_id)
+        chat_store.hold_rows(conn, chat_accounts.with_id(conn, platform, pc.platform_chat_id))  # as the pages do: messages can go from one to another
         other = pc.counterpart_platform_id if pc.kind == "direct" else None
         whose = _whose(conn, resolver, pc, me_pid, known)
         reason = gone(conn, platform, pc, whose, me_pid)
@@ -407,7 +408,12 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
 
         members: dict[int, list[datetime]] = {}
         changed, added = False, []
+        new = chat_accounts.new_in(conn, platform, pc.platform_chat_id, [(m, resolver.known(m.sender_platform_id)) for m in pc.messages]) if place.copy else None
         for m in pc.messages:
+            if new is not None and m.platform_message_id not in new:
+                stats.messages_seen += 1
+                stats.saw(m.sent_at)
+                continue
             if before(m):
                 stats.left_out["before"] += 1
                 stats.history_from = str(history_from)
@@ -461,7 +467,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                 (chat_id, pid, first, last),
             )
         left, here = chat_accounts.take_out(conn, chat_id, added)
-        stats.messages_new -= len(here)  # they were in a chat from before
+        stats.messages_new -= len(here & set(added))  # they were in a chat from before
         stats.changed_chat_ids.update(others, left)
         if reason is not None:  # it counts no more: all that was read of it has to change
             total.recounted.update(left)
@@ -484,7 +490,8 @@ def said(messages: list[ParsedMessage], known) -> chat_accounts.Sent:
     """What an import says of its messages, to tell them from others with their numbers. known: the person with a platform id, if
     there is one already."""
     return {m.platform_message_id: chat_accounts.Said(
-        m.sent_at if m.timed else None, (known(m.sender_platform_id) or 0) if m.sender_platform_id else None, m.body, m.edited_at is not None)
+        m.sent_at if m.timed or m.media_type == "service" else None, (known(m.sender_platform_id) or 0) if m.sender_platform_id else None, m.body, m.edited_at is not None,
+        m.media_type == "service")
         for m in messages}
 
 
@@ -526,9 +533,9 @@ def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:
 def queue_post_import(conn, import_id: int, stats: ImportStats) -> None:
     if stats.recounted:  # as when you keep a chat out or let it in
         chat_store.requeue(conn, sorted(stats.recounted), classify=True)
-    if not stats.changed_chat_ids:
+    if not (changed := stats.changed_chat_ids | stats.recounted):
         return
-    jobs.enqueue(conn, "post_import", {"import_id": import_id, "chat_ids": sorted(stats.changed_chat_ids)},
+    jobs.enqueue(conn, "post_import", {"import_id": import_id, "chat_ids": sorted(changed)},
                  priority=10)
 
 

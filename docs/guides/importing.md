@@ -68,8 +68,9 @@ that only someone else's export has brought is "Not yours" until an export or a 
     The copy of a small group that counts keeps every copy of yours out. The one that doesn't count keeps only itself out.
 
 An export of one chat doesn't always say whose it is. Then the times decide: where the messages that both have were sent at
-the same moments, it is the same chat. Where they have none in common, the messages go into the chat that is there, and the
-import's page says so, as they can't be taken apart later.
+the same moments, it is the same chat. Where other messages have the same numbers, it is stored as "Not yours". Where they have none in
+common, the messages go into the chat that is there, and the import's page says so. What a later export or pull of yours shows to be
+another account's moves out of it. Of a small group, only what isn't here yet is stored, in a chat of its own.
 
 Before 0.14.0, both accounts' messages went into one chat, and where they had the same number, only one was kept. After the update:
 
