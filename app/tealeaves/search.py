@@ -27,6 +27,7 @@ WORDS = 12      # terms that are searched for, quoted or not: of more, the rares
 LETTERS = 4     # single letters of a script without spaces, each of which is in thousands of pairs
 WEIGHED = 24    # words whose forms and spellings are looked up, to choose those from
 SECONDS = 3     # that a search may take, with all its queries
+COUNTING = 1    # that counting what there is to search may take, or the page doesn't say it
 AT_ONCE = 3     # searches at work in this process
 WAITING = 8     # and that wait for one of them to end. Each holds one of the web app's 40 threads
 PATIENCE = 6    # seconds that they wait
@@ -52,6 +53,9 @@ FORMS = 15      # other forms of a word whose language is looked at, the commone
 SAMPLE = 12     # passages that tell the language of a word
 SHARED = 0.7    # of the small words that the likeliest language has in a passage: another language with as many is likely too
 UNLISTED = 0.12 # of a passage's words: with fewer small words of any language, it is in one that Postgres has no list of
+FOREIGN = 4     # words, and no small word of any language among them: that too is hardly in a language with a list
+SPOKEN = 300    # of the commonest words of the archive tell its languages
+ALSO = 0.1      # of the small words of its first language: another with as many that aren't the first one's is spoken here too
 SMALL = 0.25    # of its weight: a small word, such as "with". In a small archive it can be as rare as any other
 MINOR = 0.25    # of the weight of the rarest word: a word below that is neither marked nor a reason to show a message
 
@@ -75,16 +79,18 @@ _turns, _queue = threading.BoundedSemaphore(AT_ONCE), threading.BoundedSemaphore
 
 
 @contextmanager
-def turn():
-    """To be held while searching, and taken before a connection is: only a few searches work at once, as each can take a
+def turn(before=lambda: None):
+    """To be held while searching, and taken before a connection is. before: what to do once it is sure that this one may wait, but
+    without a place among those at work; it gives what that returns. Why: only a few searches work at once, as each can take a
     processor and tens of megabytes of the database's memory. The next ones wait, and Busy is for those that wait too long or find too many waiting."""
     if not _queue.acquire(blocking=False):
         raise Busy
     try:
+        known = before()
         if not _turns.acquire(timeout=PATIENCE):
             raise Busy
         try:
-            yield
+            yield known
         finally:
             _turns.release()
     finally:
@@ -199,19 +205,22 @@ def _forms(conn, word: str) -> tuple[dict[str, tuple[int, set[str]]], bool]:
     """The words with the same stem in any language that Postgres has the stems of, and the same first three letters, as {word:
     (its passages, those languages)}. And whether this is a small word, such as "the" or "with", in one of the languages. As it can
     be another word elsewhere (war is a small word in German), its forms are those that two languages agree on."""
-    stems = conn.execute("""SELECT d.oid::regdictionary::text, ts_lexize(d.oid::regdictionary, %s) FROM pg_ts_dict d
-                            JOIN pg_ts_template t ON t.oid = d.dicttemplate WHERE t.tmplname = 'snowball'""", (word,)).fetchall()
-    small = any(stem == [] for _, stem in stems)
+    # And the stem of the stem, as one look leaves an ending on some: the Dutch fietsen gives fiets, and fiets gives fiet
+    stems = conn.execute("""SELECT d.name, d.stem, ts_lexize(d.name::regdictionary, d.stem[1]) FROM (
+                                SELECT d.oid::regdictionary::text AS name, ts_lexize(d.oid::regdictionary, %s) AS stem FROM pg_ts_dict d
+                                JOIN pg_ts_template t ON t.oid = d.dicttemplate WHERE t.tmplname = 'snowball' OFFSET 0) d""", (word,)).fetchall()
+    small = any(stem == [] for _, stem, _ in stems)
     if len(word) < 3 or any(c.isdigit() for c in word):
         return {}, small
     # A stem's last letter can change from one form to another, what is before it doesn't
-    known = [(name, stem[0], word[:max(3, len(stem[0]) - 1)]) for name, stem in stems if stem]
+    known = [(name, stem[0], last := (again or stem)[0], word[:max(3, len(last) - 1)]) for name, stem, again in stems if stem]
     return {w: (n, {*names}) for w, n, names in conn.execute(
-        """SELECT s.word, s.passages, array_agg(k.dict) FROM unnest(%s::text[], %s::text[], %s::text[]) AS k(dict, stem, start) JOIN search_words s
-               ON s.word >= k.start COLLATE "C" AND s.word < (k.start || chr(1114111)) COLLATE "C"
-              AND ts_lexize(k.dict::regdictionary, s.word) = ARRAY[k.stem]
-           WHERE s.word <> %s GROUP BY s.word, s.passages HAVING count(*) >= %s""",
-        ([k[0] for k in known], [k[1] for k in known], [k[2] for k in known], word, 1 + small))}, small
+        """SELECT s.word, s.passages, array_agg(k.dict) FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[]) AS k(dict, stem, again, start)
+           JOIN search_words s ON s.word >= k.start COLLATE "C" AND s.word < (k.start || chr(1114111)) COLLATE "C"
+           CROSS JOIN LATERAL (SELECT ts_lexize(k.dict::regdictionary, s.word) AS stem OFFSET 0) o
+           WHERE s.word <> %s AND (o.stem[1] IN (k.stem, k.again) OR length(o.stem[1]) BETWEEN length(k.again) + 1 AND length(k.again) + 4
+                                 AND ts_lexize(k.dict::regdictionary, o.stem[1]) = ARRAY[k.again])
+           GROUP BY s.word, s.passages HAVING count(*) >= %s""", (*map(list, zip(*known)), word, 1 + small))} if known else {}, small
 
 
 # Letters that languages without a list of small words share with those that have one. In another script the letters tell the language
@@ -227,10 +236,47 @@ def _spoken(small: dict[str, set[str]], passage: set[str]) -> set[str] | None:
     return {name for name, n in counts.items() if n >= SHARED * most} if most else None
 
 
+def _small(conn, words: list[str]) -> tuple[dict[str, set[str]], set[str]]:
+    """Which of these words are small words, each with its languages, and all the languages that have a list of them."""
+    small: dict[str, set[str]] = {}
+    lists = set()
+    for name, own in conn.execute(
+            """SELECT d.name, ARRAY(SELECT w FROM unnest(%s::text[]) AS w WHERE ts_lexize(d.name::regdictionary, w) = '{}')
+               FROM (SELECT d.oid::regdictionary::text AS name FROM pg_ts_dict d JOIN pg_ts_template t ON t.oid = d.dicttemplate
+                     WHERE t.tmplname = 'snowball' AND d.dictinitoption LIKE '%%stopwords%%') d""", (words,)):
+        lists.add(name)
+        for w in own:
+            small.setdefault(w, set()).add(name)
+    return small, lists
+
+
+def _cyrillic(word: str) -> bool:
+    return "\u0400" <= word[0] <= "\u052f"
+
+
+def _mostly(conn, cyrillic: bool) -> set[str]:
+    """The languages that most of the archive is in, of those in this script, by the small words among its commonest words. Empty
+    when there are none."""
+    common = {w: n for w, n in conn.execute("SELECT word, passages FROM search_words WHERE length(word) <= 5 ORDER BY passages DESC LIMIT %s", (SPOKEN,))
+              if _cyrillic(w) == cyrillic}
+    small, _ = _small(conn, [*common])
+    out, first = set(), 0
+    while True:  # languages share small words, so a word counts only for the first that has it
+        counts = Counter()
+        for w, names in small.items():
+            if not names & out:
+                counts.update(dict.fromkeys(names, common[w]))
+        if not counts or (most := max(counts.values())) < ALSO * first:
+            return out
+        first = first or most
+        out |= {name for name, n in counts.items() if n == most}
+
+
 def _true_forms(conn, found: list[dict[str, tuple[int, set[str]]]]) -> set[str]:
     """Which of the forms of some words are forms in a language that people here use them in. What two words have in common in one
     language says nothing in another: salad and salt have the same stem in some, and not in English. So the passages with a form
-    are looked at, and the small words in them, such as "the" and "und", tell their language."""
+    are looked at, and the small words in them, such as "the" and "und", tell their language. Many messages are too short to have
+    one. Then it is a language that the archive is mostly in, and where that isn't known either, any."""
     asked = {w: names for forms in found for w, (_, names) in sorted(forms.items(), key=lambda f: -f[1][0])[:FORMS]}
     true = {w for w in asked if not _SHARED_SCRIPT.search(w)}
     asked = {w: names for w, names in asked.items() if w not in true}
@@ -240,21 +286,20 @@ def _true_forms(conn, found: list[dict[str, tuple[int, set[str]]]]) -> set[str]:
     for w, words in conn.execute(
             """SELECT k.word, tsvector_to_array(p.words) FROM unnest(%s::text[]) AS k(word)
                CROSS JOIN LATERAL (SELECT o.words FROM passages o WHERE o.words @@ quote_literal(k.word)::tsquery LIMIT %s) p""", ([*asked], SAMPLE)):
-        samples.setdefault(w, []).append({*words})
-    short = {w for sample in samples.values() for passage in sample for w in passage if len(w) <= 5}
-    small: dict[str, set[str]] = {}
-    lists = set()
-    for name, words in conn.execute(
-            """SELECT d.name, ARRAY(SELECT w FROM unnest(%s::text[]) AS w WHERE ts_lexize(d.name::regdictionary, w) = '{}')
-               FROM (SELECT d.oid::regdictionary::text AS name FROM pg_ts_dict d JOIN pg_ts_template t ON t.oid = d.dicttemplate
-                     WHERE t.tmplname = 'snowball' AND d.dictinitoption LIKE '%%stopwords%%') d""", ([*short],)):
-        lists.add(name)
-        for w in words:
-            small.setdefault(w, set()).add(name)
+        samples.setdefault(w, []).append({*words} - {w})
+    small, lists = _small(conn, [*{w for sample in samples.values() for passage in sample for w in passage if len(w) <= 5}])
+    mostly: dict[bool, set[str]] = {}
     for w, names in asked.items():
-        said = [languages for passage in samples.get(w, ()) if (languages := _spoken(small, passage - {w}))]
+        said = [languages for passage in samples.get(w, ()) if (languages := _spoken(small, passage))]
         names = names & lists | ({""} if names - lists else set())
-        if any(sum(name in languages for languages in said) >= max(1, len(said) / 4) for name in names):
+        if not said:
+            letters = _cyrillic(w)
+            if letters not in mostly:
+                mostly[letters] = _mostly(conn, letters)
+            like = [x for passage in samples.get(w, ()) for x in passage if _SHARED_SCRIPT.match(x) and _cyrillic(x) == letters]
+            if not mostly[letters] or names & mostly[letters] or len(like) >= FOREIGN * len(samples.get(w, ())):
+                true.add(w)
+        elif any(sum(name in languages for languages in said) >= max(1, len(said) / 4) for name in names):
             true.add(w)
     return true
 
@@ -641,16 +686,18 @@ def _conversations(conn, hits: list[_Hit], terms: list[Term], phrases: list[str]
 def find(conn, typed: str, person_id: int | None = None, names: bool = True) -> dict[str, Found]:
     """What is found, as {"theirs": the conversations with the person that was chosen, "others": all the rest}, or only
     "others" without one. names: whether a typed name brings up the conversations with that person. NothingTyped when there is no
-    word in it, TooLong when it takes more than SECONDS. To be called in a turn()."""
+    word in it, TooLong when it takes more than SECONDS. To be called in a turn(). The transaction goes on as it was, with
+    neither this limit nor the other settings."""
     try:
-        return _find(conn, typed[:LONGEST], person_id, names)
+        with conn.transaction(force_rollback=True):
+            return _find(conn, typed[:LONGEST], person_id, names)
     except psycopg.errors.QueryCanceled:
         raise TooLong from None
 
 
 def _find(conn, typed: str, person_id: int | None, names: bool) -> dict[str, Found]:
     phrases, loose = _apart(typed)
-    # Until the transaction ends. Postgres can't tell how many passages have some words, as it keeps no statistics of them, and
+    # Until find() ends. Postgres can't tell how many passages have some words, as it keeps no statistics of them, and
     # would read the whole table where the index has the answer at once
     conn.execute("SELECT set_config('jit', 'off', true), set_config('work_mem', '16MB', true), set_config('enable_seqscan', 'off', true)")
     clock = _Clock(conn)
@@ -686,21 +733,39 @@ def _find(conn, typed: str, person_id: int | None, names: bool) -> dict[str, Fou
     return out
 
 
-def covered(conn) -> Covered:
+def covered(conn) -> Covered | None:
     """How many messages a search looks at, of those there are, and what is left out. A photo without words counts, and
-    nothing is found by it."""
+    nothing is found by it. None when counting them takes more than COUNTING."""
+    try:
+        with conn.transaction(force_rollback=True):  # which ends the limit too
+            conn.execute("SELECT set_config('statement_timeout', %s, true), set_config('jit', 'off', true), set_config('work_mem', '16MB', true)",
+                         (str(int(COUNTING * 1000)),))
+            return _covered(conn)
+    except psycopg.errors.QueryCanceled:
+        return None
+
+
+def _covered(conn) -> Covered:
     done = search_index._DONE
+    # Conversations of a chat don't overlap, so a message is in the last one that began before it, or in none yet. They are put in
+    # one row with the messages, as a look for each message would be too slow where someone wrote a hundred thousand
     ready, messages, chats_out, people_out = conn.execute(
         f"""WITH away AS MATERIALIZED (  -- what people who are kept out wrote in groups: in no figure
                 SELECT m.sender_person_id AS person, m.chat_id, m.sent_at FROM messages m JOIN chats ch ON ch.id = m.chat_id
                 LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                 WHERE m.sender_person_id IN (SELECT id FROM persons WHERE excluded OR forgotten_at IS NOT NULL)
                   AND coalesce(m.media_type, '') <> 'service' AND {eligible.CONVERSATION}),
+            theirs AS MATERIALIZED (
+                SELECT chat_id, began, count(*) AS n FROM (
+                    SELECT chat_id, at, NOT message AS start, max(began) OVER earlier AS began, max(ended) OVER earlier AS ended FROM (
+                        SELECT chat_id, sent_at AS at, true AS message, NULL::timestamptz AS began, NULL::timestamptz AS ended FROM away
+                        UNION ALL SELECT chat_id, started_at, false, started_at, ended_at FROM sessions WHERE chat_id IN (SELECT chat_id FROM away)) x
+                    WINDOW earlier AS (PARTITION BY chat_id ORDER BY at, message ROWS UNBOUNDED PRECEDING)) y
+                WHERE NOT start AND at <= ended GROUP BY chat_id, began),
             counted AS (
-                SELECT s.message_count, {done} IS TRUE AS done, (
-                    SELECT count(*) FROM away a WHERE a.chat_id = s.chat_id AND a.sent_at BETWEEN s.started_at AND s.ended_at) AS theirs
-                {search_index._FROM})
-            SELECT coalesce(sum(message_count - theirs) FILTER (WHERE done), 0)::bigint, coalesce(sum(message_count - theirs), 0)::bigint,
+                SELECT s.message_count - coalesce(t.n, 0) AS n, {done} IS TRUE AS done
+                {search_index._FROM.replace("WHERE", "LEFT JOIN theirs t ON t.chat_id = s.chat_id AND t.began = s.started_at WHERE", 1)})
+            SELECT coalesce(sum(n) FILTER (WHERE done), 0)::bigint, coalesce(sum(n), 0)::bigint,
                    (SELECT count(*) FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                      WHERE NOT {eligible.CONVERSATION} AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)),
                    (SELECT count(DISTINCT person) FROM away) FROM counted""").fetchone()

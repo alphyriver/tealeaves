@@ -30,14 +30,20 @@ BUSY = "Other searches are still running. Try again in a moment."
 TOO_LONG = "This search took too long. Try fewer words, or less common ones."
 
 
-def _page(request: Request, typed: str | None = None, person: str = "", problem: str | None = None, status: int = 200):
+def _covered() -> search.Covered | None:
+    with db.tx() as conn:
+        return search.covered(conn)
+
+
+def _page(request: Request, covered: search.Covered | None, typed: str | None = None, person: str = "", problem: str | None = None,
+          status: int = 200):
+    """covered: None when it isn't known, and then the page doesn't say what was searched."""
     lists = None
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
         chosen = _int_or_none(person)
         people = _people(conn, chosen)
         name = dict(people).get(chosen)  # nobody, for someone who is kept out or forgotten since the page was opened
-        covered = search.covered(conn)
         if typed is not None and not problem:
             try:
                 lists = search.find(conn, typed, chosen if name else None)
@@ -59,14 +65,14 @@ def _page(request: Request, typed: str | None = None, person: str = "", problem:
 
 @router.get("/search", response_class=HTMLResponse)
 def search_page(request: Request):
-    return _page(request)
+    return _page(request, _covered())
 
 
 @router.post("/search", response_class=HTMLResponse)
 def search_now(request: Request, q: str = Form(""), person: str = Form("")):
     q = q[:search.LONGEST]
     try:
-        with search.turn():  # before a connection is taken
-            return _page(request, q, person)
+        with search.turn(_covered) as covered:  # before a connection is taken
+            return _page(request, covered, q, person)
     except search.Busy:
-        return _page(request, q, person, BUSY, 503)
+        return _page(request, None, q, person, BUSY, 503)

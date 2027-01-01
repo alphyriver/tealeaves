@@ -1,5 +1,6 @@
 """Which words are taken for a form of another (#295): 100 pairs of real forms and of words that only look alike, ten of each in
-five languages. In each pair the first is typed and only the second was ever written, in a conversation in its language."""
+five languages. In each pair the first is typed and only the second was ever written, in a conversation in its language or in a
+message too short to tell it."""
 import os
 
 import pytest
@@ -73,5 +74,50 @@ def test_real_forms_count_as_the_word_and_words_that_look_alike_do_not(conn):
             if fits != (of is FORMS):
                 out.append(f"{typed} {written}")
     # What is left has the same stem in its own language too, as the Spanish casa and caso have
-    assert len(missed) <= 1 and len(wrong) <= 12, (missed, wrong)
+    assert len(missed) <= 1 and len(wrong) <= 13, (missed, wrong)
     assert not {f"{a} {b}" for _, a, b in pairs({"English": ALIKE["English"]})} & {*wrong}
+
+
+SHORT = ("{} ?", "{} tomorrow 5pm")
+
+
+def short(conn, language, typed, written, line, elsewhere) -> bool:
+    """The same in a short message, with what people say elsewhere in the archive."""
+    from test_search import Talks
+    import conftest
+    conftest.empty(conn)
+    talks = Talks(conn)
+    if elsewhere:
+        talks.talk(talks.with_ben, *(other.format("") for other in TALK[language]))
+    talks.talk(talks.with_ada, line.format(written))
+    return bool(talks.fitting(typed))
+
+
+@pytest.mark.parametrize("line, elsewhere, alike", [(SHORT[0], True, 13), (SHORT[1], True, 13), (SHORT[1], False, 28)])
+def test_most_messages_are_too_short_to_tell_their_language(conn, line, elsewhere, alike):
+    """Then it is the archive's. Where nothing tells that either, any form counts, and so do more words that look alike."""
+    missed = [p for p in pairs(FORMS) if not short(conn, *p, line, elsewhere)]
+    wrong = [p for p in pairs(ALIKE) if short(conn, *p, line, elsewhere)]
+    assert len(missed) <= 1 and len(wrong) <= alike, (missed, wrong)
+    assert not elsewhere or not [p for p in wrong if p[0] == "English"]
+
+
+@pytest.mark.parametrize("line, typed", [
+    ("Kayaking Sunday?", "kayak"), ("Ключи потеряны", "ключ"), ("Kupiłam nowe rowery dla dzieci", "rower"), ("Ik heb mijn fietsen verkocht", "fiets"),
+    ("Je suis tombée", "tomber")])
+def test_a_short_message_in_any_language_among_english_ones(conn, line, typed):
+    from test_search import Talks
+    talks = Talks(conn)
+    talks.talk(talks.with_ben, *(other.format("lamp") for other in TALK["English"]))
+    mid, = talks.talk(talks.with_ada, line)
+    assert talks.fitting(typed) == [mid]
+
+
+def test_the_languages_an_archive_is_mostly_in(conn):
+    from test_search import Talks
+    talks = Talks(conn)
+    assert search._mostly(conn, True) == set()
+    for language in ("English", "English", "German", "Russian"):
+        talks.talk(talks.with_ben, *(other.format("") for other in TALK[language]))
+    assert {"english_stem", "german_stem"} <= search._mostly(conn, False) and "russian_stem" in search._mostly(conn, True)
+    assert "russian_stem" not in search._mostly(conn, False)

@@ -23,13 +23,13 @@
 {% block body %}
 <div id="search"{% if lists %} data-searched{% endif %}>
 {% if problem %}<p class="bad" role="alert">{{ problem }}</p>{% endif %}
-{% if covered.messages or covered.coming or covered.chats_out %}
+{% if not covered or covered.messages or covered.coming or covered.chats_out %}
 {{ box('Words you remember', typed, people, chosen) }}
-<p class="key covered">{% if covered.ready < covered.messages %}Only {{ '{:,}'.format(covered.ready) }} of {{ n(covered.messages, 'message is', 'messages are') }} ready so far.{% if not is_demo() %} <a href="/status">See Status</a>.{% endif %}
+{% if covered %}<p class="key covered">{% if covered.ready < covered.messages %}Only {{ '{:,}'.format(covered.ready) }} of {{ n(covered.messages, 'message is', 'messages are') }} ready so far.{% if not is_demo() %} <a href="/status">See Status</a>.{% endif %}
 {%- elif lists %}Searched all {{ n(covered.messages, 'message', 'messages') }}.
 {%- else %}{{ n(covered.messages, 'message', 'messages') }} can be searched.{% endif %}
 {%- if covered.coming %} More are coming in.{% endif %}
-{%- if covered.chats_out or covered.people_out %} Left out: {% if covered.chats_out %}{{ n(covered.chats_out, 'chat', 'chats') }}{% endif %}{{ ' and ' if covered.chats_out and covered.people_out }}{% if covered.people_out %}{{ n(covered.people_out, 'person', 'people') }}{% endif %}.{% endif %}</p>
+{%- if covered.chats_out or covered.people_out %} Left out: {% if covered.chats_out %}{{ n(covered.chats_out, 'chat', 'chats') }}{% endif %}{{ ' and ' if covered.chats_out and covered.people_out }}{% if covered.people_out %}{{ n(covered.people_out, 'person', 'people') }}{% endif %}.{% endif %}</p>{% endif %}
 {% if lists %}
 {% if 'theirs' in lists %}
 <section aria-labelledby="with-them"><h2 id="with-them">With {{ their_name }}</h2>{{ listed(lists.theirs) }}</section>

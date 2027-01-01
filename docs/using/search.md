@@ -75,7 +75,7 @@ no log does, as long as you don't turn on Postgres' own log of slow queries. The
 
 ## How far to trust it
 
-The page always says how many messages it looked at, and how many chats and people were left out because you keep them out or
+The page says how many messages it looked at, unless counting them takes too long, and how many chats and people were left out because you keep them out or
 tealeaves doesn't read them. Nothing found means that nobody wrote these words in those messages. It doesn't mean that you never
 talked about it: they may have used other words, or a voice message or picture, which can't be searched.
 

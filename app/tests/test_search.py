@@ -372,6 +372,47 @@ def all_waited(taken):
         taken.append(1)
 
 
+def test_counting_what_there_is_takes_no_place_of_a_search(talks, signed_in, monkeypatch):
+    """And one that is refused counts nothing."""
+    c, free = signed_in(), []
+    monkeypatch.setattr(search, "covered", lambda conn: free.append(search._turns._value))
+    page = flat(c.post("/search", data={"q": "hello"}).text)
+    assert free == [search.AT_ONCE] and "Conversations" in page and "essages." not in page
+    with contextlib.ExitStack() as all_of_them:
+        for _ in range(search.AT_ONCE + search.WAITING):
+            assert search._queue.acquire(blocking=False)
+            all_of_them.callback(search._queue.release)
+        page = c.post("/search", data={"q": "hello"})
+        assert page.status_code == 503 and 'value="hello"' in page.text and len(free) == 1
+
+
+def test_when_counting_takes_too_long_the_page_shows_what_it_found(talks, signed_in, monkeypatch):
+    talks.talk(talks.with_ada, "the kayak")
+    monkeypatch.setattr(search, "COUNTING", 0.05)
+    monkeypatch.setattr(search, "_covered", lambda conn: conn.execute("SELECT pg_sleep(5)"))
+    page = flat(signed_in().post("/search", data={"q": "kayak"}).text)
+    assert "Ada Example" in page and "the kayak" in page and "Searched" not in page and "No messages have come in" not in page
+
+
+def test_a_search_leaves_the_transaction_as_it_was(talks, conn, monkeypatch):
+    """Its limit and its other settings are for its own queries, not for those of whoever searched."""
+    talks.talk(talks.with_ada, "a red kayak")
+    names = ("statement_timeout", "jit", "work_mem", "enable_seqscan", "pg_trgm.similarity_threshold")
+
+    def settings():
+        return [conn.execute("SELECT current_setting(%s, true)", (n,)).fetchone()[0] for n in names]
+    conn.execute("SELECT set_config('pg_trgm.similarity_threshold', '0.3', false)")
+    before = settings()
+    conn.execute("CREATE TEMP TABLE mine ON COMMIT DROP AS SELECT 1 AS n")
+    assert search.find(conn, "kayka")["others"].conversations and search.covered(conn).messages
+    assert settings() == before and conn.execute("SELECT n FROM mine").fetchone() == (1,)
+    monkeypatch.setattr(search, "_named", lambda conn, terms: conn.execute("SELECT pg_sleep(5)"))
+    monkeypatch.setattr(search, "SECONDS", 0.3)
+    with pytest.raises(search.TooLong):
+        search.find(conn, "kayak")
+    assert settings() == before and conn.execute("SELECT n FROM mine").fetchone() == (1,)
+
+
 # ---------------------------------------------------------------- what may be found
 
 GOES = {
@@ -457,6 +498,28 @@ def test_all_is_never_said_while_some_is_missing(talks, conn):
         conn.execute("INSERT INTO passage_sessions (session_id, content_hash, version) SELECT id, content_hash, %s FROM sessions WHERE id = %s",
                      (si.VERSION, sid))
     assert seen == sorted(seen) and search.covered(conn) == whole
+
+
+def test_what_someone_kept_out_wrote_is_counted_once(talks, conn):
+    """Not again for each conversation: 12,000 messages by someone kept out, in 4,000 conversations."""
+    conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body)
+                    SELECT %s, 'many' || n || '-' || k, CASE WHEN k = 0 THEN %s ELSE %s END, false,
+                           '2001-01-01'::timestamptz + n * interval '1 day' + k * interval '1 minute', 'hello'
+                    FROM generate_series(1, 4000) n, generate_series(0, 3) k""", (talks.group, talks.ben, talks.ada))
+    build_sessions(conn, talks.group, 3)
+    conn.commit()
+    before = search.covered(conn)
+    by_ada = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s AND sender_person_id = %s", (talks.group, talks.ada)).fetchone()[0]
+    conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (talks.ada,))
+    in_hers = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (talks.with_ada,)).fetchone()[0]
+    started = time.monotonic()
+    now = search.covered(conn)
+    assert now and by_ada > 12_000 and now.messages == before.messages - by_ada - in_hers
+    assert time.monotonic() - started < search.COUNTING
+    # one that is in no conversation yet isn't taken off
+    conn.execute("INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body) VALUES (%s, 'new', %s, false, '2013-06-01', 'x')",
+                 (talks.group, talks.ada))
+    assert search.covered(conn).messages == now.messages
 
 
 # ---------------------------------------------------------------- what is shown
