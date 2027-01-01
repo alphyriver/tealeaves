@@ -27,7 +27,7 @@ works, and the line that changes it.
 ## The bundled Ollama
 
 Set `COMPOSE_PROFILES=ollama` in `.env`, leave the `LLM_*` lines out, and run `docker compose up -d`. The reading
-model and the search model then download by themselves, about 10 GB. Status shows how far they are. Summaries start once the reading
+model and the search model then download by themselves, about 10 GB. The search model doesn't while `analysis.embeddings` is off. Status shows how far they are. Summaries start once the reading
 model is there, and questions and search by meaning once both are. If a download stops, the other goes on, and it is tried
 again every minute and carries on from where it was.
 

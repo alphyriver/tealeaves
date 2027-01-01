@@ -159,6 +159,18 @@ def keep_earlier():
                                                         "still make them again."), status_code=303)
 
 
+@router.post("/settings/models/hide")
+def hide_switch():
+    """Put the notice about the earlier model's summaries away (#511)."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        if not (switch := model_switch.reading(conn, c)) or not switch["by_itself"]:  # a page from before that was so
+            return RedirectResponse("/status?msg=" + quote_plus("Nothing was hidden, as that notice has changed."), status_code=303)
+        model_switch.hide(conn, c)
+    return RedirectResponse("/status?msg=" + quote_plus("Hidden. Settings, under Models, still says how many summaries are by the earlier model."),
+                            status_code=303)
+
+
 @router.post("/settings/{section}")
 async def save_settings(request: Request, section: str):
     """Save one section. Nothing is stored unless every value in it is valid."""
