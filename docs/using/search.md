@@ -33,6 +33,17 @@ from the message, in one-to-one conversations.
 
 When no conversation has your words, the page says so and shows the closest ones it has.
 
+## Search for the same again
+
+Press the search box, or the Down key in it, and your last 10 searches open under it. Press one to search for it again, or
+**Remove** to take it off the list. As you type, only those that fit stay, without **Remove**. Enter always searches what is in the box, unless you went to a row with the
+arrow keys.
+
+The list belongs to your account and is the same on your phone and computer. No other account sees it, the admin's included.
+**Stop keeping my searches**, under the list, deletes it and keeps nothing from then on. The same switch is in **Settings**, **Account**.
+An account that only reads finds it on the Search page. While there is nothing to show, the box opens no list.
+Without JavaScript, **Recent searches** on the Search page opens the list.
+
 ## Find a person or a chat
 
 Type a part of the name and press **Find**. Capital letters don't matter. The search stays while you filter the list or go to
@@ -71,7 +82,9 @@ be searched so far.
 ## What happens to what you type
 
 Your words go to your own server only. They are not in the page's address, so your browser's history doesn't have them, and
-no log does, as long as you don't turn on Postgres' own log of slow queries. The tab keeps your last search until you close it, sign out or someone else signs in, so that **Back** brings the results again.
+no log does, as long as you don't turn on Postgres' own log of slow queries. The server keeps your last 10 searches, without the
+person you chose, unless you switch that off. Forgetting a person or deleting a chat deletes the searches of every account, and no nightly
+backup has them. The tab keeps your last search until you close it, sign out or someone else signs in, so that **Back** brings the results again.
 
 ## How far to trust it
 
