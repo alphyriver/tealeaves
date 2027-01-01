@@ -155,7 +155,7 @@ def last(conn, test: bool) -> dict | None:
 
 
 WENT_WRONG = {notify.NO_ANSWER: "the service didn't answer", notify.REFUSED: "the service refused it, or the address isn't right",
-              NO_KEY: "the address can't be read with the session.key that is here, so enter it again"}
+              NO_KEY: "the address can't be read with this session.key, so enter it again"}
 
 
 def in_words(conn) -> dict:
