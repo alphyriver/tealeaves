@@ -1,0 +1,107 @@
+{
+  "about": "The test set of the search (#295): invented conversations to hide among the demo's generated messages, and what someone types to find them. Everyone and everything in it is invented. by: whether the answer has the words that were typed (words), only their meaning (meaning), or isn't there (nothing). expected: the conversation, or null. Ten more questions are to come, written by someone who didn't build the ranking.",
+  "conversations": [
+    {"id": "dentist", "with": "Tomas Vrba", "at": "2019-05-14T18:02", "lines": [
+      ["me", "My tooth has been hurting since Sunday"],
+      ["them", "There's a good dentist right behind the station, ask for a morning slot"],
+      ["me", "Thanks, I'll call tomorrow"]]},
+    {"id": "station-only", "with": "Tomas Vrba", "at": "2021-10-02T08:40", "lines": [
+      ["them", "I'm at the station, platform four"],
+      ["me", "Two minutes, buying bread"]]},
+    {"id": "moving-flats", "with": "Ines Moreau", "at": "2020-04-19T20:15", "lines": [
+      ["them", "We're moving flats in June, the lease is signed"],
+      ["me", "Finally! Do you need boxes?"],
+      ["them", "All the boxes you can find"]]},
+    {"id": "flat-battery", "with": "Ruben Falk", "at": "2022-01-11T07:55", "lines": [
+      ["them", "New battery is flat again, taking the bus"],
+      ["me", "Did you leave the lights on?"]]},
+    {"id": "red-boat", "with": "Pavel Dvorak", "at": "2018-08-03T16:20", "lines": [
+      ["me", "Where do we meet if the phones don't work out there?"],
+      ["them", "Easy. See you at the red boat, seven sharp"]]},
+    {"id": "red-and-boat", "with": "Pavel Dvorak", "at": "2020-07-22T12:10", "lines": [
+      ["them", "The boat needs paint before the summer"],
+      ["me", "At last! Red again? I can see you doing it all by yourself"],
+      ["them", "Red, or whatever is at the shop"]]},
+    {"id": "cafe", "with": "Lotte Brandt", "at": "2021-03-30T15:05", "lines": [
+      ["them", "Café Zoë closes at six, so come straight from work"],
+      ["me", "I'll run"]]},
+    {"id": "hiking", "with": "Yuki Arden", "at": "2022-09-15T21:12", "lines": [
+      ["them", "这个周末去爬山吧"],
+      ["me", "好啊，几点出发？"]]},
+    {"id": "coffee-thai", "with": "Yuki Arden", "at": "2023-02-04T10:31", "lines": [
+      ["them", "เราเจอกันที่ร้านกาแฟใหม่ตรงมุมถนนนะ"],
+      ["me", "โอเค"]]},
+    {"id": "kimchi", "with": "Hana Seo", "at": "2019-11-23T19:44", "lines": [
+      ["me", "What was in the jar you brought? It was so good"],
+      ["them", "김치는 엄마 레시피대로"],
+      ["me", "Please thank your mum"]]},
+    {"id": "school-arabic", "with": "Samir Haddou", "at": "2020-09-06T07:20", "lines": [
+      ["them", "بَدَأَتِ المَدْرَسَةُ اليَوْم والأولاد سعداء"],
+      ["me", "أخبار جميلة"]]},
+    {"id": "tent-pegs", "group": "Lake weekend", "people": ["Pavel Dvorak", "Lotte Brandt", "Oskar Lind"], "at": "2019-06-28T09:02", "lines": [
+      ["Lotte Brandt", "Who packs what? I have the stove"],
+      ["Oskar Lind", "I can't find the tent pegs anywhere, does someone have spare ones?"],
+      ["me", "I'll bring mine"]]},
+    {"id": "kayak", "with": "Pavel Dvorak", "at": "2021-06-12T17:48", "lines": [
+      ["them", "Your sister borrowed the blue kayak, so take the green one"],
+      ["me", "Fine by me"]]},
+    {"id": "piano-teacher", "with": "Oskar Lind", "at": "2020-02-17T13:09", "lines": [
+      ["me", "Do you know someone who gives lessons to beginners?"],
+      ["them", "I'd recommend our piano teacher, she is patient and lives around the corner"],
+      ["me", "Perfect, can you send me the number?"]]},
+    {"id": "allotment", "with": "Lotte Brandt", "at": "2018-05-05T11:30", "lines": [
+      ["me", "Are you at the allotment already?"],
+      ["them", "Standing in front of the gate. I forgot the keys"],
+      ["me", "Turning round now"]]},
+    {"id": "landlord", "with": "Pavel Dvorak", "at": "2019-11-02T20:26", "lines": [
+      ["them", "The owner of the flat won't fix the heating, third letter now"],
+      ["me", "Is there a tenants' office you could ask?"]]},
+    {"id": "rent", "with": "Ines Moreau", "at": "2021-03-14T18:51", "lines": [
+      ["them", "The rent goes up again in May"],
+      ["me", "Can they just do that?"]]},
+    {"id": "lamp-film", "with": "Oskar Lind", "at": "2022-11-19T23:10", "lines": [
+      ["them", "Watched the one where he keeps the lamp burning all winter and nobody ever sails past"],
+      ["me", "Sounds cheerful"],
+      ["them", "The ending is beautiful though"]]},
+    {"id": "operation", "with": "Hana Seo", "at": "2021-01-24T22:37", "lines": [
+      ["them", "I keep thinking about Thursday and the anaesthetic"],
+      ["me", "I'll be there when you wake up"]]},
+    {"id": "nuts", "with": "Mara Feld", "at": "2020-10-08T12:44", "lines": [
+      ["me", "What can't you eat again? I'm at the shop"],
+      ["them", "Nuts are the problem, not milk"]]},
+    {"id": "quiet-house", "with": "Samir Haddou", "at": "2022-09-02T21:58", "lines": [
+      ["them", "Both of them are off to college. I set four plates tonight out of habit"],
+      ["me", "Come over on Friday, we'll cook"]]},
+    {"id": "driving-licence", "with": "Ruben Falk", "at": "2019-03-21T16:33", "lines": [
+      ["them", "Passed! I have my driving licence"],
+      ["me", "Congratulations, you drive on Sunday then"]]},
+    {"id": "guitar", "with": "Mara Feld", "at": "2021-08-29T14:17", "lines": [
+      ["them", "Selling my old guitar, the lessons never worked out"],
+      ["me", "Oskar was looking for one"]]},
+    {"id": "vet", "group": "Lake weekend", "people": ["Pavel Dvorak", "Lotte Brandt", "Oskar Lind"], "at": "2022-04-07T08:12", "lines": [
+      ["Pavel Dvorak", "Late, the cat has her vaccination this morning"],
+      ["Lotte Brandt", "Poor cat. We'll start without you"]]}
+  ],
+  "questions": [
+    {"typed": "dentsit station", "by": "words", "expected": "dentist", "tests": "a typing mistake, someone untracked, old"},
+    {"typed": "moved to a new flat", "by": "words", "expected": "moving-flats", "tests": "other forms of the words"},
+    {"typed": "\"see you at the red boat\"", "by": "words", "expected": "red-boat", "tests": "a phrase, not its words apart"},
+    {"typed": "cafe zoe", "by": "words", "expected": "cafe", "tests": "accents"},
+    {"typed": "爬山", "by": "words", "expected": "hiking", "tests": "two letters, no spaces"},
+    {"typed": "ร้านกาแฟ", "by": "words", "expected": "coffee-thai", "tests": "a word inside a longer run"},
+    {"typed": "김치 recipe", "by": "words", "expected": "kimchi", "tests": "a Korean ending, two languages"},
+    {"typed": "المدرسة", "by": "words", "expected": "school-arabic", "tests": "written with vowel signs, typed without"},
+    {"typed": "tent pegs", "by": "words", "expected": "tent-pegs", "tests": "a group"},
+    {"typed": "who borrowed the blue kayak", "with": "Ines Moreau", "by": "words", "expected": "kayak", "tests": "the wrong person chosen"},
+    {"typed": "who recommended the piano teacher", "by": "words", "expected": "piano-teacher", "tests": "a question in your own words"},
+    {"typed": "allotment keys", "by": "words", "expected": "allotment", "tests": "words of two messages"},
+    {"typed": "who had trouble with the landlord", "with": "Ines Moreau", "by": "meaning", "expected": "landlord", "tests": "the wrong person chosen"},
+    {"typed": "that film about the lighthouse", "by": "meaning", "expected": "lamp-film", "tests": "no word in common"},
+    {"typed": "someone afraid of the operation", "by": "meaning", "expected": "operation", "tests": "no word in common"},
+    {"typed": "Mara allergy", "by": "meaning", "expected": "nuts", "tests": "a name typed in the box"},
+    {"typed": "lonely since the children left home", "by": "meaning", "expected": "quiet-house", "tests": "no word in common"},
+    {"typed": "submarine licence", "by": "nothing", "expected": null, "tests": "one of the words is there"},
+    {"typed": "violin lessons in Lisbon", "by": "nothing", "expected": null, "tests": "one of the words is there"},
+    {"typed": "parrot vaccination", "by": "nothing", "expected": null, "tests": "one of the words is there"}
+  ]
+}

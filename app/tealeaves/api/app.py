@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import auth, db
 from . import demo_off, errors, guard, signin
-from .pages import apps, ask, chats, checks, events, follow_ups, imports, people, requests, rows, runs, settings, status, you
+from .pages import apps, ask, chats, checks, events, follow_ups, imports, people, requests, rows, runs, search, settings, status, you
 from .pages.shared import HERE, templates
 
 log = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def healthz():
     return {"ok": True}
 
 
-for _page in (status, runs, checks, imports, ask, people, you, follow_ups, chats, settings, requests, events, apps, rows):
+for _page in (status, runs, checks, imports, search, ask, people, you, follow_ups, chats, settings, requests, events, apps, rows):
     app.include_router(_page.router)
 
 
