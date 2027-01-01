@@ -45,11 +45,12 @@ def test_a_known_part_of_a_longer_find(text, known, found, out):
 
 
 @pytest.mark.parametrize("text,first,second,out", [
-    ("Zorbina Quellmark Street", "Zorbina Quellmark", "Quellmark Street", "Person_007 Place_002"),
-    ("near zorbina quellmark street", "zorbina quellmark", "quellmark street", "near Person_007 Place_002"),
-    ("去陈小明路口", "陈小明", "小明路", "去Person_007 Place_002口"),
+    ("Zorbina Quellmark Street", "Zorbina Quellmark", "Quellmark Street", "Person_007 [NAME]"),
+    ("near zorbina quellmark street", "zorbina quellmark", "quellmark street", "near Person_007 [NAME]"),
+    ("去陈小明路口", "陈小明", "小明路", "去Person_007 [NAME]口"),
 ])
 def test_an_overlap_on_one_side_of_another_kind(text, first, second, out):
+    """The place's own stand-in is for its whole name, and would be put back as that (#511)."""
     assert _apply(text, (first, "person", "Person_007", "name_model"), (second, "place", "Place_002", "presidio")) == out
 
 
@@ -64,7 +65,7 @@ def test_three_checks_at_once(change):
     assert _apply(text, (change("zor@example.com"), "email", "[EMAIL]", "regex"), (change("Zorbina"), "person", "Person_001", "known"),
                   (change("zor@example.com Zorbina Quellmark"), "person", "Person_007", "name_model"),
                   (change("Zorbina Quellmark of Quellmark Lane"), "place", "Place_002", "presidio")) == \
-        change("Mail ") + "[EMAIL] Person_001 Place_002"
+        change("Mail ") + "[EMAIL] Person_001 [NAME]"
 
 
 def test_two_people_in_one_find_stay_two():
