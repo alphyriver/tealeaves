@@ -26,7 +26,7 @@ and you can note what is still open. With a language model, it also writes summa
 | [Conversations](using/conversations.md) | Reading the messages behind a summary or a follow-up |
 | [A person's page](using/person.md) | Your contact with one person, choosing who to track, merging and forgetting |
 | [You](using/you.md) | How you write to each person, and how you come across |
-| [Search](using/search.md) | Finding a person, a chat or a conversation |
+| [Search](using/search.md) | Finding a conversation by its words, a person or a chat |
 | [Ask](using/ask.md) | Questions about your chats, answered from their summaries |
 | [Findings and checks](using/findings-and-checks.md) | How each reading was made and tested, and noting what you expect first |
 | [Importing your chats](guides/importing.md) | Telegram exports, the nightly pull, who to track, forgetting someone |

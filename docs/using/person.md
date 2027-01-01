@@ -20,6 +20,8 @@ so are emotions if you turned them on.
 
 ## What the page shows
 
+The box at the top [searches your messages](search.md) and shows the conversations with this person first.
+
 **On this page** lists the parts. A part without data is left out.
 
 | Part | What it answers |
