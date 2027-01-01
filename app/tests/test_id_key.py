@@ -17,7 +17,7 @@ from test_cov_importer_service import _zip
 from test_gone_stays_gone import ANA, BEN, CLUB, GROUP, ONE_TO_ONE, _entity, _export, _import, _json_chat, _one, _pull
 
 from tealeaves import chats as chat_store, config as cfg, db, importer_service as svc, runs, telegram_account as tg
-from tealeaves.importers import telegram_api as ta, telegram_desktop, telegram_html
+from tealeaves.importers import common, telegram_api as ta, telegram_desktop, telegram_html
 from tealeaves.privacy import forget, id_key
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -937,6 +937,17 @@ def test_who_came_back_gets_no_new_messages_once_the_earlier_key_is_back(conn, t
     assert ana and ben
     _import(conn, _export(tmp_path, ONE_TO_ONE, LONGER))
     assert by("Ana Vell") == ana and by("Ben Orlo") == ben + 1
+
+
+@pytest.mark.parametrize("plain_first", [True, False])
+def test_an_id_that_is_yours_counts_beside_someone_forgotten_with_it(conn, keys, plain_first):
+    """Whichever of the two the database has first."""
+    me = db.ensure_me(conn, cfg.Config.load(conn))
+    gone = conn.execute("INSERT INTO persons (display_name, forgotten_at) VALUES ('Forgotten person', now()) RETURNING id").fetchone()[0]
+    rows = [(me, "user700"), (gone, common.suppression_key("telegram", "user700"))]
+    for pid, uid in rows if plain_first else reversed(rows):
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (pid, uid))
+    assert common.PersonResolver(conn, "telegram", "user1", me).known("user700") == me
 
 
 @pytest.mark.parametrize("why, says", [(id_key.NO_KEY, "take the new one"), (id_key.OTHER_KEY, "restart importer")])
