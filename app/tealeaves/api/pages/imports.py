@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import auth, chats as chat_store, config as cfg, db, logs, not_me, own_accounts, runs, schedules, telegram_account as tg
 from ...metrics import push
+from ...privacy import id_key
 from .. import import_report, overview, settings_page
 from .shared import _page_of, _paged, render
 from .status import _day_and_time, _problems
@@ -143,7 +144,7 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
         new_chats = overview.new_chats(conn, c)
         listed = conn.execute("SELECT EXISTS (SELECT 1 FROM telegram_dialogs)").fetchone()[0]
         found = _problems(conn, tz)
-        paused, unread = [p for p in found if p["kind"] in ("signed_out", "flood")], [p for p in found if p["kind"] == "unread"]
+        paused, unread = [p for p in found if p["kind"] in ("signed_out", "flood")], [p for p in found if p["kind"] in ("unread", "forgotten")]
         pull_waiting = _pull_waiting(conn)
         asked, doubted = own_accounts.open_questions(conn), not_me.in_doubt(conn, c)
     nightly, next_pull = bool(c.get("import.platforms.telegram.api_pull")), schedules.next_pull(c, now)
@@ -298,9 +299,9 @@ def telegram_pull():
             return _telegram_redirect(error="Log in to Telegram first.")
         from ...importer_service import request_pull
         request_pull(conn, "pull_now")
-        waits = cfg.Config.load(conn).unread
+        waits = cfg.Config.load(conn).unread or id_key.for_pages(conn)
     return _telegram_redirect(msg="Pull queued: the importer starts it " + (
-        "once the setting below is corrected." if waits else "within a minute."))
+        "once what the notice above says is done." if waits else "within a minute."))
 
 
 @router.post("/import/resume")

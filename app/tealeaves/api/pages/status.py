@@ -12,7 +12,7 @@ from ... import telegram_account as tg
 from ...analysis import retrieval
 from ... import words as vocab
 from ...metrics import push
-from ...privacy import gate
+from ...privacy import gate, id_key
 from .. import figures, overview
 from .follow_ups import local_days, note as decision_note
 from .shared import render, TRACKED_PEOPLE
@@ -21,11 +21,14 @@ router = APIRouter()
 
 
 def _problems(conn, tz) -> list[dict]:
-    """What has paused work and needs saying (#56): a setting that keeps chats out but can't be read (#639, #640), Telegram signed out, Telegram asking to wait, a one-off job
+    """What has paused work and needs saying (#56): a setting that keeps chats out but can't be read (#639, #640), who you forgot can't be
+    told without the key (#596), Telegram signed out, Telegram asking to wait, a one-off job
     holding the GPU (#78), a model that its server doesn't have or whose server isn't answering (#428, #533), your own model waiting for the names service (#467), an
     embedding model that isn't on your network (#408). Or that there is no model, which pauses nothing."""
     c = cfg.Config.load(conn)
     out = [{"kind": "unread", "setting": u} for u in c.unread]
+    if forgotten := id_key.for_pages(conn):
+        out.append(forgotten)
     now = datetime.now(tz)
     if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
         out.append({"kind": "signed_out"})

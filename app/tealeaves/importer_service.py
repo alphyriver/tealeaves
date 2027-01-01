@@ -33,7 +33,7 @@ from . import config as cfg
 from . import db, logs, photos, schedules
 from .importers import export_archive, inbox as inbox_files, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
-from .privacy import own_names
+from .privacy import id_key, own_names
 
 log = logging.getLogger(__name__)
 _stopping = False
@@ -341,6 +341,10 @@ def main() -> None:
             _housekeep_photos(c)
             _idle(int(c.get("import.inbox_poll_seconds") or 60))
             continue
+        if _forgotten_cant_be_told():  # the same, until their key is back (#596)
+            _housekeep_photos(c)
+            _idle(int(c.get("import.inbox_poll_seconds") or 60))
+            continue
         try:
             scan_inbox(c)
         except Exception as e:
@@ -353,6 +357,13 @@ def main() -> None:
             next_pull = _next_pull(c, tz)
         _housekeep_photos(c)
         _idle(int(c.get("import.inbox_poll_seconds") or 60))
+
+
+def _forgotten_cant_be_told() -> bool:
+    """Whether nothing may be imported, as tealeaves can't tell who you forgot (privacy/id_key.py). Looked at each round, so
+    that what waits goes on by itself once it can."""
+    with db.tx() as conn:
+        return id_key.note_paused(conn) is not None
 
 
 def _next_pull(c: cfg.Config, tz) -> datetime | None:

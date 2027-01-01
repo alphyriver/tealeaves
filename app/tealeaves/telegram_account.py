@@ -20,6 +20,7 @@ from typing import Any, Callable, Protocol
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import chats, config as cfg
+from .privacy import id_key
 from .privacy.forget import is_forgotten
 
 # How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Chats page;
@@ -369,6 +370,8 @@ async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
     session = logged_in_session(conn)
     if not session:
         raise LoginError("Log in to Telegram first.")
+    if id_key.trouble(conn) is not None:  # the list would have those you forgot
+        raise LoginError("The list can't be read now, because tealeaves can't tell who you forgot. The notice above says what to do.")
     client = client_factory(session)
     await client.connect()
     n = 0

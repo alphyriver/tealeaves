@@ -16,9 +16,9 @@ What goes:
   log keeps only a hash, counts and size of what was sent.
 
 What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
-rewritten to suppression_key() hashes. An import that meets one of their ids resolves it to the
-tombstone, and importers.common.write_chats then leaves their messages and their direct chats out. The
-hash needs the original id to match, so the tombstone itself names nobody.
+rewritten to suppression_key() hashes, which are under a key made from pseudonym.key (id_key.py). An import that meets one
+of their ids resolves it to the tombstone, and importers.common.write_chats then leaves their messages and their direct chats
+out. The hash needs the original id and the key to match, so the tombstone itself names nobody.
 
 A one-to-one chat's id is the person's own, so the stubs keep only chat_key() of it, Telegram's chat list loses its row,
 and the id is taken out of the settings, imports, runs and jobs that have it, with the name where an error or a file name
@@ -34,24 +34,20 @@ name model check counts the people forgotten since it was trained (gate.forgotte
 """
 from __future__ import annotations
 
-import hashlib
 import re
 
 from psycopg.types.json import Jsonb
 
 from .. import ask, chats, db, jobs, photos
 from ..model_errors import ERRORS
-from . import outbound, own_names
+from . import id_key, outbound, own_names
+from .id_key import PREFIX
 
-PREFIX = "forgotten:"
 
-
-# Plain SHA-256 on purpose: a key that gets lost would let everyone forgotten come back at the next import. It hides an id
-# from whoever reads a page or a row, not from someone who has the database or a backup and tries every number there is
-# (docs/reference/privacy.md, "Forgetting someone").
 
 def suppression_key(platform: str, platform_user_id: str) -> str:
-    return PREFIX + hashlib.sha256(f"{platform}:{platform_user_id}".encode()).hexdigest()
+    """What is kept of a forgotten person's id: a hash under a key that isn't in the database (id_key.py, #596)."""
+    return id_key.hide(platform, platform_user_id)
 
 
 def chat_key(platform: str, platform_chat_id: str) -> str:
@@ -94,10 +90,12 @@ def hide_excluded(conn, exclude):
 
 
 def hide_chats(conn, conf: dict) -> dict:
-    """A run's settings as they may be stored with it (hide_excluded)."""
+    """A run's settings as they may be stored with it (hide_excluded). Without the list while it can't be told whose a chat is."""
     filters = conf.get("filters")
     if not isinstance(filters, dict) or not filters.get("exclude"):
         return conf
+    if id_key.trouble(conn) is not None:
+        return {**conf, "filters": {k: v for k, v in filters.items() if k != "exclude"}}
     return {**conf, "filters": {**filters, "exclude": hide_excluded(conn, filters["exclude"])}}
 
 
@@ -248,7 +246,8 @@ def forgotten_ids(conn) -> set[int]:
 def forget(conn, pid: int) -> dict:
     """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
 
-    Raises chats.Busy when an import stores one chat for longer than a page waits. The caller removes their VictoriaMetrics
+    Raises chats.Busy when an import stores one chat for longer than a page waits, and id_key.CantTell, before anything is
+    changed, without the key that the ids of those forgotten before are under: no single key could read them all then. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
     from .. import config as cfg, own_accounts  # here: it reads this module while it loads
@@ -256,6 +255,7 @@ def forget(conn, pid: int) -> dict:
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
     chats.hold_people(conn, alone=True, wait_s=chats.PAGE_WAITS_S)
+    id_key.ready(conn)
     if not conn.execute("SELECT 1 FROM persons WHERE id = %s", (pid,)).fetchone():
         raise LookupError(pid)
 

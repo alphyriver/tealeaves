@@ -32,6 +32,7 @@ from cryptography.fernet import Fernet
 
 from .. import chat_accounts, chats as chat_store, config as cfg, db, own_accounts
 from .. import photos
+from ..privacy import id_key
 from .common import (ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
                      write_chats)
 from .telegram_desktop import KIND_MAP  # noqa: F401
@@ -185,6 +186,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     from telethon.sessions import StringSession
 
     cfg.may_import(c)
+    id_key.check(conn)
     api_id = int(cfg.read_secret("telegram_api_id"))
     api_hash = cfg.read_secret("telegram_api_hash")
     iid = start_import(conn, "telegram", "api", None, None)

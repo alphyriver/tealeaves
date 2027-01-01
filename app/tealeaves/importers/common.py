@@ -19,6 +19,7 @@ from .. import config as cfg
 from .. import chat_accounts
 from .. import chats as chat_store
 from .. import db, jobs, logs, own_accounts, people_merge
+from ..privacy import id_key
 from ..privacy.forget import PREFIX, chat_key, forgotten_ids, is_forgotten, suppression_key
 
 log = logging.getLogger(__name__)
@@ -331,6 +332,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     cfg.may_import(c)
     total = ImportStats() if total is None else total
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
+    id_key.check(conn)  # or it would bring them back (#596)
+    had = forgotten_ids(conn)
     claim = bool(me_platform_id) and people_merge.to_claim(conn, platform, me_platform_id, db.me_person_id(conn))
     if claim:  # once at most for an account. Not beside another import, which is waited for
         conn.commit()
@@ -352,7 +355,9 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     for pc in chats:
         stats = ImportStats()
         chat_store.hold_people(conn)  # each chat is a transaction: someone can be forgotten between two of them
-        forgotten = forgotten_ids(conn)
+        if (forgotten := forgotten_ids(conn)) != had:  # someone was, since: perhaps the first, and with another key
+            id_key.check(conn)
+            had = forgotten
         resolver.cache.clear()  # or deleted, or merged into someone else, or you said they are you
         chat_store.hold(conn, platform, pc.platform_chat_id)
         other = pc.counterpart_platform_id if pc.kind == "direct" else None
