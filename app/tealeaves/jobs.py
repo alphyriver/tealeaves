@@ -33,11 +33,14 @@ def dedupe_key(job_type: str, scope: dict) -> str:
     return job_type + "|" + json.dumps(scope, sort_keys=True, default=str)
 
 
-# SQL: the ids of failed jobs whose same work (the dedupe key) hasn't been done since, so that they need a look. It goes through all
-# jobs once, whatever Postgres knows of them: a search for a later job beside each failed one took minutes with many of them (#735).
-NOT_REDONE = """SELECT id FROM (SELECT max(id) FILTER (WHERE status = 'done') AS done, array_agg(id) FILTER (WHERE status = 'failed') AS failed
-                               FROM jobs WHERE EXISTS (SELECT 1 FROM jobs WHERE status = 'failed') GROUP BY dedupe_key) work,
-                       unnest(failed) AS id WHERE id > coalesce(done, 0)"""
+# SQL: the failed jobs (id, type) whose same work (the dedupe key) hasn't been done since, so that they need a look. It goes through all
+# jobs once, whatever Postgres knows of them: a search for a later job beside each failed one took minutes with many of them (#735). So
+# join nothing to it that is as long as jobs, except by looking up one id at a time.
+NOT_REDONE = """SELECT id, type FROM (
+                    SELECT max(id) FILTER (WHERE status = 'done') AS done, array_agg(id) FILTER (WHERE status = 'failed') AS ids,
+                           array_agg(type) FILTER (WHERE status = 'failed') AS types
+                      FROM jobs WHERE EXISTS (SELECT 1 FROM jobs WHERE status = 'failed') GROUP BY dedupe_key) work,
+                    unnest(ids, types) AS failed (id, type) WHERE id > coalesce(done, 0)"""
 
 
 def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,

@@ -121,8 +121,8 @@ def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, asks: 
                           (list(types),)).fetchall())
     if n.get("failed"):
         n["failed"] = conn.execute(
-            f"""SELECT count(*) FROM jobs f LEFT JOIN (SELECT type, max(id) AS id FROM jobs WHERE status = 'done' GROUP BY 1) last USING (type)
-                 WHERE type = ANY(%s) AND f.id IN ({jobs.NOT_REDONE}) AND NOT (%s AND f.id < coalesce(last.id, 0))""",
+            f"""SELECT count(*) FROM ({jobs.NOT_REDONE}) f LEFT JOIN (SELECT type, max(id) AS id FROM jobs WHERE status = 'done' GROUP BY 1) last
+                    USING (type) WHERE type = ANY(%s) AND NOT (%s AND f.id < coalesce(last.id, 0))""",
             (list(types), newest)).fetchone()[0]
     whys = _whys(conn, c, asks)
     if (stopped := _all_held(whys)) and all(_no_model(conn, c, t) for t in asks):  # said also before there is any job

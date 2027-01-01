@@ -164,6 +164,8 @@ def test_many_failed_jobs_take_status_no_time(conn):
     from tealeaves import jobs
     from tealeaves.api import overview
     _seeded(conn)
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) SELECT 'cpu', 'x', 'x' || g, 'pending' FROM generate_series(1, 300) g")
+    conn.execute("ANALYZE jobs")  # Postgres last looked when none had failed, and then it goes through both lists for each of them
     conn.execute("DELETE FROM jobs")
     conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, finished_at)
                     SELECT 'gpu', CASE g % 3 WHEN 0 THEN 'ask' ELSE 'topics' END, 'k' || g % 30000,
