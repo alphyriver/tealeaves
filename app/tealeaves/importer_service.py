@@ -31,7 +31,7 @@ from pathlib import Path
 
 
 from . import config as cfg
-from . import db, logs, photos, reminder, schedules
+from . import db, logs, photos, reminder, schedules, who_sent
 from .importers import export_archive, inbox as inbox_files, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
 from .privacy import id_key, own_names
@@ -57,8 +57,10 @@ def _size(path: Path) -> int:
     return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
 
-def import_path(path: Path, c: cfg.Config, work: Path) -> dict:
-    """Import one inbox entry: a JSON file, a zip, or an export folder (JSON or HTML)."""
+def import_path(path: Path, c: cfg.Config, work: Path, then=None) -> dict:
+    """Import one inbox entry: a JSON file, a zip, or an export folder (JSON or HTML). then: do that with it instead, given what
+    _find_export says and the settings."""
+    then = then or _import_found
     if path.suffix.lower() == ".zip":
         dest = work / inbox_files.fit(path.stem, room=inbox_files.NAME_MAX - len(".part"))  # unpacked in <dest>.part
         shutil.rmtree(dest, ignore_errors=True)
@@ -67,15 +69,15 @@ def import_path(path: Path, c: cfg.Config, work: Path) -> dict:
             found = _find_export(root)
             if found is None:  # extract_export only returns folders that hold an export
                 raise export_archive.ExportArchiveError("nothing to import after extracting the zip", "not_export")
-            return _import_found(found, c)
+            return then(found, c)
         finally:
             shutil.rmtree(dest, ignore_errors=True)
     if path.is_dir():
         found = _find_export(path)
         if found is None:
             raise export_archive.ExportArchiveError(f"{path.name} holds no result.json or messages.html", "not_export")
-        return _import_found(found, c)
-    return _import_found(("json", path), c)
+        return then(found, c)
+    return then(("json", path), c)
 
 
 def _import_found(found: tuple[str, Path], c: cfg.Config) -> dict:
@@ -258,6 +260,42 @@ def names_in_read_exports(conn, inbox: Path) -> None:
         cfg.set_state(conn, OWN_NAMES_READ, True)
 
 
+def read_again(c: cfg.Config) -> None:
+    """Read the exports in done/ again, where you asked for it, to find out which account of yours sent the messages from before
+    0.14.0 (who_sent.py). One that a restart stopped starts anew, but not one that the importer didn't survive."""
+    with db.tx() as conn:
+        if not who_sent.waits(conn):
+            return
+        if who_sent.state(conn).get("began"):
+            who_sent.note(conn, done=who_sent.now(), failed=True)
+            log.error("the exports in done/ weren't read again to the end, as the importer was stopped hard. Was there enough memory for the largest one?")
+            return
+        who_sent.note(conn, began=who_sent.now())
+    inbox, files, unreadable = Path(c.get("import.inbox_dir") or "/data/inbox"), 0, 0
+    with db.tx() as conn:
+        reading = who_sent.Reading(conn)
+
+        def look(found: tuple[str, Path], c: cfg.Config) -> None:
+            for chat in (telegram_html if found[0] == "html" else telegram_desktop).parsed(found[1], c):
+                reading.read(chat)
+        for path in sorted((inbox / "done").iterdir()) if (inbox / "done").is_dir() else []:
+            if _stopping:
+                who_sent.note(conn, began=None)
+                conn.commit()
+                raise SystemExit(0)
+            if not (path.is_dir() and _find_export(path) or path.is_file() and path.suffix.lower() in (".json", ".zip")):
+                continue
+            files += 1
+            try:
+                import_path(path, c, inbox / ".extract", look)
+            except Exception as e:  # the others are read all the same
+                conn.rollback()
+                unreadable += 1
+                log.warning("%s in done/ can't be read again: %s", _called(path), logs.what(e))
+        who_sent.note(conn, done=who_sent.now(), files=files, unreadable=unreadable, found=reading.found)
+    log.info("read %d exports again: they say who sent %d older messages of yours", files, reading.found)
+
+
 def scan_inbox(c: cfg.Config) -> list[dict]:
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     for sub in ("done", "failed", ".extract"):
@@ -367,6 +405,12 @@ def _main(stop: threading.Event) -> None:
             scan_inbox(c)
         except Exception as e:
             log.error("inbox scan failed: %s\n%s", logs.what(e), logs.where(e))
+        try:
+            read_again(c)
+        except Exception as e:
+            log.error("the exports in done/ couldn't be read again: %s\n%s", logs.what(e), logs.where(e))
+            with db.tx() as conn:  # not each round
+                who_sent.note(conn, done=who_sent.now(), failed=True)
         if (requested := pull_requested()) is not None and not _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1]):
             with db.tx() as conn:
                 cfg.set_state(conn, "telegram_pull_started_for", None)

@@ -25,7 +25,8 @@ A newer version of the same model counts as another one where the model server s
 | Summaries | Only if you choose it | Stay |
 | Topics, follow-ups and ratings | For each person after their summaries, or when new conversations with them come in | Stay |
 | Your own profile | After the summaries, or with the next new conversations | Stays |
-| Search index | Stays. A summary that is made again is indexed again | By itself, in the background |
+| Search index of the summaries | Stays. A summary that is made again is indexed again | By itself, in the background |
+| Index of your messages by meaning | Stays | By itself with a graphics card. Without one, when you press **Start** |
 | Answers to earlier questions | Stay | Stay |
 | Moods and counts | Stay | Stay |
 
@@ -61,14 +62,15 @@ tell that such a summary is by another model, but not that it is by another vers
 
 The worker notices it within five minutes and starts the index again. Until that is done, a question finds only the
 conversations that the new model has indexed, and the Ask page says how many those are. The earlier model's part of the
-index isn't searched, as the two can't be compared.
+index isn't searched, as the two can't be compared. Your messages are indexed again after that, newest conversations first.
 
 ## How long it takes
 
 - **Summaries** take about 13 seconds each with a 14B model on a recent graphics card, so 1,000 take about 4 hours and
     10,000 about a day and a half. On a processor each can take minutes. The Models page goes by your own recent
     summaries. If model jobs have set hours, they run only in those.
-- **The search index** is much quicker, as the model writes nothing.
+- **The search index** is much quicker, as the model writes nothing. For your messages, see
+    [indexing by meaning](requirements.md#indexing-by-meaning).
 
 ## Go back
 

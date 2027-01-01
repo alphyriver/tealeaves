@@ -543,8 +543,9 @@ def _not_yours(seeded: dict, on: bool) -> None:
                             SELECT %s, n, %s, now() - make_interval(days => 400 - n), 'Example text' FROM generate_series(1, 3) n""", (_REPORT["before"], mei))
 
 
-def _taken(seeded: dict, on: bool) -> None:
-    """Someone who was taken as you from the first export, before you signed in to your own account (#547), or nobody."""
+def _taken(seeded: dict, on: bool | str) -> None:
+    """Someone who was taken as you from the first export, before you signed in to your own account (#547), or nobody. "older":
+    before 0.14.0, so nothing says yet who sent their messages (#550)."""
     from tealeaves import db
     with db.tx() as conn:
         me, mei = db.me_person_id(conn), seeded["people"]["Mei Ling Tan"]
@@ -559,9 +560,9 @@ def _taken(seeded: dict, on: bool) -> None:
                                    SELECT 'telegram', 'demo-taken', 'direct', display_name, id, %s FROM persons WHERE id = %s RETURNING id""",
                                 (_REPORT["taken"], mei)).fetchone()[0]
             conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_as, sent_at, body)
-                            SELECT %(c)s, n, CASE WHEN n %% 2 = 0 THEN %(mei)s ELSE %(me)s END, n %% 2 = 1, CASE WHEN n %% 2 = 1 THEN %(h)s::bigint END,
+                            SELECT %(c)s, n, CASE WHEN n %% 2 = 0 THEN %(mei)s ELSE %(me)s END, n %% 2 = 1, CASE WHEN n %% 2 = 1 AND NOT %(older)s THEN %(h)s::bigint END,
                                    now() - make_interval(days => 40 - n), 'Example text' FROM generate_series(1, 9) n""",
-                         {"c": chat, "mei": mei, "me": me, "h": _REPORT["taken"]})
+                         {"c": chat, "mei": mei, "me": me, "h": _REPORT["taken"], "older": on == "older"})
 
 
 def _uploaded(on: bool) -> None:
@@ -611,6 +612,26 @@ def _half_searchable(on: bool) -> None:
                                 SELECT id FROM sessions WHERE started_at < (SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY started_at) FROM sessions))
                             RETURNING session_id)
                             DELETE FROM passages WHERE session_id IN (SELECT session_id FROM old)""")
+
+
+def _by_meaning(how: str | None) -> None:
+    """The index by meaning of the messages (#295) on a machine without a graphics card: "asks", before Start is pressed, or
+    "running", with the newest third of the passages in it."""
+    from tealeaves import config as cfg
+    from tealeaves import db, embedding, passage_vectors
+    with db.tx() as conn:
+        conn.execute("DELETE FROM passage_vectors")
+        conn.execute("DELETE FROM settings WHERE key LIKE 'state.passage_vectors%'")
+        if how is None:
+            return
+        cfg.set_state(conn, passage_vectors.CARD, False)
+        if how == "running":
+            model = embedding.current(conn)
+            cfg.set_state(conn, passage_vectors.START, model)
+            cfg.set_state(conn, passage_vectors.PACE, {"model": model, "passages": 100, "seconds": 400})
+            conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector)
+                            SELECT id, %s, repeat('1', 1024)::bit(1024), array_fill(1, ARRAY[1024])::halfvec(1024) FROM passages
+                            ORDER BY started_at DESC LIMIT (SELECT count(*) / 3 FROM passages)""", (model,))
 
 
 def _held_run(on: bool) -> None:
@@ -1222,6 +1243,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-account-yours", "/settings/account", {"taken": True}),
         ("settings-not-me", "/settings/account/not-me/shown", {"taken": True}),
+        ("settings-not-me-older", "/settings/account/not-me/shown", {"taken": "older"}),
         ("settings-not-me-dark", "/settings/account/not-me/shown", {"taken": True, "dark": True}),
         ("settings-account-remove-names", "/settings/account",  # it asks first (#623)
          {"your_names": ["Test Owner", "Testy", "T. O."], "press": ".yaml-note p button"}),
@@ -1257,6 +1279,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-tested", "/settings/models", {"models": "tested", "open": "#reader .tested summary"}),
         ("settings-models-test-failed", "/settings/models", {"models": "test-failed", "open": "#reader .tested summary"}),
         ("status-model-test-failed", "/status", {"models": "test-failed"}),
+        ("settings-models-by-meaning", "/settings/models", {"models": "ready", "by_meaning": "asks"}),
+        ("settings-models-by-meaning-running", "/settings/models", {"models": "ready", "by_meaning": "running"}),
+        ("status-by-meaning", "/status", {"models": "ready", "by_meaning": "asks"}),
         ("settings-models-switched", "/settings/models", {"models": "ready", "reader_switched": "offered", "indexing_again": True}),
         ("settings-models-switched-dark", "/settings/models",
          {"models": "ready", "reader_switched": "offered", "indexing_again": True, "dark": True}),
@@ -1433,6 +1458,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("read_in_part", lambda on: _read_in_part(seeded, on))
     when("indexing_again", _indexing_again)
     when("half_searchable", _half_searchable)
+    when("by_meaning", _by_meaning, None)
     when("recent", _recent, ())
     when("nothing_read", _nothing_read)
     when("held_run", _held_run)

@@ -150,7 +150,7 @@ def test_the_worker_downloads_what_is_missing_and_the_jobs_that_need_it_wait_mea
 
 @needs_db
 @pytest.mark.parametrize("have, left, held", [
-    ("reader:14b", "embedder", {"embed_sessions", "ask", jobs.GROUPING}), ("embedder:latest", "reader:14b", set(jobs.CHAT_TYPES))])
+    ("reader:14b", "embedder", {"embed_sessions", "embed_passages", "ask", jobs.GROUPING}), ("embedder:latest", "reader:14b", set(jobs.CHAT_TYPES))])
 def test_a_model_that_cant_be_downloaded_holds_only_its_own_jobs(conn, ollama, monkeypatch, have, left, held):
     ollama.have, ollama.lines = [have], [{"error": "no internet"}]
     assert model_download.fetch_missing(_config()) == [] and ollama.pulled == [left]

@@ -41,6 +41,13 @@ out wrote in groups aren't in it. Only the Search page uses it. What you type th
 you turn on Postgres' own log of slow queries. Your browser's tab keeps the last search until you close the tab, sign out or someone
 else signs in.
 
+## The index by meaning
+
+For the same passages of a few messages, the server keeps what the search model made of them: 1,024 numbers each, which can give away
+what was written, so they are treated like the messages. They go with the messages, in the same step: with Forget, Delete, keeping
+someone or a chat out, and an edit. They are in no nightly backup, no connected app or outside model gets them, and the dashboards'
+role can't read them. No page searches them yet.
+
 ## Recent searches
 
 The server keeps the last 10 searches of each account: the words and the time, not the person chosen or what was found. One stays

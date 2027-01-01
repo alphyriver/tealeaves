@@ -7,13 +7,14 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import (config as cfg, db, jobs, model_switch, model_test, models, not_me, own_accounts, photos, readiness, rebuild, reminder,
-                 schedules, search_history)
+from ... import (config as cfg, db, jobs, model_switch, model_test, models, not_me, own_accounts, passage_vectors, photos, readiness,
+                 rebuild, reminder, schedules, search_history, who_sent)
 from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
 from ...privacy import gate, outbound, own_names
 from .. import demo_off, guard, settings_page, signin
+from . import not_me as not_me_page
 from .shared import _go, render
 from .status import _day_and_time
 
@@ -35,9 +36,13 @@ def _settings(request: Request, section: str, index: bool):
                "place": gate.reader_place(c) if section == "sharing" else "",
                "yours": not_me.yours(conn, c) if section == "account" else [],
                "refused": own_accounts.refused_ones(conn) if section == "account" else [],
+               "left_over": not_me.left_over(conn) if section == "account" else {},
+               "unknown_sender": who_sent.unknown(conn) if section == "account" else 0,
+               "who": not_me_page.reading(conn, c) if section == "account" else {},
                "at": _times(conn, c) if section == "schedules" else {},
                "model": models.set_up(conn, c),
                "roles": models.roles(conn, c) if section == "models" else [],
+               "meaning": passage_vectors.state(conn, c) if section == "models" and not readiness.demo() else None,
                "timeouts": models.timeouts(c) if section == "models" else None,
                "switched": {"reader": model_switch.reading(conn, c), "embeddings": model_switch.search(conn, c)}
                if section == "models" else {}}
@@ -123,6 +128,19 @@ def test_model(role: str = Form("")):
             return RedirectResponse("/settings/models?error=" + quote_plus("There is no model to test there."), status_code=303)
         model_test.ask(conn, role)
     return RedirectResponse(f"/settings/models#{known[role].id}", status_code=303)
+
+
+@router.post("/settings/models/meaning")
+def index_by_meaning(on: str = Form("")):
+    """Start or stop the index by meaning of your messages where there is no graphics card (#295)."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        now = passage_vectors.state(conn, c)
+        if on == "1" and now and now["asks"]:
+            passage_vectors.start(conn, c)
+        elif on == "0":
+            passage_vectors.stop(conn)
+    return RedirectResponse("/settings/models#embeddings", status_code=303)
 
 
 @router.post("/settings/models/again")

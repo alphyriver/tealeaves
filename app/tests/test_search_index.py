@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, not_me, own_accounts, people_actions, people_merge, readiness, search_index as si
+from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, not_me, own_accounts, people_actions, people_merge, readiness, search_index as si, who_sent
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.api.pages import chats as chats_pages
 from tealeaves.importers import common, telegram_api
@@ -154,7 +154,7 @@ def as_from_nothing(conn) -> None:
     held = "SELECT session_id, first_message_id, last_message_id, message_count, started_at, ended_at, words::text FROM passages ORDER BY 1, 2, 3"
     counts = "SELECT word, passages FROM search_words ORDER BY word"
     before = conn.execute(held).fetchall(), conn.execute(counts).fetchall()
-    conn.execute("TRUNCATE passages, passage_sessions, search_words, search_words_due")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words, search_words_due")
     conn.commit()
     complete(conn)
     assert (conn.execute(held).fetchall(), conn.execute(counts).fetchall()) == before
@@ -573,14 +573,11 @@ def test_an_import_with_someones_new_message_and_an_edit_lets_them_be_kept_out(a
     nothing_that_may_not(conn)
 
 
-def _import(a, chat_ids, edits=True, account=None, later=0, **who):
+def _import(a, chat_ids, edits=True, account=None, later=0, again=False, **who):
     """An import of these chats, one after the other, each with a new title. edits: every message was edited since. who: whose
     it is, or whom it asks about, as write_chats takes them. account: whose chats they are, and later: by how many seconds
     their messages were sent later, as another account has other messages under the same numbers (#668)."""
-    c = cfg.Config.load(a.conn)
-    iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
-    a.conn.commit()
-    parsed = []
+    c, parsed = cfg.Config.load(a.conn), []
     for chat in chat_ids:
         other = {a.with_ada: a.ada, a.with_ben: a.ben}.get(chat)
         one = common.ParsedChat(platform_chat_id=str(other or 777), kind="direct" if other else "group", title="Another title",
@@ -593,6 +590,10 @@ def _import(a, chat_ids, edits=True, account=None, later=0, **who):
                             """SELECT m.platform_message_id, 'user' || m.sender_person_id, p.display_name, m.sent_at, m.body FROM messages m
                                JOIN persons p ON p.id = m.sender_person_id WHERE chat_id = %s ORDER BY m.sent_at DESC, m.id DESC""", (chat,))]
         parsed.append(one)
+    a.conn.commit()
+    if again:  # only to find out who sent them (#550)
+        return who_sent.read(a.conn, parsed)
+    iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
     a.conn.commit()
     stats = common.write_chats(a.conn, "telegram", "desktop_json", parsed, who.pop("me", None), iid, c, **who)
     common.queue_post_import(a.conn, iid, stats)
@@ -882,7 +883,8 @@ AT_ONCE = {
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
     "delete": lambda a: chats.delete(a.conn, a.group), "keep people out": lambda a: people_actions.act(a.conn, "exclude", [a.ben, a.ada]), "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
     "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no, "not me": _not_me,
-    "ids under a key": _under_a_key}
+    "ids under a key": _under_a_key,
+    "exports read again": lambda a: _import(a, _all_chats(a)[::-1], account=f"user{a.me}", again=True)}
 
 
 @needs_db
@@ -895,6 +897,9 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
         _ask_about(archive, archive.ben)
     if "not me" in (one, two):  # Ben became you by a wrong yes
         _yes(archive)
+    if "exports read again" in (one, two):  # what is yours is from before 0.14.0
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (archive.me, f"user{archive.me}"))
+        conn.execute("UPDATE messages SET sent_as = NULL")
     if "let chats in" in (one, two):
         chats.keep_out_all(conn, [archive.group, archive.with_ada])
     if "ids under a key" in (one, two):
@@ -1094,7 +1099,7 @@ def test_the_worker_indexes_after_an_import_and_after_a_restore(archive, conn, m
     si.queue_due(conn)
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'index_passages'").fetchone()[0] == 1  # it is all there
     # a backup has the tables, their indexes and the finished jobs, but not the rows
-    conn.execute("TRUNCATE passages, passage_sessions, search_words")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words")
     si.queue_due(conn)
     conn.commit()
     worker.loop("cpu", stop, once=True)
@@ -1106,7 +1111,7 @@ def test_the_worker_indexes_after_an_import_and_after_a_restore(archive, conn, m
 @needs_db
 def test_a_large_fill_makes_the_large_indexes_last(archive, conn, monkeypatch):
     complete(conn)
-    conn.execute("TRUNCATE passages, passage_sessions, search_words")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words")
     conn.commit()
     monkeypatch.setattr(si, "MANY", 1)
     there, real = [], si._part
@@ -1118,7 +1123,7 @@ def test_a_large_fill_makes_the_large_indexes_last(archive, conn, monkeypatch):
     conn.commit()
     complete(conn)  # a search goes on with the passages that are there
     assert there == [0, 2]
-    conn.execute("TRUNCATE passages, passage_sessions")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions")
     conn.execute("DELETE FROM search_words")
     conn.commit()
     with db.connect() as reader:
@@ -1305,4 +1310,4 @@ def test_connected_apps_and_dashboards_have_no_way_to_the_index():
     app = Path(si.__file__).resolve().parents[1]
     for f in [*(app / "tealeaves" / "mcp_server").glob("*.py"), *(app / "grafana").rglob("*.json"), *(app / "tealeaves" / "notebooks").glob("*.py")]:
         text = f.read_text()
-        assert not any(t in text for t in ("search_index", "passages", "search_words", "passage_sessions")), f.name
+        assert not any(t in text for t in ("search_index", "passages", "search_words", "passage_sessions", "passage_vectors")), f.name

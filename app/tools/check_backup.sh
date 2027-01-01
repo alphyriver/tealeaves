@@ -79,6 +79,11 @@ with db.connect() as c:
     c.commit()
 PY
 index_words "$DATABASE_URL"
+# What a search model made of one of its passages (#295): left out too, and checked on its own, as no model runs here.
+psql_db tealeaves "WITH m AS (INSERT INTO embedding_models (name) VALUES ('check') RETURNING id)
+  INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector) SELECT (SELECT min(id) FROM passages), id, repeat('1', 1024)::bit(1024),
+    array_fill(1, ARRAY[1024])::halfvec(1024) FROM m" >/dev/null
+[ "$(psql_db tealeaves "SELECT count(*) FROM passage_vectors")" = 1 ] || { echo "no vector of a passage was stored"; exit 1; }
 psql_db tealeaves "WITH a AS (INSERT INTO accounts (provider, subject, username, access, keep_searches) VALUES ('oidc', 'check', 'check', 'user', false) RETURNING id)
   INSERT INTO recent_searches (account_id, typed) SELECT id, 'kayak' FROM a" >/dev/null
 no_searches() {  # $1: a command that runs SQL, $2: database. What was searched for isn't in the backup, and the account's choice is (#295)
@@ -122,6 +127,7 @@ AFTER=$(counts tealeaves_restore); echo "$AFTER"
 [ "$BEFORE" = "$AFTER" ] || { echo "the restored data differs"; exit 1; }
 [ "$(words psql_db tealeaves_restore)" = "0|0|0|0|0" ] || { echo "the backup holds the index of words"; exit 1; }
 no_searches psql_db tealeaves_restore
+[ "$(psql_db tealeaves_restore "SELECT count(*) FROM passage_vectors")" = 0 ] || { echo "the backup holds the index by meaning"; exit 1; }
 [ -n "$(psql_db tealeaves_restore "SET enable_seqscan = off;
   SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
   || { echo "the vector index gave no answer after the restore"; exit 1; }

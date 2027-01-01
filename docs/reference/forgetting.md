@@ -20,7 +20,7 @@ This goes from the database:
     conversations, summaries, embeddings and rollups. Each leaves a nameless stub so imports skip it.
 - Their messages in group chats are deleted, with their scores and embeddings. The summaries of the group conversations they took
     part in go too, and those conversations are rebuilt from what is left.
-- What the index of words holds of those messages goes in the same step. The passages of a group that they wrote in are made again
+- What the index of words and the index by meaning hold of those messages goes in the same step. The passages of a group that they wrote in are made again
     without them.
 - The recent searches of every account are deleted in the same step, as their name can stand there in any spelling.
 - Their profile picture, results, follow-ups you saved about them, rollups, pseudonyms, annotations, chat memberships and metric
@@ -140,7 +140,7 @@ Train it again with `names-train --replace`. A run that fails while it trains le
 ## Deleting a chat
 
 Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings,
-their words in the index of words, the chat's rollups, the answers to your questions that read its conversations, and the requests
+their part of the index of words and of the index by meaning, the chat's rollups, the answers to your questions that read its conversations, and the requests
 on the Requests page made from its conversations, waiting or decided.
 
 - The recent searches of every account go too, as they may be about this chat.
@@ -206,7 +206,7 @@ left out whole, also when it read other chats too, and a check task built on it 
 chats that are left, or retire them when too little is left to read. Counted figures, such as messages sent, follow when the metrics
 are recalculated, usually within minutes.
 
-Its words leave the index of words at once. When you keep a person out, so do those of your one-to-one chat with them, and of what
+Its messages leave the index of words and the index by meaning at once. When you keep a person out, so do those of your one-to-one chat with them, and of what
 they wrote in groups. When you let either back in, the worker adds them again.
 
 Letting the chat back in brings its summaries back at once, and the jobs make the rest again. A label or profile needs enough recent
