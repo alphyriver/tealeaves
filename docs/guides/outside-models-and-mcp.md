@@ -48,6 +48,11 @@ Any client that speaks MCP over HTTP with a bearer token can ask about people, m
 From another device, put the MCP server [behind your reverse proxy](reverse-proxy.md#the-mcp-server).
 
 - Every answer uses stand-ins, for every token, and every call is listed under Apps, with what it returned under Requests.
+- The list of calls has no words that an app sent, such as what it searched for, only how long they were.
+- A search is compared with summaries that have stand-ins, so a name finds nothing by itself. An AI client asks about someone by
+    their stand-in.
+- Once a token has "Summaries and search", tealeaves prepares your conversations for its searches in the background. With many
+    conversations that takes hours, and until then the search says so. Your own model and the embedding model have to run for it.
 - Rotate gives a token a new value; the old one works for 10 more minutes. Revoke stops it at once.
 - To have the Apps page ask the server whether it is up each time it opens, set
     `TEALEAVES__MCP__INTERNAL_URL=http://mcp:8081`.

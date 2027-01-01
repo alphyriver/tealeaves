@@ -46,7 +46,7 @@
 <li>Notes, a tag and tracking from before don't come back.</li>{% endif %}
 {% if q.kept %}<li>{{ n(q.kept, 'follow-up') }} from messages of {{ q.name }}. Is the next step still yours?</li>{% endif %}
 {% if q.nicknames %}<li>Your nicknames {{ both(q.nicknames) }}.</li>{% endif %}
-{% if q.unknown %}<li>{{ n(q.unknown, 'message') }} from before 0.14.0, as nothing says yet which account sent {{ 'it' if q.unknown == 1 else 'them' }}.</li>{% endif %}
+{% if q.unknown %}<li>Messages from before 0.14.0 that nothing says the account of yet.</li>{% endif %}
 </ul>{% endif %}
 <p class="prose">This can take a few minutes. You can say yes again later, under Settings, Account.</p>
 {% if can_edit %}<form method="post" action="/settings/account/not-me/{{ q.id }}" data-once><input type="hidden" name="shown" value="{{ q.shown }}">

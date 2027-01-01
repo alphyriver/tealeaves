@@ -153,6 +153,19 @@ def test_telegram_login_hands_over_the_folder(monkeypatch, argv, expected):
     assert got == [expected]
 
 
+def test_telegram_login_says_why_it_stopped(monkeypatch):
+    from tealeaves import telegram_account
+    from tealeaves.importers import telegram_api
+
+    async def busy(out):
+        raise telegram_account.LoginError(telegram_account.BUSY)
+
+    monkeypatch.setattr(telegram_api, "interactive_login", busy)
+    with pytest.raises(SystemExit) as stopped:
+        _run("telegram-login")
+    assert stopped.value.code == telegram_account.BUSY
+
+
 @pytest.fixture
 def testset(tmp_path):
     p = tmp_path / "set.jsonl"

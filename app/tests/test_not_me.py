@@ -284,7 +284,8 @@ def test_messages_from_before_that_say_nothing_stay_yours(conn, load):  # noqa: 
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     mine = _one(conn, "SELECT count(*) FROM messages WHERE is_me")
-    assert "No message is known to be from Robin Vale" in page and f"{mine} messages from before 0.14.0, as nothing says yet which account sent them" in page
+    assert "No message is known to be from Robin Vale" in page and "Messages from before 0.14.0 that nothing says the account of yet." in page
+    assert page.count(f"{mine} messages") == 1
     _back(conn, "user33")
     assert _one(conn, "SELECT count(*) FROM messages WHERE is_me") == mine
 
@@ -791,3 +792,16 @@ def test_a_second_click_says_what_is_so_and_no_address_has_their_name(conn, load
     assert unquote_plus(to) == f"{url}?error=tealeaves is busy with an import or another change. Look again in a few minutes."
     to = _web().post(url, data={"shown": shown}, follow_redirects=False).headers["location"]
     assert "someone else again" in unquote_plus(to) and not re.search("robin|vale", to, re.IGNORECASE)
+
+
+def test_the_page_shows_the_same_however_the_database_reads_it(conn, load):  # noqa: F811
+    """What you confirmed on is compared with what goes now, and the database gives groups in any order."""
+    load(_full(SAM, *(_chat(x, [SAM, ROBIN], "private_group", f"Club {x}") for x in range(500, 512))))
+    load(THEIRS)
+    _join(conn, "user33")
+    handle, c, shown = _handle(conn, "user33")[0], cfg.Config.load(conn), set()
+    for off in ("enable_sort", "enable_hashagg"):
+        conn.execute(f"SET LOCAL {off} = off")
+        shown.add(not_me.preview(conn, c, handle)["shown"])
+        conn.execute(f"SET LOCAL {off} = on")
+    assert len(shown) == 1 and len(not_me.preview(conn, c, handle)["elsewhere"]) == 12

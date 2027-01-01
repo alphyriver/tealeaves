@@ -20,6 +20,8 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import hmac
+import json
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -33,7 +35,6 @@ ROTATE_GRACE = timedelta(minutes=10)
 NAME_MAX = 40
 NOT_IN_SCOPE = "not in this token's scope"
 DETAIL_MAX = 600   # why a call was refused, which the Apps page shows: a whole sentence or two
-ARG_TEXT_MAX = 64   # an argument recorded with a call is cut to this many characters
 
 # Every tool the MCP server offers, in the order the page lists them, with what it gives in plain words.
 READ_TOOLS = {
@@ -191,38 +192,109 @@ def touch(conn, token_id: int | None) -> None:
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() WHERE id = %s", (token_id,))
 
 
-def _short(v):
-    if isinstance(v, str):
-        return v[:ARG_TEXT_MAX]
-    if isinstance(v, list):
-        return [_short(x) for x in v[:20]]
-    if isinstance(v, dict):
-        return {str(k)[:ARG_TEXT_MAX]: _short(x) for k, x in list(v.items())[:20]}
-    return v if isinstance(v, (int, float, bool)) or v is None else str(v)[:ARG_TEXT_MAX]
+# The record of a call has no free text of an app, as it is kept for months. A value is kept only where it can't be that: a
+# stand-in that is in use, a small number, the name of a metric that there is, or a word from a tool's own list. Of anything
+# else, only how long it was.
+_PEOPLE = ("person", "compare_with")
+_WORDS = {"person": ("all",), "owner": ("me", "them", "any"), "status": ("open", "done", "dropped", "any"),
+          "period": ("day", "week", "month", "quarter")}
+_NUMBERS = ("window_days", "limit", "batch")
+_ARGS = frozenset({*_PEOPLE, *_WORDS, *_NUMBERS, "tracked_only", "cursor", "metrics", "kind", "task", "query", "answer", "model"})
+_STAND_IN = re.compile(r"Person_[0-9]{3,}")
+_SMALL = re.compile(r"[0-9]{1,5}")  # shorter than a phone number or a date of birth
+_TASK = re.compile(r"C[0-9]{1,6}(?:\.[12])?")
+LIST_MAX = 20
+LENGTH_MAX = 99_999  # what is longer counts as this long: a length has no more digits than any other number here
+FORGOTTEN = "someone forgotten"  # in place of the stand-in of a person who was forgotten or deleted since
+
+
+def _length(v) -> dict:
+    return {"characters": min(LENGTH_MAX, len(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)))}
+
+
+def _is_length(v) -> bool:
+    return isinstance(v, dict) and v.keys() == {"characters"} and isinstance(v["characters"], int) and _SMALL.fullmatch(str(v["characters"])) is not None
+
+
+def kept_args(conn, args: dict, stored: bool = False) -> dict:
+    """The arguments of a call as its record may have them. stored: they come from a record, which can have lengths in it
+    already, and one from before this rule can have text."""
+    from .. import check_jobs
+
+    def each(v) -> list:
+        return v[:LIST_MAX] if isinstance(v, list) else [v]
+
+    typed = {x for k in _PEOPLE for x in each(args.get(k)) if isinstance(x, str) and _STAND_IN.fullmatch(x)}
+    # Held until this is committed, so that a Forget at the same time finds it in the record (forget_people)
+    people = {r[0] for r in conn.execute("SELECT token FROM pseudonyms WHERE kind = 'person' AND token = ANY(%s) ORDER BY id"
+                                         + ("" if stored else " FOR KEY SHARE"), (sorted(typed),))} if typed else set()
+    asked = {m for m in each(args.get("metrics")) if isinstance(m, str)}
+    metrics = {r[0] for r in conn.execute(
+        """SELECT m FROM unnest(%s::text[]) m WHERE EXISTS (
+             SELECT 1 FROM metric_rollups r WHERE r.metric IN (m, m || '.sent', m || '.received'))""",
+        ([m for m in asked if "\0" not in m],))} if asked else set()
+
+    def is_kind(v: str) -> bool:
+        try:
+            return check_jobs.kind_for(v) is not None
+        except check_jobs.TaskError:
+            return False
+
+    def kept(k: str, v):
+        if v is None or isinstance(v, bool) or v == "" or (stored and _is_length(v)):
+            return v
+        if isinstance(v, list) and k in ("compare_with", "metrics"):
+            return [kept(k, x) for x in v[:LIST_MAX] if not isinstance(x, list)]
+        fits = False
+        if isinstance(v, int):
+            fits = k in _NUMBERS and _SMALL.fullmatch(str(v))
+        elif isinstance(v, str):
+            fits = (v in _WORDS.get(k, ()) or (k in _PEOPLE and (v == "Self" or v in people or (stored and v == FORGOTTEN)))
+                    or (k == "metrics" and v in metrics) or (k == "cursor" and _SMALL.fullmatch(v))
+                    or (k == "task" and _TASK.fullmatch(v)) or (k == "kind" and is_kind(v)))
+        return v if fits else _length(v)
+
+    out = {k: kept(k, v) for k, v in args.items() if k in _ARGS}
+    if others := {k: v for k, v in args.items() if k not in _ARGS and not (stored and k == "other")}:  # no tool has these
+        out["other"] = _length(others)
+    elif stored and _is_length(args.get("other")):
+        out["other"] = args["other"]
+    return out
+
+
+def forget_people(conn, ids) -> None:
+    """Take the stand-ins of these people out of the records of calls. Before their pseudonyms go."""
+    theirs = [r[0] for r in conn.execute(
+        "SELECT token FROM pseudonyms WHERE person_id = ANY(%s) AND kind = 'person' ORDER BY id FOR UPDATE", (list(ids),))]
+    if theirs:
+        conn.execute("""UPDATE mcp_calls SET args = regexp_replace(args::text, %(r)s, %(w)s, 'g')::jsonb WHERE args::text ~ %(r)s""",
+                     {"r": f'"({"|".join(theirs)})"', "w": f'"{FORGOTTEN}"'})
 
 
 def record_call(conn, caller: Caller | None, tool: str, args: dict, status: str, detail: str | None = None,
                 size: int | None = None, outbound_id: int | None = None) -> None:
-    """One row per call. The arguments are what the app sent: person tokens, numbers and words like "all",
-    no names but one that was missed in what the app was given."""
+    """One row per call, with what the app asked for as kept_args() has it: never text that it sent."""
     conn.execute(
         """INSERT INTO mcp_calls (token_id, tool, args, status, detail, size_bytes, outbound_id)
            VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (caller.id if caller else None, tool[:ARG_TEXT_MAX], Jsonb(_short(args or {})), status,
+        (caller.id if caller else None, tool, Jsonb(kept_args(conn, args or {})), status,
          (detail or None) and detail[:DETAIL_MAX], size, outbound_id))
     touch(conn, caller.id if caller else None)
 
 
 def args_text(tool: str, args: dict) -> str:
-    """What a call asked for, in a line: "person_profile, Person_002"."""
+    """What a call asked for, in a line: "person_profile, Person_002", "search, query (23 characters)"."""
+    def one(v) -> str:
+        return f"({v['characters']:,} characters)" if _is_length(v) else str(v)
+
     shown = []
     for k, v in (args or {}).items():
         if v in (None, "", [], {}):
             continue
-        if isinstance(v, str) and (v.startswith("Person_") or v == "Self"):
-            shown.append(str(v))
+        if isinstance(v, str) and (v.startswith("Person_") or v in ("Self", FORGOTTEN)):
+            shown.append(v)
         elif isinstance(v, list):
-            shown.append(f"{k} {', '.join(map(str, v[:4]))}{'…' if len(v) > 4 else ''}")
+            shown.append(f"{k} {', '.join(map(one, v[:4]))}{'…' if len(v) > 4 else ''}")
         else:
-            shown.append(f"{k} {v}")
+            shown.append(f"{'something else' if k == 'other' else k} {one(v)}")
     return ", ".join([tool, *shown])

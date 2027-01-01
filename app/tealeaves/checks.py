@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -368,6 +369,55 @@ def get_batch(conn, bid: int) -> dict | None:
     return _batch(row) if row else None
 
 
+# What the connected client gives as its model is text of its own, and it is kept with each answer. So it is kept only when every
+# part of it is known from the names of models: one of their families, and words and short version numbers from lists, each once.
+NO_MODEL, OTHER_MODEL = "not given", "another model"
+MODEL_MAX = 80
+_MODELS = frozenset("""
+chatgpt claude codestral cohere command dbrx deepseek devstral ernie exaone falcon fable gemini gemma glm gpt granite grok haiku
+hermes hunyuan internlm jamba kimi llama magistral minimax ministral mistral mixtral mythos nemotron nova olmo opus phi pixtral qwen
+qwq reviewer seed solar sonar sonnet starling yi o1 o3 o4
+""".split())
+_MODEL_WORDS = _MODELS | frozenset("""
+ai air alibaba amazon anthropic aws azure base bedrock chat code codex coder deep distill example experimental fast flash
+fp16 gguf google groq heavy high hf instant instruct it large latest light lite local low max medium meta micro microsoft mini
+model moe moonshot moonshotai nano next nvidia ollama omni openai openrouter oss plus preview pro qat reasoner reasoning router small
+super think thinking tiny tts turbo ultra us versatile vertex vision vl xai xhigh zai
+""".split())
+_MODEL_NUMBER = re.compile(r"v?\d{1,2}(?:\.\d{1,2})?|4o|[rkm]\d(?:\.\d)?")   # 5, 4.1, v3, r1, k2
+_MODEL_SIZE = re.compile(r"(?:\d{1,2}x|[er])?\d{1,3}(?:\.\d)?b|a\d{1,2}b|3n")   # 70b, 8x7b, e4b, a22b
+_MODEL_PACKED = re.compile(r"[-_:]i?q[2-8](?:_(?:[01]|k(?:_[sml])?))?(?![a-z0-9_])")  # q4_k_m
+_MODEL_DATE = re.compile(r"20[2-4]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|2[3-9](?:0[1-9]|1[0-2])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])")
+
+
+def model_name(said) -> str:
+    """The name of a model as a client gave it, or that it was none that looks like one."""
+    name = " ".join(str(said or "").split())
+    if not name:
+        return NO_MODEL
+    parts = []
+    for part in re.split(r"[-_ /:@()]+|\.(?!\d)", _MODEL_PACKED.sub("", name.lower(), count=1)):
+        joined = re.fullmatch(r"([a-z]{3,})(\d.*)", part)  # "gpt5", "llama3.1"
+        parts += joined.groups() if joined else [part] if part else []
+    if "command" in parts:  # the models of this family have a letter as their name
+        parts = [p for p in parts if p not in ("r", "r+", "a")] + (["plus"] if "r+" in parts else [])
+    words = [p for p in parts if p in _MODEL_WORDS]
+    others = [p for p in parts if p not in _MODEL_WORDS]
+    kinds = [sum(1 for p in others if kind.fullmatch(p)) for kind in (_MODEL_NUMBER, _MODEL_SIZE, _MODEL_DATE)]
+    fits = (len(name) <= MODEL_MAX and name.isascii() and not _MODELS.isdisjoint(parts) and len(words) == len({*words}) and sum(kinds) == len(others)
+            and kinds[0] <= 2 and kinds[1] <= 2 and kinds[2] <= 1 and (len(parts) > 1 or "command" not in parts and parts[0] in ("o1", "o3", "o4")))
+    if not fits and "/" in name:  # whose it is, before it, can be any word
+        return model_name(name.rsplit("/", 1)[1] or "-")
+    return name if fits else OTHER_MODEL
+
+
+def clean_model_names(conn) -> None:
+    """The same for the names kept with earlier answers, which could be any text."""
+    for name, in conn.execute("SELECT DISTINCT label_model FROM check_items WHERE label_model IS NOT NULL").fetchall():
+        if (kept := model_name(name)) != name:
+            conn.execute("UPDATE check_items SET label_model = %s WHERE label_model = %s", (kept, name))
+
+
 def record_reviewer(conn, bid: int, iid: int, value: dict, model: str, prompt_version: str,
                   token_id: int | None) -> None:
     """Store the reviewing model's answer to one item of a reviewing model batch, with the model (as the MCP client reported it), the
@@ -376,7 +426,7 @@ def record_reviewer(conn, bid: int, iid: int, value: dict, model: str, prompt_ve
         """UPDATE check_items SET answer = %s, answered_at = now(), label_model = %s,
                   prompt_version = %s, label_token_id = %s
            WHERE id = %s AND batch_id = %s AND answered_at IS NULL""",
-        (Jsonb(value), model, prompt_version, token_id, iid, bid))
+        (Jsonb(value), model_name(model), prompt_version, token_id, iid, bid))
     finish_if_done(conn, bid)
 
 

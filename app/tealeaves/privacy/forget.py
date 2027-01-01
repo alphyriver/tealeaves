@@ -9,7 +9,8 @@ What goes:
 - questions asked about them, and questions whose answers read a conversation they were in;
 - the recent searches of every account, as their name can stand there in any spelling (#295);
 - their profile picture, findings, the follow-ups you saved with them, rollups, pseudonyms, annotations, graph edges, chat memberships and
-  waiting jobs about them;
+  waiting jobs about them, and their stand-in in the records of what connected apps asked for;
+- what a connected app gave as its model with an answer to a check, where that doesn't look like the name of a model;
 - the error text that runs and jobs kept from model servers before 0.13.0, whoever they were about, which the page has
   cleared before it calls forget() (model_errors.clear_stored);
 - check items that show them or a group conversation they wrote in, and the requests on the Requests page made from
@@ -40,7 +41,8 @@ import unicodedata
 
 from psycopg.types.json import Jsonb
 
-from .. import ask, chats, db, jobs, photos, runs, search_history
+from .. import ask, chats, checks, db, jobs, photos, runs, search_history
+from ..mcp_server import tokens
 from ..model_errors import ERRORS
 from . import id_key, outbound, own_names
 from .anonymiser import UNSPACED
@@ -300,7 +302,7 @@ def forget(conn, pid: int) -> dict:
     changed, without the key that the ids of those forgotten before are under: no single key could read them all then. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
-    from .. import config as cfg, own_accounts, people_merge  # here: it reads this module while it loads
+    from .. import app_index, config as cfg, own_accounts, people_merge  # here: it reads this module while it loads
 
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
@@ -312,6 +314,7 @@ def forget(conn, pid: int) -> dict:
     for platform, cid in sorted(_own_chats(conn, pid)[1] | {(p, cid) for _, p, cid in accounts_chats(conn, pid)}):
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
+    app_index.forget_people(conn, [pid])
     own_accounts.give_back(conn, pid)
     search_history.clear_all(conn)  # also where they had no chat of their own: a name can stand there in any spelling (#295)
     own, own_ids = _own_chats(conn, pid)
@@ -351,6 +354,8 @@ def forget(conn, pid: int) -> dict:
             "DELETE FROM messages WHERE sender_person_id = %s", (pid,)).rowcount
         jobs.enqueue(conn, "post_import", {"chat_ids": sorted(groups), "reason": "forget"}, priority=10)
 
+    tokens.forget_people(conn, [pid])
+    checks.clean_model_names(conn)
     for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
                 "DELETE FROM follow_ups WHERE person_id = %(p)s",  # what you decided about theirs (#289)
                 "DELETE FROM person_merges WHERE person_id = %(p)s",  # the names they were merged from (#406)
@@ -403,7 +408,7 @@ def forget(conn, pid: int) -> dict:
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
     # An import's report lists the ids of people with one name (#404): beside a namesake's, theirs would say who they were.
-    # After the row's update, which waits for an import that is writing one (common.same_name).
+    # An import that is writing one has hold_people until it is stored (common.same_name), so none is missed.
     for iid, same in conn.execute("SELECT id, report->'same_name' FROM imports WHERE report->'same_name' @> %s",
                                   (Jsonb([[pid]]),)).fetchall():
         left = [ids for group in same if len(ids := [i for i in group if i != pid]) > 1]
