@@ -71,16 +71,13 @@ def status(conn, c: cfg.Config, way: str) -> dict:
 
 
 def fits(conn, clean, way: str, opened: int | None = None) -> int:
-    """The level in force, when a text that was made ready may leave on it. It may when it got every check that the
-    measurement counts, or, on level 2, each of those that are switched on at this moment. opened: the level that the gate was
+    """The level in force, when a text that was made ready may leave on it. It may when it got each check that is switched on at
+    this moment, as a job can hold older settings, and, on level 1, every check that the measurement counts. opened: the level that the gate was
     open on, as on a lower one other checks could have shut it. Changed when it was made for a level, or with switches, that no
     longer hold; outbound.NotAllowed is for one that was never made ready to leave."""
     c = cfg.Config.load(conn)
     level = of(c, way)
-    if clean.left_on is None:  # made ready on Careful
-        fit = clean.every_check
-    else:
-        fit = clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
+    fit = clean.left_on is not None and clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
     if fit and (opened is None or level >= opened):
         return level
     raise Changed("the privacy level or a check was changed while this was made ready")
