@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, passage_vectors, rebuild
+from .. import app_index, db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, passage_vectors, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, level, outbound
 from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, ForgottenUnknown, PresidioFailed,
@@ -1656,7 +1656,17 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
         ranks = retrieval.on(ctx.c) or embedding.being_replaced(ctx.conn, ctx.llm.embed_alias)
         jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=min(
             own[0] if own and own[0] > jobs.INDEX_PRIORITY else 95, embedding.PRIORITY if ranks else 95))
+        return {"embedded": n}
+    app_index.queue(ctx.conn, ctx.c)
     return {"embedded": n}
+
+
+def job_prepare_for_apps(ctx: Ctx, scope: dict) -> dict:
+    """Make what the search of connected apps compares with (app_index.py), some at a time."""
+    n, more = app_index.prepare(ctx.conn, ctx.c, ctx.llm, ctx.goes_first)
+    if more:
+        app_index.queue(ctx.conn, ctx.c)
+    return {"prepared": n}
 
 
 def _unindexed(ctx: Ctx, model: int, limit: int, newest: bool = False) -> list[tuple[int, int, str]]:
@@ -1830,6 +1840,7 @@ HANDLERS = {
     "person_labels": job_person_labels,
     "self_profile": job_self_profile,
     "embed_sessions": job_embed_sessions,
+    "prepare_for_apps": job_prepare_for_apps,
     passage_vectors.JOB: passage_vectors.job,
     "ask": job_ask,
 }

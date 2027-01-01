@@ -65,7 +65,8 @@ def wait_for_db(timeout: int = 90) -> None:
 
 def migrate() -> list[str]:
     """Apply migrations in tealeaves/migrations in name order. Safe to run from every container."""
-    from .privacy import id_key  # here: it reads this module while it loads
+    from . import chats  # here: they read this module while they load
+    from .privacy import id_key
 
     applied: list[str] = []
     with connect() as conn:
@@ -78,6 +79,10 @@ def migrate() -> list[str]:
             files = sorted(
                 p for p in resources.files("tealeaves.migrations").iterdir() if p.name.endswith(".sql")
             )
+            if done and any(f.name not in done for f in files):
+                # An import of the version before can still run: it has this for each chat, and then rows of the tables that change
+                # here, in another order (#596)
+                chats.hold_people(conn, alone=True)
             for f in files:
                 if f.name in done:
                     continue

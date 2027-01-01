@@ -218,21 +218,27 @@ def replaced(conn, alias: str) -> list[tuple[str, int]]:
         (alias,)).fetchall()
 
 
-def queue_missing(conn, alias: str) -> None:
+def queue_missing(conn, c, alias: str) -> None:
     """Queue the indexing when a conversation has no vector and no indexing waits or runs: a job that failed for good
-    would leave search without them. One that fails again waits twice as long each time, so a model that can't be used
-    (another number of dimensions, say) isn't loaded all day. Another model starts its own at once (resolve), and only
-    what failed since it is in place counts."""
+    would leave search without them. The same for what connected apps search."""
+    from . import app_index
+
+    if unindexed(conn, alias) and _may_queue(conn, "embed_sessions"):
+        jobs.enqueue(conn, "embed_sessions", {}, priority=PRIORITY)
+    if _may_queue(conn, app_index.JOB):
+        app_index.queue(conn, c)
+
+
+def _may_queue(conn, job_type: str) -> bool:
+    """One that fails again waits twice as long each time, so a model that can't be used (another number of dimensions, say)
+    isn't loaded all day. Another model starts its own at once (resolve), and only what failed since it is in place counts."""
     waits, tries, since = conn.execute(
         """SELECT count(*) FILTER (WHERE status NOT IN ('done', 'failed')),
                   count(*) FILTER (WHERE failed), extract(epoch FROM now() - max(finished_at) FILTER (WHERE failed))
            FROM (SELECT status, finished_at, status = 'failed' AND finished_at > (SELECT max(current_since) FROM embedding_models)
-                          AND id > coalesce((SELECT max(id) FROM jobs WHERE type = 'embed_sessions' AND status = 'done'), 0) AS failed
-                 FROM jobs WHERE type = 'embed_sessions') j""").fetchone()
-    if waits or (tries > 1 and since < min(CHECK_SECONDS * 2 ** min(tries - 1, 20), RETRY_AT_MOST)):
-        return
-    if unindexed(conn, alias):
-        jobs.enqueue(conn, "embed_sessions", {}, priority=PRIORITY)
+                          AND id > coalesce((SELECT max(id) FROM jobs WHERE type = %(type)s AND status = 'done'), 0) AS failed
+                 FROM jobs WHERE type = %(type)s) j""", {"type": job_type}).fetchone()
+    return not (waits or (tries > 1 and since < min(CHECK_SECONDS * 2 ** min(tries - 1, 20), RETRY_AT_MOST)))
 
 
 def check(conn, c) -> None:
@@ -245,7 +251,7 @@ def check(conn, c) -> None:
     try:
         resolve(conn, llm, queue=indexing)
         if indexing:
-            queue_missing(conn, llm.embed_alias)
+            queue_missing(conn, c, llm.embed_alias)
     except (ModelServerDown, NotOnYourNetwork, PlaceUnknown):
         conn.rollback()
     except psycopg.Error:

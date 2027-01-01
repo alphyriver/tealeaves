@@ -54,7 +54,6 @@ TRANSCRIPTS = frozenset({"conversation"})  # a task's field that holds a transcr
 
 TRANSCRIPT_MESSAGES = 200  # most messages of a conversation read, start and end kept, as for a summary
 MAX_TASKS = 5
-MODEL_MAX = 80
 COUNT = {"type": "integer", "minimum": 0, "maximum": 99}
 
 
@@ -502,7 +501,6 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
     except jsonschema.ValidationError as e:
         raise TaskError(_mismatch(e)) from None
     version = llm_jobs.load_prompt(job)[0]
-    model = " ".join(str(model or "").split())[:MODEL_MAX] or "not given"
     if work.looks != (None,):
         looks = dict((stored or {}).get("looks") or {})
         if str(look) in looks:

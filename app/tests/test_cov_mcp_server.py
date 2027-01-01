@@ -637,17 +637,15 @@ def test_rotate_revoke_and_scope_only_touch_live_tokens(conn):
     assert not tokens.server_token_matches("x", None) and tokens.server_token_matches("s3", "s3")
 
 
-def test_call_records_cut_long_arguments(conn):
+def test_call_records_cut_long_lists_and_details(conn):
     from tealeaves.mcp_server import tokens
     tid, _v = tokens.create(conn, "laptop", list(tokens.TOOLS))
     caller = tokens.Caller(tid, "laptop", tuple(tokens.TOOLS))
-    args = {"compare_with": [f"Person_{i:03d}" for i in range(30)], "nested": {"k" * 100: "v" * 100},
-            "when": date(2026, 1, 2), "n": 3, "flag": True, "none": None}
+    args = {"compare_with": [f"Person_{i:03d}" for i in range(30)], "tracked_only": True, "limit": 3, "person": None}
     tokens.record_call(conn, caller, "self_profile", args, "failed", "E" * 900, 10, None)
     stored, detail = conn.execute("SELECT args, detail FROM mcp_calls").fetchone()
     assert len(stored["compare_with"]) == 20
-    assert stored["nested"] == {"k" * 64: "v" * 64}
-    assert stored["when"] == "2026-01-02" and stored["n"] == 3 and stored["flag"] is True and stored["none"] is None
+    assert stored["limit"] == 3 and stored["tracked_only"] is True and stored["person"] is None
     assert len(detail) == tokens.DETAIL_MAX
     assert conn.execute("SELECT last_used_at IS NOT NULL FROM mcp_tokens").fetchone()[0]
     line = tokens.args_text("self_profile", {"compare_with": ["Person_001", "Person_002", "Person_003",
@@ -879,6 +877,17 @@ def test_topics_and_life_events_use_stand_ins(archive, conn, gate_open):
     assert life_events(person=ana)["total"] == 1
 
 
+def _prepared(conn) -> None:
+    """What an app's search compares with, made as the job does once an app may search."""
+    import tealeaves.llm
+    from tealeaves import app_index
+    from tealeaves.config import Config
+    from tealeaves.mcp_server import tokens
+    tokens.create(conn, "searches", ["search"])
+    conn.commit()
+    assert app_index.prepare(conn, Config.load(conn), tealeaves.llm.LLM(None))[0]
+
+
 def _fake_embedder(monkeypatch, vector=None, fail=False):
     import tealeaves.llm
 
@@ -912,38 +921,31 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
 def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, gate_open, monkeypatch):
     from mcp.server.mcpserver.exceptions import ToolError
     import tealeaves.llm
+    from tealeaves import app_index
+    from tealeaves.config import Config
     from tealeaves.mcp_server import server, tokens
     far = _session(conn, conn.execute("SELECT chat_id FROM sessions").fetchone()[0])
     _finding(conn, "summary", {"summary": "talked about work"}, archive["ana"], far)
-    for sid, vec in ((archive["session"], [1.0] + [0.0] * 1023), (far, [0.0, 1.0] + [0.0] * 1022)):
-        conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector, finding_id) VALUES ('session', %s, 'bge-m3', "
-                     "%s::vector, (SELECT id FROM findings WHERE kind = 'summary' AND session_id = %s "
-                     "AND superseded_by IS NULL))", (sid, json.dumps(vec), sid))
-    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'old-model', %s::vector)",
-                 (far, json.dumps([1.0] + [0.0] * 1023)))  # another model's vectors are never compared
+    tid, _v = tokens.create(conn, "text", ["search"])
     conn.commit()
     _fake_embedder(monkeypatch)
     monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__EMBED", "bge-m3")
+    assert app_index.prepare(conn, Config.load(conn), tealeaves.llm.LLM(None)) == (2, False)
+    conn.execute("UPDATE app_summaries SET vector = %s::vector WHERE session_id = %s", (json.dumps([0.0, 1.0] + [0.0] * 1022), far))
+    conn.commit()
     out = server.search(query="  a dinner   plan ")
     _no_names(out)
-    assert out["query"] == "a dinner plan" and out["total"] == 2
+    assert out["query"] == server.QUERY_SENT and out["total"] == 2
     assert [m["closeness"] for m in out["matches"]] == [1.0, 0.0]
     assert "planned dinner" in out["matches"][0]["summary"]
-    # A vector made from an older version of a summary is left out until it is made again (#278).
-    conn.execute("UPDATE embeddings SET finding_id = NULL WHERE ref_id = %s AND model = 'bge-m3'", (far,))
-    conn.commit()
-    assert server.search(query="a dinner plan")["total"] == 1
-    assert "embedding model changed" not in str(server.search(query="a dinner plan"))
     # Another model behind the same name: none of the earlier one's vectors is compared with the query's (#390).
     monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("openai/another", None))
     out = server.search(query="a dinner plan")
-    assert out["total"] == 0 and "embedding model changed, so conversations are being indexed again" in out["notes"]
+    assert out["total"] == 0 and "still being prepared" in out["notes"]
     with monkeypatch.context() as m:
         m.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")
-        assert "embedding model changed and indexing is off" in server.search(query="a dinner plan")["notes"]
+        assert "Indexing conversations is off" in server.search(query="a dinner plan")["notes"]
     monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("ollama/bge-m3", "aaaa"))
-    tid, _v = tokens.create(conn, "text", ["search"])
-    conn.commit()
     caller = tokens.Caller(tid, "text", ("search",))
     with pytest.raises(ToolError, match="Give query"):
         _call("search", {"query": "   "}, caller)

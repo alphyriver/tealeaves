@@ -89,7 +89,8 @@ Two faults in 0.12.0 can stop the backup in step 2. 0.13.0 fixes both, and neith
 ## Going back
 
 An older version can't use the database once a newer one has started, because the newer one changes it. So going back means
-going back to the backup from step 2, and losing what was imported and analysed since:
+going back to the backup from step 2, and losing what was imported and analysed since. From 0.14.0 on, an older version that is
+started on the newer database imports nothing, and an export that it took from the inbox goes to `failed/`: upload that one again.
 
 1. **Put the older version's compose file back.** Setting `TEALEAVES_TAG` in the new file isn't enough: the new file can use
     commands that the older version doesn't have, and it looks for the images at an address that has none before 0.13.0.
