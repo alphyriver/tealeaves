@@ -774,6 +774,19 @@ def _three_next(seeded: dict, on: bool, done: bool = False) -> None:
                          (due, due and "you", state, today + timedelta(days=14) if state == "snoozed" else None, int(state != "snoozed"), fid))
 
 
+def _reminder_set(on: bool) -> None:
+    """A message that goes to a service at a made-up address (#593): the last one was turned down and a test arrived. Nothing is sent,
+    as no importer runs here."""
+    from tealeaves import db, reminder
+    with db.tx() as conn:
+        conn.execute("DELETE FROM reminder_messages")
+        conn.execute("DELETE FROM reminder")
+        if on:
+            reminder.save(conn, True, ["SU", "WE"], *reminder.USUAL[1:], reminder.MORNING, "https://tealeaves.example.com", "ntfys://ntfy.example.com/tea")
+            conn.execute("""INSERT INTO reminder_messages (day, tries, tried_at, result) VALUES
+                              (now()::date, 3, now(), 'no_answer'), (NULL, 1, now(), 'sent')""")
+
+
 def _setup_list(on: bool) -> None:
     """The setup list of a new install (#394), or an install that was set up before there was one."""
     from tealeaves import config as cfg
@@ -1062,6 +1075,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("follow-ups-next-done", "/follow-ups/next", {"three_done": True}),
         ("follow-ups-calendar", "/follow-ups/calendar", {}),
         ("follow-ups-calendar-dark", "/follow-ups/calendar", {"dark": True}),
+        ("follow-ups-reminder", "/follow-ups/reminder", {}),
+        ("follow-ups-reminder-set", "/follow-ups/reminder", {"reminder_set": True}),
+        ("follow-ups-reminder-set-dark", "/follow-ups/reminder", {"reminder_set": True, "dark": True}),
         ("follow-up-new", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {}),
         ("follow-up-new-dark", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {"dark": True}),
         ("you-style", "/you/style", {}),
@@ -1429,6 +1445,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("merged", lambda on: _merged(seeded, on))
     when("nothing_open", lambda on: _nothing_open(seeded, on))
     when("three_next", lambda on: _three_next(seeded, on))
+    when("reminder_set", _reminder_set)
     when("three_done", lambda on: _three_next(seeded, on, done=True))
     when("keep_out", lambda on: _keep_out(seeded["chat"], on))
     when("skip_group", _skip_group, None)

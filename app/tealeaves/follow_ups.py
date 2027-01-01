@@ -132,6 +132,13 @@ def next_ones(conn, now: datetime, after: int = 0) -> dict:
     return {"groups": groups, "shown": len(which), "decided": decided, "others": len(found) > left, "kept": counts(conn, today)["kept"]}
 
 
+def for_today(conn, today: date) -> int:
+    """How many have today as their day: yours that are due, and those you put off until today."""
+    return conn.execute(f"""SELECT count(*) {_FROM} AND {_SHOW['kept']} AND (u.owner = 'me' AND u.due = %(today)s
+                              OR u.state = 'snoozed' AND u.snoozed_until = %(today)s)""",
+                        {"today": today, "pid": None, "mine": None}).fetchone()[0]
+
+
 def any_next(conn, today: date) -> bool:
     return conn.execute(f"SELECT EXISTS (SELECT 1 {_FROM} AND {_SHOW['kept']} AND {_NEXT} IS NOT NULL)",
                         {"today": today, "pid": None, "mine": None}).fetchone()[0]
