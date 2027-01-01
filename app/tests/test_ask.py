@@ -479,6 +479,27 @@ def test_a_waiting_question_says_where_it_is_in_line_and_keeps_itself_current(co
     assert "reading the closest conversation summaries now" in _client().get(f"/ask/{qid}").text
 
 
+def test_a_question_that_a_slow_gateway_put_back_says_so(conn, chat):
+    """#511: it said "Next in line for the model" all the time."""
+    from tealeaves import ask, jobs
+    jobs.enqueue(conn, "classify", {}, priority=20)
+    qid = ask.ask(conn, "about 1")
+    jid = ask.get(conn, qid)["job_id"]
+    conn.execute("UPDATE jobs SET status = 'running', attempts = 1 WHERE id = %s", (jid,))
+    jobs.wait_for_gateway(conn, jid, "the gateway didn't answer", 60, answered=False)
+    conn.commit()
+
+    def page():
+        return " ".join(_client().get(f"/ask/{qid}").text.split())
+    assert "The model gateway is slow to answer, or answers with an error. This question goes on by itself." in page() and "ahead of this question" not in page()
+    conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (jid,))  # the next try
+    conn.commit()
+    assert "slow to answer" not in page() and "reading the closest conversation summaries now" in page()
+    jobs.wait_for_model(conn, jid, "the model server isn't answering", 60)  # the gateway answered by then
+    conn.commit()
+    assert "slow to answer" not in page() and "1 job ahead of this question" in page()
+
+
 def test_a_waiting_question_says_when_a_one_off_job_holds_the_gpu(conn, chat):
     """#78: questions run on the GPU queue, so while training holds it Ask says that is why they wait."""
     from tealeaves import ask, jobs

@@ -79,7 +79,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `analysis.models.local` | `local-reader` | The gateway's name for the reading model. Each chat's summaries are written again after its next import. The privacy checks have to be measured again before anything is sent. |  |
 | `analysis.models.embed` | `local-embed` | The gateway's name for the search model. Every summary is indexed again. |  |
 | `analysis.models.outside` | `outside-reader` | The gateway's name for the outside model. If summaries are set to it, each chat's older ones are written again after its next import. That can send those conversations, and counts towards the monthly budget. |  |
-| `analysis.embeddings` | `true` | Index summaries, so that Ask, search and topics can go by meaning. |  |
+| `analysis.embeddings` | `true` | Index summaries by meaning, for Ask, search and topics. Without it, a long list of topics stays ungrouped. |  |
 | `analysis.model_slots` | `1` | How many model jobs run at once, 1 to 4. The model server has to answer as many. |  |
 | `analysis.context_tokens` | not set | The most tokens in one request, for a model server that doesn't say. Not set is 16,384. |  |
 | `analysis.retrieval` | `false` | Long jobs read the conversations closest to what they look for and a spread of others, instead of the newest. |  |

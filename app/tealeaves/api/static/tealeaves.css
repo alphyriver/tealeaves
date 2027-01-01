@@ -992,7 +992,8 @@ body.signed-out main, body.signed-out .menu ol { filter: grayscale(0.75); }  /* 
 
 /* A user (#190) reads and changes nothing but how many rows their own lists show (#600): the server refuses every other change
    (signin.USER_POSTS), and its controls aren't shown. */
-body.read-only main form[method="post"]:not([action="/rows"]):not([action="/search"]), body.read-only main [hx-post] { display: none; }
+body.read-only main form[method="post"]:not([action="/rows"]):not([action="/search"]), body.read-only main [hx-post],
+body.read-only main a.button-link[href^="/settings"] { display: none; }
 .set .how code { overflow-wrap: anywhere; }
 
 /* Tags: a word saying how a line was made (Overview, #222) or how far a metric is checked (Checks, #228). Outlined,
