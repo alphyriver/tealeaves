@@ -12,6 +12,7 @@ import traceback
 
 import psycopg
 import pytest
+from cryptography.fernet import Fernet
 
 import search_testset
 from tealeaves import auth, chats, people_actions, search, search_index as si
@@ -563,6 +564,7 @@ def client(conn, access="admin"):
 def signed_in(talks, conn, tmp_path, monkeypatch, real_sign_in):
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     (tmp_path / "admin_password").write_text("a password of a test")
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())  # Forget needs it (#596)
     return lambda access="admin": client(conn, access)
 
 
