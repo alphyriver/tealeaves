@@ -84,6 +84,10 @@ in your chats (`anonymiser.gate.min_mentions`), and stops before training withou
 afterwards; step 5 isn't needed. After 30 days, or one of the changes above, train again with `--replace --groups`. If
 your chats name people fewer than 100 times in all, requests stay on hold.
 
+If the measuring at the end stops for good, hours of training aren't lost: the command says whether the new model is in
+place. It has no figure then, so requests stay on hold until you train again with `--replace --groups`. A model from
+before whose figure counts stays instead.
+
 ## Training again
 
 The weights are written once, so running it again stops. `--replace` trains again and keeps the weights from before

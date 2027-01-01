@@ -51,7 +51,7 @@ from pathlib import Path
 import psycopg
 
 from .. import config as cfg
-from .. import db, jobs
+from .. import db, jobs, logs
 from . import anonymiser as an
 from . import gate, names, own_names
 
@@ -832,6 +832,34 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
     return out
 
 
+WAITS = 60, 300, 900  # seconds before each new try at what comes after hours of training
+
+
+def _tried(what, keep=None, sleep=time.sleep):
+    """What what() gives, tried again when Presidio or the database didn't answer: it runs after hours of training (#511)."""
+    for wait in (*WAITS, None):
+        try:
+            return what()
+        except (an.PresidioUnavailable, psycopg.Error) as e:
+            if wait is None:
+                raise
+            log.warning("%s: trying again in %d seconds", logs.what(e), wait)
+        sleep(wait)
+        if keep:
+            keep()
+
+
+def _measured(c, target: Path, threshold: float) -> bool:
+    """Whether the privacy gate has a figure that counts for the weights at target, or that can't be told."""
+    if not (meta := names.read_meta(target)):
+        return False
+    try:
+        with db.tx() as tc:
+            return gate._recall_check(tc, c, names.trained_identity(meta, threshold), gate.reader_place(c))["ok"]
+    except psycopg.Error:
+        return True
+
+
 class _Remembering:
     """A flagger that reads each message once, as a run in groups collects its data once for each model."""
 
@@ -921,8 +949,9 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
     after each epoch.
 
     With st.groups (#316) nobody is held out of the weights that are written. A model is trained without each group
-    first, and what they caught together is kept for the privacy gate (gate.GROUPS_KEY). A run that fails keeps
-    neither weights nor a figure, and leaves the weights and the figure from before as they were."""
+    first, and what they caught together is kept for the privacy gate (gate.GROUPS_KEY). A run that fails while it trains keeps
+    neither weights nor a figure, and leaves the weights and the figure from before as they were. One that fails while it
+    measures keeps the weights without a figure, so that the gate stays shut, unless those from before have one (#511)."""
     target = Path(out)
     with _writing(target):
         return _run(conn, c, st, target, replace, printer, gpu)
@@ -1005,27 +1034,42 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
         _train_groups(groups, group_data, st, threshold, keep, printer)
         partial, old = _beside(target)
         model, tokenizer = train(train_ex, st, keep)
-        if groups:
-            # The local model reads what the groups' models left, so the GPU is given back to it first. The weights
-            # are written only once there is a figure for them.
+        if groups:  # the local model reads what the groups' models left, so the GPU is given back to it first
             model.to("cpu")
             _free_gpu(st.device)
-            made_with = gate.made_with(c, fresh=True)  # now, as only the measurement uses these
-            with contextlib.closing(db.connect()) as fresh:  # conn was opened before hours of training
-                result = measure_groups(fresh, c, groups, LLM(c, fresh), keys, keep)
-            measured_at = time.time()
-            if gate.made_with(c, fresh=True) != made_with:  # the weights are good all the same
-                printer("another model was put behind your own model's name while this measured, or which one it is "
-                        "couldn't be told, so the figure won't open the privacy gate")
-                made_with = None
         shutil.rmtree(partial, ignore_errors=True)
         model.save_pretrained(partial)
         tokenizer.save_pretrained(partial)
+
+        def under_way():
+            """When a Forget began that was under way when the names were read: it has an earlier time, yet the weights hold the name."""
+            with db.tx() as tc:
+                return tc.execute("SELECT min(forgotten_at) FROM persons WHERE id = ANY(%s) AND forgotten_at <= %s",
+                                  (sorted(set().union(*forms.values())), trained_at)).fetchone()[0]
+
+        def measure():
+            """(the counts, which models made them)"""
+            with contextlib.closing(db.connect()) as fresh:  # conn was opened before hours of training
+                made_with = gate.made_with(c, fresh=True)  # now, as only the measurement uses these
+                return measure_groups(fresh, c, groups, LLM(c, fresh), keys, keep), made_with
+
+        begun, stopped = _tried(under_way, keep), None
         if not groups:
             result = evaluate(names.TrainedDetector(str(partial), threshold, st.device), test_ex)
-        with db.tx() as tc:  # a Forget under way when the names were read has an earlier time, yet the weights hold the name
-            begun = tc.execute("SELECT min(forgotten_at) FROM persons WHERE id = ANY(%s) AND forgotten_at <= %s",
-                               (sorted(set().union(*forms.values())), trained_at)).fetchone()[0]
+        else:
+            try:
+                result, made_with = _tried(measure, keep)
+                measured_at = time.time()
+                if gate.made_with(c, fresh=True) != made_with:  # the weights are good all the same
+                    printer("another model was put behind your own model's name while this measured, or which one it is "
+                            "couldn't be told, so the figure won't open the privacy gate")
+                    made_with = None
+            except BaseException as e:  # also when it is told to stop: the weights are good all the same (#511)
+                result, stopped = None, e
+                if _measured(c, target, threshold):
+                    printer(f"measuring stopped ({logs.what(e)}), so the weights from before stay: they have a figure, and "
+                            "the privacy gate would be shut without one")
+                    raise
         if begun:
             trained_at = (begun - timedelta(seconds=1)).astimezone(timezone.utc).isoformat(timespec="seconds")
         meta = {"name": target.name, "version": VERSION, "base": st.base, "labels": list(LABELS),
@@ -1040,12 +1084,19 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
         if target.exists():  # kept until the new weights are in place (_settle)
             target.rename(old)
         partial.rename(target)
+    if stopped:
+        printer(f"weights written to {target}, without a figure, as measuring stopped ({logs.what(stopped)}). They find names, but "
+                "the privacy gate stays shut with them. For a figure, train again with names-train --replace --groups")
+        raise stopped
     if groups:
-        with db.tx() as tc:
-            cfg.set_state(tc, gate.GROUPS_KEY, {
-                "at": measured_at, "sweep": True, "held_out_mentions": result["mentions"],
-                "held_out_missed": result["missed"], "model": names.trained_identity(meta, threshold),
-                "passes": passes, "made_with": made_with})
+        figure = {"at": measured_at, "sweep": True, "held_out_mentions": result["mentions"],
+                  "held_out_missed": result["missed"], "model": names.trained_identity(meta, threshold),
+                  "passes": passes, "made_with": made_with}
+
+        def keep_figure():
+            with db.tx() as tc:
+                cfg.set_state(tc, gate.GROUPS_KEY, figure)
+        _tried(keep_figure)
         caught = result["mentions"] - result["missed"]
         printer(f"names caught by every pass, each by a model trained without the people it belongs to: {caught} of "
                 f"{result['mentions']} ({caught / max(1, result['mentions']):.1%})")

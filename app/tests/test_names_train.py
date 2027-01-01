@@ -8,6 +8,7 @@ for the GPU queue, and writing the weights once. All names are invented.
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
 import contextlib
+import functools
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ import types
 import weakref
 from datetime import datetime, timezone
 
+import psycopg
 import pytest
 
 from tealeaves import config as cfg
@@ -983,7 +985,7 @@ def test_people_are_a_group_each_when_there_are_few_and_two_are_needed(conn, tmp
         names_train.make_groups(conn, 5, 7, 300)
 
 
-@pytest.mark.parametrize("fails_at", ["training", "measuring", "saving"])
+@pytest.mark.parametrize("fails_at", ["training", "saving"])
 def test_a_failed_run_in_groups_leaves_no_weights_no_figure_and_the_model_from_before(conn, tmp_path, monkeypatch,
                                                                                       fails_at):
     from tealeaves.privacy import gate
@@ -1001,8 +1003,6 @@ def test_a_failed_run_in_groups_leaves_no_weights_no_figure_and_the_model_from_b
     if fails_at == "training":
         real = names_train.train
         monkeypatch.setattr(names_train, "train", lambda *a: broken() if len(log.trained) == 3 else real(*a))
-    elif fails_at == "measuring":
-        monkeypatch.setattr(names_train, "measure_groups", broken)
     else:
         monkeypatch.setattr(names_train.json, "dumps", broken)
     with pytest.raises(RuntimeError):
@@ -1010,6 +1010,78 @@ def test_a_failed_run_in_groups_leaves_no_weights_no_figure_and_the_model_from_b
     monkeypatch.undo()
     assert [p.name for p in out.parent.iterdir()] == ["v1"] and (out / "config.json").read_text() == "before"
     assert cfg.get_state(conn, gate.GROUPS_KEY) == {"at": 1}
+
+
+@pytest.fixture()
+def no_waits(monkeypatch):
+    waited = []
+    monkeypatch.setattr(names_train, "_tried", functools.partial(names_train._tried, sleep=waited.append))
+    return waited
+
+
+def _measuring_ends_with(monkeypatch, *errors):
+    """measure_groups, which raises these one after the other, and works after them."""
+    left, real = list(errors), names_train.measure_groups
+
+    def measure(*a):
+        if left:
+            raise left.pop(0)
+        return real(*a)
+    monkeypatch.setattr(names_train, "measure_groups", measure)
+
+
+GONE = names_train.an.PresidioUnavailable("gone"), psycopg.OperationalError("starting up")
+
+
+def test_a_measurement_that_stops_is_tried_again(conn, tmp_path, monkeypatch, no_waits):
+    """#511: hours of training were lost when Presidio or the database stopped for a moment at the end."""
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch, each=3)
+    log = _group_run(monkeypatch)
+    _measuring_ends_with(monkeypatch, *GONE)
+    kept = []
+    _run_groups(conn, _group_cfg(), tmp_path / "v1", gpu=contextlib.nullcontext(lambda: kept.append(1)))
+    assert no_waits == [60, 300] and len(log.trained) == 6 and len(kept) >= 2  # the GPU hold is pushed on meanwhile
+    assert gate._recall_check(conn, _group_cfg(), _serving(tmp_path / "v1"))["ok"]
+
+
+@pytest.mark.parametrize("error,waits", [(GONE[0], 3), (GONE[1], 3), (RuntimeError("a mistake"), 0), (KeyboardInterrupt(), 0), (SystemExit(143), 0)])
+def test_weights_stay_without_a_figure_when_measuring_stops_for_good(conn, tmp_path, monkeypatch, no_waits, error, waits):
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch, each=3)
+    log, c, out, printed = _group_run(monkeypatch), _group_cfg(), tmp_path / "models" / "v1", []
+    _measuring_ends_with(monkeypatch, *[error] * 4)
+    with pytest.raises(type(error)):
+        names_train.run(conn, c, names_train.Settings(groups=5, device="cpu", negatives=1.0), str(out), printer=printed.append)
+    assert len(no_waits) == waits and len(log.trained) == 6
+    assert [p.name for p in out.parent.iterdir()] == ["v1"] and names.read_meta(out)["held_out"] is None
+    assert gate._recall_check(conn, c, _serving(out))["state"] == "not_measured"  # so the gate stays shut
+    assert "without a figure, as measuring stopped" in printed[-1] and "--replace --groups" in printed[-1]
+
+
+def test_weights_with_a_figure_arent_replaced_by_some_without_one(conn, tmp_path, monkeypatch, no_waits):
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch, each=3)
+    _group_run(monkeypatch)
+    c, out, printed = _group_cfg(), tmp_path / "models" / "v1", []
+    _run_groups(conn, c, out)
+    before = names.read_meta(out), cfg.get_state(conn, gate.GROUPS_KEY)
+    conn.rollback()
+    _measuring_ends_with(monkeypatch, RuntimeError("a mistake"))
+    with pytest.raises(RuntimeError):
+        names_train.run(conn, c, names_train.Settings(groups=5, device="cpu", negatives=1.0), str(out), replace=True, printer=printed.append)
+    assert (names.read_meta(out), cfg.get_state(conn, gate.GROUPS_KEY)) == before and gate._recall_check(conn, c, _serving(out))["ok"]
+    assert "the weights from before stay" in printed[-1] and [p.name for p in out.parent.iterdir()] == ["v1"]
+
+
+def test_a_database_that_is_away_as_the_figure_is_kept_is_asked_again(conn, tmp_path, monkeypatch, no_waits):
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch, each=3)
+    _group_run(monkeypatch)
+    real, left = cfg.set_state, [psycopg.OperationalError("gone")]
+    monkeypatch.setattr(names_train.cfg, "set_state", lambda *a: real(*a) if a[1] != gate.GROUPS_KEY or not left else (_ for _ in ()).throw(left.pop()))
+    _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    assert no_waits == [60] and gate._recall_check(conn, _group_cfg(), _serving(tmp_path / "v1"))["ok"]
 
 
 def test_a_run_in_groups_checks_what_it_needs_before_training(conn, tmp_path, monkeypatch):
