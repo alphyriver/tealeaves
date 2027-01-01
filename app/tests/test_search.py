@@ -145,6 +145,15 @@ def test_of_several_words_that_were_meant_the_rare_one_comes_first(talks):
     assert any("later" in marked(search.Found([c], None)) for c in found[1:])  # which may be meant as well
 
 
+def test_two_words_that_are_both_in_use_are_not_taken_for_each_other(talks):
+    for n in range(120):  # in a small archive no word is rare enough to look for misspellings
+        talks.say(talks.with_ada, talks.ada, 0, day=2000 + n, text="nothing")
+    book, = talks.talk(talks.with_ada, "I will book the court")
+    talks.talk(talks.with_ben, "I will look for it, count me in")
+    found = talks.find("book the court")["others"]
+    assert [c.best for c in found.conversations] == [book] and marked(found) == ["book", "court"]
+
+
 def test_a_number_is_only_itself(talks):
     talks.talk(talks.with_ada, "room 4711 please")
     assert talks.fitting("4712") == [] and talks.fitting("4711")

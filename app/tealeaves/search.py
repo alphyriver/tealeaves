@@ -290,7 +290,9 @@ def _term(conn, word: str, forms: dict[str, tuple[int, set[str]]], small: bool, 
     own = _counts(conn, [word]).get(word, 0)
     good = {w: n for w, (n, _) in forms.items() if w in true}
     known = own + sum(good.values())
-    alike = {w: n for w, n in _alike(conn, word).items() if w not in good} if known <= COMMON * of else {}
+    # Of two that are about as common, such as book and look, neither is written for the other
+    alike = {w: n for w, n in _alike(conn, word).items() if w not in good and (n >= RARER * known or n * RARER <= known)
+             } if known <= COMMON * of else {}
     meant = {w: n for w, n in alike.items() if n >= RARER * known and _slip(word, w)}
     slips = {w: n for w, n in alike.items() if n * RARER <= known and _slip(word, w) and w not in meant}
     loose = {w: n for w, n in {**alike, **{w: n for w, (n, _) in forms.items()}}.items()
