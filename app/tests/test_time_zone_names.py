@@ -19,7 +19,7 @@ from tealeaves import config as cfg, db
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
 # Each hands the zone to Postgres or shows days in it; /people and /settings failed on an older name
-PAGES = ("/", "/people", "/you", "/chats", "/events", "/ask", "/requests", "/apps", "/findings", "/import", "/runs",
+PAGES = ("/", "/people", "/you", "/chats", "/events", "/search", "/ask", "/requests", "/apps", "/findings", "/import", "/runs",
          "/settings/schedules", "/settings/sharing", "/settings/analysis", "/settings/server", "/status")
 
 

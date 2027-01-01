@@ -890,15 +890,17 @@ def cmd_demo(a):
     """Make the keys that are missing, then fill an empty database with the demo data (#369), for
     docker/docker-compose.demo.yml. The seed empties the database first, so it never runs on one that holds anything
     but what a first start puts there: not even a token or a changed setting."""
-    from . import db, demo, keys
+    from . import db, demo, keys, readiness, search_index
 
     if keys.main(str(_secrets_dir()), env=os.environ):
         raise SystemExit(1)
     db.wait_for_db()
     db.migrate()
-    with db.tx() as conn:
+    with db.connect() as conn:
         if not demo.nothing_stored(conn):
             print("the database already holds something, so it was left as it is")
+            if readiness.demo():  # but for the index of words (#295), which an update can need made again: no worker does it here
+                search_index.build(conn)
             return
     demo.seed()
     print("loaded the demo data: everyone in it is invented")

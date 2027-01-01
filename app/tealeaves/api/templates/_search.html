@@ -1,0 +1,13 @@
+{# The box that searches your messages (#295). It posts, so that what is typed is in no address (#280). people: whom to choose
+   from, as (id, name), on the Search page; elsewhere person is the one whose page it is, as (id, name), or nobody. #}
+{% macro box(label, typed='', people=none, chosen=none, person=none) -%}
+<form class="find searchbox" role="search" method="post" action="/search"{% if request.state.account %} data-account="{{ request.state.account.id }}"{% endif %}>
+<label for="search-q">{{ label }}</label>
+<input type="search" id="search-q" name="q" value="{{ typed }}" maxlength="300" required autocomplete="off">
+{% if people %}<span class="labelled"><label for="search-person">Start with</label> <select id="search-person" name="person"><option value="">Anyone</option>
+{% for id, name in people %}<option value="{{ id }}"{{ ' selected' if id == chosen }}>{{ name }}</option>
+{% endfor %}</select></span>
+{% elif person %}<input type="hidden" name="person" value="{{ person[0] }}">{% endif %}
+<button class="primary">Search</button>
+</form>
+{%- endmacro %}

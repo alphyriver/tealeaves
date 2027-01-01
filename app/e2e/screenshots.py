@@ -574,6 +574,24 @@ def _indexing_again(on: bool) -> None:
                             WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
 
 
+def _index_words() -> None:
+    """The words of every conversation, as the worker indexes them (#295): letting a chat in again took its words out."""
+    from tealeaves import db, search_index
+    with db.connect() as conn:
+        search_index.build(conn)
+
+
+def _half_searchable(on: bool) -> None:
+    """The words of the older half of the conversations not in the index yet (#295), as after a first import, or all there."""
+    from tealeaves import db
+    with db.tx() as conn:
+        if on:
+            conn.execute("""WITH old AS (DELETE FROM passage_sessions WHERE session_id IN (
+                                SELECT id FROM sessions WHERE started_at < (SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY started_at) FROM sessions))
+                            RETURNING session_id)
+                            DELETE FROM passages WHERE session_id IN (SELECT session_id FROM old)""")
+
+
 def _held_run(on: bool) -> None:
     """The newest summary run stopped for a question (#429), or as the seed left it."""
     from tealeaves import db
@@ -911,6 +929,11 @@ def _person_id(name: str) -> int:
         return conn.execute("SELECT id FROM persons WHERE display_name = %s", (name,)).fetchone()[0]
 
 
+def _searched(typed: str, person: int | None = None) -> dict:
+    """The words typed on the Search page and sent (#295), with the person to start with."""
+    return {"fill": {"#search-q": typed}, "press": ".searchbox button", **({"pick": {"#search-person": str(person)}} if person else {})}
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed. "pictures" in a setup: the widths at which the page has a
     picture, where another page's shows the same at the other one."""
@@ -990,6 +1013,16 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("events", "/events", {}),
         ("events-edit", edit_event, {}),
         ("events-edit-dark", edit_event, {"dark": True}),
+        ("search", "/search", {}),
+        ("search-found", "/search", _searched("noodles on the floor")),
+        ("search-found-dark", "/search", {**_searched("noodles on the floor"), "dark": True}),
+        ("search-person", "/search", _searched("book the court", seeded["people"]["Darren Koh"])),
+        ("search-person-dark", "/search", {**_searched("book the court", seeded["people"]["Darren Koh"]), "dark": True}),
+        ("search-nothing", "/search", _searched("recipe for a submarine picnic")),
+        ("search-nothing-dark", "/search", {**_searched("recipe for a submarine picnic"), "dark": True}),
+        ("search-half-ready", "/search", {**_searched("noodles on the floor"), "half_searchable": True}),
+        ("search-half-ready-dark", "/search", {**_searched("noodles on the floor"), "half_searchable": True, "dark": True}),
+        ("search-read-only", "/search", {**_searched("noodles on the floor"), "session": "user", "deploy": True}),
         ("ask", "/ask", {}),
         ("ask-dark", "/ask", {"dark": True}),
         ("ask-outside", "/ask", {"reader": "outside"}),
@@ -1213,6 +1246,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("overview-dark", "/", {"dark": True}),
             ("status", "/status", {}),
             ("import", "/import", {"telegram": "logged_out"}),
+            ("search", "/search", _searched("noodles on the floor")),
             ("ask", "/ask", {}),
             ("ask-dark", "/ask", {"dark": True}),
             ("ask-waiting", "/ask/2", {}),
@@ -1265,6 +1299,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     """The database and settings as this page's setup asks, and the page's path. The database is the seed's before that."""
     if not SEED:  # what a page has that asks for nothing is part of the seed that every page starts from
         _set_up(seeded, port, {}, all_of_it=True)
+        _index_words()
     seed_again()
     _set_up(seeded, port, setup)
     for n, which in enumerate(("first", "second")):
@@ -1303,6 +1338,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("unchecked", _unchecked)
     when("read_in_part", lambda on: _read_in_part(seeded, on))
     when("indexing_again", _indexing_again)
+    when("half_searchable", _half_searchable)
     when("nothing_read", _nothing_read)
     when("held_run", _held_run)
     when("outside_made", _outside_made)
