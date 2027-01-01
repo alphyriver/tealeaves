@@ -202,7 +202,7 @@ def _others_names(conn, pid: int, own: set[tuple[str, str]] = frozenset()) -> li
         """SELECT unnest(display_name || coalesce(nicknames, '{}')) FROM persons WHERE id <> %(p)s AND forgotten_at IS NULL
            UNION SELECT username FROM handles WHERE person_id <> %(p)s
            UNION SELECT substr(platform_user_id, 6) FROM handles WHERE person_id <> %(p)s AND platform_user_id LIKE 'name:%%'
-           UNION SELECT title FROM chats WHERE (platform, platform_chat_id) NOT IN (SELECT * FROM unnest(%(pl)s::text[], %(id)s::text[]))
+           UNION SELECT title FROM chats WHERE (platform, split_part(platform_chat_id, '@', 1)) NOT IN (SELECT * FROM unnest(%(pl)s::text[], %(id)s::text[]))
               OR kind NOT IN ('direct', 'bot')
            UNION SELECT title FROM telegram_dialogs WHERE platform_chat_id <> ALL(%(id)s) OR kind NOT IN ('direct', 'bot')""",
         {"p": pid, "pl": [p for p, _ in own], "id": [i for _, i in own]}) if n]

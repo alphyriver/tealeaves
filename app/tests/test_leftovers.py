@@ -235,6 +235,9 @@ def test_a_file_name_that_fits_someone_else_too_is_named_before_forget(conn, ana
     conn.execute("UPDATE chats SET title = 'Rowan Tamsin' WHERE id = %s", (chat,))
     conn.execute("UPDATE imports SET file_name = 'Rowan Tamsin.json'")
     assert forget.file_names_kept(conn, pid) == []
+    conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, skipped_reason)
+                    SELECT platform, platform_chat_id || '@2', kind, title, counterpart_person_id, 'other_account' FROM chats WHERE id = %s""", (chat,))
+    assert forget.file_names_kept(conn, pid) == []  # nor is another account's chat with them (#668)
     conn.execute({"person": "INSERT INTO persons (display_name) VALUES ('Rowan Tamsin-Oduya')",
                   "chat": "INSERT INTO chats (platform, platform_chat_id, kind, title) VALUES ('telegram', '4711', 'group', 'For Rowan Tamsin')",
                   "dialog": "INSERT INTO telegram_dialogs (platform_chat_id, kind, title) VALUES ('4711', 'direct', 'Rowan Tamsin')"}[other])
