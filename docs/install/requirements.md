@@ -19,6 +19,22 @@ What a machine needs to run tealeaves. When yours has it, go on to [installing](
 - **Internet access** for the downloads. [Every outside connection](../reference/privacy.md#every-outside-connection) lists
     what tealeaves connects to, and when.
 
-The memory and database figures come from one install (0.11.0), so take them as a guide.
+## Indexing by meaning
+
+The search model reads all your messages once, a few at a time, and then only new ones. Measured with bge-m3 in the bundled
+Ollama, on invented messages:
+
+| | 800,000 messages | 1.5 million |
+| --- | --- | --- |
+| RTX 3070 Ti, 8 GB | about 25 minutes | about 45 minutes |
+| Processor with six cores (Ryzen 5 5600), otherwise idle | about 4.5 hours | about 8 hours |
+| Disk | about 350 MB | about 650 MB |
+
+On a processor that is busy with something else it took up to seven times as long. Other model jobs go first, so the index
+waits while summaries are queued. With `analysis.model_slots` above 1 it can run beside the last of them. It starts by itself when the bundled Ollama, or one of your own, has the search model on a
+graphics card. Otherwise press **Start** in Settings, Models. The page then says about how long the rest takes, and **Stop**
+keeps what is done. With a model server other than Ollama, tealeaves can't tell whether there is a card, so you press it too.
+
+The memory and database figures in the list come from one install (0.11.0), so take them as a guide.
 
 **Next:** [choose a setup](setups.md), then [install it](install.md).

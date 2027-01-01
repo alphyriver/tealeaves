@@ -199,17 +199,24 @@ def _in_turn(conn, chat_id: int, off_s: int = ZONES_S) -> bool:
            WHERE sent_at < before - %s * interval '1 second')""", (chat_id, off_s)).fetchone()[0]
 
 
-def _shows_two(conn, chat_id: int, kind: str, by_name: bool, me: int | None) -> bool:
+def _shows_two(conn, chat_id: int, kind: str, by_name: bool, me: int | None, but: int | None = None) -> bool:
     """Whether a chat from before shows that it has the messages of more than one account: they aren't in the order of their numbers,
     someone else than you and the contact wrote in a one-to-one chat, or a group has a message under two numbers. by_name: an HTML
-    export's, where someone else can be an earlier name of yours."""
+    export's, where someone else can be an earlier name of yours. but: someone who wrote there as you."""
     if kind == "direct" and not by_name:
         found = conn.execute("""SELECT EXISTS (SELECT 1 FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.id = %s
-                                  AND ch.counterpart_person_id <> m.sender_person_id AND m.sender_person_id IS DISTINCT FROM %s)""", (chat_id, me))
+                                  AND ch.counterpart_person_id <> m.sender_person_id AND m.sender_person_id IS DISTINCT FROM %s
+                                  AND m.sender_person_id IS DISTINCT FROM %s)""", (chat_id, me, but))
     else:
         found = conn.execute("""SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = %s AND body <> '' AND media_type IS DISTINCT FROM 'service'
                                   GROUP BY sent_at, sender_person_id, body HAVING count(*) > 1)""", (chat_id,))
     return found.fetchone()[0] or not _in_turn(conn, chat_id)
+
+
+def looks_mixed(conn, chat_id: int, me: int | None, but: int | None = None) -> bool:
+    """Whether a chat from before has the messages of two accounts. but: as _shows_two has it."""
+    kind, pid = conn.execute("SELECT kind, platform_chat_id FROM chats WHERE id = %s", (chat_id,)).fetchone()
+    return _shows_two(conn, chat_id, kind, pid.startswith("html-"), me, but)
 
 
 def _others_of_yours(conn, platform: str, whose: Whose, me: int | None) -> bool:
