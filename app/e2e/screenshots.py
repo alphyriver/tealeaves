@@ -613,6 +613,26 @@ def _half_searchable(on: bool) -> None:
                             DELETE FROM passages WHERE session_id IN (SELECT session_id FROM old)""")
 
 
+def _by_meaning(how: str | None) -> None:
+    """The index by meaning of the messages (#295) on a machine without a graphics card: "asks", before Start is pressed, or
+    "running", with the newest third of the passages in it."""
+    from tealeaves import config as cfg
+    from tealeaves import db, embedding, passage_vectors
+    with db.tx() as conn:
+        conn.execute("DELETE FROM passage_vectors")
+        conn.execute("DELETE FROM settings WHERE key LIKE 'state.passage_vectors%'")
+        if how is None:
+            return
+        cfg.set_state(conn, passage_vectors.CARD, False)
+        if how == "running":
+            model = embedding.current(conn)
+            cfg.set_state(conn, passage_vectors.START, model)
+            cfg.set_state(conn, passage_vectors.PACE, {"model": model, "passages": 100, "seconds": 400})
+            conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector)
+                            SELECT id, %s, repeat('1', 1024)::bit(1024), array_fill(1, ARRAY[1024])::halfvec(1024) FROM passages
+                            ORDER BY started_at DESC LIMIT (SELECT count(*) / 3 FROM passages)""", (model,))
+
+
 def _held_run(on: bool) -> None:
     """The newest summary run stopped for a question (#429), or as the seed left it."""
     from tealeaves import db
@@ -1257,6 +1277,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-tested", "/settings/models", {"models": "tested", "open": "#reader .tested summary"}),
         ("settings-models-test-failed", "/settings/models", {"models": "test-failed", "open": "#reader .tested summary"}),
         ("status-model-test-failed", "/status", {"models": "test-failed"}),
+        ("settings-models-by-meaning", "/settings/models", {"models": "ready", "by_meaning": "asks"}),
+        ("settings-models-by-meaning-running", "/settings/models", {"models": "ready", "by_meaning": "running"}),
+        ("status-by-meaning", "/status", {"models": "ready", "by_meaning": "asks"}),
         ("settings-models-switched", "/settings/models", {"models": "ready", "reader_switched": "offered", "indexing_again": True}),
         ("settings-models-switched-dark", "/settings/models",
          {"models": "ready", "reader_switched": "offered", "indexing_again": True, "dark": True}),
@@ -1433,6 +1456,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("read_in_part", lambda on: _read_in_part(seeded, on))
     when("indexing_again", _indexing_again)
     when("half_searchable", _half_searchable)
+    when("by_meaning", _by_meaning, None)
     when("recent", _recent, ())
     when("nothing_read", _nothing_read)
     when("held_run", _held_run)

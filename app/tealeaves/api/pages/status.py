@@ -235,6 +235,7 @@ JOB_WHAT = {
     "person_labels": "Describing how someone writes", "self_profile": "Your own profile",
     "post_import": "Reading an import", "classify": "Scoring moods", "rollups": "Counting messages",
     "embed_sessions": "Indexing conversations for search", "index_passages": "Indexing the words in messages",
+    "embed_passages": "Indexing messages by meaning",
     "metrics_push": "Sending figures to Grafana",
     "track_changed": "Starting on a newly tracked person", "ask": "Answering a question", "model_test": "Testing a model",
 }
