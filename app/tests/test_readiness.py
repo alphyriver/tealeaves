@@ -159,6 +159,28 @@ def test_a_waiting_job_says_what_really_holds_it(conn, monkeypatch):
     assert _parts(conn)["mood"] == ("Waiting", "For new messages.")  # no language model is asked for it
 
 
+def test_many_failed_jobs_take_status_no_time(conn):
+    """Each failed job looks for a later one that went well, and there can be many of both (#735)."""
+    from tealeaves import jobs
+    from tealeaves.api import overview
+    _seeded(conn)
+    conn.execute("DELETE FROM jobs")
+    conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, finished_at)
+                    SELECT 'gpu', CASE g % 3 WHEN 0 THEN 'ask' ELSE 'topics' END, 'k' || g % 30000,
+                           CASE WHEN g % 6 < 2 AND g > 30000 THEN 'failed' ELSE 'done' END, now() FROM generate_series(1, 60000) g""")
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status, finished_at) VALUES ('gpu', 'topics', 'k7', 'done', now())")
+    conn.commit()
+    conn.execute("SET LOCAL statement_timeout = '5s'")
+    got = _parts(conn)
+    assert got["readings"] == ("Failed", "4,999 jobs failed. Status says why, and lets you try again.") and got["ask"] == (
+        "Failed", "1 job failed. Status says why, and lets you try again.")  # the last one: a question that went well settles those before it
+    assert overview.failed_jobs(conn) == 9_999  # the same work as one of them was done since
+    ids = [r[0] for r in conn.execute(f"SELECT id FROM ({jobs.NOT_REDONE}) j ORDER BY id").fetchall()]
+    assert ids == [r[0] for r in conn.execute("""SELECT id FROM jobs f WHERE status = 'failed' AND dedupe_key <> 'k7' ORDER BY id""").fetchall()]
+    started = time.monotonic()
+    assert "of 9,999 jobs that failed." in _flat(_client().get("/status").text) and time.monotonic() - started < 5
+
+
 def test_models_at_an_outside_address_and_everyone_read(conn, monkeypatch):
     from tealeaves import config as cfg
     from tealeaves import db, readiness

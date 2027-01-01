@@ -377,9 +377,9 @@ def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, 
     declined, that a newer copy replaced or whose work was done since says nothing about the model. sent: whether it
     had been sent to the outside model, whatever its route is by now. like, unlike: patterns for the error."""
     row = conn.execute(
-        """SELECT last_error FROM jobs f WHERE type = ANY(%s) AND status = 'failed'
+        f"""SELECT last_error FROM jobs f WHERE type = ANY(%s) AND status = 'failed'
              AND finished_at > coalesce(%s::timestamptz, '-infinity') AND coalesce(last_error, '') !~ %s
-             AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id AND d.status = 'done')
+             AND id IN ({jobs.NOT_REDONE})
              AND EXISTS (SELECT 1 FROM outbound_log o WHERE o.job_id = f.id AND o.destination = 'outside') = %s
              AND coalesce(last_error, '') ~* %s AND (%s = '' OR coalesce(last_error, '') !~* %s)
            ORDER BY finished_at DESC LIMIT 1""", (types, since, NO_FAILURE, sent, like, unlike, unlike)).fetchone()
