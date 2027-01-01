@@ -1,6 +1,7 @@
 """Between the words of a name any signs are read as any others, on every way out, and what comes with that (#651, #652).
 Made-up names only, each known to one check alone. Needs DATABASE_URL (see conftest.py)."""
 import os
+import re
 import sys
 import time
 import unicodedata
@@ -99,6 +100,29 @@ def test_a_number_after_a_low_line(conn, nobody, name, text, out):
     pid = _person(conn, name)
     a = nobody()
     assert a.clean_text(text, False)[0] == out.format(a.person_token(pid))
+
+
+@pytest.mark.parametrize("name,text", [
+    ("Chan_2", "chan 20 people come"), ("Chan_2", "Chan 20"), ("Chan_2", "chan-20 wrote"), ("Will_2", "will 20 of us come"), ("2_June", "on 12 june"),
+    ("Chan_2", "ask chan\u200b20")])
+def test_a_longer_number_after_a_name_that_is_an_ordinary_word(conn, nobody, name, text):
+    """Such a word is the contact's only with a capital, so the whole of it is found as before."""
+    pid = _person(conn, name)
+    a = nobody()
+    cleaned = a.clean_text(text, False)[0]
+    assert a.person_token(pid) in cleaned and "[NAME]" not in cleaned and not name_left(cleaned, [name])
+
+
+@pytest.mark.parametrize("text", ["vexorra-20 wrote", "@vexorra-20", "Vexorra 20"])
+@pytest.mark.parametrize("as_well", ["username", "nickname", "yours"])
+def test_a_longer_number_where_the_username_or_the_nickname_is_the_same(conn, nobody, text, as_well):
+    pid = _person(conn, "Vexorra_2", **({"username": "vexorra_2"} if as_well == "username" else {}))
+    if as_well == "nickname":
+        conn.execute("UPDATE persons SET nicknames = '{vexorra_2}' WHERE id = %s", (pid,))
+    a = nobody()
+    if as_well == "yours":
+        a.c.data["me"]["names"] = ["vexorra_2"]
+    assert re.fullmatch(r"@?\S+ 0( wrote)?", a.clean_text(text, False)[0])
 
 
 @pytest.mark.parametrize("text,out", [
