@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% from "_follow_ups.html" import decided, next_one %}
+{% set n = ['Nothing', 'One thing', 'Two things', 'Three things'][found.shown] %}
+{% block title %}{{ 'What comes next' if not found.shown else n ~ ' to follow up' }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/you/follow-ups?show=kept">Your follow-ups</a> / What comes next</p>{% endblock %}
+{% block body %}{% set back = '/follow-ups/next' ~ ('?after=' ~ after ~ '&on=' ~ today if after) %}
+{% set NAMES = {'overdue': 'Overdue', 'soon': 'Due soon', 'back': 'Back from a snooze', 'waiting': 'Waiting for someone', 'undated': 'Without a date'} %}
+{{ decided(decision, back) }}
+{% for key, rows in found.groups %}<section aria-labelledby="next-{{ key }}" data-key="next-{{ key }}">
+<h2 id="next-{{ key }}">{{ NAMES[key] }}</h2>
+<ul class="loops wide">
+{% for o in rows %}{{ next_one(o, back, today, tomorrow) }}
+{% endfor %}</ul></section>
+{% else %}<p class="lede" data-key="nothing">{{ "That's all for today." if found.decided else 'Nothing needs you now.' }}</p>
+{% if found.others %}<p><a class="button-link" href="/follow-ups/next?after={{ found.decided }}&amp;on={{ today }}">See what else there is</a></p>{% endif %}
+{% endfor %}
+{% set rest = found.kept - found.shown %}
+{% if rest or suggested %}<p class="key" data-key="rest">{% if rest %}<a href="/you/follow-ups?show=kept">{{ '{:,}'.format(rest) }}{{ ' more' if found.shown }} {{ 'is' if rest == 1 else 'are' }} kept</a>.{% endif %}
+{% if suggested %}<a href="/you/follow-ups">{{ '{:,}'.format(suggested) }} suggestion{{ 's' if suggested != 1 }} to look at</a>.{% endif %}</p>{% endif %}
+{% endblock %}

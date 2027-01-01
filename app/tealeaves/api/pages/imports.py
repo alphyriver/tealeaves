@@ -165,11 +165,11 @@ def _own_name_learned(conn, path: Path, suffix: str) -> bool:
     else:
         with open(path, "rb") as f:
             info = telegram_desktop.account_information(f)
-    return own_names.keep_from_known_export(conn, info)
+    return own_names.keep_from_known_export(conn, info, wait_s=chat_store.PAGE_WAITS_S)
 
 
 @router.post("/import")
-async def upload(file: UploadFile):
+def upload(file: UploadFile):  # in a thread: it can wait for an import that holds the names
     """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
     inbox, after checking that it is a Telegram export that hasn't been imported already. One that has been still says what you are called."""
     from ...importers import inbox as inbox_files, upload_check
@@ -185,10 +185,13 @@ async def upload(file: UploadFile):
     with inbox_files.uploading(inbox) as (tmp, f):  # deleted at the end, unless it was put in the inbox
         shutil.copyfileobj(file.file, f, 1 << 20)
         inbox_files.written(f)
-        with db.tx() as conn:
-            verdict, when = upload_check.check(conn, tmp, suffix)
-            learned = verdict == "duplicate" and _own_name_learned(conn, tmp, suffix)
-            again = verdict == "duplicate" and who_sent.any_unknown(conn)  # it can say who sent your older messages (#550)
+        try:
+            with db.tx() as conn:
+                verdict, when = upload_check.check(conn, tmp, suffix)
+                learned = verdict == "duplicate" and _own_name_learned(conn, tmp, suffix)
+                again = verdict == "duplicate" and who_sent.any_unknown(conn)  # it can say who sent your older messages (#550)
+        except chat_store.Busy:
+            verdict, again = "busy", False
         if verdict == "ok" or again:
             inbox_files.put(inbox, tmp, f, name)
     if again:

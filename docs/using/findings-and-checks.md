@@ -58,4 +58,4 @@ Two models that agree are consistent. That doesn't make them right, as both can 
 hint and not proof. The status is about the metric over the whole sample, never about one person.
 
 **Next:** the [metrics reference](../reference/metrics-reference.md) explains every metric, and
-[compare two models](../install/local-models.md#compare-two-models) helps you choose one.
+[compare two models](../install/tuning-models.md#compare-two-models) helps you choose one.

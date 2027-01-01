@@ -753,6 +753,27 @@ def _nothing_open(seeded: dict, on: bool) -> None:
         conn.execute("UPDATE follow_ups SET state = %s WHERE id = ANY(%s)", ("done" if on else "kept", seeded["follow_ups"]["kept"]))
 
 
+def _three_next(seeded: dict, on: bool, done: bool = False) -> None:
+    """Three follow-ups to deal with now (#593), one of each group with a date, or as the demo has them. done: all three are
+    closed today, and another is there to go on with."""
+    from tealeaves import db
+    first, own = seeded["follow_ups"]["kept"]
+    snoozed, theirs = first + 1, first + 2  # the demo saves them right after the first
+    with db.tx() as conn:
+        today = conn.execute("SELECT now()::date").fetchone()[0]
+        for fid, days, state, as_it_was in ((first, -5, "kept", (None, "kept")), (own, 2, "kept", (9, "kept")), (theirs, -12, "kept", (None, "done")),
+                                            (snoozed, 14, "snoozed", (None, "snoozed"))):
+            if not on:
+                days, state = as_it_was
+            elif done:
+                state = "kept" if fid == snoozed else "done"
+                days = 1 if fid == snoozed else days
+            due = None if days is None or state == "snoozed" else today + timedelta(days=days)
+            conn.execute("""UPDATE follow_ups SET due = %s, due_by = %s, state = %s, snoozed_until = %s, changed_at = now(),
+                              created_at = now() - interval '1 day' * %s WHERE id = %s""",  # with 0 it isn't one you dealt with today
+                         (due, due and "you", state, today + timedelta(days=14) if state == "snoozed" else None, int(state != "snoozed"), fid))
+
+
 def _setup_list(on: bool) -> None:
     """The setup list of a new install (#394), or an install that was set up before there was one."""
     from tealeaves import config as cfg
@@ -956,6 +977,20 @@ def _searched(typed: str, person: int | None = None) -> dict:
     return {"fill": {"#search-q": typed}, "press": ".searchbox button", **({"pick": {"#search-person": str(person)}} if person else {})}
 
 
+def _recent(searches: tuple | None) -> None:
+    """The last searches of each account (#295), the newest first; none, or None: switched off."""
+    from tealeaves import db, search_history
+    with db.tx() as conn:
+        for (account,) in conn.execute("SELECT id FROM accounts WHERE access IN ('admin', 'user')").fetchall():
+            search_history.clear(conn, account)
+            search_history.switch(conn, account, searches is not None)
+            for typed in reversed(searches or ()):
+                search_history.keep(conn, account, typed)
+
+
+RECENT = ("dentist near the station", "dentsit station", "noodles on the floor", '"the lemon cake recipe"', "bicycle shop")
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed. "pictures" in a setup: the widths at which the page has a
     picture, where another page's shows the same at the other one."""
@@ -1021,6 +1056,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("you-follow-ups-kept-dark", "/you/follow-ups?show=kept", {"dark": True}),
         ("you-follow-ups-snoozed", "/you/follow-ups?show=snoozed", {}),
         ("you-follow-ups-closed", "/you/follow-ups?show=closed", {}),
+        ("follow-ups-next", "/follow-ups/next", {"three_next": True}),
+        ("follow-ups-next-dark", "/follow-ups/next", {"three_next": True, "dark": True}),
+        ("follow-ups-next-not-now", "/follow-ups/next", {"three_next": True, "open": ".fu-acts summary"}),
+        ("follow-ups-next-done", "/follow-ups/next", {"three_done": True}),
         ("follow-up-new", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {}),
         ("follow-up-new-dark", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {"dark": True}),
         ("you-style", "/you/style", {}),
@@ -1044,6 +1083,15 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("search-nothing-dark", "/search", {**_searched("recipe for a submarine picnic"), "dark": True}),
         ("search-half-ready", "/search", {**_searched("noodles on the floor"), "half_searchable": True}),
         ("search-half-ready-dark", "/search", {**_searched("noodles on the floor"), "half_searchable": True, "dark": True}),
+        # the last searches under the box (#295), pressed and with some letters typed
+        ("search-recent", "/search", {"recent": RECENT, "box": ""}),
+        ("search-recent-dark", "/search", {"recent": RECENT, "box": "", "dark": True}),
+        ("search-recent-narrowed", "/search", {"recent": RECENT, "box": "den"}),
+        ("search-recent-narrowed-dark", "/search", {"recent": RECENT, "box": "den", "dark": True}),
+        ("search-recent-off", "/search", {"recent": None, "session": "user", "deploy": True}),  # where Settings can't be opened
+        ("search-recent-off-dark", "/search", {"recent": None, "session": "user", "deploy": True, "dark": True}),
+        ("search-recent-list", "/search?recent=1", {"recent": RECENT}),  # where no script runs
+        ("overview-recent", "/", {"recent": RECENT, "box": "", "part": (".searchbox", 560)}),
         ("search-read-only", "/search", {**_searched("noodles on the floor"), "session": "user", "deploy": True}),
         ("ask", "/ask", {}),
         ("ask-dark", "/ask", {"dark": True}),
@@ -1274,6 +1322,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("status", "/status", {}),
             ("import", "/import", {"telegram": "logged_out"}),
             ("search", "/search", _searched("noodles on the floor")),
+            ("search-recent", "/search", {"box": ""}),
+            ("settings-account", "/settings/account", {}),
             ("ask", "/ask", {}),
             ("ask-dark", "/ask", {"dark": True}),
             ("ask-waiting", "/ask/2", {}),
@@ -1367,6 +1417,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("read_in_part", lambda on: _read_in_part(seeded, on))
     when("indexing_again", _indexing_again)
     when("half_searchable", _half_searchable)
+    when("recent", _recent, ())
     when("nothing_read", _nothing_read)
     when("held_run", _held_run)
     when("outside_made", _outside_made)
@@ -1375,6 +1426,8 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("setup_list", _setup_list)
     when("merged", lambda on: _merged(seeded, on))
     when("nothing_open", lambda on: _nothing_open(seeded, on))
+    when("three_next", lambda on: _three_next(seeded, on))
+    when("three_done", lambda on: _three_next(seeded, on, done=True))
     when("keep_out", lambda on: _keep_out(seeded["chat"], on))
     when("skip_group", _skip_group, None)
     when("held", _held, ())
@@ -1419,6 +1472,11 @@ def arrange(page, setup: dict) -> None:
         fold.click()
     for field, value in setup.get("fill", {}).items():
         page.fill(field, value)
+    if "box" in setup:  # the search box pressed, and typed in (#295)
+        page.click("#search-q")
+        page.keyboard.type(setup["box"])
+        page.locator(".recent").wait_for()
+        opened.settle(page)
     if setup.get("press"):  # a form sent, for the page that comes back
         page.click(setup["press"])
         opened.settle(page)

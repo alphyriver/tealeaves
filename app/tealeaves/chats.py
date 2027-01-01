@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import psycopg
 
-from . import ask, chat_accounts, db, eligible, jobs, search_index
+from . import ask, chat_accounts, db, eligible, jobs, search_history, search_index
 from .analysis import classifier
 from .privacy import outbound
 
@@ -270,6 +270,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     platform, platform_chat_id, kind = row
     hold(conn, platform, platform_chat_id, wait_s=PAGE_WAITS_S)
     hold_words(conn)
+    search_history.clear_all(conn)  # of every account: what was searched may be about this chat or who goes with it (#295)
     # An import that took you from this chat keeps the sender's name (importers/telegram_desktop.py), which goes with it.
     conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
                       (SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))

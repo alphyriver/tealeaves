@@ -1286,7 +1286,7 @@ def test_the_backup_leaves_out_every_table_of_the_index():
     made = [line.split()[-2] for line in (app / "tealeaves/migrations/065_search_index.sql").read_text().splitlines()
             if line.startswith(("CREATE TABLE", "CREATE UNLOGGED TABLE"))]
     sh = (app / "postgres" / "backup.sh").read_text()
-    assert f"LEFT_OUT=({' '.join(made)})" in sh and '"${LEFT_OUT[@]/#/--exclude-table-data=public.}"' in sh
+    assert f"LEFT_OUT=({' '.join(made)} " in sh and '"${LEFT_OUT[@]/#/--exclude-table-data=public.}"' in sh
 
 
 def test_connected_apps_and_dashboards_have_no_way_to_the_index():
