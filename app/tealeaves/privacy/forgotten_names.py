@@ -8,6 +8,7 @@ leaves waits, as nobody can say then whether such a name is in it.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import logging
@@ -36,8 +37,24 @@ def _keep(form: str) -> bool:
 
 
 def _keep_forgotten(form: str) -> bool:
-    """_keep for a forgotten person's names: also those of two letters in Hangul, kana, Thai and the like (#537)."""
-    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form)))
+    """_keep for a forgotten person's names: also those of two letters in Hangul, kana, Thai and the like (#537), and a name of two
+    words or more that are all ordinary words, as "Ah Boy" or "Will Young". Alone, such a word is left out."""
+    return _keep_part(form) or _of_words(form)
+
+
+def _keep_part(form: str) -> bool:
+    """_keep_forgotten for a part of a name: of ordinary words alone, only those that are names too, as "Ben Lim"."""
+    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form))) \
+        or (_of_words(form) and an.COMMON_WORDS.issuperset(form.lower().split()))
+
+
+def _of_words(form: str) -> bool:
+    words = form.lower().split()
+    return sum(len(w) > 1 and w.isalpha() for w in words) > 1 and not _SMALL_WORDS.issuperset(words)
+
+
+_SMALL_WORDS = an.STOPWORDS - (an.COMMON_WORDS - {"the", "and", "can"})
+_NAMES_TOO = an.COMMON_WORDS - an.ORDINARY_ENGLISH - an.STOPWORDS - {"will"}  # those that say little else, such as Lim and Tan
 
 
 def person_forms(display: str | None, nicknames, usernames, forgotten: bool = False) -> set[str]:
@@ -60,7 +77,8 @@ def person_forms(display: str | None, nicknames, usernames, forgotten: bool = Fa
         cands -= {"".join(words)} if an.only_roles(words) else set()
         cands -= {"우리"} if words[:1] == ["우리"] and len(words) > 1 else set()
         cands = {c for c in cands if not an.only_roles(c.split())}  # "엄마" in "민준 엄마" is an ordinary word
-    return {f.lower() for f in map(an.composed, cands) if f and (_keep_forgotten if forgotten else _keep)(f)}
+    whole = {an.composed(n) for n in (display, *(" ".join(n.split()) for n in nicknames or [] if n))} if forgotten else set()
+    return {f.lower() for f in map(an.composed, cands) if f and (_keep_forgotten if f in whole else _keep_part if forgotten else _keep)(f)}
 
 
 FORGOTTEN_LABEL = b"tealeaves forgotten names\0"
@@ -68,11 +86,22 @@ FORGOTTEN_LABEL = b"tealeaves forgotten names\0"
 
 def forgotten_key() -> bytes | None:
     """The key forgotten names are hashed with, or None when pseudonym.key can't be read."""
+    return next(iter(_forgotten_keys()), None)
+
+
+def _forgotten_keys() -> list[bytes]:
+    """forgotten_key(), and the one that this file gave before 0.14.0 if that was another. It was made from the text in
+    pseudonym.key, and a file with a line break in the key is the same key to everything else, so it is made from the key as
+    Fernet writes it."""
     try:
         secret = cfg.read_secret("pseudonym.key", required=False)
     except Exception:  # an unreadable secrets folder: nothing is hashed
-        return None
-    return hashlib.sha256(FORGOTTEN_LABEL + secret.encode()).digest() if secret else None
+        return []
+    if not secret:
+        return []
+    raw = id_key.secret_in(secret)
+    texts = dict.fromkeys([*([base64.urlsafe_b64encode(raw).decode()] if raw else []), secret])
+    return [hashlib.sha256(FORGOTTEN_LABEL + text.encode()).digest() for text in texts]
 
 
 def form_hash(key: bytes, form: str) -> bytes:
@@ -95,8 +124,8 @@ def _also(form: str) -> set[str]:
     """form, and the other ways that a contact's name is found in: with a space for a low line or a dot between its words, and
     without the signs around it."""
     plain = _plain(form)
-    spaced = " ".join(_LINES_AND_DOTS.sub(" ", plain).split())
-    return {form, *(f for w in (plain, spaced) for f in (w, _trimmed(w)) if _keep_forgotten(f))}
+    spaced, keep = " ".join(_LINES_AND_DOTS.sub(" ", plain).split()), _keep_forgotten if " " in form else _keep_part
+    return {form, *(f for w in (plain, spaced) for f in (w, _trimmed(w)) if keep(f))}
 
 
 _LINES_AND_DOTS = re.compile(f"_|{an._DOT}")
@@ -113,7 +142,8 @@ def forget_names(conn, display: str | None, nicknames, usernames, also=()) -> in
     also: other names they go by whose parts count too, as those of an export's account. Without pseudonym.key nothing is
     kept, and Forget goes on."""
     key = forgotten_key()
-    names = [n for name in (display, *also) if name for n in {name, name.replace("_", " ")}]  # its words count with a _ too (#651)
+    # Its words count with a _ (#651) or a dot between them too, and those of "J.Z. Vexmar" as it is
+    names = [n for name in (display, *also) if name for n in {name, name.replace("_", " "), _LINES_AND_DOTS.sub(" ", name)}]
     forms = person_forms(None, nicknames, usernames, forgotten=True).union(*(person_forms(n, None, None, forgotten=True) for n in names))
     if key is None:
         if forms:
@@ -131,8 +161,9 @@ FINDS_REMOVED = "forgotten_finds_removed"  # in app state: the finds from before
 
 
 def _someones_names(conn) -> set[str]:
-    """Every name of the people who are here, and yours, with its parts."""
+    """Every name of the people who are here, and yours, with its parts. Also what they were called before they were merged."""
     from ..db import unnamed
+    from ..people_merge import other_names
     from . import own_names
 
     names = [n for n, in conn.execute(
@@ -141,7 +172,7 @@ def _someones_names(conn) -> set[str]:
            UNION SELECT h.username FROM handles h JOIN persons p ON p.id = h.person_id WHERE p.forgotten_at IS NULL
            UNION SELECT substr(h.platform_user_id, 6) FROM handles h JOIN persons p ON p.id = h.person_id
                  WHERE p.forgotten_at IS NULL AND h.platform_user_id LIKE 'name:%'""") if n and not unnamed(n)]
-    names += [title for _id, title in an.unlinked_titles(conn)] + [value for _id, _kind, value in own_names.of_others(conn)]
+    names += [n for _pid, n in other_names(conn) if n] + [title for _id, title in an.unlinked_titles(conn)] + [value for _id, _kind, value in own_names.of_others(conn)]
     names += [n for kind in own_names.known(conn) for n in kind] + [n for n in cfg.Config.load(conn).get("me.names") or [] if n]
     return {f for name in names for n in (name, _PARTS_A_NAME.sub(" ", name))
             for form in {n.lower(), *person_forms(n, [n], [n], forgotten=True)} for f in _whole(form)}
@@ -154,13 +185,6 @@ def _whole(name: str) -> set[str]:
     """Every way that a whole name can have been kept in."""
     name = name.lower().lstrip("@")
     return {*_also(name), " ".join(_SIGNS.sub(" ", _plain(name)).split())}
-
-
-def _read_alone(name: str) -> list[str]:
-    """What has to be found on its own for a name to be found however it is written: its words or, of a username, all of them
-    with spaces between them."""
-    words = an.words_of(name)
-    return [" ".join(words)] if re.search(r"[_\d]", name) and not re.search(r"\s", name) else words
 
 
 def remove_finds(conn) -> int | None:
@@ -180,8 +204,7 @@ def remove_finds(conn) -> int | None:
         except Exception:  # noqa: S112 - saved with another key: nobody can read it
             continue
         forms = _whole(name)
-        if not any(map(there.is_kept, forms)) or there.spans(name) != [(0, len(name))] \
-                or not all(there.spans(w) == [(0, len(w))] for w in _read_alone(name.lstrip("@"))):
+        if not any(map(there.is_kept, forms)) or not there.finds_alone(name):
             continue
         others = _someones_names(conn) if others is None else others
         if not forms & others:
@@ -213,7 +236,15 @@ _UNSPACED_RUN = re.compile(f"[{an._UNSPACED}]+")
 _SIGNS = re.compile(rf"(?:[ _-]|{an._DOT})+")
 _DIGIT = re.compile(r"\d")
 _HANGUL_ONLY = re.compile(f"[{an._HANGUL}]+")
+_BELONGS = re.compile(r"['\u2019]s$", re.IGNORECASE)
 TEXTS = 64  # read last, whose names are kept: a text is read again after each of the checks
+
+
+def _read_alone(name: str) -> list[str]:
+    """What has to be found on its own for a name to be found however it is written: its words or, of a username, all of them
+    with spaces between them."""
+    words = an.words_of(name)
+    return [" ".join(words)] if re.search(r"[_\d]", name) and not re.search(r"\s", name) else words
 
 
 class Forgotten:
@@ -222,8 +253,11 @@ class Forgotten:
     looked up: two to CHINESE_CHARS Chinese characters, up to HANGUL_CHARS of Hangul alone, or up to UNSPACED_CHARS letters where
     others, such as kana or Thai, are among them (#537). waiting: how many hashes need another key than the one here."""
 
-    def __init__(self, key: bytes | None, hashes: set[bytes], waiting: int = 0):
+    def __init__(self, key: bytes | None, hashes: set[bytes], waiting: int = 0, before: bytes | None = None):
+        """before: the key that this pseudonym.key gave before 0.14.0, if that was another one."""
         self.key, self.hashes, self.waiting = key, hashes, waiting
+        self.keys = [k for k in (key, before) if k]
+        self.rows = len(hashes)  # how many there were when they were read, also those that need another key
         self._looked: dict[str, bool] = {}
         self._read: dict[str, list[tuple[int, int]]] = {}
 
@@ -234,7 +268,14 @@ class Forgotten:
             return cls(None, set())
         k, waits = id_key.key(), id_key.names_wait_for(conn)
         here = k and id_key.mark(k)
-        return cls(forgotten_key(), {bytes(h) for h, mark in rows if mark in (None, here)}, sum((mark or "") in waits for _h, mark in rows))
+        there = cls(forgotten_key(), {bytes(h) for h, mark in rows if mark in (None, here)}, sum((mark or "") in waits for _h, mark in rows),
+                    *_forgotten_keys()[1:])
+        there.rows = len(rows)
+        return there
+
+    def more_since(self, conn) -> bool:
+        """Whether someone was forgotten since these were read."""
+        return conn.execute("SELECT count(*) FROM forgotten_name_hashes").fetchone()[0] != self.rows
 
     def __bool__(self) -> bool:
         return bool(self.key and self.hashes)
@@ -245,18 +286,19 @@ class Forgotten:
             if len(self._looked) > 200_000:
                 self._looked.clear()
             apart = unicodedata.normalize("NFD", form)
-            known = self._looked[form] = _hash(self.key, an.composed(form)) in self.hashes \
-                or (apart != form and _hash(self.key, apart) in self.hashes)
+            known = self._looked[form] = any(_hash(k, f) in self.hashes for k in self.keys for f in {an.composed(form), apart})
         return known
 
     def is_kept(self, form: str) -> bool:
         """Whether a name in this form, whole, is one of them."""
         return _keep_forgotten(form) and self._kept(form)
 
-    def in_a_find(self, name: str) -> bool:
-        """Whether name, as a check found it, is or has one of them, whatever its capitals."""
-        name = an.composed(name)
-        return bool(self) and bool(self.spans(name) or self._kept(_plain(name.strip().lstrip("@"))))
+    def finds_alone(self, name: str) -> bool:
+        """Whether name, as a check found it, needs no stand-in of its own, as all of it is found here wherever it is: whole, and
+        each word of it too. Another one is saved as any find is, or a later text would show the rest of it: the surname of
+        somebody else, or a word that is found only with a capital."""
+        name = _BELONGS.sub("", an.composed(name).strip()).lstrip("@")
+        return bool(self) and bool(name) and all(self.spans(w) == [(0, len(w))] for w in (name, *_read_alone(name)))
 
     def as_hash(self, name: str) -> str:
         return form_hash(self.key, _plain(name)).hex()
@@ -299,8 +341,11 @@ class Forgotten:
                     others[sign] += (sign if _SIGNS.fullmatch(shown) else shown) + word
                 nothing_but = nothing_but and ordinary[j]
                 forms = {written, *others.values(), text[s:end].lower()}
-                if nothing_but:  # a name such as "sunny_day" is only found as it is written, and words with spaces never
-                    found = " " not in written and self._kept(written)
+                if nothing_but:  # a name such as "sunny_day" is only found as it is written
+                    spaced = others[" "]
+                    found = (" " not in written and self._kept(written)) or (_of_words(spaced) and self._kept(spaced) and (
+                        not _NAMES_TOO.isdisjoint(spaced.split())
+                        or an._capital_fits(read, s, end)))
                 else:
                     found = self._is_name(read, s, end, forms)
                 if found:

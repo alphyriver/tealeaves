@@ -212,7 +212,7 @@ class PersonResolver:
         # (telegram_html._owner)
         row = self.conn.execute(
             """SELECT person_id FROM handles WHERE platform = %(w)s AND platform_user_id = ANY(%(i)s)
-               ORDER BY platform_user_id = %(u)s AND (person_id <> %(me)s OR %(n)s) LIMIT 1""",
+               ORDER BY platform_user_id = %(u)s AND (person_id <> %(me)s OR %(n)s), platform_user_id <> %(u)s LIMIT 1""",
             {"w": self.platform, "i": [platform_user_id, suppression_key(self.platform, platform_user_id)], "u": platform_user_id,
              "me": self.me_person_id, "n": platform_user_id.startswith("name:")}).fetchone()
         if row:
