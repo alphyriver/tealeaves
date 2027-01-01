@@ -225,7 +225,7 @@ def test_going_back_while_tasks_are_made_sends_none(conn, keys, checks, monkeypa
         out = str(e)
     assert "had tea with" not in out and "was changed in tealeaves while the tasks were made" in out
     conn.rollback()
-    assert _levels(conn) == []
+    assert _levels(conn) == [None]         # only the app's own words, no text
 
 
 # ---------------------------------------------------------------- going back, and a switch in between
