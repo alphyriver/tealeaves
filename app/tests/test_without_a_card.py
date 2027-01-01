@@ -94,6 +94,30 @@ def test_every_page_is_calm_with_the_search_model_alone(conn, monkeypatch):
 
 @needs_db
 @pytest.mark.no_model
+@pytest.mark.real_reader_place
+@pytest.mark.parametrize("sign", [
+    "INSERT INTO llm_usage (route, model, job_type) VALUES ('local', 'm', 'session_summary')",
+    "INSERT INTO findings (kind, route, model, payload, job_key, prompt_version) VALUES ('summary', 'local', 'm', '{}', 'k', '1')",
+    "INSERT INTO check_batches (kind, purpose, title) VALUES ('pairs', 'model', 'Two models')",
+    gate.MAYBE_OUTSIDE_KEY, gate.READ_BY_HAND_KEY])
+def test_delete_says_so_when_a_large_model_read_here_before(conn, monkeypatch, sign):
+    """Any sign that one did is enough: what it read may have been at an outside address."""
+    _way(monkeypatch, "search")
+    _as_the_worker_finds_the_search_model(conn)
+    c = cfg.Config.load(conn)
+    for other in ("INSERT INTO llm_usage (route, model, job_type) VALUES ('local', 'bge-m3', 'embed')",
+                  "INSERT INTO check_batches (kind, purpose, title) VALUES ('sentiment', 'labels', 'Yours')"):
+        conn.execute(other)
+    assert not [kept for kept in leftovers.can_stay(conn, c) if kept.key == "own_outside"]
+    if sign.startswith("INSERT"):
+        conn.execute(sign)
+    else:
+        cfg.set_state(conn, sign, {"local-reader": 1.0})
+    assert [kept for kept in leftovers.can_stay(conn, c) if kept.key == "own_outside"]
+
+
+@needs_db
+@pytest.mark.no_model
 def test_only_what_the_search_model_does_is_taken_up(conn, monkeypatch, fake_llm):  # noqa: F811
     _way(monkeypatch, "search")
     _as_the_worker_finds_the_search_model(conn)

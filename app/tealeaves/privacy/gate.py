@@ -61,6 +61,7 @@ WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known t
 # read them until #408: there are embeddings, and its place wasn't known (#572).
 MAYBE_OUTSIDE_KEY = "own_model_maybe_outside"
 SEARCH_MAYBE_KEY = "search_model_maybe_outside"
+READ_BY_HAND_KEY = "own_model_read_by_hand"  # a command gave conversations to a model of yours, which no job counts (#296)
 MAYBE_KEYS = {PLACE_KEY: MAYBE_OUTSIDE_KEY, EMBED_KEY: SEARCH_MAYBE_KEY}  # by the record of the model's place
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)

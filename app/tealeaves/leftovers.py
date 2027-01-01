@@ -34,10 +34,16 @@ def _models_that_may(conn, c) -> list[str]:
     """gate.may_have_read, without your own reading model where .env leaves it out and nothing says that one ever read here (#296): a
     name that the gateway doesn't list counts as outside."""
     found = gate.may_have_read(conn, c)
-    if cfg.reader_left_out() and not _any(conn, """SELECT 1 FROM llm_usage WHERE route = 'local' AND job_type IS DISTINCT FROM 'embed'
-                                                   UNION ALL SELECT 1 FROM findings WHERE route = 'local'"""):
-        found = [which for which in found if which != "own"]
-    return found
+    return [which for which in found if which != "own"] if cfg.reader_left_out() and not _read_here(conn) else found
+
+
+def _read_here(conn) -> bool:
+    """Whether anything says that a reading model of yours ever read here: what it used or wrote, two that were compared, a command
+    that had one read, or the note that it may have been outside your network."""
+    return any(cfg.get_state(conn, key) for key in (gate.MAYBE_OUTSIDE_KEY, gate.READ_BY_HAND_KEY)) or _any(
+        conn, """SELECT 1 FROM llm_usage WHERE route = 'local' AND job_type IS DISTINCT FROM 'embed'
+                 UNION ALL SELECT 1 FROM findings WHERE route = 'local'
+                 UNION ALL SELECT 1 FROM check_batches WHERE purpose = 'model'""")
 
 
 def _any(conn, sql: str, *args) -> bool:
