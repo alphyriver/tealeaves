@@ -5,6 +5,7 @@ with the password, and anyone from single sign-on by signing in there again. Goi
 """
 from __future__ import annotations
 
+import copy
 import os
 from datetime import datetime
 from urllib.parse import quote_plus
@@ -78,6 +79,39 @@ def see_as_written(request: Request, way: str):
 @router.get("/settings/privacy-level/{way}/sign-in")
 def sign_in_again(request: Request, way: str, to: str = ""):
     return signin.sign_in_again(request, _page(way, to) if way in level.WAYS else "/settings/sharing")
+
+
+def _on_own_decision(c) -> list[dict]:
+    """The ways out that the checks' switches matter to beside Careful: As written has none of the checks."""
+    return [w for w in level.ways(c) if w["level"] == level.OWN_DECISION]
+
+
+def drops(c, changes: dict) -> list[str]:
+    """The checks that these new settings switch off for a way out on My own decision, in words. There a check that is off isn't
+    asked for, so more names leave: as big a step as raising the level. On Careful nothing leaves without them."""
+    after = copy.deepcopy(c.data)
+    for key, value in changes.items():
+        cfg.set_path(after, key, value)
+    gone = set().union(*(gate.left_on(c, w["way"]) - gate.left_on(cfg.Config(after), w["way"]) for w in _on_own_decision(c)))
+    return [words for key, words in SWITCHES.items() if key in gone]
+
+
+def proof(request: Request, conn, c, sec, form, off: list[str], action: str):
+    """The page that asks who you are before a check is switched off (drops), with the form kept, or None when it is known. The
+    password is never put back into it."""
+    wrong = _is_them(request, conn, str(form.get("password") or ""))
+    if not wrong:
+        return None
+    me = request.state.account
+    return render(request, "settings_switch_off.html", sec=sec, action=action, off=off, password=me["provider"] == "builtin",
+                  error=wrong if "password" in form else "", ways=[w["to"] for w in _on_own_decision(c)],
+                  fields=[(k, v) for k, v in form.multi_items() if k != "password"])
+
+
+@router.get("/settings/privacy-level/sign-in/{section}")
+def sign_in_for_settings(request: Request, section: str):
+    """Sign in again on the way to a section of Settings, to switch a check off there."""
+    return signin.sign_in_again(request, f"/settings/{section}" if section in settings_page.BY_ID else "/settings")
 
 
 def _is_them(request: Request, conn, password: str) -> str:

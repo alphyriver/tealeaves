@@ -12,7 +12,7 @@ from test_check_jobs import _cfg as _checks_cfg  # noqa: E402
 from test_cov_mcp_server import _prepared, archive, secrets  # noqa: E402, F401 - fixtures
 from test_every_check import (SENT, SWEPT, TEXT, Model, Names, _nothing_left, every_check, everywhere)  # noqa: E402, F401 - fixtures
 
-from tealeaves import config as cfg  # noqa: E402
+from tealeaves import config as cfg, db  # noqa: E402
 from tealeaves.privacy import gate, level, names, outbound  # noqa: E402
 
 APPS = level.WAYS["apps"]
@@ -342,6 +342,41 @@ def test_a_further_try_asks_again_whether_the_text_may_leave(conn, archive, chec
         still[0]()
 
 
+def test_going_back_just_before_the_first_try_stops_it(conn, archive, checks, monkeypatch):
+    """The last look was before the log was written."""
+    _on(conn, outside="own_decision")
+    checks["recall"] = "low"
+    log, sent = outbound._log, []
+
+    def back(*a, **more):
+        log(*a, **more)
+        with db.connect() as other:
+            cfg.set_ui_setting(other, level.WAYS["outside"], "careful")
+            other.commit()
+
+    class Sent(Model):
+        def complete_json(self, job_type, messages, schema=None, route="local", gate=None, with_names=True):
+            sent.append(route)
+            return super().complete_json(job_type, messages, schema, route, gate, with_names)
+    monkeypatch.setattr(outbound, "_log", back)
+    with pytest.raises((outbound.GateShut, level.Changed)):
+        _ask_outside(conn, model=Sent())
+    assert "outside" not in sent
+
+
+def test_the_others_that_go_too_are_counted_by_level(conn, archive, checks):
+    from tealeaves.api.pages.requests import _waiting_kinds
+    for now, n in (("careful", 3), ("own_decision", 1)):
+        _on(conn, outside=now)
+        for i in range(n):
+            with pytest.raises(outbound.HeldForApproval):
+                _ask_outside(conn, mode="per_job_type", text=f"{TEXT} on {now} {'again ' * i}")
+            conn.commit()
+    ids = [r[0] for r in conn.execute("SELECT id FROM outbound_pending ORDER BY id")]
+    assert _waiting_kinds(conn) == [("Conversation summary", 3), ("Conversation summary on My own decision", 1)]
+    assert _waiting_kinds(conn, ids[0]) == [("Conversation summary", 3)] and _waiting_kinds(conn, ids[-1]) == [("Conversation summary on My own decision", 1)]
+
+
 def test_what_the_tries_cost_is_kept_when_a_further_one_may_not_go(conn, archive, checks):
     class Busy(Model):
         def complete_json(self, job_type, messages, schema=None, route="local", gate=None, with_names=True):
@@ -447,3 +482,14 @@ def test_requests_says_what_stays_and_on_which_level_a_text_left(conn, archive, 
     outbound.approve_type(conn, "topics")
     conn.commit()
     assert "That counts on Careful only, which is off now." in _page(c, "/requests")
+
+
+def test_a_database_that_has_the_later_migration_gets_this_one(conn):
+    """074 was merged first, so an install from before this has it already."""
+    conn.execute("ALTER TABLE outbound_log DROP COLUMN level")
+    conn.execute("ALTER TABLE outbound_pending DROP COLUMN level")
+    conn.execute("ALTER TABLE auth_sessions DROP COLUMN confirmed_at")
+    conn.execute("DELETE FROM schema_migrations WHERE name LIKE '073%'")
+    conn.commit()
+    assert db.migrate() == ["073_privacy_level.sql"]
+    conn.execute("SELECT level FROM outbound_log UNION SELECT level FROM outbound_pending")

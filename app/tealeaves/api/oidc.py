@@ -209,10 +209,10 @@ def signed_in_again(p: dict, claims: dict) -> float | None:
     """When the provider's user signed in, if that was after they were sent there for it (purpose confirm): never later than
     now. None where they only came back with an earlier sign-in, or where the provider doesn't say (auth_time), as then
     nothing shows that it asked."""
-    at = claims.get("auth_time")
-    if not isinstance(at, (int, float)) or isinstance(at, bool) or at < p.get("started", time.time()) - 60:  # a minute for its clock
-        return None
-    return min(at, time.time())
+    at, now = claims.get("auth_time"), time.time()
+    if not isinstance(at, (int, float)) or isinstance(at, bool) or not p.get("started", now) - 60 <= at <= now + 60:  # a minute for its clock
+        return None  # a time in the future, in milliseconds or NaN is none
+    return min(at, now)
 
 
 def username(claims: dict) -> str:

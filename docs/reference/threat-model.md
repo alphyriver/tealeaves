@@ -151,8 +151,8 @@ For the ones made on the first start, a file the app reads at each use takes eff
 
 After a move or a restore without your copy of the key, tealeaves runs with a new `pseudonym.key`. The names it saved before
 can't be read then. The Names found page, under Requests, says how many, and nothing goes to the reviewing model or a connected app
-until they can. Nobody can be forgotten until then either. If the ids of people you forgot are kept under the earlier key, imports
-pause as well, and Import says so. If you have a copy of the earlier key, put it back:
+until they can. Nobody can be forgotten until then either. If you forgot anyone under the earlier key, imports pause as well, and
+nothing that needs stand-ins leaves, as their names can't be looked for. Import and Privacy checks say so. If you have a copy of the earlier key, put it back:
 
 1. Print the key in use now and keep it until everything works. What was saved with it since can't be read with the earlier
     one.
