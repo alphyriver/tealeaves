@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-from . import chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_index
+from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -94,6 +94,7 @@ def _queue_indexing(conn, c) -> None:
     network again (#408). The CPU queue's first pass looks whether another embedding model is in place (#390)."""
     if c.get("analysis.embeddings", True) and embedding.unindexed(conn, embed_alias(c)):
         jobs.enqueue(conn, "embed_sessions", {}, priority=95)
+    app_index.queue(conn, c)
 
 
 def _queue_scoring(conn) -> None:
@@ -333,7 +334,7 @@ def _between(conn, llm, job_id: int, models_only: bool) -> str | None:
 
 
 def _goes_first(conn, job_id: int, models_only: bool) -> str | None:
-    """Whether the job this thread runs is to stop for a question or for indexing: only for one that this thread would
+    """Whether the job this thread runs is to stop for another (jobs.goes_first): only for one that this thread would
     then take, by the settings as they are now."""
     if jobs.gpu_hold(conn) is not None:
         return None
@@ -341,7 +342,7 @@ def _goes_first(conn, job_id: int, models_only: bool) -> str | None:
     c = cfg.Config.load(conn)
     if (first := jobs.goes_first(conn, job_id, _leave(conn, c, models_only))) is None:
         return None
-    try:  # both begin with the search model, which gets nothing while its address can't be looked up (#408)
+    try:  # a question and the indexing begin with the search model, which gets nothing while its address can't be looked up (#408)
         return first if gate.network_place(c, embed_alias(c)) not in ("unknown", "gateway_unknown") else None
     except ModelServerDown:
         return None
