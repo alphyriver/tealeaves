@@ -6,7 +6,7 @@ import time
 import pytest
 
 from tealeaves import config as cfg
-from tealeaves import health, jobs, model_download, models, readiness, runs, worker
+from tealeaves import health, jobs, leftovers, model_download, models, readiness, runs, worker
 from tealeaves.privacy import gate
 from test_cov_worker import fake_llm  # noqa: F401  (a fixture)
 from test_first_install import NONE, _a_new_install, _as_the_worker_finds_it  # noqa: F401  (a fixture)
@@ -28,7 +28,8 @@ def _way(monkeypatch, way: str) -> None:
 def _as_the_worker_finds_the_search_model(conn):
     """What the worker records with the search model alone: the gateway doesn't list local-reader, which counts as outside."""
     _as_the_worker_finds_it(conn, "lan")
-    gate._keep(conn, gate.PLACE_KEY, "outside", *gate._whose(cfg.Config.load(conn)))
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{gate.PLACE_KEY}",))
+    gate._keep(conn, gate.PLACE_KEY, "outside", *gate._whose(cfg.Config.load(conn)), sure=False)
     known = cfg.get_state(conn, models.KEY)
     cfg.set_state(conn, models.KEY, {**known, "routes": [{**r, "has": True} for r in known["routes"] if r["alias"] != "local-reader"]})
     health.mark_ok(conn, "local-embed")
@@ -54,6 +55,9 @@ def test_a_server_of_your_own_is_then_the_search_models(monkeypatch, embed, kind
     monkeypatch.delenv("TEALEAVES_CONFIG", raising=False)
     for name, value in {"LLM_READER": "none", "READER_MODEL": "none", "LLM_EMBED": embed, "READER_API_BASE": "http://192.168.1.20:8080/v1"}.items():
         monkeypatch.setenv(name, value)
+    assert runs.model_server(cfg.Config(cfg.DEFAULTS)) == (kind, "http://192.168.1.20:8080/v1")
+    monkeypatch.setenv("LLM_EMBED_API_BASE", "http://192.168.1.22:8080/v1")
+    assert runs.model_server(cfg.Config(cfg.DEFAULTS))[1] == "http://192.168.1.22:8080/v1"
     assert runs.model_server(cfg.Config(cfg.DEFAULTS))[0] == kind
 
 
@@ -79,7 +83,10 @@ def test_every_page_is_calm_with_the_search_model_alone(conn, monkeypatch):
     assert parts["meaning"]["word"] != "Not set up"
     roles = {r.id: r for r in models.roles(conn, c)}
     assert (roles["reader"].state, roles["comparison"].state, roles["embeddings"].state) == ("unset", "unset", "ready")
-    assert "LLM_READER=none" in roles["reader"].note and roles["reader"].line.startswith("LLM_READER=")
+    assert "LLM_READER=none" in roles["reader"].note and roles["reader"].line == "LLM_READER=ollama_chat/qwen2.5:14b"
+    answered = next(s for s in readiness.setup(conn, c, lambda: list(parts.values()))["later"] if s["key"] == "models")
+    assert not answered["done"]  # by the search model's answer
+    assert not [kept for kept in leftovers.can_stay(conn, c) if kept.key == "own_outside"]
     assert "Search model only" in pages["/settings/models"]
     r = client.post("/ask", data={"question": "When did we last talk about moving?"})
     assert r.status_code == 422 and "Questions need a language model of your own" in _flat(r.text)
@@ -97,12 +104,18 @@ def test_only_what_the_search_model_does_is_taken_up(conn, monkeypatch, fake_llm
     conn.commit()
     assert worker.loop("gpu", threading.Event(), once=True) == 0 and fake_llm == []
     monkeypatch.delenv("COMPOSE_PROFILES")  # no search model either
-    conn.execute("DELETE FROM settings WHERE key LIKE 'state.model%%'")
+    _as_the_worker_finds_it(conn)  # and the gateway's list as shipped
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{gate.EMBED_KEY}",))
     conn.commit()
+    health.mark_ok(conn, "outside-reader")  # an answer of another model says nothing of this one
     assert not models.has_search(conn, cfg.Config.load(conn))
     assert set(worker._leave(conn, cfg.Config.load(conn), False)) >= jobs.MODEL_TYPES
     monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
     monkeypatch.delenv("LLM_READER")  # a large one is added: what waited is read then
+    _as_the_worker_finds_it(conn, "lan")
+    conn.execute("DELETE FROM settings WHERE key = 'state.own_model_unchecked'")
+    health.mark_ok(conn, "local-reader")
+    conn.commit()
     assert "session_summary" not in worker._leave(conn, cfg.Config.load(conn), False)
     assert worker.loop("gpu", threading.Event(), once=True) == 1
 
@@ -122,6 +135,49 @@ def test_the_search_model_alone_says_so_when_it_is_down(conn, monkeypatch):
     conn.commit()
     page = _flat(_client().get("/status").text)
     assert "Search by meaning starts by itself once it is here. Everything else goes on meanwhile." in page and "Questions and" not in page
+
+
+@needs_db
+@pytest.mark.no_model
+@pytest.mark.parametrize("line", ["download", "lan", "TEALEAVES__ANALYSIS__MODELS__EMBED", "TEALEAVES__LLM__MODEL_SERVER__URL", "LLM_EMBED"])
+def test_a_search_model_is_seen_though_compose_was_started_with_a_flag(conn, monkeypatch, line):
+    monkeypatch.setenv("LLM_READER", "none")
+    _as_the_worker_finds_it(conn)
+    assert not models.has_search(conn, cfg.Config.load(conn))
+    page = _flat(_client().get("/status").text)
+    assert "No language model is set up." in page and "--profile ollama" in page
+    if line == "download":
+        cfg.set_state(conn, model_download.KEY, {"model": "bge-m3", "next": [], "done": 1, "total": 9, "failed": {},
+                                                 "for": {"bge-m3": ["search"]}, "at": time.time()})
+    elif line == "lan":
+        gate._keep(conn, gate.EMBED_KEY, "lan", gate._whose(cfg.Config.load(conn))[0], "local-embed")
+    else:
+        monkeypatch.setenv(line, "http://192.168.1.20:8080")
+    conn.commit()
+    assert models.has_search(conn, cfg.Config.load(conn))
+
+
+@needs_db
+@pytest.mark.no_model
+def test_what_the_outside_model_writes_waits_for_the_gateway_and_says_so(conn, monkeypatch):
+    _way(monkeypatch, "search")
+    _as_the_worker_finds_the_search_model(conn)
+    for key, value in {"analysis.outside.enabled": True, "analysis.routes.self_profile": "outside",
+                       "analysis.outside.privacy_level": "as_written"}.items():
+        cfg.set_ui_setting(conn, key, value)
+    jobs.enqueue(conn, "session_summary", {"chat_id": 0})
+    conn.commit()
+    c = cfg.Config.load(conn)
+    left = worker._leave(conn, c, False)
+    assert "self_profile" not in left and "session_summary" in left   # each kind for itself
+    assert models.writes(conn, c) and not models.writes(conn, c, "session_summary")
+    readings = next(p for p in readiness.parts(conn, c, NONE) if p["key"] == "readings")
+    assert readings["text"] == "For a large model of your own, which LLM_READER=none leaves out."
+    health.mark_down(conn, "refused", gateway=True)
+    conn.commit()
+    assert "self_profile" in worker._leave(conn, c, False)
+    page = _flat(_client().get("/status").text)
+    assert "Summaries are paused: the model server isn't answering." in page and "Search by meaning is paused" not in page
 
 
 @needs_db

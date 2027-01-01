@@ -128,10 +128,10 @@ def model_server(c) -> tuple[str, str]:
     to (READER_API_BASE and READER_MODEL, #397), else the bundled Ollama for kind ollama.
     A config.yaml's retired llm.ollama_url is read as llm.model_server.url (config.upgrade_old_names)."""
     kind = c.get("llm.model_server.kind") or "ollama"
-    reader = (os.environ.get("READER_API_BASE") or "").strip()
+    alone = cfg.reader_left_out()  # then the server is the search model's (#296)
+    reader = ((os.environ.get("LLM_EMBED_API_BASE") if alone else "") or os.environ.get("READER_API_BASE") or "").strip()
     if reader and kind != "none" and not c.get("llm.model_server.url"):
-        # without a reading model, the server at that address is the search model's (#296)
-        provider = (os.environ.get("LLM_EMBED" if cfg.reader_left_out() else "READER_MODEL") or "").partition("/")[0]
+        provider = (os.environ.get("LLM_EMBED" if alone else "READER_MODEL") or "").partition("/")[0]
         return "ollama" if provider in ("", *OLLAMA_PROVIDERS) else "openai", reader.rstrip("/")
     if kind not in MODEL_SERVER_KINDS:
         raise cfg.SettingError(f"llm.model_server.kind must be one of {', '.join(MODEL_SERVER_KINDS)}, not {kind!r}")

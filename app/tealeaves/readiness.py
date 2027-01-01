@@ -275,7 +275,7 @@ def setup(conn, c, found) -> dict | None:
     if stands == "closed" or (stands is None and conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]):
         return None
     by = {p["key"]: p for p in found()}
-    who, model = _known(conn, c), models.writes(conn, c)
+    who, model = _known(conn, c), models.writes(conn, c, "session_summary")
     tracked, first = conn.execute(
         """SELECT EXISTS (SELECT 1 FROM persons p WHERE p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL
                             AND p.id IS DISTINCT FROM (SELECT (value #>> '{}')::bigint FROM settings WHERE key = 'state.me_person_id')),
@@ -284,7 +284,9 @@ def setup(conn, c, found) -> dict | None:
     every = not c.get("analysis.tracked_only_llm", True)
     chats, readings, backups = by["chats"], by["readings"], by["backups"]
     came_in = chats["state"] == "ready" or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-    answered = health.state(conn)["last_ok"] is not None or first is not None
+    # without a reading model of your own, the search model's answer isn't that of what writes the summaries
+    own = models.has_reader(conn, c)
+    answered = own and health.state(conn)["last_ok"] is not None or first is not None
 
     def step(key, name, done, part_state, text, href="", action=""):
         return {**_part(key, name, "ready" if done else part_state, text, "" if done else href, "" if done else action), "done": done,
@@ -308,7 +310,7 @@ def setup(conn, c, found) -> dict | None:
              "without one. Summaries, topics, suggested follow-ups, ratings and Ask need one.", *ADD_MODEL)
         if not model else
         step("models", "See that the models answer", answered, readings["state"] if readings["state"] in ("failed", "working") else "waiting",
-             "The local model has answered." if answered else readings["text"] if readings["state"] == "failed" else
+             f"The {'local' if own else 'outside'} model has answered." if answered else readings["text"] if readings["state"] == "failed" else
              _no_model(conn, c, "session_summary") or
              "For the first job. The worker calls the model once there is someone to describe.", "/status", "See Status"),
         step("summary", "Read a first summary", first is not None, readings["state"] if readings["state"] != "ready" else "waiting",

@@ -304,6 +304,13 @@ def ever_at_home(conn) -> bool:
     return bool(_homes(cfg.get_state(conn, PLACE_KEY) or {})) or _was_lan(cfg.get_state(conn, EMBED_KEY) or {})
 
 
+def search_ever_at_home(conn) -> bool:
+    """The same for the embedding model alone (#296)."""
+    from .. import config as cfg
+
+    return _was_lan(cfg.get_state(conn, EMBED_KEY) or {})
+
+
 def _kept(conn, key: str, base: str, alias: str) -> str | None:
     """The place in a record about this gateway and model, when it is current. For your own model, outside
     holds however old it is, since it says what that model may not read."""
