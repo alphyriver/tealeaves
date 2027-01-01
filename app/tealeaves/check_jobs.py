@@ -345,7 +345,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
     st = level.status(ctx.conn, ctx.c, "apps", most=level.OWN_DECISION)
     if not st["open"]:
         return {"tasks": [], "notes": ["Label tasks wait until the privacy checks in tealeaves pass: "
-                                       + "; ".join(gate.reasons(st, models.set_up(ctx.conn, ctx.c))) + ". The Requests page in tealeaves lists them."]}
+                                       + "; ".join(gate.reasons(st, models.has_reader(ctx.conn, ctx.c))) + ". The Requests page in tealeaves lists them."]}
     tasks: list[dict] = []
     notes: list[str] = []
     caps = 0  # capitalised words replaced with [NAME] in the tasks sent (#60)

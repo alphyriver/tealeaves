@@ -423,10 +423,10 @@ def pipeline(conn) -> dict:
            LEFT JOIN (SELECT DISTINCT message_id FROM message_scores) s ON s.message_id = m.id
            WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     from ..analysis.llm_jobs import current_models
-    from ..models import set_up
+    from ..models import writes
 
     c = cfg.Config.load(conn)
-    model = set_up(conn, c)
+    model = writes(conn, c)
     models = current_models(c, "session_summary")
     # done: conversations whose summary is by the model in use now. older: those still showing a summary by an
     # earlier model (after a model change), which stays on the page until it is written again. Those without text or too
@@ -495,7 +495,7 @@ def pipeline(conn) -> dict:
                   + ("; the rest once the import ends" if importing else "")),
          "busy": bool(pending.get("classify"))},
         {"name": "Summarised", "pct": pct(done, want) if model else 0,
-         "note": "Needs a language model" if not model else ((f"{done:,} of {want:,}" if want else "Track someone to start")
+         "note": "Needs a large language model" if not model else ((f"{done:,} of {want:,}" if want else "Track someone to start")
                   + (f" by the current model; {older:,} by an earlier model show{'s' if older == 1 else ''} until each is written again"
                      if older else "")
                   + (f"; {none}" if (none := tiny.need_none(short, no_text)) else "")),
@@ -503,7 +503,7 @@ def pipeline(conn) -> dict:
         # Someone with too few words so far gets no profile, as is meant, so the step doesn't wait for theirs once it is
         # its turn.
         {"name": "Profiles", "pct": pct(profiled, tracked if summaries else tracked - few_words) if model else 0,
-         "note": "Needs a language model" if not model else ("Waits for summaries" if tracked and summaries
+         "note": "Needs a large language model" if not model else ("Waits for summaries" if tracked and summaries
                   else f"{profiled} of {tracked} people" + (f"; {few_words} ha{'s' if few_words == 1 else 've'} too few words so far"
                                                             if few_words else "") if tracked else "Nobody tracked yet"),
          "busy": model and not profiles_held and bool(profiles)},

@@ -1057,6 +1057,8 @@ p > .tag { white-space: normal; line-height: calc(1em + 0.25rem); padding-block:
 .tag.failed { border-color: var(--ume); color: var(--ume); }
 .setup { max-width: 56rem; margin-bottom: 2.75rem; }
 .setup ol { margin: 0 0 1rem; padding: 0 0 0 1.75rem; }
+.setup h3 { margin: 1.5rem 0 0; font: 1.15rem/1.4 var(--serif); color: var(--ink-soft); }
+.setup .later { list-style: none; margin: 0 0 1rem; padding: 0; color: var(--ink-soft); }
 .setup li { padding: 0.6rem 0 0.6rem 0.25rem; border-bottom: 1px solid var(--vein); }
 .setup li p { margin: 0; }
 .setup li .name { font: 1.15rem/1.4 var(--serif); }

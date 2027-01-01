@@ -46,23 +46,28 @@ def _problems(conn, tz) -> list[dict]:
         out.append(hold)
     download = model_download.state(conn)
     if download:
+        alone = not models.has_reader(conn, c)
+
         def reads(name):
             return "reading" in download["for"].get(name, ())
-        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name), "also": retrieval.on(c),
+        out += [{"kind": "download", "model": name, "error": why, "reads": reads(name), "also": retrieval.on(c), "alone": alone,
                  "command": models.pull_command(name)} for name, why in download["failed"].items()]
         if download["model"]:
-            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]), "also": retrieval.on(c),
+            out.append({"kind": "download", "model": download["model"], "next": download["next"], "reads": reads(download["model"]), "also": retrieval.on(c), "alone": alone,
                         "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
     if wrong := reminder.in_words(conn)["wrong"]:  # it says nothing by itself when it doesn't come (#593)
         out.append({"kind": "reminder", "why": wrong})
-    if not models.set_up(conn, c):  # nothing is wrong with a model that was never there (#586)
-        return [*out, {"kind": "no_model"}]
+    if not models.writes(conn, c):  # nothing is wrong with a model that was never there (#586)
+        out.append({"kind": "no_model", "search": models.has_search(conn, c), "flag": not cfg.reader_left_out()})
+        if not models.has_search(conn, c):
+            return out
     out += [{**s, **({"last_ok": _since_day(s["last_ok"].astimezone(tz), now)} if s.get("last_ok") else {})}
             for s in models.stops(conn, c)]
-    if gate.unchecked(conn):
+    reader = models.has_reader(conn, c)
+    if reader and gate.unchecked(conn):
         out.append({"kind": "unchecked", "why": gate.why_stand_ins(c)})
     if c.get("analysis.embeddings", True) and (why := gate.embedding_refused(conn, c)):
-        out.append({"kind": "embedding", "why": why})
+        out.append({"kind": "embedding", "why": why, "alone": not reader})
     return out
 
 
@@ -200,7 +205,7 @@ def status_page(request: Request):
         reading, search = model_switch.reading(conn, c), model_switch.search(conn, c)
         ready = readiness.parts(conn, c, backup)
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
-        model = models.set_up(conn, c)
+        model = models.writes(conn, c)
     env = cfg.from_env()
     env.unknown = [name for name in env.unknown if not any(u.in_env and u.set_as.partition("=")[0] == name for u in c.unread)]  # said above
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),

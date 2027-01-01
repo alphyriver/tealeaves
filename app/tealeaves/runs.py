@@ -130,7 +130,8 @@ def model_server(c) -> tuple[str, str]:
     kind = c.get("llm.model_server.kind") or "ollama"
     reader = (os.environ.get("READER_API_BASE") or "").strip()
     if reader and kind != "none" and not c.get("llm.model_server.url"):
-        provider = (os.environ.get("READER_MODEL") or "").partition("/")[0]
+        # without a reading model, the server at that address is the search model's (#296)
+        provider = (os.environ.get("LLM_EMBED" if cfg.reader_left_out() else "READER_MODEL") or "").partition("/")[0]
         return "ollama" if provider in ("", *OLLAMA_PROVIDERS) else "openai", reader.rstrip("/")
     if kind not in MODEL_SERVER_KINDS:
         raise cfg.SettingError(f"llm.model_server.kind must be one of {', '.join(MODEL_SERVER_KINDS)}, not {kind!r}")

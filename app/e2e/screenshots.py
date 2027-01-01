@@ -903,9 +903,9 @@ def _mcp_port(port: str | None) -> None:
         os.environ["MCP_PUBLISH_PORT"] = port
 
 
-def _no_model(on: bool) -> None:
+def _no_model(on: bool | str) -> None:
     """An install that never had a language model (#586), with an export that said who you are: everything a model made is
-    deleted, and the worker's records are those of one that finds no model server."""
+    deleted, and the worker's records are those of one that finds no model server. "search": one with the search model alone (#296)."""
     if not on:
         return
     from tealeaves import config as cfg, db, health
@@ -917,7 +917,11 @@ def _no_model(on: bool) -> None:
         conn.execute("DELETE FROM llm_usage")
         cfg.set_ui_setting(conn, "me.names", [])
         own_names.keep(conn, 900001, "Test Owner")
-        health.mark_down(conn, "refused")
+        if on == "search":
+            os.environ["LLM_READER"] = "none"
+            health.mark_ok(conn, "local-embed")
+        else:
+            health.mark_down(conn, "refused")
 
 
 def _models(state: str | None) -> None:
@@ -1390,12 +1394,14 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("sign-in", "/sign-in", {"session": None}))],
         ("apps-another-port", "/apps", {"mcp_port": "18082"}),
         # an install without a language model (#586)
-        *[(f"no-model-{name}", path, {**setup, "no_model": True, "reader": "unknown", "embedding": "unknown"})
+        *[(f"no-model-{name}", path, {"no_model": True, "reader": "unknown", "embedding": "unknown", **setup})
           for name, path, setup in (
             ("overview", "/", {}),
             ("overview-setting-up", "/", {"setup_list": True, "backup": "none", "telegram": "none"}),
             ("status", "/status", {}),
             ("status-dark", "/status", {"dark": True}),
+            ("status-search-only", "/status", {"no_model": "search", "embedding": "lan", "models": "ready"}),  # (#296)
+            ("models-search-only", "/settings/models", {"no_model": "search", "embedding": "lan", "models": "ready"}),
             ("ask", "/ask", {}),
             ("settings-models", "/settings/models", {}),
             ("settings-sharing", "/settings/sharing", {"pictures": ("desktop",)}),  # its own menu says the difference

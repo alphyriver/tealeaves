@@ -434,6 +434,12 @@ def older_install() -> bool:
     return "TEALEAVES_CONFIG" in os.environ and not os.environ.get("TEALEAVES_DEMO")
 
 
+def reader_left_out() -> bool:
+    """Whether LLM_READER=none in .env says that there is no reading model of your own (#296): the gateway then lists no
+    local-reader. app/docker-compose.yml has a file of the gateway's own for that, and doesn't read the line."""
+    return not older_install() and (os.environ.get("LLM_READER") or "").strip().lower() == "none"
+
+
 def secrets_dir() -> Path:
     return Path(os.environ.get("SECRETS_DIR", "/run/secrets/tealeaves"))
 

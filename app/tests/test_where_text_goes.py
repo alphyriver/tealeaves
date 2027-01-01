@@ -19,7 +19,7 @@ FIELD = sp.FIELDS[LIMIT]
 
 
 def _rows(conn, monkeypatch, place="lan", model=True):
-    monkeypatch.setattr(wg.models, "set_up", lambda conn, c: model)
+    monkeypatch.setattr(wg.models, "has_reader", lambda conn, c: model)
     monkeypatch.setattr(gate, "reader_place", lambda c: place)
     return {r["id"]: r for r in wg.rows(conn, cfg.Config.load(conn))}
 

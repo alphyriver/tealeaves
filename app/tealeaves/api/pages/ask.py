@@ -43,12 +43,13 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
         unchecked = gate.unchecked(conn) and gate.why_stand_ins(c)
         refused = gate.embedding_refused(conn, c)  # nothing is sent to the embedding model (#408)
-        place, model = gate.reader_place(c), models.set_up(conn, c)
+        place, model = gate.reader_place(c), models.has_reader(conn, c)
+        search_only = not model and models.has_search(conn, c)
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
                   summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, refused=refused, error=error,
-                  deleted=deleted, hold=hold, unchecked=unchecked, place=place, model=model,
+                  deleted=deleted, hold=hold, unchecked=unchecked, place=place, model=model, search_only=search_only,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page
