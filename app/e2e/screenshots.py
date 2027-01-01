@@ -1060,6 +1060,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("follow-ups-next-dark", "/follow-ups/next", {"three_next": True, "dark": True}),
         ("follow-ups-next-not-now", "/follow-ups/next", {"three_next": True, "open": ".fu-acts summary"}),
         ("follow-ups-next-done", "/follow-ups/next", {"three_done": True}),
+        ("follow-ups-calendar", "/follow-ups/calendar", {}),
+        ("follow-ups-calendar-dark", "/follow-ups/calendar", {"dark": True}),
         ("follow-up-new", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {}),
         ("follow-up-new-dark", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {"dark": True}),
         ("you-style", "/you/style", {}),

@@ -336,7 +336,7 @@ def person(request: Request, pid: int):
             (pid,)).fetchone()
         if row is None or pid == me:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
-        left = leftovers.can_stay(conn, cfg.Config.load(conn), person=True)
+        left = leftovers.can_stay(conn, cfg.Config.load(conn), person=True, files=forget_store.file_names_kept(conn, pid))
         stats = conn.execute(
             f"""SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
                       min(m.sent_at), max(m.sent_at)
