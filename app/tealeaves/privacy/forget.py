@@ -40,7 +40,7 @@ import unicodedata
 
 from psycopg.types.json import Jsonb
 
-from .. import ask, chats, db, jobs, photos, search_history
+from .. import ask, chats, db, jobs, photos, runs, search_history
 from ..model_errors import ERRORS
 from . import id_key, outbound, own_names
 from .anonymiser import UNSPACED
@@ -157,13 +157,16 @@ def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
         if cid in groups:  # nothing says which of the two is meant
             continue
         conn.execute("UPDATE imports SET current_chat = NULL WHERE current_chat = %s", (cid,))
-        conn.execute(
+        changed = conn.execute(
             """UPDATE analysis_runs SET config = jsonb_set(config, '{filters,exclude,chats}',
                       (SELECT jsonb_agg(CASE WHEN x #>> '{}' = %(id)s THEN to_jsonb(%(key)s::text) ELSE x END ORDER BY n)
                        FROM jsonb_array_elements(config #> '{filters,exclude,chats}') WITH ORDINALITY AS l(x, n)))
                WHERE jsonb_typeof(config #> '{filters,exclude,chats}') = 'array'
                  AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(config #> '{filters,exclude,chats}') v
-                             WHERE v = %(id)s)""", {"id": cid, "key": key})
+                             WHERE v = %(id)s)
+               RETURNING id, config""", {"id": cid, "key": key}).fetchall()
+        for rid, conf in changed:  # a run's fingerprint is that of what is kept with it
+            conn.execute("UPDATE analysis_runs SET config_hash = %s WHERE id = %s", (runs.config_hash(conf), rid))
     if row := conn.execute("SELECT value FROM settings WHERE key = 'filters.exclude'").fetchone():
         if (hidden := hide_excluded(conn, row[0])) != row[0]:
             conn.execute("UPDATE settings SET value = %s WHERE key = 'filters.exclude'", (Jsonb(hidden),))

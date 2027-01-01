@@ -114,6 +114,15 @@ def test_what_an_earlier_version_left_is_put_under_the_key(conn, tmp_path, keys,
     _nobody_is_back(conn)
 
 
+def test_a_runs_fingerprint_is_that_of_its_settings_after_forget(conn, tmp_path, keys):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    conf = {"filters": {"exclude": {"chats": [str(ANA), "77"]}}}
+    conn.execute("INSERT INTO analysis_runs (kind, code_version, config_hash, config) VALUES ('rollups', 'x', %s, %s)", (runs.config_hash(conf), json.dumps(conf)))
+    _forget(conn)
+    stored, now = conn.execute("SELECT config_hash, config FROM analysis_runs").fetchone()
+    assert KEYED.search(json.dumps(now)) and stored == runs.config_hash(now) != runs.config_hash(conf)
+
+
 @pytest.mark.parametrize("stops_at", ["chats", "settings", "analysis_runs", "imports"])
 def test_an_update_that_stops_halfway_changes_nothing_and_is_done_at_the_next_start(conn, tmp_path, keys, as_0_13, monkeypatch, stops_at):
     _five_places(conn, tmp_path, as_0_13, monkeypatch)
