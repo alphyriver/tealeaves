@@ -423,7 +423,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             stats.unsure.add(pc.platform_chat_id)
         if place.beside:
             stats.beside.add(pc.platform_chat_id)
-        others = chat_accounts.move_out(conn, chat_id, sent) if whose.known and not pc.shared_numbers else []
+        others = chat_accounts.move_out(conn, chat_id, sent, source == "api") if whose.known and not pc.shared_numbers else []
         # A number can be another message's, so an edit counts only for one sent at the same moment
         shifts = chat_accounts.same_times(conn, chat_id, sent) if any(m.edited_at for m in pc.messages) else [0]
         stats.chats[pc.platform_chat_id] = pc.kind
