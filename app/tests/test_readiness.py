@@ -222,11 +222,11 @@ def test_status_shows_the_same_words_and_the_demo_says_what_it_leaves_out(conn, 
     c = _client()
     page = c.get("/status").text
     table = page.split('aria-label="What is ready"')[1].split("</table>")[0]
-    assert table.count("<tr data-part=") == 8 and 'data-part="outside" data-state="off"' in table
+    assert table.count("<tr data-part=") == 9 and 'data-part="outside" data-state="off"' in table
     assert "This is the demo" not in page
     monkeypatch.setenv("TEALEAVES_DEMO", "1")
     page = c.get("/status").text
-    assert "left out on purpose" in page and page.count(readiness.LEFT_OUT) == 6
+    assert "left out on purpose" in page and page.count(readiness.LEFT_OUT) == 7
     flat = _flat(c.get("/").text)
     assert "Where to start" in flat and "Setting up" not in flat  # Status already says what is left out
 
