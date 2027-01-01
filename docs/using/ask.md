@@ -38,7 +38,7 @@ Chats and people you keep out are never read.
 Only your own model answers, never the outside model that you can set up for other jobs. With both models on your own network,
 nothing leaves it.
 
-- **The language model** may run outside your network. It then gets the question and the summaries with stand-ins for the names the app finds, but a name [can be missed](../reference/privacy.md#known-limits).
+- **The language model** may run outside your network. It then gets the question and the summaries with stand-ins for the names the app finds, but a name [can be missed](../reference/how-names-are-replaced.md#known-limits).
 - **The search model** may not, because it reads the real names. If it is outside, or tealeaves can't tell where it runs, every
     question is refused and nothing is sent to it.
 

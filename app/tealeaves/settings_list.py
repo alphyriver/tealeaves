@@ -201,8 +201,8 @@ SETTINGS = [
     S("mcp.calls_keep_days", "privacy", "How many days the record of each app's calls is kept. 0 keeps it all",
       "Record of calls, days"),
     S("mcp.rate_limit_per_minute", "privacy", "The most calls a minute for each token", "Calls a minute"),
-    S("anonymiser.regions", "privacy", "Countries whose own patterns run too, such as [sg]. The "
-      "[privacy page](privacy.md) lists them", "Country patterns", again=MEASURE),
+    S("anonymiser.regions", "privacy", "Countries whose own patterns run too, such as [sg]. "
+      "[How names are replaced](how-names-are-replaced.md#patterns-for-a-country) lists them", "Country patterns", again=MEASURE),
     S("anonymiser.gate.min_recall", "privacy", "The share of names that the checks must have caught when they were last "
       "measured, before anything is sent", "Names to catch"),
     S("anonymiser.gate.min_mentions", "privacy", "The fewest names a measurement must have read", "Names to measure on"),

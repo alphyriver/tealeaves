@@ -1,0 +1,77 @@
+# How names are replaced
+
+What tealeaves does to a text before it goes to an outside model, a connected app, or a model of yours that isn't on your network.
+
+People become stand-ins such as `Person_017`, the same one each time, and you are always `Self`. Organisations become `Org_004`,
+places other than countries `Place_003`, and numbers become `[PHONE]` and the like. An answer that comes back is turned into names
+again on your server, and only when you look at it.
+
+## What is looked for
+
+Four passes read each text, one after the other:
+
+1. **Names the app knows:** your contacts' names with their parts, usernames and nicknames, the names of people you merged, and your
+    own. [Most names of people you forgot](forgetting.md#their-name-in-other-peoples-messages) are found too, by their hashes, and
+    become `[NAME]`.
+2. **Patterns, and names that a program finds:** email addresses, links, phone numbers, street addresses, codes and dates. Then
+    Presidio looks for names, places and organisations, and so does the [name-detection model](../guides/name-model.md) once you
+    turn it on.
+3. **What your own model still finds** (the extra check): it lists anything else that could say who it is. What it finds is replaced
+    in later texts too. This one doesn't run when your own model is outside your network.
+4. **Words with a capital** that aren't ordinary English words become `[NAME]`, as they can be the name of someone who isn't a
+    contact. In other languages this replaces many ordinary words too, so what a model writes from that text can be poorer.
+
+A name that the app knows is also found with other spaces, dashes or dots between its words, with separate accents, with a digit
+right beside it, or next to Chinese, Japanese, Korean or Thai. Very short names are an exception, and a misspelt one isn't found.
+[The checks in detail](name-checks.md) has the exact rules.
+
+**Requests, Review the names found** shows what the checks found. Where they replace ordinary words, you can retire those finds and
+bring them back later.
+
+## When text has to wait
+
+Conversations and summaries go to an outside model or a connected app only while every privacy check passes. Requests, Privacy
+checks lists them:
+
+- at least 95% of 100 or more names in your own chats were caught, in a measurement of the last 30 days
+- the name-detection model and the extra check are on and work, and so does Presidio, unless you switched it off
+- your own model is on your network
+
+While one of them fails, requests wait and go on by themselves later. A connected app still gets scores, counts and dates, without
+quotes, summaries or topic names. It gets nothing at all while Presidio or the name-detection model is on and doesn't work. Just
+before anything goes, tealeaves looks again whether someone in it was forgotten or kept out.
+
+[The name-detection model](../guides/name-model.md) says how to measure, also with few chats.
+
+## Your own model
+
+On your own network it reads the real names, unless you choose stand-ins under Settings, Models. At any other address, or while
+tealeaves can't tell where it runs, it reads stand-ins. Two things are then different from an outside model: the extra check doesn't
+run, and no measurement or approval holds the text back. So a name that the app doesn't know is missed more easily.
+[When your own model is outside your network](own-model-outside.md) has the rest.
+
+## Known limits
+
+- **A name can be missed.** Most often it is one that the app doesn't know, written all in small letters, all in capitals, or in a
+    script without capitals, such as Chinese, Thai or Arabic.
+- **Some words stay as they are,** also where they are a stranger's name: ordinary English words, countries, days and months (April,
+    June and May), titles, and the app's own words such as Claude. Words that are mostly names, such as Grace and Will, are replaced
+    where they have a capital.
+- **Stand-ins hide who it is, not what happened.** A detailed story can still point to a person.
+- **No test shows it for your chats but one of your own.** The built-in test set has 20 invented lines, and all of its 26 names and
+    numbers were caught. `anonymiser-eval --archive` measures your own chats, and nothing leaves for that.
+
+## Patterns for a country
+
+The general patterns (emails, URLs, international phone numbers, street addresses, codes and dates) work anywhere. A country's own
+patterns, such as its ID numbers, are used only when you list it, because they would replace ordinary numbers elsewhere. Set
+`anonymiser.regions` in `config.yaml`, or `TEALEAVES__ANONYMISER__REGIONS` in `.env`, to a list of codes:
+
+| Code | Country | What it adds |
+|---|---|---|
+| `sg` | Singapore | Towns, each one always the same place stand-in however it is written; phone numbers, also with letters written onto them ("hp91234567"); NRIC and FIN; postal codes, also as "sg560123"; block and unit numbers |
+
+Other countries have none of their own yet. They are written in `app/tealeaves/privacy/anonymiser.py`, and adding one is a small
+change.
+
+**Next:** [what leaves your server](privacy.md), or [forgetting and deleting](forgetting.md).

@@ -107,7 +107,7 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 | `065_search_index.sql` | Nothing when it runs. What it adds takes the words of a message out of the new index of words when the message is deleted, edited or kept out |
 
 `069_forgotten_ids_key.sql` removes nothing. At the first start after it, the app replaces the hashes of the people you forgot with ones
-under a key ([privacy](privacy.md#forgetting-someone)).
+under a key ([why](forgetting.md#what-the-key-is-for)).
 
 ## MCP tools
 

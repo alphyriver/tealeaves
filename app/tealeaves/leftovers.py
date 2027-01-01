@@ -1,5 +1,5 @@
 """What can stay after a chat is deleted or a person is forgotten (#403), for the page that asks and for the message
-afterwards. The delete itself is in chats.delete and privacy/forget.py; docs/reference/privacy.md has the whole account.
+afterwards. The delete itself is in chats.delete and privacy/forget.py; docs/reference/forgetting.md has the whole account.
 
 Only what applies to this install is listed: a kind of copy is named once there is a sign that one was made here.
 Whether this chat or person is in it isn't recorded, so the page says that it can stay, not that it does.

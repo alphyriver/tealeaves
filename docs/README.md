@@ -61,14 +61,20 @@ and you can note what is still open. With a language model, it also writes summa
 | [Behind a reverse proxy](guides/reverse-proxy.md) | HTTPS with nginx, Caddy or Traefik, for the web app and the MCP server |
 | [Dashboards](guides/dashboards.md) | Grafana and VictoriaMetrics, in the stack or your own |
 | [The name-detection model](guides/name-model.md) | Training and measuring the model that finds names before anything leaves |
+| [Profile pictures in S3](guides/pictures-in-s3.md) | Keeping them in a bucket in place of the database |
 | [Troubleshooting](guides/troubleshooting.md) | What you see, why, and what to do |
 
 ## Privacy
 
 | Page | What it covers |
 |---|---|
-| [Privacy and anonymisation](reference/privacy.md) | A summary, every outside connection, what can leave the server and how, and what Forget and Delete remove |
+| [What leaves your server](reference/privacy.md) | Who can read your chats, what each costs and waits for, and every outside connection |
+| [Forgetting and deleting](reference/forgetting.md) | What goes when you forget a person, delete a chat or keep one out, and what can stay |
+| [How names are replaced](reference/how-names-are-replaced.md) | What is looked for before a text leaves, when nothing leaves, and what can be missed |
+| [What is kept on your server](reference/what-is-kept.md) | What is stored, how it is protected, and who can read it there |
 | [Threat model](reference/threat-model.md) | What tealeaves protects, from whom, what is left to you, replacing secrets |
+| [The name checks in detail](reference/name-checks.md) | Every rule by which names are found, and the measurement that has to pass |
+| [When your own model is outside your network](reference/own-model-outside.md) | What it reads then, and how to set up the model gateway |
 
 ## Reference
 

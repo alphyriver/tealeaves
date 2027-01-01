@@ -45,7 +45,7 @@ data before that, run the [demo](demo.md).
 - [Open it from other devices](../guides/reverse-proxy.md), behind an HTTPS reverse proxy: it listens on this machine only
 - [Sign in with your own provider](../guides/signing-in.md#single-sign-on)
 - [Chart the numbers in Grafana](../guides/dashboards.md)
-- [Keep profile pictures in S3](../reference/privacy.md#profile-pictures)
+- [Keep profile pictures in S3](../guides/pictures-in-s3.md)
 - [Keep the install in git](settings.md#keeping-the-install-in-git) and deploy it with a tool
 - [Change a setting](settings.md), or [a key or password](keys.md)
 

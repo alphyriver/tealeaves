@@ -1,6 +1,6 @@
 # Threat model
 
-What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md](privacy.md) lists what can leave the server; this page is about everyone who might try to get at the data. It holds for the released `docker-compose.yml` ([installing](../install/install.md)) and for `app/docker-compose.yml`, and was written for the 0.11.0 security review (#22).
+What tealeaves protects, from whom, how, and what it leaves to you. [What leaves your server](privacy.md) lists what can leave it; this page is about everyone who might try to get at the data. It holds for the released `docker-compose.yml` ([installing](../install/install.md)) and for `app/docker-compose.yml`, and was written for the 0.11.0 security review (#22).
 
 ## What there is to protect
 
@@ -72,13 +72,13 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 - **Off by default.** With `storage.photos` left at `database`, tealeaves never contacts S3.
 - **What the bucket holds.** Each picture encrypted with a key of its own, which stays in Postgres, under a random name. Someone who can read the bucket gets encrypted blobs, their sizes and times, and nothing that says whose they are.
 - **Keys.** Only the importer and the web app mount `s3_access_key` and `s3_secret_key`. Give that key access to this one bucket only.
-- **Deleting.** Deleting a picture's row destroys its key, so the object is unreadable at once; the object's deletion is queued and tried until S3 confirms it ([privacy.md](privacy.md)).
+- **Deleting.** Deleting a picture's row destroys its key, so the object is unreadable at once; the object's deletion is queued and tried until S3 confirms it ([more](../guides/pictures-in-s3.md)).
 
 ### The outside model
 
 - **Off by default.** Nothing goes to an outside model unless you route a job type to it or give a token the check tools.
 - **What goes out.** Payloads are pseudonymised, checked for names the app knows, and sent only while the privacy checks pass (#3). The first of each kind waits for your approval.
-- **Records.** The outbound log records each one by hash. [privacy.md](privacy.md) has the details.
+- **Records.** The outbound log records each one by hash, with its kind, size and time, and never the text.
 
 ### Container logs
 
