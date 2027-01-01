@@ -489,7 +489,7 @@ def test_a_read_only_account_sees_no_button(conn, load, monkeypatch):  # noqa: F
     from starlette.requests import Request
     load(YOURS)
     _older(conn)
-    monkeypatch.setattr(Request, "state", property(lambda self: SimpleNamespace(account=SimpleNamespace(access="user", name="Kim", id=2))), raising=False)
+    monkeypatch.setattr(Request, "state", property(lambda self: SimpleNamespace(account={"access": "user", "name": "Kim", "id": 2})), raising=False)
     for path in (f"/settings/account/not-me/{_handle(conn, 'user11')[0]}", "/settings/account"):
         page = _web().get(path).text
         assert "from before tealeaves 0.14.0" in page and "who-sent\"" not in page.replace('data-key="who-sent"', ""), path
