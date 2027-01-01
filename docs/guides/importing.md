@@ -96,13 +96,20 @@ before anything does:
 - Its messages go back to whoever sent them, and so does your one-to-one chat with them.
 - The chats of that account stay on the Chats page as "Not yours", and nothing counts or reads them.
 - If you are in a group of theirs too, your own copy may not be here whole, as theirs counted instead. The page names such groups.
-    Upload your newest export again afterwards, and yours is.
-- Summaries and figures that were made with them as you are made again. Answers on Ask that read those conversations are deleted.
+    Upload your newest export again afterwards, or pull from Telegram, and yours is.
+- Figures that were made with them as you are counted again. Summaries of those conversations are deleted, and the chats that count
+    with people you track get new ones. Answers on Ask that read those conversations are deleted,
+    and so are requests made from them, also those you decided already.
+- If you had kept them out before they became you, they are kept out again. Where nothing was noted, as in an older version, the page
+    tells you to keep them out again on their page.
 - No later export makes them you by itself. One of another kind can still ask once, as an HTML export knows them by name and a
     JSON export by their Telegram id. If you were wrong, the same list has the way back.
 
-What you had added to a contact before they became you, such as notes and a tag, doesn't come back, nor whether
-you kept them out.
+With many messages it can take a few minutes. tealeaves goes on working meanwhile, and the change is made whole or not at all.
+
+What you had added to a contact before they became you, such as notes and a tag, doesn't come back. Life events and follow-ups saved
+with them stay, so look whether a follow-up's next step is still yours. A nickname that came with them stays one of yours, as nothing
+says whose it was. It also stays when you forget that person later.
 
 An account you signed in with, or one that is in your settings, has to be taken out there first. When you sign in or add your
 Telegram user id after an export was read, tealeaves asks by itself about a sender it had taken for you before.

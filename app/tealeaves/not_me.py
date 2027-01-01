@@ -15,13 +15,13 @@ import hashlib
 import json
 import logging
 
-from . import ask, chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, photos
+from . import ask, chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, photos
 from .importers.telegram_html import title_hash
 from .privacy import outbound, own_names
 
 log = logging.getLogger(__name__)
 
-BUSY = "An import is storing a long chat right now, so nothing was changed. Try again in a few minutes."
+BUSY = "tealeaves is busy with an import or another change. Look again in a few minutes."
 SIGNED_IN, SETTING, NAME = "signed in", "setting", "name"  # why one can't be taken back here
 
 
@@ -55,7 +55,7 @@ def _strength(how: str | None) -> int:
 
 
 def _called(conn, uid: str) -> str:
-    name = own_names.of_account(conn, uid) or _guessed(conn, uid) or _signed_in_as(conn, uid)
+    name = next(iter(_named(conn, uid)), None) or _signed_in_as(conn, uid)
     number = uid.removeprefix("user") if uid.startswith("user") else None
     return f"{name} (Telegram id {number})" if name and number else name or f"Telegram id {number}"
 
@@ -71,11 +71,15 @@ def _all_called(conn, uids: list[str]) -> list[str]:
     return [n for n in out if not any(o.startswith(f"{n} (Telegram id ") for o in out)]
 
 
-def _guessed(conn, uid: str) -> str | None:
-    """What the import that took this sender as you called them."""
-    row = conn.execute("""SELECT report->'owner_guess'->>'name' FROM imports WHERE report->'owner_guess'->>'id' = %s
-                            AND report->'owner_guess'->>'name' IS NOT NULL ORDER BY id DESC LIMIT 1""", (uid,)).fetchone()
-    return row and row[0]
+def _guesses(conn, uid: str) -> list[str]:
+    """What the imports that took this sender as you called them, the newest first."""
+    return [r[0] for r in conn.execute("""SELECT report->'owner_guess'->>'name' FROM imports WHERE report->'owner_guess'->>'id' = %s
+                                            AND report->'owner_guess'->>'name' IS NOT NULL ORDER BY id DESC""", (uid,))]
+
+
+def _named(conn, uid: str) -> list[str]:
+    """Every name that an export gives this account or name of yours, the one it is called by first."""
+    return [n for n in (own_names.of_account(conn, uid), *_guesses(conn, uid)) if n]
 
 
 def _known_from(conn, c: cfg.Config, uid: str) -> str | None:
@@ -115,7 +119,7 @@ def in_doubt(conn, c: cfg.Config) -> list[dict]:
 def _all_names(conn, handles: list[tuple[int, str]]) -> set[str]:
     """What these are called, in small letters."""
     ids = [uid for _, uid in handles]
-    return {own_accounts.folded(n) for n in (*(x for uid in ids for x in (own_names.of_account(conn, uid), _guessed(conn, uid))), *(r[0] for r in conn.execute(
+    return {own_accounts.folded(n) for n in (*(x for uid in ids for x in _named(conn, uid)), *(r[0] for r in conn.execute(
         """SELECT value FROM own_names WHERE kind = 'name' AND 'user' || abs(user_id) = ANY(%(i)s)
            UNION SELECT display_name FROM telegram_account WHERE id = 1 AND 'user' || user_id = ANY(%(i)s)""", {"i": ids}))) if n}
 
@@ -248,7 +252,8 @@ def _direct_ids(uid: str) -> list[str]:
 
 def _names(conn, c: cfg.Config, handles: list[tuple[int, str]]) -> tuple[str, list[str]]:
     """(what they are called here from now on, their other names)."""
-    found = [n for _, uid in handles if (n := own_names.of_account(conn, uid) or _guessed(conn, uid))]
+    named = [_named(conn, uid) for _, uid in handles]
+    found = [n[0] for n in named if n] + [x for n in named for x in n[1:]]
     found += [r[0] for r in conn.execute(
         "SELECT value FROM own_names WHERE kind = 'name' AND 'user' || user_id = ANY(%s) ORDER BY kept_at DESC, value", ([u for _, u in handles],))]
     found += [r[0] for r in conn.execute(  # what you call them, where nothing else has a name
@@ -278,7 +283,8 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
         "SELECT id, title, kind, skipped_reason IS NULL FROM chats ch WHERE id = ANY(%s) AND deleted_at IS NULL", (at["chats"],))}
     readings, people = _read_by(conn, at)
     stop, back = [i for i in at["own"] if i in titles and titles[i][2]], _stood_back(conn, at, handles, me)[0]
-    counting = [i for i in at["chats"] if i in titles and i not in at["own"] and (titles[i][2] or i in back)]
+    joined, kept_out = conn.execute("SELECT bool_or(came_with IS NOT NULL), CASE WHEN bool_or(kept_out) THEN true WHEN bool_or(kept_out IS NULL) THEN NULL ELSE false END "
+                                    "FROM handles WHERE id = ANY(%s)", ([h for h, _ in handles],)).fetchone()
     again = {r[0] for r in conn.execute("""SELECT p.display_name FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id
                                            WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.id = ANY(%s)""", (stop,))}
     stays = [n for n in conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
@@ -289,6 +295,7 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
         """SELECT title FROM chats ch WHERE id = ANY(%(w)s) AND kind = 'group' AND account IS NULL AND skipped_reason IS NULL AND NOT EXISTS (
               SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND m.sender_person_id = %(me)s AND NOT coalesce(m.sent_as = ANY(%(h)s), false))
             ORDER BY title, id""", {"w": list(at["wrote"]), "me": me, "h": [h for h, _ in handles]})]
+    counting = [i for i in at["chats"] if i in titles and i not in at["own"] and (titles[i][2] or i in back)]
     # And chats of two that go on counting, as messages in them are from nobody knows which account
     unsure = [titles[i][0] for i in counting if i not in at["with"] and titles[i][1] in ("direct", "bot") and not conn.execute(
         "SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = %s AND sender_person_id = %s AND sent_as IS NOT NULL AND NOT sent_as = ANY(%s))",
@@ -302,19 +309,20 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
         return conn.execute(f"SELECT count(*) FROM {sql}", p).fetchone()[0]
 
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
-            "maybe": maybe, "unsure": unsure, "silent": silent, "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
+            "maybe": maybe, "unsure": unsure, "silent": silent, "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in titles and (titles[i][2] or i in back) for i in at["with"]),
             "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
-            "left_out": _left_out(conn, stop, handles, me), "again": bool(counting),
+            "left_out": _left_out(conn, stop, handles, me),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
             "profile": any(kind == "self_profile" for kind in readings.values()), "you_stay": count("handles WHERE person_id = %(me)s AND NOT id = ANY(%(h)s)") > 0,
+            "summaries": count("findings WHERE kind = 'summary' AND superseded_by IS NULL AND session_id = ANY(%(s)s)"),
             "questions": count("questions WHERE read_session_ids && %(s)s::bigint[]"),
             "checks": count("check_items WHERE session_id = ANY(%(s)s) OR finding_id = ANY(%(f)s)"),
-            "requests": count("outbound_pending WHERE status = 'pending' AND session_ids && %(s)s::bigint[]"),
+            "requests": outbound.made_from(conn, [], at["sessions"]),
             "follow_ups": count("follow_ups WHERE chat_id = ANY(%(stop)s) AND state IN ('kept', 'snoozed')"),
             "kept": count("""follow_ups u WHERE u.state IN ('kept', 'snoozed') AND NOT u.chat_id = ANY(%(stop)s) AND EXISTS (
                              SELECT 1 FROM follow_up_messages l JOIN messages m ON m.id = l.message_id WHERE l.follow_up_id = u.id AND l.role = 'source' AND """ + _THEIRS + ")"),
             "picture": person is None and _picture(conn, handles, me), "signed_in": count("telegram_account WHERE id = 1 AND user_id IS NOT NULL") > 0, "nicknames": stays,
-            "joined": conn.execute("SELECT bool_or(came_with IS NOT NULL) FROM handles WHERE id = ANY(%(h)s)", p).fetchone()[0],
+            "joined": joined, "kept_out": kept_out,
             "unknown": count("messages WHERE sender_person_id = %(me)s AND sent_as IS NULL")}
     return out | goes | {"shown": hashlib.sha256(json.dumps([out["called"], goes, at["chats"]]).encode()).hexdigest()[:32]}
 
@@ -329,7 +337,7 @@ def _leaves(conn, c: cfg.Config, handles, me: int) -> set[str]:
     name, others = _names(conn, c, handles)
     rest = {own_accounts.folded(n) for (uid,) in conn.execute(
         "SELECT platform_user_id FROM handles WHERE person_id = %s AND platform = 'telegram' AND NOT id = ANY(%s)",
-        (me, [h for h, _ in handles])) for n in (own_names.of_account(conn, uid), _guessed(conn, uid)) if n}
+        (me, [h for h, _ in handles])) for n in _named(conn, uid)}
     rest |= {own_accounts.folded(n) for n in (*(c.get("me.names") or []), c.get("me.display_name")) if n}
     return {n for n in (name, *others) if own_accounts.folded(n) not in rest}
 
@@ -390,7 +398,7 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     back, stay_out = _stood_back(conn, at, handles, me)
     if q["left_out"]:  # the same files can be uploaded again, for your copy
         conn.execute("UPDATE imports SET file_hash = NULL WHERE file_hash IS NOT NULL")
-    conn.execute("UPDATE handles SET person_id = %(them)s, yours = 'no', came_with = NULL WHERE id = ANY(%(h)s)", p)
+    conn.execute("UPDATE handles SET person_id = %(them)s, yours = 'no', came_with = NULL, kept_out = false WHERE id = ANY(%(h)s)", p)
     conn.execute("UPDATE chats SET counterpart_person_id = %s, kind = 'direct' WHERE id = ANY(%s)", (them, at["with"]))
     # One that has yours too is as one from before, which two accounts were mixed in: it counts as long as anything is left in it
     conn.execute("""UPDATE chats ch SET pulled_to = CASE WHEN shared_numbers THEN 0 END, mixed = NOT shared_numbers, account = CASE WHEN shared_numbers THEN (
@@ -420,5 +428,7 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     if again:
         jobs.enqueue(conn, "post_import", {"chat_ids": again, "reason": "not_me"}, priority=35)
         chats.requeue(conn, again, classify=bool(counts))
+    if q["kept_out"]:
+        people_actions.act(conn, "exclude", [them])
     log.info("an account that counted as yours is person %s: %s messages in %s chats", them, moved, len(at["wrote"]))
     return {"person": them, "name": q["name"], "messages": moved}

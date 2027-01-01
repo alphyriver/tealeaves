@@ -154,7 +154,7 @@ def as_from_nothing(conn) -> None:
     held = "SELECT session_id, first_message_id, last_message_id, message_count, started_at, ended_at, words::text FROM passages ORDER BY 1, 2, 3"
     counts = "SELECT word, passages FROM search_words ORDER BY word"
     before = conn.execute(held).fetchall(), conn.execute(counts).fetchall()
-    conn.execute("TRUNCATE passages, passage_sessions, search_words, search_words_due")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words, search_words_due")
     conn.commit()
     complete(conn)
     assert (conn.execute(held).fetchall(), conn.execute(counts).fetchall()) == before
@@ -1083,7 +1083,7 @@ def test_the_worker_indexes_after_an_import_and_after_a_restore(archive, conn, m
     si.queue_due(conn)
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'index_passages'").fetchone()[0] == 1  # it is all there
     # a backup has the tables, their indexes and the finished jobs, but not the rows
-    conn.execute("TRUNCATE passages, passage_sessions, search_words")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words")
     si.queue_due(conn)
     conn.commit()
     worker.loop("cpu", stop, once=True)
@@ -1095,7 +1095,7 @@ def test_the_worker_indexes_after_an_import_and_after_a_restore(archive, conn, m
 @needs_db
 def test_a_large_fill_makes_the_large_indexes_last(archive, conn, monkeypatch):
     complete(conn)
-    conn.execute("TRUNCATE passages, passage_sessions, search_words")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words")
     conn.commit()
     monkeypatch.setattr(si, "MANY", 1)
     there, real = [], si._part
@@ -1107,7 +1107,7 @@ def test_a_large_fill_makes_the_large_indexes_last(archive, conn, monkeypatch):
     conn.commit()
     complete(conn)  # a search goes on with the passages that are there
     assert there == [0, 2]
-    conn.execute("TRUNCATE passages, passage_sessions")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions")
     conn.execute("DELETE FROM search_words")
     conn.commit()
     with db.connect() as reader:
@@ -1294,4 +1294,4 @@ def test_connected_apps_and_dashboards_have_no_way_to_the_index():
     app = Path(si.__file__).resolve().parents[1]
     for f in [*(app / "tealeaves" / "mcp_server").glob("*.py"), *(app / "grafana").rglob("*.json"), *(app / "tealeaves" / "notebooks").glob("*.py")]:
         text = f.read_text()
-        assert not any(t in text for t in ("search_index", "passages", "search_words", "passage_sessions")), f.name
+        assert not any(t in text for t in ("search_index", "passages", "search_words", "passage_sessions", "passage_vectors")), f.name

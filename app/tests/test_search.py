@@ -700,7 +700,7 @@ def test_the_demo_can_be_searched(seeded, conn, monkeypatch, tmp_path):
 
 def test_a_demo_from_before_the_index_makes_it_at_its_start(seeded, conn, monkeypatch):
     from tealeaves import __main__ as cli, keys
-    conn.execute("TRUNCATE passages, passage_sessions, search_words, search_words_due")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words, search_words_due")
     conn.commit()
     monkeypatch.setattr(keys, "main", lambda *a, **kw: 0)
     cli.cmd_demo(None)

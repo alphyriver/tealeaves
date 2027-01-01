@@ -57,7 +57,8 @@ def take_back(handle: int, shown: str = Form("")):
     if done is None:
         return _to(LIST, "yours")
     n = done["messages"]
-    return _to(LIST, msg=f"{done['name']} is someone else again, with {n:,} message{'s' if n != 1 else ''}. "
+    # Without their name, which would stay in the browser's history
+    return _to(LIST, msg=f"They are someone else again, with {n:,} message{'s' if n != 1 else ''}. "
                          + readiness.figures("The figures are being counted again."))
 
 

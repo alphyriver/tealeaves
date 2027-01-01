@@ -164,7 +164,7 @@ def test_the_page_says_which_older_chats_go_on_counting(conn, load, done):  # no
     done(_full(ROBIN, newest, _chat(OLD_SAM, [OLD_SAM] * 2)))
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     _back(conn, "user33")
-    assert "The chat with Ari Stone, as nothing says who sent some of the messages" in page
+    assert "The chat with Ari Stone. Isn't it yours? Delete it on the Chats page." in page
     assert "1 older chat in which only the other side wrote. Delete" in page
 
 
@@ -256,7 +256,7 @@ def test_a_group_goes_on_counting_as_nothing_tells_whether_you_are_in_it(conn, l
     before = _all(conn)
     done(theirs)
     assert _all(conn) == before
-    assert "The group Quill Club. If you aren't in it" in _text(f"/settings/account/not-me/{_handle(conn, uid)[0]}")
+    assert "The group Quill Club. Not in it? Keep it out on the Chats page." in _text(f"/settings/account/not-me/{_handle(conn, uid)[0]}")
     _back(conn, uid)
     counts = "SELECT count(*) FROM chats WHERE title = 'Quill Club' AND skipped_reason IS NULL"
     assert _one(conn, counts) == 1

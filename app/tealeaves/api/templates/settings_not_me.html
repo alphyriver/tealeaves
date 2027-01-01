@@ -19,31 +19,36 @@
 {% if q.with %}<li>{{ 'Your one-to-one chat' if q.with == 1 else 'Your one-to-one chats' }} with {{ q.name }} {{ 'is' if q.with == 1 else 'are' }} with them again.</li>{% endif %}
 {% if q.stop %}<li>{{ q.name }}'s own {{ 'chat' if q.stop|length == 1 else 'chats' }} ({{ both(q.stop) }}) {{ 'stops' if q.stop|length == 1 else 'stop' }} counting. {{ 'It stays' if q.stop|length == 1 else 'They stay' }} on the Chats page as not yours.</li>{% endif %}
 {% if q.back %}<li>The chat{{ 's' if q.back|length != 1 }} {{ both(q.back) }} {{ 'counts' if q.back|length == 1 else 'count' }} from now on.</li>{% endif %}
-{% if q.left_out %}<li>In {{ both(q.left_out) }} too? Upload your newest export again afterwards, or pull from Telegram, as your copy isn't here whole.</li>{% endif %}
+{% if q.left_out %}<li>In {{ both(q.left_out) }} too? Upload your newest export again afterwards.</li>{% endif %}
+{% if q.kept_out %}<li>{{ q.name }} is kept out again.</li>{% elif q.kept_out is none %}<li>Kept out before? Keep them out again on their page.</li>{% endif %}
 {% if q.follow_ups %}<li>{{ n(q.follow_ups, 'follow-up') }} that you kept from {{ q.name }}'s chats {{ "isn't" if q.follow_ups == 1 else "aren't" }} listed any more.</li>{% endif %}
-<li>{% if q.again %}These summaries are written again, and the figures counted again.{% if q.people or q.profile and q.you_stay %} So {{ 'are' if q.people else 'is' }} {% if q.people %}the topics, suggested follow-ups and readings of {{ both(q.people) }}{% endif %}{{ ' and ' if q.people and q.profile and q.you_stay }}{% if q.profile and q.you_stay %}your own profile{% endif %}.{% endif %}
-{%- else %}The figures are counted again{% if q.profile and q.you_stay %}, and your own profile is written again{% endif %}.{% endif %}</li>
+<li>The figures are counted again.</li>
+{% if q.people %}<li>Topics, suggested follow-ups and readings of {{ both(q.people) }} are made again.</li>{% endif %}
+{% if q.profile and q.you_stay %}<li>Your own profile is written again.</li>{% endif %}
 </ul>
-{% if q.people_gone or q.profile and not q.you_stay or q.questions or q.checks or q.requests or q.picture %}<h2>What is deleted</h2>
+{% if q.summaries or q.people_gone or q.profile and not q.you_stay or q.questions or q.checks or q.requests[0] or q.requests[1] or q.picture %}<h2>What is deleted</h2>
 <ul class="prose" data-key="goes">
+{% if q.summaries %}<li>{{ '{:,}'.format(q.summaries) }} {{ 'summary' if q.summaries == 1 else 'summaries' }}. For people you track, chats that count get new ones.</li>{% endif %}
 {% if q.people_gone %}<li>The topics, suggested follow-ups and readings of {{ both(q.people_gone) }}.</li>{% endif %}
 {% if q.profile and not q.you_stay %}<li>Your own profile, until tealeaves knows you.</li>{% endif %}
 {% if q.questions %}<li>{{ n(q.questions, 'question') }} on Ask, with {{ 'its answer, which' if q.questions == 1 else 'their answers, which' }} read these conversations.</li>{% endif %}
 {% if q.checks %}<li>{{ '{:,}'.format(q.checks) }} {{ 'answer or open question' if q.checks == 1 else 'answers or open questions' }} in Checks about these conversations.</li>{% endif %}
-{% if q.requests %}<li>{{ n(q.requests, 'request') }} waiting for your approval, made from these conversations.</li>{% endif %}
+{% if q.requests[0] %}<li>{{ n(q.requests[0], 'request') }} waiting for your approval.</li>{% endif %}
+{% if q.requests[1] %}<li>{{ n(q.requests[1], 'request') }} that you decided.</li>{% endif %}
 {% if q.picture %}<li>The picture kept as yours.{% if q.signed_in %} The next Telegram pull brings yours back.{% endif %}</li>{% endif %}
 </ul>{% endif %}
 {% if q.joined or q.kept or q.nicknames or q.unknown or q.maybe or q.unsure or q.silent %}<h2>What stays as it is</h2>
 <ul class="prose" data-key="stays">
-{% if q.unsure %}<li>The chat{{ 's' if q.unsure|length != 1 }} with {{ both(q.unsure) }}, as nothing says who sent some of the messages. If {{ "it isn't" if q.unsure|length == 1 else "they aren't" }} yours, delete {{ 'it' if q.unsure|length == 1 else 'them' }} on the Chats page afterwards.</li>{% endif %}
-{% if q.silent %}<li>{{ n(q.silent, 'older chat') }} in which only the other side wrote. Delete what isn't yours on the Chats page.</li>{% endif %}
-{% if q.maybe %}<li>The group{{ 's' if q.maybe|length != 1 }} {{ both(q.maybe) }}. If you aren't in {{ 'it' if q.maybe|length == 1 else 'them' }}, keep {{ 'it' if q.maybe|length == 1 else 'them' }} out on the Chats page afterwards.</li>{% endif %}
-{% if q.joined %}<li>Life events that became yours stay yours. Notes, a tag and tracking that {{ q.name }} had before don't come back, nor whether you kept them out.</li>{% endif %}
-{% if q.kept %}<li>{{ n(q.kept, 'follow-up') }} that you kept from messages of {{ q.name }}. Look whether the next step is still yours.</li>{% endif %}
+{% if q.unsure %}<li>{{ 'The chat' if q.unsure|length == 1 else 'The chats' }} with {{ both(q.unsure) }}. {{ "Isn't it" if q.unsure|length == 1 else "Aren't they" }} yours? Delete {{ 'it' if q.unsure|length == 1 else 'them' }} on the Chats page.</li>{% endif %}
+{% if q.silent %}<li>{{ n(q.silent, 'older chat') }} in which only the other side wrote. Delete what isn't yours.</li>{% endif %}
+{% if q.maybe %}<li>{{ 'The group' if q.maybe|length == 1 else 'The groups' }} {{ both(q.maybe) }}. Not in {{ 'it' if q.maybe|length == 1 else 'them' }}? Keep {{ 'it' if q.maybe|length == 1 else 'them' }} out on the Chats page.</li>{% endif %}
+{% if q.joined %}<li>Life events that became yours.</li>
+<li>Notes, a tag and tracking from before don't come back.</li>{% endif %}
+{% if q.kept %}<li>{{ n(q.kept, 'follow-up') }} from messages of {{ q.name }}. Is the next step still yours?</li>{% endif %}
 {% if q.nicknames %}<li>Your nicknames {{ both(q.nicknames) }}.</li>{% endif %}
-{% if q.unknown %}<li>{{ n(q.unknown, 'message') }} of yours from before tealeaves 0.14.0, as nothing says yet which account sent {{ 'it' if q.unknown == 1 else 'them' }}.</li>{% endif %}
+{% if q.unknown %}<li>{{ n(q.unknown, 'message') }} from before 0.14.0, as nothing says yet which account sent {{ 'it' if q.unknown == 1 else 'them' }}.</li>{% endif %}
 </ul>{% endif %}
-<p class="prose">You can say yes again later, under Settings, Account.</p>
+<p class="prose">This can take a few minutes. You can say yes again later, under Settings, Account.</p>
 {% if can_edit %}<form method="post" action="/settings/account/not-me/{{ q.id }}" data-once><input type="hidden" name="shown" value="{{ q.shown }}">
 <button class="danger">This isn't me</button> <a href="/settings/account#yours">Cancel</a></form>{% endif %}
 {% endif %}
