@@ -351,7 +351,7 @@ def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_th
     assert "age-keygen -o" not in docs
     # The image takes whatever age its Debian has, so a version here goes stale (#586)
     assert not re.search(r"Debian 1\d|\b1\.[12]\.\d", docs)
-    assert "docker compose exec -T backup cat /backups/daily/" in docs.split("## Restoring")[1].split("\n## ")[0]
+    assert "docker compose exec -T backup cat /backups/daily/" in (APP.parent / "docs" / "guides" / "restoring.md").read_text()
 
 
 def test_make_secrets_prepares_the_key_file_and_the_folder():
@@ -365,7 +365,7 @@ def test_the_drill_runs_in_ci_and_the_backups_folder_is_never_committed():
     assert "run: bash tools/check_backup.sh" in ci
     subprocess.run(["bash", "-n", str(APP / "tools" / "check_backup.sh")], check=True)
     assert "**/backups/" in (REPO / ".gitignore").read_text()
-    assert "tools/check_backup.sh" in (REPO / "docs" / "guides" / "backups.md").read_text()
+    assert "bash tools/check_backup.sh" in (REPO / "docs" / "developer" / "development.md").read_text()
 
 
 def _granted_roles() -> set[str]:
@@ -392,7 +392,7 @@ def test_a_new_server_gets_every_role_the_database_grants_to():
     dockerfile = (APP / "postgres" / "Dockerfile").read_text()
     assert "COPY roles.sql /docker-entrypoint-initdb.d/00-tealeaves-roles.sql" in dockerfile
     assert "COPY roles.sql /usr/local/share/tealeaves/roles.sql" in dockerfile
-    docs = (REPO / "docs" / "guides" / "backups.md").read_text()
+    docs = (REPO / "docs" / "guides" / "restoring.md").read_text()
     assert "-f /usr/local/share/tealeaves/roles.sql" in docs
     assert "start the postgres service once, so the database and the `grafana_ro` role exist" not in docs
 

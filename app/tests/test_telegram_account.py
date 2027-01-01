@@ -26,6 +26,9 @@ class MemoryStore:
     def save(self, **fields):
         self.row.update(fields)
 
+    def keep_name(self):
+        pass
+
 
 # Telethon's errors are matched by class name, so the fakes only need the right names.
 class SessionPasswordNeededError(Exception):

@@ -1,7 +1,7 @@
 # Signing in
 
-Every page needs a session. Only the sign-in page, the static files and the health check are open. You can sign in with
-the built-in admin, with single sign-on, or keep both.
+How to sign in with the built-in admin or with your own sign-in provider, and how to get back in when nobody can. You can keep
+both ways. Every page needs a sign-in: only the sign-in page, the static files and the health check are open.
 
 ## The built-in admin
 
@@ -85,3 +85,5 @@ The Telegram login has a limit of its own in 15 minutes: three phone numbers, si
 eight codes or two-step passwords. The MCP server lets one address present 20 wrong or missing tokens in 15 minutes.
 
 What else guards the pages is in the [threat model](../reference/threat-model.md#the-web-app-port-8080).
+
+**Next:** [put tealeaves behind a reverse proxy](reverse-proxy.md) to open it from other devices.

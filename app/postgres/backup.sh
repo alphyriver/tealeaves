@@ -13,7 +13,8 @@
 # the daily file, so it costs no extra writes. Two backups never run at once (a lock in BACKUP_DIR), and a run that
 # was stopped halfway leaves a .part file that the next run deletes. The newest BACKUP_KEEP_DAILY daily and
 # BACKUP_KEEP_WEEKLY weekly files are kept and older ones deleted. Each backup is a row in the backups table (start,
-# end, size, or why it failed) for the Status page. docs/guides/backups.md says how to make the key and how to restore.
+# end, size, or why it failed) for the Status page. docs/guides/backups.md says how to make the key,
+# and docs/guides/restoring.md how to restore.
 set -Eeuo pipefail
 
 BACKUP_DIR=${BACKUP_DIR:-/backups}
