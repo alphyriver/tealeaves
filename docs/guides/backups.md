@@ -93,32 +93,28 @@ you last tried a restore; after six months the page says how long ago that was.
 
 ## Keeping the keys
 
-Keep these somewhere other than the server and its backups, such as in a password manager or a secret store.
+Three keys are kept away from the backups, each in its own place. Someone who has a backup and the backup key can read the names
+and messages in it, so guard the backup key most.
 
-| Secret | Keep a copy? | If it is lost |
-| --- | --- | --- |
-| **Can't be made again** | | |
-| The private key that opens the backups | Yes, two copies, one of them where you can reach it without the server | No backup made so far can be opened |
-| `pseudonym.key` | Yes | The stand-ins made so far can't be turned back into names, and nothing goes to the reviewing model or a connected app while saved finds can't be read. If you forgot anyone, nothing is imported and nothing is sent, as nobody you forgot can be recognised, until you [go on without it](../reference/threat-model.md#when-pseudonymkey-is-gone-for-good) |
-| **Saves setting up again** | | |
-| `session.key` | If you like | Log in to Telegram again, and enter a single sign-on secret that you typed in Settings again |
-| `mcp_token`, where an install from before 0.13.0 uses it | If you like | Apps that use it can't connect. Give each a token of its own on the Apps page |
-| Keys from other services, such as `OIDC_CLIENT_SECRET`, `OUTSIDE_MODEL_API_KEY`, `TELEGRAM_API_HASH` and the S3 keys | If you like | Get a new one from the service |
-| **No copy needed** | | |
-| `ADMIN_PASSWORD` | No, but you sign in with it | Set another in `.env` |
-| `POSTGRES_PASSWORD`, `GRAFANA_DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `LITELLM_MASTER_KEY` | No | A new install makes its own. Keep the Grafana ones only if a Grafana of yours should go on using them |
+**The backup key** is the age private key from [Setting it up](#setting-it-up). It is never on the server, so a backup can be
+written there but not read there. Keep two copies, for example in your password manager and on paper or a USB stick in a
+drawer. If you lose it, the backups made so far can't be read: make a new key pair, set the new public key as above, and take a
+backup now. If someone else may have a copy of it, do the same and delete the old backup files.
 
-Someone who has a backup and the private key can read the names and messages in it, so guard that key most. It is never on the
-server, so a backup can be written there but not read there. Your secret store may run on the same server: then the copy
-in it is lost with the server, so keep the other one elsewhere, for example on paper or a USB stick in a drawer.
+**`pseudonym.key`** encrypts the table that links each pseudonym to the name it stands for. tealeaves makes it on the first
+start and never changes it, so one copy is enough:
 
-**To copy `pseudonym.key` and `session.key`,** once, as tealeaves makes them on the first start and never changes them:
+- with `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/pseudonym.key`
+- with `app/docker-compose.yml`: it is the file `secrets/pseudonym.key`
 
-- with `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/pseudonym.key`, and the same with `session.key`
-- with `app/docker-compose.yml`: they are the files `secrets/pseudonym.key` and `secrets/session.key`
+People's names and messages in a restored database read as before without it. But the stand-ins made so far can't be turned
+back into names, and nothing goes to the reviewing model or a connected app while saved name finds can't be read. If you ever
+forgot anyone, nothing is imported and nothing is sent, as nobody you forgot can be recognised, until you
+[go on without it](../reference/threat-model.md#when-pseudonymkey-is-gone-for-good).
 
-**If the private key is lost,** make a new key pair, set the new public key as above, and take a backup now. If someone else may
-have a copy of it, do the same and delete the old backup files.
+**`session.key`** encrypts the Telegram login and the single sign-on client secret saved on the Settings page. Copy it once, the
+same way as `pseudonym.key`. If you lose it, nothing in the chats is lost: sign in to Telegram again on the Import page, and
+enter the client secret again in Settings.
 
 [On a new server](restoring.md#on-a-new-server) says where the copies go.
 
@@ -131,8 +127,8 @@ Decrypt the backup on the computer that has the private key, and restore it with
 ## How it works
 
 The service runs `pg_dump` from the same Postgres image as the server, so the versions match, and encrypts the dump with age to
-your public key as it is written. The index of the words in your messages is left out and made again after a restore. A dump
-you make with `pg_dump` yourself has it, unless you leave it out too.
+your public key as it is written. The index of the words in your messages is left out and made again after a restore.
+Each account's recent searches are left out too. A dump you make with `pg_dump` yourself has both, unless you leave them out.
 
 It runs as the image's `postgres` user (uid 999), not root, and reads only two secrets: `postgres_password` and
 `backup_age_recipient`. It can't read `pseudonym.key` or `session.key`. Two backups never run at once, and a backup stopped
