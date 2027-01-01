@@ -123,6 +123,7 @@ def test_the_answers_to_connected_apps(conn, archive, model, monkeypatch, reques
     monkeypatch.setattr(test_every_check, "TEXT", SAID)
     _person(conn, "Wei Sun")
     who = request.getfixturevalue("everywhere")
+    test_every_check._prepared(conn)
     for tool, args in ((server.person_profile, (who,)), (server.self_profile, ()), (server.open_loops, ()),
                        (server.summaries, ()), (server.topics, ()), (server.life_events, ()), (server.search, ("tea",))):
         out = tool(*args)

@@ -76,7 +76,7 @@ def _rate(conn, bid, rating):
     for iid, sid in conn.execute("SELECT id, session_id FROM check_items WHERE batch_id = %s ORDER BY position",
                                  (bid,)).fetchall():
         me, them = rating(sid)
-        checks.record_reviewer(conn, bid, iid, {"politeness_me": me, "politeness_them": them}, "reviewer-test",
+        checks.record_reviewer(conn, bid, iid, {"politeness_me": me, "politeness_them": them}, "example-reviewer-1",
                              "check_politeness.v1", None)
 
 
@@ -212,5 +212,5 @@ def test_the_checks_page_shows_each_sides_agreement(conn, keys):
         "The reviewing model's ratings against the politeness word list" in page
     assert ">Your messages</td>" in page and "<td>Similar ranking</td>" in page
     assert ">Their messages</td>" in page and "No figure: the scores do not vary" in page  # all a 3
-    assert "Rated by the reviewing model through the MCP server (reviewer-test" in page
+    assert "Rated by the reviewing model through the MCP server (example-reviewer-1" in page
     assert "Danescu-Niculescu-Mizil" in page and "6 of 6 conversations rated" in page

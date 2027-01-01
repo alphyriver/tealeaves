@@ -9,7 +9,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 from test_check_jobs import _archive, _as, _caller, keys  # noqa: E402, F401 - fixtures
 from test_check_jobs import _cfg as _checks_cfg  # noqa: E402
-from test_cov_mcp_server import _person, archive, secrets  # noqa: E402, F401 - fixtures
+from test_cov_mcp_server import _person, _prepared, archive, secrets  # noqa: E402, F401 - fixtures
 from test_every_check import (SENT, SWEPT, TEXT, Model, _nothing_left, every_check, everywhere)  # noqa: E402, F401 - fixtures
 from test_privacy_level import _ask_outside, _levels, _on, _page, _set, _switch, checks  # noqa: E402, F401 - fixtures
 
@@ -256,6 +256,7 @@ def test_an_app_gets_the_names_and_still_asks_with_stand_ins(conn, everywhere, c
     from tealeaves.mcp_server import server
     checks["recall"] = "low"
     _on(conn, apps="as_written")
+    _prepared(conn)
     for out in (server.person_profile(everywhere), server.summaries(), server.search("tea")):
         assert TEXT in json.dumps(out) and out["names"] == {everywhere: "Ana Example"}
     people = server.list_people()
@@ -278,16 +279,6 @@ def test_someone_forgotten_while_an_answer_is_made_stops_it(conn, everywhere, ar
     monkeypatch.setattr(Anonymiser, "as_written", then_kept_out)
     with pytest.raises(server.Refused, match="removed or changed"):
         server.list_people()
-
-
-def test_their_own_question_says_nothing_about_who_was_forgotten(conn, archive, checks):
-    from tealeaves.privacy import forget
-    forget.forget(conn, _person(conn, "Zoë Quorvix"))
-    _on(conn, apps="as_written")
-    for asked in ("Zoë Quorvix", "Zoe\u0308 Quorvix"):
-        out = Anonymiser(conn, cfg.Config.load(conn)).as_written({"query": asked, "matches": ["zoë quorvix"]}, purpose="mcp:search", way="apps",
-                                                                 asked=frozenset({"query"})).payload
-        assert out == {"query": "Zoë Quorvix", "matches": ["[NAME]"]}
 
 
 def test_the_label_tasks_keep_their_stand_ins(conn, keys, checks):

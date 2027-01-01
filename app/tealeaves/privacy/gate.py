@@ -663,6 +663,9 @@ def archive_problem(conn, model: dict) -> str | None:
 EVERY_CHECK = {"sweep": True, "caps": True}
 
 
+ALL_OF_THEM = frozenset({"name_model", "extra_check"})  # with these on, a text on "My own decision" gets every check that is measured
+
+
 def left_on(c, way: str) -> frozenset[str]:
     """Which of the checks that can be switched off are on: those that a text needs on the level "My own decision" (level.py). The
     extra check has a switch of its own for connected apps, for their figures; either of the two has it read their text."""

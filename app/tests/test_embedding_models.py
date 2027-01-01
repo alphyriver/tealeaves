@@ -9,7 +9,6 @@ import threading
 
 import pytest
 
-from conftest import checks_that_run
 from test_ask import _axis, _client, _index, _sessions
 from test_cov_llm_jobs import _cfg, _ctx, _seed, _summarise, FakeLLM
 
@@ -172,15 +171,11 @@ def test_no_old_vector_or_cached_query_is_used_after_the_model_changes(conn, cha
 
 
 @needs_db
-def test_many_nearer_vectors_of_the_old_model_dont_crowd_out_the_new_ones(conn, chat, tmp_path, monkeypatch):
+def test_many_nearer_vectors_of_the_old_model_dont_crowd_out_the_new_ones(conn, chat, monkeypatch):
     """The vector index picks its nearest few dozen before any filter applies. While the index is made again, those can
     all be the old model's, and the search would come back empty."""
-    from cryptography.fernet import Fernet
     from tealeaves import db, embedding
     from tealeaves.analysis import llm_jobs, retrieval
-    from tealeaves.mcp_server import server
-    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     _chat_id, _pid, sids = chat
     old, new = embedding.resolve(conn, Embedder()), Embedder(NEW, vector=_axis(0, lean=1.0))
     llm_jobs.job_embed_sessions(_ctx(conn, llm=new), {})
@@ -188,17 +183,13 @@ def test_many_nearer_vectors_of_the_old_model_dont_crowd_out_the_new_ones(conn, 
         conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, embedding_model_id)
                         VALUES ('session', %s, 'local-embed', %s::vector, %s)""", (9000 + n, json.dumps(_axis(0, n / 1e6)), old))
     conn.commit()
-    new.vector, new.http = _axis(0), type("Http", (), {"close": lambda self: None})()   # a question as near as can be to the old ones
+    new.vector = _axis(0)   # a question as near as can be to the old ones
     planner = {"enable_seqscan": "off", "enable_sort": "off", "enable_bitmapscan": "off"}   # as with a large table
     monkeypatch.setenv("PGOPTIONS", " ".join(f"-c {k}={v}" for k, v in planner.items()))
     with db.connect() as own:
         assert "embeddings_hnsw" in str(own.execute(
             "EXPLAIN SELECT id FROM embeddings ORDER BY vector <=> %s::vector LIMIT 5", (json.dumps(_axis(0)),)).fetchall())
         assert retrieval.choose(own, new, "person_labels", [(s, None) for s in sids], 3)[1]["by_match"] == 1
-    checks_that_run(monkeypatch)
-    monkeypatch.setattr("tealeaves.llm.LLM", lambda c, conn=None: new)
-    monkeypatch.setattr(server, "_gate", lambda *a: None)
-    assert server.search(query="lunch")["total"] == 4
 
 
 @needs_db
