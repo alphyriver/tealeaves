@@ -260,6 +260,15 @@ def test_a_gliner_measurement_counts_every_name(conn, monkeypatch):
     assert rec["lower_recall"] == pytest.approx(0.98)
 
 
+def test_both_thresholds_of_gliner_2_tell_one_model_from_another(conn, monkeypatch):
+    """One for text with spaces and one for text without (#8): a measurement counts only with the two that are served."""
+    model = {"kind": "gliner2", "model": "fastino/gliner2-multi-v1", "threshold": 0.35, "threshold_unspaced": 0.2}
+    for serving, state in ((model, "ok"), ({**model, "threshold_unspaced": 0.35}, "other_model"), ({**model, "threshold": 0.2}, "other_model")):
+        c = _all_good(monkeypatch, serving)
+        _measured(conn, model=model)
+        assert _by_key(gate.status(conn, c))["recall"]["state"] == state
+
+
 def test_a_trained_models_names_it_learned_dont_open_the_gate(conn, monkeypatch):
     """98% over every name, but only 90% on the people it never saw: shut."""
     c = _all_good(monkeypatch)

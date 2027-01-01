@@ -217,7 +217,8 @@ SETTINGS = [
       "Name model: kind", again=MEASURE),
     S("anonymiser.name_model.path", "privacy", "Where training writes the model", "Name model: folder"),
     S("anonymiser.name_model.gliner_model", "privacy", "The model for the kind gliner", "Name model: for gliner", again=MEASURE),
-    S("anonymiser.name_model.threshold", "privacy", "Lower finds more names, and replaces more ordinary words",
+    S("anonymiser.name_model.threshold", "privacy", "Lower finds more names, and replaces more ordinary words. Not set "
+      "is 0.5, and for `gliner2` 0.35, or 0.2 in text with Chinese, Japanese, Korean or Thai",
       "Name model: threshold", again=MEASURE),
     S("anonymiser.name_model.device", "privacy", "Where it runs: cpu, cuda or auto", "Name model: device"),
     S("anonymiser.name_model.url", "privacy", "Its address", "Name model: address"),

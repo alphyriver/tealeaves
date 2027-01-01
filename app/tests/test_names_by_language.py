@@ -181,6 +181,19 @@ def test_gliner_2_needs_the_gpu_image(conn, secrets, chats, monkeypatch):
             _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2", *args)
 
 
+def test_another_gliner_2_model_is_measured_with_the_same_thresholds(conn, secrets, chats, monkeypatch):
+    from tealeaves.privacy import names
+    asked = []
+
+    def made(thresholds, model):
+        asked.append((thresholds, model))
+        raise OSError("not here")
+    monkeypatch.setattr(names, "Gliner2Detector", made)
+    with pytest.raises(SystemExit, match="not here"):
+        _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2", "--model", "x/y")
+    assert asked == [((0.35, 0.2), "x/y")]
+
+
 def test_words_that_are_names_too_are_counted_where_they_are_only_words(conn, secrets, no_presidio, chats, monkeypatch, capsys):
     _code, out = _measured(conn, chats, monkeypatch, capsys)
     assert re.search(r"only words: \d+ of 113 replaced \(\d+%\)\.", out)

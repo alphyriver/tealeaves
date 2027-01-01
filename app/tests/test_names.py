@@ -241,9 +241,9 @@ def _fake_gliner_2(monkeypatch, tmp_path, content=b"weights", files=(*names.GLIN
 
 def test_gliner_2_reads_chinese_by_the_letter_and_the_rest_by_words(monkeypatch, tmp_path):
     asked = _fake_gliner_2(monkeypatch, tmp_path)
-    found = names.Gliner2Detector(0.4).find(["ask mei", "告诉文斌", " "])
+    found = names.Gliner2Detector((0.4, 0.3)).find(["ask mei", "告诉文斌", " "])
     assert found == [[(4, 7, 0.8)], [(2, 4, 0.8)], []]  # to the end of the word
-    assert asked.texts == [("whitespace", ["ask mei"], ["person"], 0.4), ("char", ["告诉文斌"], ["person"], 0.4)]
+    assert asked.texts == [("whitespace", ["ask mei"], ["person"], 0.4), ("char", ["告诉文斌"], ["person"], 0.3)]
 
 
 def test_gliner_2_is_one_revision_and_no_code(monkeypatch, tmp_path):
@@ -265,8 +265,16 @@ def test_the_service_and_the_measurement_say_the_same_of_gliner_2(monkeypatch, t
     measured = names.identity(names.load(c, "gliner2"))
     served = TestClient(names.build_app(names.load(c))).get("/health").json()
     assert {k: served[k] for k in measured} == measured == {
-        "kind": "gliner2", "model": "fastino/gliner2-multi-v1", "threshold": 0.5,
+        "kind": "gliner2", "model": "fastino/gliner2-multi-v1", "threshold": 0.35, "threshold_unspaced": 0.2,
         "weights": hashlib.sha256(b"weights").hexdigest()[:12], "library": "gliner2 2.2.2"}
+
+
+@pytest.mark.parametrize("own, asked_with", [(None, (0.35, 0.2)), (0.6, (0.6, 0.6)), ("", (0.35, 0.2))])
+def test_a_threshold_of_your_own_holds_for_both_ways_of_reading(monkeypatch, tmp_path, own, asked_with):
+    asked = _fake_gliner_2(monkeypatch, tmp_path)
+    names.load(_cfg(kind="gliner2", threshold=own)).find(["ask mei", "告诉文斌"])
+    assert tuple(how for *_rest, how in asked.texts) == asked_with
+    assert names.thresholds(_cfg(threshold=own), "trained") == names.thresholds(_cfg(threshold=own), "gliner") == (own or 0.5,) * 2
 
 
 @pytest.mark.parametrize("wrong, said", [
@@ -562,7 +570,7 @@ def test_load_and_for_anonymiser_follow_the_settings(monkeypatch, tmp_path):
     names.load(c, "gliner", "cuda:1")  # the caller's device wins over the setting's
     assert made[-1][3] == "cuda:1"
     monkeypatch.setattr(names, "Gliner2Detector", lambda t, d: made.append(("gliner2", t, d)) or "g2")
-    assert names.load(c, "gliner2") == "g2" and made[-1] == ("gliner2", 0.4, "cuda")
+    assert names.load(c, "gliner2") == "g2" and made[-1] == ("gliner2", (0.4, 0.4), "cuda")
     with pytest.raises(ValueError, match="unknown name model kind"):
         names.load(c, "spacy")
     assert names.for_anonymiser(_cfg()) is None
