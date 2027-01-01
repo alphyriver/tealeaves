@@ -453,16 +453,46 @@ def test_initials_are_found_as_before(conn, nobody):
 
 @pytest.mark.parametrize("name", ["Pellix.Quorl", "Pellix\u30fbQuorl"])
 def test_a_dot_in_a_name_is_no_end_of_a_sentence(conn, nobody, name):
-    _person(conn, name)
+    tok = nobody().person_token(_person(conn, name))
     a = nobody()
     find = a.token_for("person", "Vexmar.Rose", "presidio")
     a._names = None
-    for text in ("ask pellix. Quorl is here", "ask Vexmar. Rose is here"):
-        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert a.clean_text("ask pellix. Quorl is here", False)[0] == f"ask {tok}. {tok} is here"  # each part, not the two as one
+    text = "ask Vexmar. Rose is here"
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
     _person(conn, "Rose")
     a._names = None
     out = a.clean_text("Vexmar.Rose, vexmar rose; ask Vexmar. Rose is here", False)[0]
     assert out.startswith(f"{find}, {find}; ask Vexmar. Person_") and "Rose" not in out
+
+
+@pytest.mark.parametrize("stored,like", [
+    ("Rose.Hill", "Rose Hill"), ("Mei.Ling.Tan", "Mei Ling Tan"), ("Zor\u00b7Vexley", "Zor Vexley"), ("Vex_Quell.Zorbin", "Vex Quell Zorbin"),
+    ("Zoë.Valen", "Zoë Valen"), ("マイケル\u30fbジャクソン", "マイケル ジャクソン"), ("김.민준", "김 민준"), ("Dr.Vexley", "Dr Vexley"),
+])
+def test_the_words_of_a_name_that_is_stored_with_a_dot(conn, nobody, stored, like):
+    """Each is found alone, as of the name that has spaces there."""
+    texts = [t for w in (*like.split(), *(" ".join(like.split()[i:i + 2]) for i in range(2))) for t in (f"ok {w}, ok", f"ok {w.lower()} ok")]
+    pid = _person(conn, like)
+    a = nobody()
+    expected = [a.clean_text(t, False)[0] for t in texts]
+    assert sum(a.person_token(pid) in t for t in expected) > 1
+    conn.execute("UPDATE persons SET display_name = %s", (stored,))
+    a = nobody()
+    assert [a.clean_text(t, False)[0] for t in texts] == expected
+    assert [a.known_left(t) for t in texts] == [t != e for t, e in zip(texts, expected)]
+
+
+@pytest.mark.parametrize("name,text", [
+    ("vexorra.com", "a dot com, vexorra"), ("www.vexorra.dev", "www, dev"), ("rose@vexorra.dev", "rose dev"), ("lunch.Do", "lunch, Do it"),
+    ("P.M. Quorlen", "such an M. at 5"), ("Mei.S.Long", "mei s, the s long"), ("Unknown.Quorlen", "unknown, quorlen"),
+])
+def test_what_a_dot_doesnt_part(conn, nobody, name, text):
+    """An address, everyday words, and an initial from what is beside it."""
+    tok = nobody().person_token(_person(conn, name))
+    a = nobody()
+    assert a.clean_text(text, False)[0] == (f"{tok} s, the s {tok}" if name == "Mei.S.Long" else text)
+    assert a.clean_text(f"ok {name} ok", False)[0] == f"ok {tok} ok"
 
 
 def test_a_dot_that_ends_a_sentence_or_is_in_a_number(conn, nobody):

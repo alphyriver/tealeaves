@@ -232,6 +232,9 @@ _IN_A_WORD = re.compile(rf"(?<=\w){HIDDEN}+(?=\w)")
 # The dots that are written between two names without a space: "Rose.Hill", and the middle dots of Chinese and Japanese
 _DOT = r"[.\u00b7\u2022\u2024\u2027\u2219\u22c5\u30fb\uff0e\uff65]"
 _BETWEEN_WITH_DOTS = re.compile(rf"(?<=[^{_ANY}])(?:[{_ANY}]*(?<!\d){_DOT}(?!\d)[{_ANY}]*|[{_ANY}]+)(?=[^{_ANY}])")
+# Such a dot alone, and what isn't parted at it: an address of a website or for mail
+_DOT_IN_A_NAME = re.compile(rf"(?<=[^\W\d_]){_DOT}(?=[^\W\d_])")
+_AN_ADDRESS = re.compile(r"[@/]|^www\.|\.(?:com|sg|net|org|io|me|co)$", re.IGNORECASE)
 _SIGNS_AND_DOTS = re.compile(rf"(?:[{_ANY}]|{_DOT})+")  # everything that can be between two words of a name
 
 
@@ -1150,6 +1153,22 @@ def _name_parts(name: str) -> tuple[set[str], set[str]]:
     return forms, exact
 
 
+def _parted_at_dots(name: str) -> str:
+    """name with a space for each dot between two of its words, as in "Rose.Hill", but not in an address, nor in everyday words
+    such as "lunch.Will", whose dot has to stay (name_finder)."""
+    parted = re.sub(r"\S+", lambda m: m.group(0) if _AN_ADDRESS.search(m.group(0)) else _DOT_IN_A_NAME.sub(" ", m.group(0)), name)
+    words = words_of(parted)
+    return name if words[:1] == ["unknown"] or not STOPWORDS.isdisjoint(words) and _reads_as_text(parted) else parted
+
+
+def _parts_at_dots(name: str) -> tuple[set[str], set[str]]:
+    """_name_parts of a name that _parted_at_dots() gave, without a run that has an initial in it, as the dot after that has to
+    stay (name_finder), and without an initial on its own."""
+    forms, exact = _name_parts(name)
+    return ({f for f in forms if " " not in f or all(len(w) > 1 or UNSPACED.match(w) for w in words_of(f))},
+            {w for w in exact if sum(map(str.isalpha, w)) > 1})
+
+
 def _with_capitals(form: str) -> set[str]:
     """form with a space between its words and a capital at the start of each, and also with all the capitals that it has."""
     words = _BETWEEN_WORDS.split(form)
@@ -1394,19 +1413,25 @@ class Anonymiser:
             # A part that is only words such as "in" and "a" is read with the signs it has, as "In-A" is in no "in a", and with
             # any others only where its capitals say that it is a name
             only_words = {f for f in forms if f != name.strip() and not _says_who(f)}
-            if (spaced := _LOW_LINES.sub(" ", name)) != name:  # its words count too when a _ is all that is between them (#651)
-                if re.fullmatch(r"unknown \S+", spaced.strip(), re.IGNORECASE):  # _like_nobody
-                    entries.append((name.strip(), tok))
-                    no_words.add(name.strip())
-                    return
+            # Its words count too when a _ (#651) or a dot is all that is between them
+            spaced = _LOW_LINES.sub(" ", name)
+            if spaced != name and re.fullmatch(r"unknown \S+", spaced.strip(), re.IGNORECASE):  # _like_nobody
+                entries.append((name.strip(), tok))
+                no_words.add(name.strip())
+                return
+            if (parted := _parted_at_dots(spaced)) != name:
                 more, surnames_too = _name_parts(spaced)
+                if parted != spaced:
+                    at_dots = _parts_at_dots(parted)
+                    more, surnames_too = more | at_dots[0], surnames_too | at_dots[1]
                 surnames |= surnames_too
                 as_one = {f for f in more - forms if not _says_who(f) and _BETWEEN_WORDS.search(f) and " " not in f}
                 only_words |= as_one
                 made = {f for f in more - forms if _says_who(f)} | as_one
                 made_up.update((f.lower(), tok) for f in made)
                 forms |= made
-                stored, name = _LOW_LINES.sub(" ", stored), spaced
+                stored = _LOW_LINES.sub(" ", stored)
+                stored, name = stored if parted == spaced else _parted_at_dots(stored), parted
             no_words.update(only_words)
             by_capitals.update((words, tok, "known", "person") for f in only_words if any(ch.isalpha() for ch in f)
                                for words in _with_capitals(f))
