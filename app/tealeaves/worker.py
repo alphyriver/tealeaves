@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, rebuild, runs, search_index
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -145,7 +145,9 @@ def h_check_start(conn, c, job_id, scope):
 
 def h_index_passages(conn, c, job_id, scope):
     """The index of the words in your messages (#295): what isn't in it yet."""
-    return search_index.build(conn, lambda: jobs.others_first(conn, job_id))
+    out = search_index.build(conn, lambda: jobs.others_first(conn, job_id))
+    passage_vectors.queue(conn, c)
+    return out
 
 
 def h_track_changed(conn, c, job_id, scope):
@@ -379,6 +381,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     if queue == "cpu" and time.time() - state["embedding_checked"] > embedding.CHECK_SECONDS:
         state["embedding_checked"] = time.time()
         embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
+        passage_vectors.check(conn, c)
         conn.commit()
     if queue == "cpu" and time.time() - state.setdefault("words_checked", time.time()) > embedding.CHECK_SECONDS:
         state["words_checked"] = time.time()

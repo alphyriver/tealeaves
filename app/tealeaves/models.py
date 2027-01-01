@@ -678,8 +678,8 @@ REFUSED = {"gateway": "The model gateway is at an address outside your network",
 
 def _embeddings(conn, c, routes, server, fresh) -> Role:
     alias = c.get("analysis.models.embed") or "local-embed"
-    role = Role("embeddings", "Search model", "Finds the conversations closest to a question, from their summaries. It "
-                "has to be an embedding model with 1,024 dimensions.",
+    role = Role("embeddings", "Search model", "Finds what fits a question, from the summaries, and reads your messages for "
+                "search by meaning. It has to be an embedding model with 1,024 dimensions.",
                 effect="The search index is made again in the background with the new model.")
     if c.get("analysis.embeddings", True) and not set_up(conn, c):
         return _not_set_up(role)
@@ -693,7 +693,7 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
         role.note = f"{fix}{REFUSED[refused]}, so nothing is sent to it, and questions and search by meaning are off."
     elif role.state == "ready":
         asked = [*cfg.JOB_TYPES_WITH_ROUTE, *cfg.OWN_MODEL_ONLY.values()]   # these can stop at it, like a question
-        if why := _failed(conn, ["embed_sessions"], role.last) or _failed(conn, asked, role.last, like=_search_failed(c)):
+        if why := _failed(conn, ["embed_sessions", "embed_passages"], role.last) or _failed(conn, asked, role.last, like=_search_failed(c)):
             role.state, role.note = "failing", why
     return role
 

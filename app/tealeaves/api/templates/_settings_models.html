@@ -10,6 +10,13 @@
 <h3>{{ r.title }}</h3>
 <p>{{ r.purpose }}</p>
 {% if switched.get(r.id) %}{{ details(r.id, switched[r.id]) }}{% endif %}
+{% if r.id == 'embeddings' and meaning and meaning.total %}<div data-key="meaning">
+<h4>Your messages by meaning</h4>
+{% if meaning.asks %}<p>{{ 'Without a graphics card this can take many hours.' if meaning.card == false else 'Without a graphics card on your model server this can take many hours.' }}</p>
+{% elif meaning.done < meaning.total %}<p>{{ '{:,}'.format(meaning.done) }} of {{ '{:,}'.format(meaning.total) }} conversations so far{% if meaning.takes %}, {{ meaning.takes }} to go{% endif %}.</p>
+{% else %}<p>{{ 'All {:,} conversations are indexed.'.format(meaning.total) if meaning.total != 1 else 'The one conversation is indexed.' }}</p>{% endif %}
+{% if meaning.asks or meaning.stops %}<form method="post" action="/settings/models/meaning"><input type="hidden" name="on" value="{{ 1 if meaning.asks else 0 }}"><button>{{ 'Start' if meaning.asks else 'Stop' }}</button></form>{% endif %}
+</div>{% endif %}
 {% if r.id == 'reviewing' %}<p>{{ r.source }} {{ r.effect }}</p>
 {% elif r.line %}<details class="change"{% if r.id == 'reader' or r.state in ('failing', 'restart') %} open{% endif %}><summary>{{ 'Set one up' if r.state == 'unset' else 'Change it' }}</summary>
 <p>{% if r.state != 'unset' %}{{ r.source }} {{ r.lead }}{% else %}Put{% endif %} this line in <code>{{ r.file }}</code>{% if r.state != 'unset' and r.choose %}, with the model you want{% endif %}:</p>
