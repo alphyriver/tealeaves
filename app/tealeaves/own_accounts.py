@@ -210,3 +210,11 @@ def say_yes(conn, c: cfg.Config, handle: int, shown: str = "") -> dict | None:
     if q["confirm"] and shown != q["shown"]:
         raise Changed(handle)
     return people_merge.claim_own_handle(conn, "telegram", row[0], db.ensure_me(conn, c), SURE)
+
+
+def give_back(conn, pid: int) -> None:
+    """Before someone you took back is forgotten or deleted: what an export said since is theirs becomes theirs. The caller holds
+    the people alone, and the index of words (chats.hold_words)."""
+    if ids := [h for (h,) in conn.execute("SELECT id FROM handles WHERE person_id = %s AND yours = 'no'", (pid,))]:
+        conn.execute("UPDATE messages SET sender_person_id = %s, is_me = false, sent_as = NULL WHERE sender_person_id = %s AND sent_as = ANY(%s)",
+                     (pid, db.me_person_id(conn), ids))
