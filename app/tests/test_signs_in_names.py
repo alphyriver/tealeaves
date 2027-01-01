@@ -824,3 +824,15 @@ def test_what_is_joined_to_a_name_goes_with_it(conn, nobody):
 def test_a_stand_in_beside_such_a_sign_stays_one(conn, nobody):
     out = nobody().clean_text("Person_001\u200bvarn, Self\u200bQuil, [NAME]\u200bvarn", False, True)[0]
     assert out == "Person_001\u200bvarn, Self\u200b[NAME], [NAME]\u200bvarn"
+
+
+def test_a_find_around_a_number_is_saved(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    """The number goes by its pattern first, and the whole is found again, also where that pattern doesn't fit."""
+    find = "30\u200b4567\u2013Quorlen"
+    a = _anon(conn, monkeypatch, presidio=(), model=(), sweep=(find,))
+    a.loc = an.locale(("sg",))
+    tok = a.clean_text(f"call {find} ok", True)[0].split()[1]
+    assert an.TOKEN_RE.fullmatch(tok) and tok.startswith("Person_")
+    a = _anon(conn, monkeypatch, presidio=(), model=(), sweep=())
+    a.loc = an.locale(("sg",))
+    assert a.clean_text(f"9\u200b{find}", False)[0] == f"9\u200b{tok}"

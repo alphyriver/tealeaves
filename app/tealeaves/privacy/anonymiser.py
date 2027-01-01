@@ -2151,6 +2151,8 @@ class Anonymiser:
             for text, (cleaned, reps) in out.items():
                 cleaned, more = put(text, cleaned, spans[text])
                 out[text] = (cleaned, reps + more)
+            for text, (read, seen_apart, before) in originals.items() if finds else ():
+                self._save_around_numbers(read, finds, before, seen_apart)
             new = new or bool(finds)
         if new:  # as saved finds are matched: another text can have it in lower case, or be one where it was missed
             self._names = None
@@ -2224,6 +2226,28 @@ class Anonymiser:
         except SweepFailed as e:  # pseudonymise() refuses a payload that would leave the server without it (#251)
             self.sweep_down = str(e)
             return []
+
+    def _save_around_numbers(self, text: str, finds: list[dict], spans: list[tuple], view: ApartView | None) -> None:
+        """Save the finds of the extra check that are in text, as it was before any check, around a number that a pattern then
+        replaced: _sweep_spans, which reads what came out, can't see those."""
+        numbers = [x[:2] for x in spans if x[4] == "regex"]
+        others = [x[:2] for x in spans if x[4] != "regex"]
+        if not numbers:
+            return
+        read = signs_read(text)
+        headers = [m.span() for m in LINE_HEADER_RE.finditer(text)]
+        for item in finds:
+            surface = composed(x.strip()) if isinstance(x := item.get("text"), str) else ""
+            if not surface or refused_find(surface, self.loc) or not any(map(str.isalpha, surface)):
+                continue
+            for m in re.finditer(_written_with_signs(surface), read):
+                s, e = m.span()
+                if any(s <= b and f <= e and (b, f) != (s, e) for b, f in numbers) and not _mid_word(text, s, e, view) \
+                        and not any(b < e and f > s for b, f in others + headers):
+                    kind = item.get("kind", "other")
+                    self.token_for(kind if kind in ("person", "place", "org", "handle") else "other", surface, "llm_sweep")
+                    self._names = None
+                    break
 
     def _sweep_spans(self, text: str, finds: list[dict], view: ApartView | None = None) -> list[tuple]:
         if not finds:
