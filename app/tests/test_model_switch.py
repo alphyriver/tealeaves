@@ -352,6 +352,29 @@ def test_summaries_a_reader_outside_makes_again_by_itself_are_not_said_to_stay(c
     assert "1 of them is made again without asking" in _page("/status")
 
 
+def test_the_notice_can_be_hidden_where_the_summaries_cant_be_kept(conn, gateway, chat, monkeypatch):
+    """#511: a chat that gets no more messages kept it on Status for good."""
+    from conftest import SIGNED_IN
+    from tealeaves.api import signin
+    from tealeaves.privacy import gate
+    gateway.put(OTHER)
+    assert "Hide this" not in _page("/status")  # there they can be kept as they are
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    assert "Hide this" in _page("/status")
+    with monkeypatch.context() as m:
+        m.setattr(signin, "lookup", lambda token: ({**SIGNED_IN, "access": "user"}, False))
+        assert "reading model changed" in _page("/status") and "Hide this" not in _page("/status")
+    res = _client().post("/settings/models/hide", follow_redirects=False)
+    assert res.status_code == 303 and res.headers["location"].startswith("/status?msg=Hidden")
+    assert "reading model changed" not in _page("/status") and "4 conversations show a summary by the earlier model" in _page("/settings/models")
+    assert _by(conn) == {OLD: 4} and _switch(conn)["by_itself"] == 4  # nothing else changed
+    _client().post("/settings/models/again", data={"confirmed": "1"})
+    assert "They are being made again" in _page("/status")  # asked for, so it says how far that is
+    conn.execute("DELETE FROM jobs")
+    gateway.put("openai/a-third")
+    assert "The reading model changed from reader:14b to a-third." in _page("/status")
+
+
 def test_a_place_that_isnt_known_makes_none_again_by_itself(conn, gateway, chat, monkeypatch):
     """For a moment, or for good where the gateway gives no list (#464): the pages don't say that all are made again."""
     from tealeaves.privacy import gate
