@@ -105,7 +105,8 @@ def _guess(conn, guess: dict | None) -> dict | None:
         return None
     row = conn.execute("SELECT title FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %s "
                        "AND deleted_at IS NULL ORDER BY id LIMIT 1", (guess["chat"],)).fetchone()
-    return guess | {"number": guess["id"].removeprefix("user"), "title": row and row[0]}
+    handle = own_accounts.handle(conn, guess["id"])
+    return guess | {"handle": handle, "yours": guess["id"] in own_accounts.handles(conn), "number": guess["id"].removeprefix("user"), "title": row and row[0]}
 
 
 def asked(conn, rep: dict | None) -> dict | None:

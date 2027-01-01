@@ -366,13 +366,20 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
     messages too (_shows_two). Of a small group, another account's copy has the same messages, which would count twice in one chat: so either
     this account has all that is there, or all of it came with pulls. An export that doesn't say whose it is goes into the chat there is.
     Anything else is a chat of its own, and nothing that is stored changes by it. Without a message to compare, a chat from before stays beside yours (Place.beside)."""
+    if kind != "saved":  # someone's Saved Messages have their own id, as your chat with them does. Before, that could go into their
+        # row, which has someone on the other side since. A row without a message only says that they were skipped
+        conn.execute("""UPDATE chats SET kind = %s WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind = 'saved'
+                          AND counterpart_person_id IS NOT NULL""", (kind, platform, chat_id))
+        conn.execute("""DELETE FROM chats ch WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind = 'saved'
+                          AND skipped_reason = 'saved_messages' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)""", (platform, chat_id))
     whole = bool(asked) and len(asked) == len(sent)
     rows = conn.execute(
         """SELECT ch.id, ch.platform_chat_id, ch.account, h.person_id = %(me)s, ch.skipped_reason IS NOT DISTINCT FROM %(other)s,
                   h.platform_user_id LIKE 'name:%%', ch.excluded, ch.skipped_reason IS NULL
            FROM chats ch LEFT JOIN handles h ON h.id = ch.account
            WHERE ch.platform = %(p)s AND split_part(ch.platform_chat_id, '@', 1) = %(c)s AND ch.deleted_at IS NULL
-           ORDER BY ch.platform_chat_id <> %(c)s, ch.id""", {"me": me, "other": OTHER, "p": platform, "c": chat_id}).fetchall()
+             AND (ch.kind = 'saved') = %(saved)s
+           ORDER BY ch.platform_chat_id <> %(c)s, ch.id""", {"saved": kind == "saved", "me": me, "other": OTHER, "p": platform, "c": chat_id}).fetchall()
     if shared_numbers and kind not in ("direct", "bot", "saved"):
         if (same := next((r for r in rows if r[1] == chat_id), None)) is None:
             return Place(None, chat_id, OTHER if whose.other else None)
@@ -383,13 +390,14 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
     if own := next((r for r in rows if whose.handle is not None and r[2] == whose.handle), None):
         pid, reason, changed = note(conn, own[0], None, me, later=later)
         return Place(own[0], pid, reason, changed=changed)
+    refused = conn.execute("SELECT EXISTS (SELECT 1 FROM handles WHERE id = %s AND yours = 'no')", (whose.handle,)).fetchone()[0]  # you said it isn't you
     second = whose.yours and kind == "group" and _counted(conn, platform, chat_id, me, sent)
     same, unsure, beside, by_another_name, left, conflict, copies_ = None, False, False, False, [], [], []
     for r in [r for r in rows if r[2] is None or r[5] or not whose.known] if not apart else []:
         from_before = r[2] is None and not r[4]
         agree, zones = compare(conn, r[0], sent)
         if whose.yours and from_before:
-            if (r[6] or bare) and "@" not in r[1]:  # what you kept out before stays out. What is only left of a chat is no such choice
+            if (r[6] or bare) and ("@" not in r[1] or kind == "saved"):  # what you kept out before stays out. What is only left of a chat is no such choice
                 return Place(r[0], r[1])
             has_any = _has_any(conn, r[0])
             beside |= has_any and agree is None and asked != []
@@ -402,7 +410,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
                 conflict.append(r)
                 continue
         elif agree:
-            by_another_name = whose.other and not r[4] and (r[2] is not None or kind == "direct") and _is_yours_by_another_name(conn, sent, r[0], kind)
+            by_another_name = whose.other and not refused and not r[4] and (r[2] is not None or kind == "direct") and _is_yours_by_another_name(conn, sent, r[0], kind)
             if not whose.other or r[4] or by_another_name:
                 same = r
                 break
@@ -410,7 +418,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
             conflict.append(r)
             continue
         if not r[4]:
-            (copies_ if "@" in r[1] else left).append(r)
+            (copies_ if "@" in r[1] and kind != "saved" else left).append(r)
     agreed = same is not None
     if same is None and whose.yours:
         same = next((r for r in left if r[2] is None and not second), None)  # there is nothing in it
@@ -758,6 +766,15 @@ def settle(conn, me: int | None, chat_ids, let_in: bool = False, later: Later | 
             _, reason, changed = note(conn, cid, None, me, let_in, later)
             counts += [] if reason else changed
     return sorted(set(counts))
+
+
+def take_plain_id(conn, chat_ids) -> None:
+    """Of these chats, the first of each whose account isn't known gets the plain Telegram id where no chat has it any more, as if
+    the one it stood back for had never been there (not_me.py)."""
+    for cid in sorted(chat_ids):
+        conn.execute("""UPDATE chats ch SET platform_chat_id = split_part(ch.platform_chat_id, '@', 1)
+                        WHERE ch.id = %s AND ch.account IS NULL AND ch.deleted_at IS NULL AND ch.platform_chat_id LIKE '%%@%%'
+                          AND NOT EXISTS (SELECT 1 FROM chats o WHERE o.platform = ch.platform AND o.platform_chat_id = split_part(ch.platform_chat_id, '@', 1))""", (cid,))
 
 
 def now_yours(conn, me: int, handles) -> list[int]:

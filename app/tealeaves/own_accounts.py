@@ -87,6 +87,19 @@ def refused(conn, platform_user_id: str) -> bool:
                         "AND yours = 'no')", (platform_user_id,)).fetchone()[0]
 
 
+def may_be_refused(conn, called) -> bool:
+    """Whether someone you said isn't you has one of these names: an export of another kind knows them by another id, so
+    that nobody is taken as you by it, and the page asks."""
+    names = {folded(n) for n in called if n}
+    return bool(names) and any(folded(n) in names for (n,) in conn.execute(
+        """WITH no AS (SELECT h.person_id, h.platform_user_id AS uid FROM handles h JOIN persons p ON p.id = h.person_id
+                       WHERE h.platform = 'telegram' AND h.yours = 'no' AND p.forgotten_at IS NULL)
+           SELECT p.display_name FROM persons p JOIN no ON no.person_id = p.id
+           UNION SELECT unnest(p.nicknames) FROM persons p JOIN no ON no.person_id = p.id
+           UNION SELECT substr(uid, 6) FROM no WHERE uid LIKE 'name:%'
+           UNION SELECT o.value FROM own_names o JOIN no ON no.uid = 'user' || abs(o.user_id) WHERE o.kind = 'name'"""))
+
+
 def someone_elses(conn, platform_user_id: str) -> bool:
     """Whether this sender is stored as another person, who isn't forgotten."""
     return conn.execute("""SELECT EXISTS (SELECT 1 FROM handles h JOIN persons p ON p.id = h.person_id WHERE h.platform = 'telegram'
@@ -159,6 +172,12 @@ def open_questions(conn) -> list[dict]:
     """The questions you haven't answered, the oldest first."""
     ids = [r[0] for r in conn.execute("SELECT id FROM handles WHERE platform = 'telegram' AND yours = 'ask' ORDER BY id")]
     return [q for i in ids if (q := question(conn, i)) and q["answer"] == "ask"]
+
+
+def refused_ones(conn) -> list[dict]:
+    """The senders you said aren't you, the oldest first."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM handles WHERE platform = 'telegram' AND yours = 'no' ORDER BY id")]
+    return [q for i in ids if (q := question(conn, i)) and q["answer"] == "no"]
 
 
 def import_of(conn, handle: int) -> int | None:

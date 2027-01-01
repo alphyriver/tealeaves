@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_demo.html" import example, off, why %}{% block title %}Settings{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
-{% set signin_page = sec.id == 'signin' %}
+{% set signin_page = sec.id == 'signin' %}{% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
 <div class="settings wide{{ ' index' if index }}">
 <p class="lede on-wide">How tealeaves imports, analyses and shares, in seven sections. Changes apply from the next run.</p>
 <p class="lede on-phone">Seven sections. Each shows what is set now.</p>
@@ -92,6 +92,12 @@
 {%- if r.id == 'telegram_id' -%}
 <p>{{ 'Connected.' if telegram else 'Not connected.' }} <a href="/import#telegram">{{ 'Change the connection' if telegram else 'Connect Telegram' }}</a></p>
 <div class="kv"><label for="{{ fid(r.fields[0]) }}">Telegram user id</label>{{ control(r.fields[0]) }}</div>
+{%- elif r.id == 'yours' -%}
+{% if yours %}<ul class="accounts">{% for y in yours %}<li><b>{{ y.called|join(', ') }}</b>
+<span class="came">{{ {'signed in': 'You signed in with it', 'setting': 'The Telegram user id above', 'name': 'One of your names above'}.get(y.why_not) or {'guess': 'Worked out from an export', 'export': "From an export's account information", 'sure': 'You said so'}.get(y.how, 'From before tealeaves 0.14.0') }}, {{ '{:,}'.format(y.messages) }} message{{ 's' if y.messages != 1 }}</span>
+{% if y.why_not != 'signed in' and can_edit %}<a href="/settings/account/not-me/{{ y.id }}" aria-label="This isn't me: {{ y.called|join(', ') }}">This isn't me</a>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p>None yet. An import finds you, or connect Telegram.</p>{% endif %}
+{% if refused %}<p class="muted">You said that you aren't {% for q in refused %}<a href="/import/whose/{{ q.id }}">{{ q.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Open one to change that.</p>{% endif %}
 {%- elif r.id == 'searches' -%}{# A form of its own below: it is this account's choice, and saves as it is pressed. #}
 <label class="switch"><input type="checkbox" role="switch" name="on" value="1" form="keep-searches" autocomplete="off"{{ ' checked' if keep_searches }}{{ off('searches', 'demo-searches') }}> Keep my searches</label>{{ why('searches', 'demo-searches') }}
 <noscript><button form="keep-searches">Save</button></noscript><p class="key" role="status" id="keep-said"></p>

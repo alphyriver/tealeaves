@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups, models, own_accounts, readiness, words as vocab
+from .. import check_status, db, eligible, follow_ups, models, not_me, own_accounts, readiness, words as vocab
 from .. import telegram_account as tg
 from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
@@ -71,6 +71,10 @@ def waiting(conn, c, now: datetime) -> list[dict]:
                      f"{asked[0]['called']} wrote in an export you uploaded, and that is one of your names. Is that you?" if asked[0]["in_group"] else
                      f"An export you uploaded is from {one}. Is that also you?",
                      "href": f"/import/whose/{asked[0]['id']}" if one else "/import#whose", "action": "Answer"})
+    if doubted := not_me.in_doubt(conn, c):  # taken as you before it was known who you are, so your figures have their messages (#547)
+        rows.append({"key": "doubt", "text": f"Is {doubted[0]['called'][0]} also you? Their messages count as yours." if len(doubted) == 1 else
+                     f"{len(doubted):,} senders in exports you uploaded count as you, and may be someone else.",
+                     "href": "/import", "action": "Answer"})
     return rows
 
 

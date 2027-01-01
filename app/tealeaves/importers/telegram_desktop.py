@@ -252,19 +252,27 @@ def _first_owner(conn, chats: list[ParsedChat], said: str | None) -> Owner:
     if said is not None:
         if is_forgotten(conn, "telegram", said):
             return Owner(forgotten=True)
-        return Owner(ask=said) if own_accounts.has_yours_on_it(conn, said) or _name_forgotten(conn, chats, said) else Owner(said, own_accounts.EXPORT)
+        return Owner(ask=said) if own_accounts.has_yours_on_it(conn, said) or _name_forgotten(conn, chats, said) or _name_refused(conn, chats, said) else Owner(said, own_accounts.EXPORT)
     taken = {r[0] for r in conn.execute(
         "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
         ([uid, suppression_key("telegram", uid)],))}
     if taken:
         return Owner(apart=uid in taken)
-    return Owner(ask=uid) if _name_forgotten(conn, chats, uid) else Owner(uid, own_accounts.GUESS, chat)
+    return Owner(ask=uid) if _name_forgotten(conn, chats, uid) or _name_refused(conn, chats, uid) else Owner(uid, own_accounts.GUESS, chat)
 
 
 def _name_forgotten(conn, chats: list[ParsedChat], uid: str) -> bool:
     """Whether this sender has a name here that you forgot someone by, whom only HTML exports had."""
-    names = {" ".join(m.sender_name.split()) for ch in chats for m in ch.messages if m.sender_platform_id == uid and m.sender_name}
-    return any(is_forgotten(conn, "telegram", f"name:{n}") for n in names)
+    return any(is_forgotten(conn, "telegram", f"name:{n}") for n in _called_there(chats, uid))
+
+
+def _name_refused(conn, chats: list[ParsedChat], uid: str) -> bool:
+    """Whether this sender has the name of someone you said isn't you, whom only HTML exports had."""
+    return own_accounts.may_be_refused(conn, {*_called_there(chats, uid), own_names.of_account(conn, uid)})
+
+
+def _called_there(chats: list[ParsedChat], uid: str) -> set[str]:
+    return {" ".join(m.sender_name.split()) for ch in chats for m in ch.messages if m.sender_platform_id == uid and m.sender_name}
 
 
 def import_file(conn, path: Path, c: cfg.Config) -> dict:

@@ -95,7 +95,8 @@ def requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
     hold_words(conn)
     people = [r[0] for r in conn.execute(
         """SELECT DISTINCT counterpart_person_id FROM chats
-           WHERE id = ANY(%s) AND kind = 'direct' AND counterpart_person_id IS NOT NULL ORDER BY 1""", (chat_ids,))]
+           WHERE id = ANY(%s) AND kind = 'direct' AND counterpart_person_id IS NOT NULL
+             AND counterpart_person_id IS DISTINCT FROM %s ORDER BY 1""", (chat_ids, db.me_person_id(conn)))]
     for pid in people:
         jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
     if classify:

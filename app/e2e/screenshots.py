@@ -483,7 +483,7 @@ def _whose(seeded: dict, answer: str | None) -> None:
 _REPORT = {}
 # What an upload's page adds where the export didn't say who you are (#528)
 _SAID = {"own": {"owner": "unknown"},
-         "guess": {"owner_guess": {"id": "user900001", "name": "Test Owner", "chat": "demo-guess", "kind": "saved"}}}
+         "guess": {"owner_guess": {"id": "user900001", "name": "Priya Nair", "chat": "demo-taken", "kind": "direct"}}}
 
 
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
@@ -541,6 +541,27 @@ def _not_yours(seeded: dict, on: bool) -> None:
                                                 SELECT 'telegram', 'demo-theirs', 'direct', display_name, id, true FROM persons WHERE id = %s RETURNING id""", (mei,)).fetchone()[0]
             conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
                             SELECT %s, n, %s, now() - make_interval(days => 400 - n), 'Example text' FROM generate_series(1, 3) n""", (_REPORT["before"], mei))
+
+
+def _taken(seeded: dict, on: bool) -> None:
+    """Someone who was taken as you from the first export, before you signed in to your own account (#547), or nobody."""
+    from tealeaves import db
+    with db.tx() as conn:
+        me, mei = db.me_person_id(conn), seeded["people"]["Mei Ling Tan"]
+        conn.execute("DELETE FROM chats WHERE platform_chat_id = 'demo-taken'")
+        conn.execute("DELETE FROM own_names WHERE user_id IN (900001, 900002)")
+        conn.execute("DELETE FROM handles WHERE platform_user_id IN ('user900001', 'user900002')")
+        if on:
+            _REPORT["taken"] = conn.execute("""INSERT INTO handles (person_id, platform, platform_user_id, yours) VALUES
+                (%(me)s, 'telegram', 'user900001', 'guess'), (%(me)s, 'telegram', 'user900002', 'sure') RETURNING id""", {"me": me}).fetchone()[0]
+            conn.execute("INSERT INTO own_names (user_id, kind, value) VALUES (900001, 'name', 'Priya Nair'), (900002, 'name', 'Test Owner')")
+            chat = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, account)
+                                   SELECT 'telegram', 'demo-taken', 'direct', display_name, id, %s FROM persons WHERE id = %s RETURNING id""",
+                                (_REPORT["taken"], mei)).fetchone()[0]
+            conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_as, sent_at, body)
+                            SELECT %(c)s, n, CASE WHEN n %% 2 = 0 THEN %(mei)s ELSE %(me)s END, n %% 2 = 1, CASE WHEN n %% 2 = 1 THEN %(h)s::bigint END,
+                                   now() - make_interval(days => 40 - n), 'Example text' FROM generate_series(1, 9) n""",
+                         {"c": chat, "mei": mei, "me": me, "h": _REPORT["taken"]})
 
 
 def _uploaded(on: bool) -> None:
@@ -1164,12 +1185,13 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-history", "/import/history", {}),
         ("import-one", "/import/history/shown", {}),
         ("import-one-own-messages", "/import/history/shown", {"imported": "own"}),
-        ("import-one-taken-as-you", "/import/history/shown", {"imported": "guess"}),
+        ("import-one-taken-as-you", "/import/history/shown", {"imported": "guess", "taken": True}),
         ("import-one-whose", "/import/history/shown", {"whose": "ask"}),
         ("import-one-whose-dark", "/import/history/shown", {"whose": "ask", "dark": True}),
         ("import-one-whose-not", "/import/history/shown", {"whose": "no"}),
         ("import-whose", "/import/whose/shown", {"whose": "ask"}),
         ("import-asks", "/import", {"whose": "ask"}),
+        ("import-asks-about-a-guess", "/import", {"taken": True}),
         ("overview-asks", "/", {"whose": "ask"}),
         ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
         ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
@@ -1218,6 +1240,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-dark", "/settings", {"dark": True, "pictures": ("phone",)}),
         ("settings-account", "/settings/account", {}),
         ("settings-account-dark", "/settings/account", {"dark": True}),
+        ("settings-account-yours", "/settings/account", {"taken": True}),
+        ("settings-not-me", "/settings/account/not-me/shown", {"taken": True}),
+        ("settings-not-me-dark", "/settings/account/not-me/shown", {"taken": True, "dark": True}),
         ("settings-account-remove-names", "/settings/account",  # it asks first (#623)
          {"your_names": ["Test Owner", "Testy", "T. O."], "press": ".yaml-note p button"}),
         ("settings-importing", "/settings/importing", {}),
@@ -1397,6 +1422,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
         if f"/waiting/{which}" in path:
             path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
     path = path.replace("/chats/not-yours", f"/chats/{_REPORT.get('not_yours')}").replace("/chats/from-before", f"/chats/{_REPORT.get('before')}")
+    path = path.replace("/not-me/shown", f"/not-me/{_REPORT.get('taken')}")
     return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
 
 
@@ -1458,6 +1484,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("new_chats", _new_chats)
     when("kept_out", _kept_out)
     when("not_yours", lambda on: _not_yours(seeded, on))
+    when("taken", lambda on: _taken(seeded, on))
     when("uploaded", _uploaded)
     when("requests", _requests)
     when("long_names", lambda on: _long_names(seeded, on))

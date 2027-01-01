@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, people_merge, readiness, search_index as si
+from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, not_me, own_accounts, people_actions, people_merge, readiness, search_index as si
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.api.pages import chats as chats_pages
 from tealeaves.importers import common, telegram_api
@@ -767,6 +767,18 @@ def _no(a):
         own_accounts.say_no(a.conn, handle[0])
 
 
+def _not_me(a):
+    """The other account that became you isn't you after all, looked at once more where what it does changed since."""
+    for _ in range(5):
+        handle, c = _handle(a, a.ben), cfg.Config.load(a.conn)
+        q = handle and not_me.preview(a.conn, c, handle[0])
+        a.conn.commit()
+        try:
+            return q and not_me.take_back(a.conn, c, handle[0], q["shown"])
+        except not_me.Changed:
+            a.conn.rollback()
+
+
 @needs_db
 @pytest.mark.parametrize("kept_out", [False, True])
 @pytest.mark.parametrize("by", ["yes", "import of your other account"])
@@ -857,7 +869,7 @@ AT_ONCE = {
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
     "delete": lambda a: chats.delete(a.conn, a.group), "keep people out": lambda a: people_actions.act(a.conn, "exclude", [a.ben, a.ada]), "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
     "track": lambda a: people_actions.act(a.conn, "track", [a.ben, a.ada]),
-    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no}
+    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no, "not me": _not_me}
 
 
 @needs_db
@@ -866,8 +878,10 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
     """Each pair at once, with a pause after every statement and every passage, so that they do overlap."""
     if "include" in (one, two) or "merge" in (one, two):  # one of the two is kept out, which makes them touch the index
         conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (archive.ben,))
-    if {"yes", "no"} & {one, two}:
+    if {"yes", "no", "not me"} & {one, two}:
         _ask_about(archive, archive.ben)
+    if "not me" in (one, two):  # Ben became you by a wrong yes
+        _yes(archive)
     if "let chats in" in (one, two):
         chats.keep_out_all(conn, [archive.group, archive.with_ada])
     conn.commit()
