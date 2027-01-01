@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -37,7 +38,7 @@ from starlette.routing import Mount, Route
 
 from .. import check_jobs, check_status
 from .. import config as cfg
-from .. import db, eligible, embedding
+from .. import app_index, db, eligible, embedding, logs
 from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
 from ..api import guard
@@ -75,7 +76,8 @@ class ScopedServer(MCPServer):
         if not _allowed(name):
             if caller is not None and (name in tokens.TOOLS or name in tokens.REMOVED_TOOLS):
                 await anyio.to_thread.run_sync(_record, caller, name, args, "refused", tokens.NOT_IN_SCOPE)
-            raise ToolError(f"This token may not use {name}. Its scope is set on the Apps page.")
+            shown = name if name in tokens.TOOLS or name in tokens.REMOVED_TOOLS else "that tool"
+            raise ToolError(f"This token may not use {shown}. Its scope is set on the Apps page.")
         if name in tokens.REMOVED_TOOLS:
             why = f"{name} was removed in 0.13.0. Use {tokens.REMOVED_TOOLS[name]} instead."
             await anyio.to_thread.run_sync(_record, caller, name, args, "refused", why)
@@ -111,6 +113,21 @@ def _record(caller, name, args, status, detail=None, size=None, outbound_id=None
         log.exception("could not record an MCP call to %s", name)
 
 
+# The only words of a request that may be in the log: what an app sends as a name or an address can be any text (logs.py)
+logs.OWN_NAMES.update(tokens.TOOLS, tokens.REMOVED_TOOLS, """
+initialize ping tools/list tools/call prompts/list prompts/get resources/list resources/read resources/templates/list resources/subscribe
+resources/unsubscribe completion/complete logging/setLevel notifications/initialized notifications/cancelled notifications/progress
+""".split())
+_PATHS = ("/mcp", "/mcp/", "/healthz")
+
+
+def _known_paths(record: logging.LogRecord) -> bool:
+    """The access log has the path of a request, which an app can make up too."""
+    if isinstance(record.args, tuple) and len(record.args) == 5 and str(record.args[2]).partition("?")[0] not in _PATHS:
+        record.args = (*record.args[:2], "(another path)", *record.args[3:])
+    return True
+
+
 server = ScopedServer("tealeaves", instructions=INSTRUCTIONS)
 
 # Weekly counts that add up across weeks; every ratio in a summary is rebuilt from these.
@@ -122,6 +139,7 @@ SUM_METRICS = ("messages.sent", "messages.received", "words.sent", "words.receiv
 WEIGHTED = {"reply_latency_median.sent": "turns.sent", "reply_latency_median.received": "turns.received",
             "sentiment_mean.sent": "scored.sent", "sentiment_mean.received": "scored.received",
             "style_matching": "sessions"}
+PLATFORMS = ("telegram",)  # where messages come from, as the importers write it
 SHOWN_SUMS = ("messages.sent", "messages.received", "words.sent", "words.received", "sessions")
 MAX_WINDOW_DAYS = 3650
 
@@ -213,13 +231,14 @@ def _still_there(conn, read: Read) -> bool:
 
 
 def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None,
-             transcripts: frozenset[str] = frozenset()) -> dict:
+             transcripts: frozenset[str] = frozenset(), whole=None, cut: dict[str, int] | None = None) -> dict:
     """keep: fields of the app's own fixed text that go out unchanged, and transcripts: those with a transcript (both
     Anonymiser.pseudonymise). text: whether the
     answer has any words from your conversations, or written from them. It then gets every check that the measurement
     behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words. read: what it
     was made from, which an answer with text must say: your own model can take minutes over it, and by then the gate may
-    have shut or someone in it may have been forgotten."""
+    have shut or someone in it may have been forgotten. whole: looks at the answer as it would go out, and raises if it may not.
+    cut: {field: characters that each text in it is cut to}, once it has its stand-ins: none is cut through."""
     if text and read is None:
         raise PermissionError("an answer with text must say what it was made from")
     caller = tokens.CURRENT.get()
@@ -236,6 +255,10 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         finally:
             if llm is not None:
                 llm.http.close()
+        clean.payload = _cut(clean.payload, cut or {})
+        if whole:
+            conn.commit()  # what was found stays found
+            whole(clean.payload)
         size = len(clean.json().encode())
         if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
             raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
@@ -250,6 +273,14 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
     if state is not None:
         state.update(outbound_id=oid, size=size)
     return clean.payload
+
+
+def _cut(v, cuts: dict[str, int], chars: int | None = None):
+    if isinstance(v, dict):
+        return {k: _cut(x, cuts, cuts.get(k, chars)) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_cut(x, cuts, chars) for x in v]
+    return app_index.cut(v, chars) if isinstance(v, str) and chars is not None else v
 
 
 # The parts of an answer that a model wrote, which may call you Me
@@ -398,6 +429,9 @@ def _numbers_only(v):
     return v
 
 
+EVIDENCE_CHARS = 400  # of the summary of each conversation that a rating rests on
+
+
 def _labels(conn, kind: str, pid: int, read: Read, text: bool = True) -> dict | None:
     """The latest labels of a kind for a person. text=False (the privacy gate is shut, #234): no quotes, summaries
     or other words the model wrote, only scores, confidences, evidence and when. None too when it read a conversation
@@ -425,7 +459,7 @@ def _labels(conn, kind: str, pid: int, read: Read, text: bool = True) -> dict | 
                WHERE s.id = ANY(%s) ORDER BY s.started_at""", (sorted(ids),)).fetchall():
         sessions[str(sid)] = {"days_ago": (now - started).days}
         if text:
-            sessions[str(sid)]["summary"] = (summary or "not summarised yet")[:400]
+            sessions[str(sid)]["summary"] = summary or "not summarised yet"
     return {"ratings": _drop_empty(payload if text else _numbers_only(payload)), "overall_confidence": conf,
             "made_by": route,
             "prompt_version": version, "days_since_made": (now - created).days,
@@ -535,13 +569,14 @@ def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -
                LIMIT %s""", (me, tracked_only, limit)).fetchall()
         now = datetime.now(timezone.utc)
         anon = Anonymiser(conn, c)
-        people = [{"person": anon.person_token(pid), "platforms": plats, "messages": n, "group_messages_sent": g,
+        people = [{"person": anon.person_token(pid), "platforms": [x for x in plats if x in PLATFORMS], "messages": n, "group_messages_sent": g,
                    "has_direct_chat": direct, "last_contact_days_ago": (now - last).days if last else None,
                    "tracked": tracked}
                   for pid, plats, n, g, last, tracked, direct, _total in rows]
         total = rows[0][7] if rows else 0
     people, more = _page(people, cursor)
-    return _respond("list_people", {"people": people, "total": total, "self": "Self", "next_cursor": more}, text=False)
+    return _respond("list_people", {"people": people, "total": total, "self": "Self", "next_cursor": more},
+                    keep=frozenset({"platforms"}), text=False)
 
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
@@ -574,7 +609,7 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         }
         if withheld:
             payload["withheld"] = withheld
-    return _respond("person_profile", payload, keep=_WITHHELD_KEEP, text=not withheld, read=read)
+    return _respond("person_profile", payload, keep=_WITHHELD_KEEP, text=not withheld, read=read, cut={"evidence_sessions": EVIDENCE_CHARS})
 
 
 @server.tool(description="Profile of Self (the archive owner) over the last window_days: metrics, labels with "
@@ -606,7 +641,7 @@ def self_profile(window_days: int = 180, compare_with: list[str] | None = None) 
         }
         if withheld:
             payload["withheld"] = withheld
-    return _respond("self_profile", payload, keep=_WITHHELD_KEEP, text=not withheld, read=read)
+    return _respond("self_profile", payload, keep=_WITHHELD_KEEP, text=not withheld, read=read, cut={"evidence_sessions": EVIDENCE_CHARS})
 
 
 @server.tool(description="Time series from the rollups. metrics: names such as messages.sent, sentiment_mean.received, "
@@ -639,7 +674,8 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
         series: dict[str, list] = {}
         for metric, start, value in rows:
             series.setdefault(metric, []).append({"days_ago": (today - start).days, "value": round(value, 4)})
-    return _respond("get_metrics", {"person": person, "period": period, "series": series}, text=False)
+    return _respond("get_metrics", {"person": person, "period": period, "series": series},
+                    keep=frozenset({"period"}), text=False)
 
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
@@ -681,7 +717,7 @@ def _import_row(row, now: datetime) -> dict | None:
     if row is None:
         return None
     platform, source, status, when, new, updated, skipped = row
-    return {"platform": platform, "how": IMPORT_SOURCES.get(source, source), "status": status,
+    return {**({"platform": platform} if platform in PLATFORMS else {}), "how": IMPORT_SOURCES.get(source, source), "status": status,
             "hours_ago": _hours_ago(when, now), "messages_new": new, "messages_updated": updated,
             "chats_skipped": skipped}
 
@@ -724,14 +760,22 @@ def import_status() -> dict:
         "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
                  "error isn't given: it can hold text from the chats.",
     }
-    return _respond("import_status", payload, keep=frozenset({"notes", "how"}), text=False)
+    return _respond("import_status", payload, keep=frozenset({"notes", "how", "platform", "status"}), text=False)
 
 
 # ---- free text with stand-ins (#1): summaries, topics, life events, search ----
 
-SUMMARY_CHARS = 1200   # one summary, cut to this many characters
+SUMMARY_CHARS = app_index.CHARS   # one summary or life event, cut to this many characters once it has its stand-ins
+SEARCH_TRIES = 3
 SEARCH_MATCHES = 40    # the closest summaries a search returns, in pages of PAGE
 QUERY_CHARS = 300
+STAND_INS = ("Summaries have stand-ins for the names that tealeaves finds. Ask about a person by their stand-in: a name that is typed "
+             "finds nothing by itself.")
+NO_QUERY = "Give query: what to look for, in plain words."
+QUERY_SENT = "(as you sent it)"
+PREPARING = "Your conversations are still being prepared for connected apps, so search can't find them yet. Try again later."
+BUSY = "Search is busy with something else. Ask again in a minute."
+NOT_INDEXED = "Indexing conversations is off in tealeaves, so connected apps can't search them."
 
 
 def _gate(conn, c) -> None:
@@ -779,19 +823,14 @@ def _who(conn, c, person: str) -> tuple[int | None, dict | None]:
     return pid, None
 
 
-# The sessions whose summaries may go out: a current summary of a direct chat with a tracked person, neither the
-# chat nor the person excluded, forgotten or deleted.
-_SUMMARY_FROM = """FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
-                   JOIN persons p ON p.id = f.person_id
-                   WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT ch.excluded
-                     AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL AND NOT p.excluded
-                     AND p.forgotten_at IS NULL AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s)"""
+# The sessions whose summaries may go out (app_index.py), of one person or all
+_SUMMARY_FROM = app_index.READABLE + " AND (%s::bigint IS NULL OR f.person_id = %s)"
 
 
 def _summary_item(c, anon, row, now: datetime) -> dict:
     sid, started, count, pid, text, read = row[:6]
     return {"session": sid, **_when(c, started, now), "messages": count, "messages_read": read["sent"],
-            "person": anon.person_token(pid), "summary": (text or "")[:SUMMARY_CHARS]}
+            "person": anon.person_token(pid), "summary": text or ""}
 
 
 @server.tool(description="Conversation summaries, newest first, with stand-ins: one per conversation (a session of "
@@ -816,7 +855,7 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
         anon = Anonymiser(conn, c)
         items = [_summary_item(c, anon, r, now) for r in page]
     return _respond("summaries", {"summaries": items, "total": len(rows), "next_cursor": more,
-                                  "window_days": window_days},
+                                  "window_days": window_days}, cut={"summary": SUMMARY_CHARS},
                     read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 
@@ -865,20 +904,22 @@ def life_events(person: str = "all", cursor: str = "") -> dict:
                ORDER BY a.at DESC, a.id DESC LIMIT 2000""", (pid, pid)).fetchall()
         page, more = _page(rows, cursor)
         anon = Anonymiser(conn, c)
-        items = [{**_when(c, at, now), "event": text[:SUMMARY_CHARS],
+        items = [{**_when(c, at, now), "event": text,
                   "person": anon.person_token(p) if p else None} for at, text, p, _id in page]
-    return _respond("life_events", {"events": items, "total": len(rows), "next_cursor": more},
+    return _respond("life_events", {"events": items, "total": len(rows), "next_cursor": more}, cut={"event": SUMMARY_CHARS},
                     read=Read(people={r[2] for r in page if r[2]}, events={r[-1] for r in page}))
 
 
 @server.tool(description="Search the conversation summaries by meaning (the local embedding model, not word match), "
                          "closest first, with stand-ins. query: what to look for, in plain words (up to 300 "
-                         "characters). person: a token or all. Up to 40 matches, 20 a page; pass next_cursor as "
+                         "characters). " + STAND_INS + " "
+                         "person: a token or all. Up to 40 matches, 20 a page; pass next_cursor as "
                          "cursor for the next. Answers only while the privacy checks in tealeaves pass.")
 def search(query: str, person: str = "all", cursor: str = "") -> dict:
-    query = " ".join((query or "").split())[:QUERY_CHARS]
+    # It is compared as it was typed, with text that has stand-ins (app_index.py)
+    query = " ".join("".join(" " if unicodedata.category(ch) in ("Cc", "Cs") else ch for ch in query or "").split())[:QUERY_CHARS]
     if not query:
-        raise Refused("Give query: what to look for, in plain words.")
+        raise Refused(NO_QUERY)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         _gate(conn, c)
@@ -888,43 +929,65 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         from ..llm import LLM, NotOnYourNetwork, PlaceUnknown
         llm = LLM(c, conn)
         try:
-            # only to an embedding model on this network (#408)
-            model, (vector,) = embedding.vectors(conn, llm, [query])
-        except (NotOnYourNetwork, PlaceUnknown) as e:
-            raise Refused(f"Search can't run: {e}.") from None
-        except Exception as e:
-            raise Refused(f"The search model isn't answering, so search can't run now ({type(e).__name__}).") from None
+            try:
+                app_index.fresh(conn, c)
+            except app_index.Waiting:
+                raise Refused(BUSY) from None
+            try:
+                # only to an embedding model on this network (#408)
+                model, (vector,) = embedding.vectors(conn, llm, [query])
+            except (NotOnYourNetwork, PlaceUnknown) as e:
+                raise Refused(f"Search can't run: {e}.") from None
+            except Exception as e:
+                raise Refused(f"The search model isn't answering, so search can't run now ({type(e).__name__}).") from None
+            notes = _not_found_yet(conn, c, llm.embed_alias)  # once: what the last check finds below changes nothing in it
+            for _try in range(SEARCH_TRIES):
+                try:
+                    return _matches(conn, c, vector, llm.embed_alias, model, pid, cursor, notes)
+                except app_index.NotWhole as e:  # a check took out more than the search knew: it is made again from what is left
+                    try:
+                        app_index.take(conn, c, llm, e.now)
+                    except app_index.Waiting:
+                        raise Refused(BUSY) from None
+                    except Exception as why:
+                        raise Refused(f"The search model isn't answering, so search can't run now ({type(why).__name__}).") from None
+            raise Refused("The privacy checks changed this answer while it was being made. Ask again.")
         finally:
             llm.http.close()
-        now = datetime.now(timezone.utc)
-        rows = conn.execute(
-            # Every distance is worked out before the sort, as for a question (llm_jobs._closest): the vector index would
-            # pick its nearest few first, and those can all be an earlier model's or another person's.
-            f"""WITH fits AS MATERIALIZED (
-                  SELECT q.sid, q.fid, e.vector <=> %s::vector AS distance
-                  FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
-                  WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id = %s)
-                SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}, distance, f.id
-                FROM (SELECT * FROM fits ORDER BY distance, sid LIMIT %s) near
-                JOIN findings f ON f.id = near.fid JOIN sessions s ON s.id = near.sid ORDER BY distance, s.id""",
-            (json.dumps(vector), pid, pid, llm.embed_alias, model, SEARCH_MATCHES)).fetchall()
-        replaced = embedding.being_replaced(conn, llm.embed_alias)
-        page, more = _page(rows, cursor)
-        anon = Anonymiser(conn, c)
-        items = [{**_summary_item(c, anon, r, now), "closeness": round(1 - float(r[6]), 3)} for r in page]
-    return _respond("search", {"query": query, "matches": items, "total": len(rows), "next_cursor": more,
-                               "notes": "closeness is 1 minus the cosine distance between the query's embedding and "
-                                        "the summary's: higher is closer." + (
-                                            "" if not replaced else
-                                            " The embedding model changed, so conversations are being indexed again: "
-                                            "those not done yet can't be found." if c.get("analysis.embeddings", True) else
-                                            " The embedding model changed and indexing is off, so conversations that "
-                                            "the earlier model indexed can't be found.")}, keep=frozenset({"notes"}),
-                    read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 
-def _replace_select(from_clause: str) -> str:
-    return "SELECT f.id AS fid, s.id AS sid " + from_clause
+def _not_found_yet(conn, c, alias: str) -> str:
+    """What the notes say about conversations that no search finds yet, or Refused while there is nothing to search."""
+    indexing = c.get("analysis.embeddings", True)
+    if not app_index.missing(conn, alias):
+        return ""
+    if not conn.execute("SELECT EXISTS (SELECT 1 FROM app_summaries WHERE vector IS NOT NULL)").fetchone()[0]:
+        raise Refused(PREPARING if indexing else NOT_INDEXED)
+    return (" Some conversations are still being prepared for connected apps and can't be found yet." if indexing else
+            " Indexing conversations is off in tealeaves, so some can't be found.")
+
+
+def _matches(conn, c, vector: list[float], alias: str, model: int, pid: int | None, cursor: str, notes: str) -> dict:
+    """The answer of search(): the order, closeness and total come from the words that the answer shows, and nothing else."""
+    near = app_index.closest(conn, vector, alias, model, pid, SEARCH_MATCHES)
+    page, more = _page(near, cursor)
+    now = datetime.now(timezone.utc)
+    rows = {r[0]: r for r in conn.execute(
+        f"""SELECT s.id, s.started_at, s.message_count, f.person_id, NULL, {SUMMARY_READ} FROM findings f
+            JOIN sessions s ON s.id = f.session_id WHERE f.id = ANY(%s)""", ([n[1] for n in page],)).fetchall()}
+    page = [n for n in page if n[0] in rows]
+    anon = Anonymiser(conn, c)
+    items = [{**_summary_item(c, anon, rows[sid], now), "summary": words, "closeness": round(1 - distance, 3)} for sid, _f, words, distance in page]
+    conn.commit()
+
+    def whole(answer: dict) -> None:
+        if now := {m["session"]: m["summary"] for m, (_s, _f, words, _d) in zip(answer["matches"], page) if m["summary"] != words}:
+            raise app_index.NotWhole(now)
+    return _respond("search", {"query": QUERY_SENT, "matches": items, "total": len(near), "next_cursor": more,
+                               "notes": STAND_INS + " closeness is 1 minus the cosine distance between the query's embedding and "
+                                        "that of the summary as it is here: higher is closer." + notes},
+                    keep=frozenset({"notes", "query"}), whole=whole, cut={"summary": SUMMARY_CHARS},
+                    read=Read(people={rows[n[0]][3] for n in page}, findings={n[1] for n in page}))
 
 
 def _check_llm(c, conn):
@@ -1167,6 +1230,7 @@ def main() -> None:
         if not cfg.Config.load(conn).get("mcp.enabled", True):
             log.info("The MCP server is off, so it is not started. To turn it on, set %s in .env.", cfg.env_line("mcp.enabled", True))
             return
+    logging.getLogger("uvicorn.access").addFilter(_known_paths)  # uvicorn leaves it on the logger
     uvicorn.run(build_app(), host="0.0.0.0", port=int(os.environ.get("MCP_PORT", "8081")), log_level="info")
 
 

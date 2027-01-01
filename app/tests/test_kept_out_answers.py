@@ -9,7 +9,7 @@ import os
 import pytest
 
 from test_cov_llm_jobs import FakeLLM, _cfg, _ctx, _seed, _summarise
-from test_cov_mcp_server import _fake_embedder, _finding, _token, archive, secrets  # noqa: F401 - fixtures
+from test_cov_mcp_server import _fake_embedder, _finding, _prepared, _token, archive, secrets  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -41,6 +41,7 @@ def test_nothing_made_from_a_chat_kept_out_is_answered(archive, conn, gate_open,
                  "'bge-m3', %s::vector, id FROM findings WHERE kind = 'summary'", (json.dumps([1.0] + [0.0] * 1023),))
     _read(conn, archive["ana"], archive["session"])
     who = _token(conn, archive["ana"])
+    _prepared(conn)
     before = _answers(who)
     said = json.dumps(before)
     assert all(w in said for w in WORDS)  # so the check below can fail

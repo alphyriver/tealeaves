@@ -39,7 +39,7 @@ from dataclasses import dataclass, field, replace
 import psycopg
 from cryptography.fernet import Fernet
 
-from .. import config as cfg
+from .. import __version__, config as cfg
 from .. import logs
 from ..db import NO_NAME
 from ..llm import PlaceUnsaid
@@ -1834,10 +1834,14 @@ class Anonymiser:
         accents_apart, an ApartView's."""
         # A stand-in is no part of the word beside it, also not one that ends with a letter: "Self@zorb"
         names = self._known_names_apart() if accents_apart else self._known_names()
-        read = readings(TOKEN_RE.sub(lambda m: m.group(0) if self._a_name(m) else "\0" * len(m.group(0)), text))
-        for finder, tok, src, kind in names:
+        text = TOKEN_RE.sub(lambda m: m.group(0) if self._a_name(m) else "\0" * len(m.group(0)), text)
+        read = readings(text)
+        for finder, tok, src, kind in self._may_be_in(text, names, accents_apart):
             for m in finder.find(read):
                 yield m, tok, src, kind
+
+    def _may_be_in(self, _text: str, names: list[tuple[NameFinder, str, str, str]], _accents_apart: bool):
+        return names
 
     def _known_spans(self, text: str, view: ApartView | None = None) -> list[tuple[int, int, str, str, str]]:
         """The part of _spans that needs no detection: contacts' names and saved finds. view: text's, when its accents were
@@ -1854,6 +1858,25 @@ class Anonymiser:
         # differ only in the signs between their words, the one whose name is written so (#652)
         spans.sort(key=lambda x: (x[4] == "saved", (signs_read(composed(text[x[0]:x[1]])).lower(), x[3]) not in self._written))
         return [(s, e, *rest) for start, end, *rest in spans for s, e in _on_each_line(text, start, end)]
+
+    def with_known_names(self, text: str) -> str:
+        """text, composed, with the names that are known now replaced, and what is the same for everyone. The same text and names
+        always give the same."""
+        read = composed(text)
+        view = ApartView(read) if has_loose_accents(text) else None
+        spans = self._known_spans(read, view) + self._fixed_spans(read) + (view.composed_spans(self._fixed_spans(view.text)) if view else [])
+        return self._apply(read, spans)[0]
+
+    def names_digest(self) -> str:
+        """A keyed digest of all that decides what with_known_names() makes of a text: the names, their stand-ins and how each is
+        found, the settings, and the release, whose rules these are."""
+        names = self._known_names()
+        found = [[(f.letters, *rest) for f, *rest in names], self._surfaces, self._by_capitals, self._by_numbers, self._written,
+                 self._need_capital, self._as_one, self._as_saved, self._no_dots, self._joined, self._numbered, self._number_apart,
+                 self._parted, self._like_stand_ins]
+        read = json.dumps([[sorted(map(json.dumps, x)) for x in found], self.unreadable_finds, self.loc.regions,
+                           self.c.get("anonymiser.dates"), __version__])
+        return hmac.new(self.keys.hmac_key, b"names|" + read.encode(), hashlib.sha256).hexdigest()
 
     def _fixed_spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
         """The part of _spans that is the same for everyone: the towns and the patterns."""

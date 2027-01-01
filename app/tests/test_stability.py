@@ -240,9 +240,9 @@ def test_the_read_tools_answer_with_the_recorded_fields(archive, keys, conn, mon
     from datetime import datetime, timedelta, timezone
 
     from test_cov_mcp_server import _fake_embedder, _token
-    from tealeaves import llm
+    from tealeaves import app_index, llm
     from tealeaves.analysis import llm_jobs
-    from tealeaves.mcp_server import server as s
+    from tealeaves.mcp_server import server as s, tokens
     from tealeaves.privacy import gate
     now = datetime.now(timezone.utc)
     for source, status, hours in (("desktop_json", "done", 30), ("api", "done", 5), ("api", "running", 0)):
@@ -261,9 +261,11 @@ def test_the_read_tools_answer_with_the_recorded_fields(archive, keys, conn, mon
     ana = _token(conn, archive["ana"])
     _fake_embedder(monkeypatch)
     c = cfg.Config.load(conn)
-    llm_jobs.job_embed_sessions(llm_jobs.Ctx(conn, c, llm.LLM(c), job_id=None), {})  # search reads the summaries' vectors
+    llm_jobs.job_embed_sessions(llm_jobs.Ctx(conn, c, llm.LLM(c), job_id=None), {})
     monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
     checks_that_run(monkeypatch)
+    tokens.create(conn, "app", ["search"])
+    assert app_index.prepare(conn, c, llm.LLM(c))[0]   # and search the vectors of their text with stand-ins
     got = {"list_people": s.list_people(), "person_profile": s.person_profile(ana), "self_profile": s.self_profile(),
            "get_metrics": s.get_metrics(["messages"], ana), "open_loops": s.open_loops(),
            "import_status": s.import_status(), "summaries": s.summaries(), "topics": s.topics(),
