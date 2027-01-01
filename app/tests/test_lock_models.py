@@ -30,8 +30,8 @@ def req(tmp_path, monkeypatch):
 @pytest.fixture
 def releases(monkeypatch):
     """spaCy's releases, made up: which models fit which spaCy, and their wheels."""
-    fits = {"3.8": {"en_core_web_sm": ["3.8.0"], "zh_core_web_sm": ["3.8.0"]},
-            "3.9": {"en_core_web_sm": ["3.9.2", "3.9.10"], "zh_core_web_sm": ["3.9.1"]}}
+    fits = {"3.8": {"en_core_web_sm": ["3.8.0"], "zh_core_web_sm": ["3.8.0"], "xx_ent_wiki_sm": ["3.8.0"]},
+            "3.9": {"en_core_web_sm": ["3.9.2", "3.9.10"], "zh_core_web_sm": ["3.9.1"], "xx_ent_wiki_sm": ["3.9.0"]}}
     asked = []
 
     def fetch(url):
@@ -59,7 +59,7 @@ def test_the_models_fit_the_images_spacy():
 
 
 def test_the_models_are_the_ones_the_anonymiser_loads():
-    loaded = set(re.findall(r'"model_name": "(\w+)"', (APP / "tealeaves/privacy/anonymiser.py").read_text()))
+    loaded = set(re.findall(r'(?:"model_name": |spacy\.load\()"(\w+)"', (APP / "tealeaves/privacy/anonymiser.py").read_text()))
     assert loaded == set(lock_models.MODELS)
 
 
@@ -85,7 +85,7 @@ def test_a_missing_word_splitter_or_model_fails_the_check(req):
     image.write_text(image.read_text().replace("\nspacy-pkuseg==1", "\nspacy-pkuseg==2"))
     assert [p.startswith("the spaCy models need spacy-pkuseg<2.0.0,>=1.0.0") for p in lock_models.problems()] == [True]
     models.unlink()
-    assert lock_models.problems() == ["requirements/models.txt doesn't hold exactly en_core_web_sm and zh_core_web_sm"]
+    assert lock_models.problems() == ["requirements/models.txt doesn't hold exactly en_core_web_sm, zh_core_web_sm, xx_ent_wiki_sm"]
 
 
 def test_a_lock_that_fits_is_left_alone(req, releases):
@@ -98,7 +98,7 @@ def test_the_models_move_with_spacy(req, releases):
     fits, asked, fetch = releases
     _spacy(req, "3.9.1")
     lock_models.main()
-    assert lock_gpu.pins(req / "models.txt") == {"en-core-web-sm": "3.9.10", "zh-core-web-sm": "3.9.1"}
+    assert lock_gpu.pins(req / "models.txt") == {"en-core-web-sm": "3.9.10", "zh-core-web-sm": "3.9.1", "xx-ent-wiki-sm": "3.9.0"}
     text = (req / "models.txt").read_text()
     assert text.startswith("# Made by tools/lock.sh for spaCy 3.9\n# needs of image.txt: spacy-pkuseg<2.0.0,>=1.0.0\n")
     assert hashlib.sha256(fetch(lock_models.WHEEL.format("zh_core_web_sm", "3.9.1"))).hexdigest() in text
@@ -108,7 +108,7 @@ def test_an_upgrade_takes_a_newer_model_for_the_same_spacy(req, releases, monkey
     releases[0]["3.8"]["zh_core_web_sm"].insert(0, "3.8.1")
     monkeypatch.setattr(lock_models.sys, "argv", ["lock_models.py", "--upgrade"])
     lock_models.main()
-    assert lock_gpu.pins(req / "models.txt") == {"en-core-web-sm": "3.8.0", "zh-core-web-sm": "3.8.1"}
+    assert lock_gpu.pins(req / "models.txt") == {"en-core-web-sm": "3.8.0", "zh-core-web-sm": "3.8.1", "xx-ent-wiki-sm": "3.8.0"}
 
 
 def test_a_spacy_without_models_yet_says_so_and_keeps_the_lock(req, releases):

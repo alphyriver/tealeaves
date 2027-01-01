@@ -289,7 +289,7 @@ def test_presidio_off_or_blank_text_never_calls_it(conn, keyring, monkeypatch):
     assert b._presidio_engine() is engine and b._presidio_engine() is engine  # looked up once
 
 
-def _fake_presidio_modules(monkeypatch, chinese):
+def _fake_presidio_modules(monkeypatch, chinese, other=True):
     seen = {}
 
     class Provider:
@@ -297,7 +297,7 @@ def _fake_presidio_modules(monkeypatch, chinese):
             seen["config"] = nlp_configuration
 
         def create_engine(self):
-            return "nlp"
+            return types.SimpleNamespace(nlp={m["lang_code"]: m["model_name"] for m in seen["config"]["models"]})
 
     class Engine:
         def __init__(self, nlp_engine, supported_languages):
@@ -310,16 +310,27 @@ def _fake_presidio_modules(monkeypatch, chinese):
     monkeypatch.setitem(sys.modules, "presidio_analyzer", pa)
     monkeypatch.setitem(sys.modules, "presidio_analyzer.nlp_engine", ne)
     monkeypatch.setitem(sys.modules, "zh_core_web_sm", types.ModuleType("zh_core_web_sm") if chinese else None)
+    spacy = types.ModuleType("spacy")
+
+    def load(name, **how):
+        if not other:
+            raise OSError("no such model")
+        seen["loaded"] = name, how
+        return name
+    spacy.load = load
+    monkeypatch.setitem(sys.modules, "spacy", spacy)
     return seen
 
 
-@pytest.mark.parametrize("chinese,langs", [(True, ["en", "zh"]), (False, ["en"])])
-def test_building_presidio_loads_english_and_chinese_when_present(monkeypatch, chinese, langs):
-    seen = _fake_presidio_modules(monkeypatch, chinese)
+@pytest.mark.parametrize("chinese, other, langs", [(True, True, ["en", "zh", "xx"]), (False, True, ["en", "xx"]), (False, False, ["en"])])
+def test_building_presidio_loads_the_models_that_are_there(monkeypatch, chinese, other, langs):
+    seen = _fake_presidio_modules(monkeypatch, chinese, other)
     engine = an._build_presidio()
-    assert engine.supported_languages == langs and engine.nlp_engine == "nlp"
+    assert engine.supported_languages == langs == [*engine.nlp_engine.nlp]
+    # Its words would take 280 MB in every service, and it never looks at them (#8)
+    assert seen.get("loaded") == (("xx_ent_wiki_sm", {"exclude": ["vocab"]}) if other else None)
     conf = seen["config"]
-    assert [m["lang_code"] for m in conf["models"]] == langs
+    assert [m["lang_code"] for m in conf["models"]] == [x for x in langs if x != "xx"]
     mapping = conf["ner_model_configuration"]["model_to_presidio_entity_mapping"]
     assert mapping["GPE"] == "LOCATION" and mapping["ORG"] == "ORGANIZATION"
     assert "DATE" in conf["ner_model_configuration"]["labels_to_ignore"]
