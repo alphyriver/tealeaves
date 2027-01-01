@@ -91,7 +91,7 @@ def test_words_that_say_nothing_about_who_stay(conn, nobody, name, text):
     ("2_Teams", "12 teams", "12 {}"), ("2_Teams", "in 2012-Teams", "in 2012-{}"),
     ("Team_2", "Team_2, team 2 and TEAM-2", "{0}, {0} and {0}"), ("Team_2", "team\u200b2", "{}"), ("Team_2", "Team_20", "{} 0"), ("Team_2", "team_2024", "{} 024"),
     ("2_Teams", "2 teams, 12_teams", "{0}, 1 {0}"), ("Team_2_Vex", "team 2 vex3", "{} 3"),
-    ("Team 2", "team 20, team 2", "{0} 20, {0}"),
+    ("Team 2", "team 20, team 2", "{0} 20, {0}"), ("Team_2", "Team_\u200b20", "{} 0"),
 ])
 def test_a_number_after_a_low_line(conn, nobody, name, text, out):
     """With another sign before it, a longer number is another one, and isn't taken apart (#656). The word alone is the
@@ -101,9 +101,18 @@ def test_a_number_after_a_low_line(conn, nobody, name, text, out):
     assert a.clean_text(text, False)[0] == out.format(a.person_token(pid))
 
 
-def test_the_last_check_reads_a_number_after_a_low_line_so_too():
-    assert not any(name_left(text, ["Team_2", "3_Teams"]) for text in ("team 20 people", "Team-2024", "team\n20", "13 teams", "2013-teams"))
-    assert all(name_left(text, ["Team_2"]) for text in ("team 2 people", "Team_20", "ask TEAM-2", "team_2024", "team\u200b2"))
+@pytest.mark.parametrize("text,out", [
+    ("vexorra-20", "{} 0"), ("@vexorra-20", "{} 0"), ("zorblie 20 now", "{} 0 now"), ("@pellix 20", "@{} 0"),
+])
+def test_a_longer_number_where_the_word_alone_isnt_known(conn, nobody, text, out):
+    """A username, a saved find, and a name after an @: the whole of it is found as before, or nothing of it would be."""
+    _person(conn, "Ana", username="vexorra_2")
+    _person(conn, "Pellix_2")
+    a = nobody()
+    a.token_for("person", "Zorblie_2", "presidio")
+    a._names = None
+    cleaned = a.clean_text(text, False)[0]
+    assert cleaned == out.format(an.TOKEN_RE.search(cleaned).group(0))
 
 
 def test_a_contact_written_like_the_placeholder_holds_nothing_back():

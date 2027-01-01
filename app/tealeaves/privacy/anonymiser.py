@@ -203,10 +203,13 @@ def _short_name_fits(text: str, s: int, e: int) -> bool:
 
 
 def _number_fits(text: str, s: int, e: int) -> bool:
-    """Whether a name with a number after or before a low line ("Team_2") is one there. Where the text has another sign between
-    them, the number is a word of its own, which a digit beside it makes longer: in "Team_20", but not in "team 20" (#656)."""
-    return not (re.match(r"\d", text[e:e + 1]) and re.search(r"(?<!\w)\d+$", text[s:e])
-                or s and re.match(r"\d", text[s - 1]) and re.match(r"\d+(?!\w)", text[s:e]))
+    """Whether a contact's name with a number beside a low line ("Team_2") is one there. Where the text has another sign between
+    them, the number is a word of its own, which a digit beside it makes longer: in "Team_20", but not in "team 20" (#656).
+    There the contact is found by "Team" alone, which it isn't after an @."""
+    found = text[s:e].replace(HIDDEN, "")
+    longer = (re.match(r"\d", text[e:e + 1]) and re.search(r"(?<!\w)\d+$", found)
+              or s and re.match(r"\d", text[s - 1]) and re.match(r"\d+(?!\w)", found))
+    return not longer or (s > 0 and text[s - 1] == "@")
 
 
 # What can be written between the words of a name: the one list of signs, for every place that reads names or texts (#651). Each
@@ -336,8 +339,6 @@ def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_writte
     fits = _short_name_fits if short and not has_digit and _LATIN_CHAR.search(name) else None
     first = has_digit and (short or re.match(r"\d+(?!\w)", name) is not None)  # a digit makes it longer
     last = has_digit and (short or re.search(r"(?<!\w)\d+$", name) is not None)
-    if has_digit and not short and re.search(r"^\d+_|_\d+$", name):
-        fits = _number_fits
     # After an @, one word is a username, and "Tan Åsa" is still the name
     two = re.search(r"\s", name) or (spaces and signs) or (as_written and _BETWEEN_WORDS.search(signs_read(name)))
     not_at = "" if two else "(?<!@)"
@@ -1368,6 +1369,7 @@ class Anonymiser:
         names_too: set[str] = set()  # the names in entries that aren't usernames
         no_words: set[str] = set()   # those of them in which a _ or a - is no space all the same
         by_capitals: set[tuple[str, str, str, str]] = set()  # words such as "Do A", found only as _capital_fits says
+        number_apart: set[str] = set()  # those with a _, whose words are found alone as well
         made_up: set[tuple[str, str]] = set()  # (a form that no name is stored with, its stand-in)
         rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
         handles = self.conn.execute(
@@ -1392,6 +1394,7 @@ class Anonymiser:
                     entries.append((name.strip(), tok))
                     no_words.add(name.strip())
                     return
+                number_apart.add(name.strip())
                 more, surnames_too = _name_parts(spaced)
                 surnames |= surnames_too
                 as_one = {f for f in more - forms if not _says_who(f) and _BETWEEN_WORDS.search(f) and " " not in f}
@@ -1517,6 +1520,7 @@ class Anonymiser:
         self._joined = {v for v in no_spaces - with_spaces - names_too
                         if any(re.search("[ \n]", run) is None for run in _BETWEEN_WORDS.findall(v))}
         self._as_one = (usernames | ordinary - self._joined) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
+        self._number_apart = number_apart
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
         entries = [(f, tok, "known", "person") for f, tok in entries] + saved
         entries.sort(key=lambda e: -len(e[0]))
@@ -1545,6 +1549,8 @@ class Anonymiser:
         if surface in self._joined:
             fits = finder.fits
             return replace(finder, fits=lambda text, s, e: _is_joined(text, s, e) and (fits is None or fits(text, s, e)))
+        if surface in self._number_apart and finder.fits is None and re.search(r"^\d+_|_\d+$", surface):
+            return replace(finder, fits=_number_fits)
         return finder
 
     def _capital_finders(self) -> list[tuple[NameFinder, str, str, str]]:
