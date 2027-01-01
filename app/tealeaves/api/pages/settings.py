@@ -7,7 +7,8 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, model_switch, model_test, models, own_accounts, passage_vectors, photos, readiness, rebuild, schedules, search_history
+from ... import (config as cfg, db, jobs, model_switch, model_test, models, own_accounts, passage_vectors, photos, readiness, rebuild, reminder,
+                 schedules, search_history)
 from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
@@ -74,6 +75,7 @@ def _times(conn, c) -> dict:
     return {"now": f"{now:%H:%M}", "zone_from": zone, "unknown": cfg.unknown_zone(c),
             "pull": pull and schedules.when(pull, now), "pull_schedule": schedules.pull_schedule(c),
             "hours": hours and {**hours, "next": schedules.when(hours["next"], now)},
+            "reminder": reminder.in_words(conn),
             "backup": {**backup, "next": schedules.when(backup["next"], now),
                        "silent": backup["silent"] and schedules.when(backup["silent"], now)}
             if backup and "next" in backup else backup}
