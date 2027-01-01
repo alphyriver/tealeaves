@@ -59,7 +59,7 @@ again, which counts for 10 minutes from then. A provider that doesn't say when y
 admin, or the line below. While a level is raised, Settings, Requests and Status say so at the top, with a button back to
 Careful. That holds from the next request on, also for a job that is running. A text that was made ready before is made again.
 
-An approval for 30 days counts on the level that you gave it on.
+An approval for 30 days counts on the level that the request was made on.
 
 Whoever runs the server can set a level in `.env`, which then can't be changed on the page:
 

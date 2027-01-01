@@ -183,6 +183,7 @@ def test_the_last_test_and_where_the_extra_check_is_on_in_a_line():
     assert _checks_now(on(True, True), st, timezone.utc).endswith("The extra check is on.")
     assert _checks_now(on(False, False), {"checks": []}, timezone.utc) == (
         "They haven't been tested on your own chats yet. The extra check is off.")
+    assert _checks_now(on(False, True), {"checks": []}, timezone.utc).endswith("The extra check is on for connected apps only.")
 
 
 def test_the_send_log_shows_eight_then_pages(conn, key):

@@ -54,7 +54,9 @@ def see(request: Request, way: str):
         return render(request, "settings_privacy_level.html", sec=settings_page.BY_ID["sharing"], way=way, to=level.TITLES[way],
                       on=level.NAMES[on], careful=on == level.CAREFUL, line=c.env.get(level.WAYS[way]),
                       off=[words for key, words in SWITCHES.items() if key not in gate.left_on(c, way)],
-                      caught=_caught(conn, c) if on == level.CAREFUL else None, password=me["provider"] == "builtin",
+                      caught=_caught(conn, c) if on == level.CAREFUL else None,
+                      # Presidio can have been off then too: a figure with another setting of it doesn't count
+                      tested_with=[SWITCHES[key] for key in ("name_model", "extra_check") if key not in gate.left_on(c, way)], password=me["provider"] == "builtin",
                       confirmed=auth.confirmed(conn, me.get("session_id")))
 
 

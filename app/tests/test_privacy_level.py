@@ -145,9 +145,15 @@ def test_only_off_itself_switches_the_extra_check_off(conn, archive, checks, val
     _nothing_left(SENT[0][1])
 
 
-def test_nobody_who_is_kept_out_or_forgotten_is_sent_on_either_level(conn, archive, checks):
-    _on(conn, outside="own_decision")
-    clean = _ready(conn)
+@pytest.mark.parametrize("on", ["careful", "own_decision"])
+def test_nobody_who_is_kept_out_or_forgotten_is_sent_on_either_level(conn, archive, checks, on):
+    from tealeaves.privacy.anonymiser import Anonymiser
+    _on(conn, outside=on)
+    if on == "careful":
+        _switch(conn, name_model__enabled=True)
+        clean = Anonymiser(conn, cfg.Config.load(conn), llm=Model()).pseudonymise(TEXT, purpose="outside:topics", every_check=True)
+    else:
+        clean = _ready(conn)
     job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'topics', 't') RETURNING id").fetchone()[0]
     for change in ("excluded = true", "excluded = false, forgotten_at = now()"):
         conn.execute(f"UPDATE persons SET {change} WHERE id = %s", (archive["ana"],))
@@ -194,6 +200,32 @@ def test_the_reviewing_models_tasks_follow_the_apps_level(conn, keys, checks):
     assert tasks and all("had tea with" in t["conversation"] for t in tasks)
     _nothing_left(tasks)
     assert _levels(conn)[-1] == level.OWN_DECISION
+
+
+def test_going_back_while_tasks_are_made_sends_none(conn, keys, checks, monkeypatch):
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy.anonymiser import Anonymiser
+    _archive(conn)
+    check_jobs.start(conn, _checks_cfg())
+    conn.commit()
+    caller = _caller(conn)
+    _switch(conn, llm_sweep=False)
+    _on(conn, apps="own_decision")
+    make = Anonymiser.pseudonymise
+
+    def then_back(self, *a, **k):
+        clean = make(self, *a, **k)
+        cfg.set_ui_setting(self.conn, APPS, "careful")
+        return clean
+    monkeypatch.setattr(Anonymiser, "pseudonymise", then_back)
+    try:
+        out = json.dumps(_as(caller, server.check_next, limit=5))
+    except server.Refused as e:
+        out = str(e)
+    assert "had tea with" not in out and "was changed in tealeaves while the tasks were made" in out
+    conn.rollback()
+    assert _levels(conn) == []
 
 
 # ---------------------------------------------------------------- going back, and a switch in between
@@ -303,9 +335,26 @@ def test_a_further_try_asks_again_whether_the_text_may_leave(conn, archive, chec
     checks["recall"] = "low"
     _ask_outside(conn, model=Busy())
     still[0]()
+    assert conn.info.transaction_status.name == "IDLE"   # nothing stays open while the model reads
     _on(conn)
     with pytest.raises(outbound.GateShut):
         still[0]()
+
+
+def test_what_the_tries_cost_is_kept_when_a_further_one_may_not_go(conn, archive, checks):
+    class Busy(Model):
+        def complete_json(self, job_type, messages, schema=None, route="local", gate=None, with_names=True):
+            if route != "outside":
+                return super().complete_json(job_type, messages, schema, route, gate, with_names)
+            _on(conn)
+            cfg.set_state(conn, "what_it_cost", 1)
+            return gate.still()
+    _on(conn, outside="own_decision")
+    checks["recall"] = "low"
+    with pytest.raises(outbound.GateShut):
+        _ask_outside(conn, model=Busy())
+    conn.rollback()
+    assert cfg.get_state(conn, "what_it_cost") == 1
 
 
 # ---------------------------------------------------------------- an approval counts on the level it was given on
@@ -331,6 +380,8 @@ def test_an_approval_for_a_kind_counts_on_its_level_alone(conn, archive, checks)
 
 
 def test_approving_a_kind_lets_only_those_of_its_level_go(conn, archive, checks):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
     from tealeaves.api.pages.requests import _decide
     for now in ("careful", "own_decision"):
         _on(conn, outside=now)
@@ -342,6 +393,13 @@ def test_approving_a_kind_lets_only_those_of_its_level_go(conn, archive, checks)
     assert _decide(new, "approve_type") == ("Approved. Conversation summary requests go without asking for 30 days on My own decision.")
     conn.rollback()
     assert conn.execute("SELECT status FROM outbound_pending WHERE id = %s", (old,)).fetchone()[0] == "pending"
+    conn.commit()
+    assert _decide(old, "approve_type") == "Approved. Conversation summary requests go without asking for 30 days on Careful, which is off now."
+    conn.rollback()
+    with TestClient(app, follow_redirects=False) as c:
+        c.post("/requests/approved/session_summary/stop", data={"on": 2})
+    conn.rollback()
+    assert set(outbound.approvals_by_level(conn)) == {("session_summary", 1)}
 
 
 def test_an_approval_from_before_is_one_on_careful(conn):

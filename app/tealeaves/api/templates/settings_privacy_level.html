@@ -12,7 +12,7 @@
 <li>A check that is on still has to work.{% if off %} Off now, and not asked for: {{ off|join(', ') }}.{% endif %}</li>
 {% if way == 'apps' %}<li>It holds for every app you connect, and for <a href="/settings/sharing#reviewer-checks">checks by the reviewing model</a>.</li>{% endif %}
 </ul>
-<p class="prose" data-key="caught">{% if caught %}On {{ caught.on }} the checks caught {{ '{:,}'.format(caught.names) }} of {{ '{:,}'.format(caught.of) }} names on your own chats{% if caught.why %}. That figure doesn't count now: {{ caught.why }}{% elif caught.one_in %}, so about 1 in {{ '{:,}'.format(caught.one_in) }} can slip through{% endif %}.{% if off %} That was with every check on.{% endif %}
+<p class="prose" data-key="caught">{% if caught %}On {{ caught.on }} the checks caught {{ '{:,}'.format(caught.names) }} of {{ '{:,}'.format(caught.of) }} names on your own chats{% if caught.why %}. That figure doesn't count now: {{ caught.why }}{% elif caught.one_in %}, so about 1 in {{ '{:,}'.format(caught.one_in) }} can slip through{% endif %}.{% if tested_with %} That was with {{ tested_with|join(' and ') }} on.{% endif %}
 {%- else %}Nobody knows yet how many names the checks catch on your chats. <a href="{{ docs('guides/name-model.md') }}" rel="noreferrer">Measure it first</a>.{% endif %}</p>
 <h2>An invented example</h2>
 <dl class="prose"><dt>In the chat</dt><dd>Mia: lunch at Café Lindenhof? ask joy if she's in</dd>

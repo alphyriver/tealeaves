@@ -257,8 +257,9 @@ def _checks_now(c, st: dict, tz) -> str:
         test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
     else:
         test = "They haven't been tested on your own chats yet."
-    where = ("off" if not c.get("anonymiser.llm_sweep") else "on"
-             if c.get("anonymiser.llm_sweep_mcp") else "on for text, and off for answers with figures only")
+    sweep, for_apps = c.get("anonymiser.llm_sweep"), c.get("anonymiser.llm_sweep_mcp")
+    where = ("on" if sweep and for_apps else "on for text, and off for answers with figures only" if sweep else
+             "on for connected apps only" if for_apps else "off")
     return f"{test} The extra check is {where}."
 
 
@@ -475,7 +476,8 @@ def _decide(pid: int, action: str) -> str:
                     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,))
             conn.execute("UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s", (job_id,))
-            while_on = f" on {level.NAMES[on]}" if on != level.CAREFUL else ""
+            now = level.now(conn, "apps" if job_type in cfg.CHECK_JOB_TYPES else "outside")
+            while_on = "" if on == now == level.CAREFUL else f" on {level.NAMES[on]}" + ("" if on == now else ", which is off now")
             return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days{while_on}.{too}"
                     if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
         conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))

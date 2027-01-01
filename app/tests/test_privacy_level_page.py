@@ -199,12 +199,13 @@ def test_the_page_says_what_was_caught_and_which_checks_are_off(app, conn, monke
                                      "at": datetime(2020, 12, 20, 12, tzinfo=timezone.utc)}]}
     monkeypatch.setattr(gate, "status", lambda conn, c: st)
     page = _page(a, PAGE + "outside")
-    assert "On 20 Dec 2020 the checks caught 372 of 400 names on your own chats, so about 1 in 14 can slip through. That was with every check on." in page
+    assert "On 20 Dec 2020 the checks caught 372 of 400 names on your own chats, so about 1 in 14 can slip through. That was with the name model on." in page
     assert "Off now, and not asked for: the name model." in page
     for key, on in (("llm_sweep", False), ("name_model.enabled", True)):
         conn.execute("INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')", (f"anonymiser.{key}", json.dumps(on)))
     conn.commit()
-    assert "Off now, and not asked for: the extra check." in _page(a, PAGE + "outside")
+    page = _page(a, PAGE + "outside")
+    assert "Off now, and not asked for: the extra check." in page and "That was with the extra check on." in page
     st["checks"][0].update(recall=1.0)
     assert "caught 400 of 400 names on your own chats." in _page(a, PAGE + "outside")
     st["checks"][0].update(state="old")
