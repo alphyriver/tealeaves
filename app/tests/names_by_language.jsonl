@@ -36,7 +36,7 @@
 {"lang": "en", "text": "nadia is coming at 7, yusuf a bit later", "names": ["nadia", "yusuf"]}
 {"lang": "en", "text": "i owe Faisal 40 bucks", "names": ["Faisal"]}
 {"lang": "en", "text": "paid faisal back today", "names": ["faisal"]}
-{"lang": "en", "text": "Sky is such a pretty name for a baby", "names": ["Sky"]}
+{"lang": "en", "text": "Sky finally slept through the night", "names": ["Sky"]}
 {"lang": "en", "text": "sky started walking this week 🥹", "names": ["sky"]}
 {"lang": "en", "text": "Joy has the spare key", "names": ["Joy"]}
 {"lang": "en", "text": "left the spare key with joy downstairs", "names": ["joy"]}
@@ -60,7 +60,7 @@
 {"lang": "en", "text": "Zo wants to know if we're still on for sunday", "names": ["Zo"]}
 {"lang": "en", "text": "tell zo yes, and Gwen is bringing dessert", "names": ["zo", "Gwen"]}
 {"lang": "en", "text": "gwen can't bake to save her life", "names": ["gwen"]}
-{"lang": "en", "text": "my boss Patricia Holm is on leave till monday", "names": ["Patricia Holm"]}
+{"lang": "en", "text": "my boss Patricia Denholm is on leave till monday", "names": ["Patricia Denholm"]}
 {"lang": "en", "text": "patricia approved the days off", "names": ["patricia"]}
 {"lang": "en", "text": "talk to Sanjay first, then Elodie", "names": ["Sanjay", "Elodie"]}
 {"lang": "en", "text": "elodie has the budget numbers, sanjay doesn't", "names": ["elodie", "sanjay"]}
@@ -76,6 +76,16 @@
 {"lang": "en", "text": "sorry for the late reply, work was crazy and then lottie had a fever and i fell asleep with my phone in my hand", "names": ["lottie"]}
 {"lang": "en", "text": "love you nana ❤️ say hi to grandpa joe", "names": ["joe"]}
 {"lang": "en", "text": "honestly? beth's right and paul is being a child", "names": ["beth", "paul"]}
+{"lang": "en", "text": "see you at the station in ten", "names": []}
+{"lang": "en", "text": "can you pick up milk and bread on the way home", "names": []}
+{"lang": "en", "text": "i'm so tired, work was awful today", "names": []}
+{"lang": "en", "text": "The train is late again, don't wait for me", "names": []}
+{"lang": "en", "text": "Happy new year everyone!! 🎉", "names": []}
+{"lang": "en", "text": "did you lock the back door?", "names": []}
+{"lang": "en", "text": "Pizza or Thai tonight?", "names": []}
+{"lang": "en", "text": "lol no way, that's hilarious", "names": []}
+{"lang": "en", "text": "my phone is about to die, talk later", "names": []}
+{"lang": "en", "text": "Thanks for yesterday, it was lovely", "names": []}
 {"lang": "de", "text": "hat lukas sich schon gemeldet?", "names": ["lukas"]}
 {"lang": "de", "text": "Lukas kommt später, er steht im Stau", "names": ["Lukas"]}
 {"lang": "de", "text": "frag mal jule ob sie den schlüssel hat", "names": ["jule"]}
@@ -148,13 +158,23 @@
 {"lang": "de", "text": "Kein Problem, Simone, bis dann!", "names": ["Simone"]}
 {"lang": "de", "text": "entweder ich oder jannik, natürlich haben sie jannik genommen", "names": ["jannik", "jannik"]}
 {"lang": "de", "text": "hab ich margit auch gesagt, aber hört sie? nein", "names": ["margit"]}
-{"lang": "de", "text": "wer ist dabei? ich, hassan, kim, vielleicht Torben", "names": ["hassan", "kim", "Torben"]}
+{"lang": "de", "text": "wer ist dabei? ich, hassan, ayla, vielleicht Torben", "names": ["hassan", "ayla", "Torben"]}
 {"lang": "de", "text": "Heute nicht, ich passe auf die Kinder von Schmidtkes auf", "names": ["Schmidtkes"]}
 {"lang": "de", "text": "wenn detlef nochmal dieses lied spielt, geh ich", "names": ["detlef"]}
 {"lang": "de", "text": "sorry, war viel los bei der arbeit, dann hatte lotta fieber und ich bin mit dem handy in der hand eingeschlafen", "names": ["lotta"]}
 {"lang": "de", "text": "hab dich lieb omi, grüß opa heinz", "names": ["heinz"]}
 {"lang": "de", "text": "ehrlich gesagt hat bettina recht und paul benimmt sich wie ein kind", "names": ["bettina", "paul"]}
 {"lang": "de", "text": "Gestern Abend saßen Anja, Uwe und ich noch ewig auf dem Balkon", "names": ["Anja", "Uwe"]}
+{"lang": "de", "text": "bin in zehn minuten am bahnhof", "names": []}
+{"lang": "de", "text": "Kannst du noch Milch und Brot mitbringen?", "names": []}
+{"lang": "de", "text": "Der Zug hat schon wieder Verspätung", "names": []}
+{"lang": "de", "text": "ich bin so müde, die arbeit war furchtbar", "names": []}
+{"lang": "de", "text": "Frohes neues Jahr euch allen! 🎉", "names": []}
+{"lang": "de", "text": "hast du die hintertür abgeschlossen?", "names": []}
+{"lang": "de", "text": "Pizza oder lieber Nudeln heute Abend?", "names": []}
+{"lang": "de", "text": "haha nein, das glaub ich nicht", "names": []}
+{"lang": "de", "text": "mein akku ist gleich leer, bis später", "names": []}
+{"lang": "de", "text": "Danke für gestern, das war ein schöner Abend", "names": []}
 {"lang": "es", "text": "ya llegó lucía?", "names": ["lucía"]}
 {"lang": "es", "text": "Lucía dice que llega en diez minutos", "names": ["Lucía"]}
 {"lang": "es", "text": "pregúntale a mateo si trae hielo", "names": ["mateo"]}
@@ -226,15 +246,25 @@
 {"lang": "es", "text": "gracias nuria, me has salvado la vida", "names": ["nuria"]}
 {"lang": "es", "text": "ay oli, para ya", "names": ["oli"]}
 {"lang": "es", "text": "Tranquila, Simona, nos vemos allí", "names": ["Simona"]}
-{"lang": "es", "text": "era entre yo y jaime, y claro, eligieron a jaime", "names": ["jaime", "jaime"]}
+{"lang": "es", "text": "era entre jaime y yo, y claro, eligieron a jaime", "names": ["jaime", "jaime"]}
 {"lang": "es", "text": "eso mismo le dije a marga pero ni caso", "names": ["marga"]}
-{"lang": "es", "text": "¿quién se apunta? yo, omar, kim, igual Adrián", "names": ["omar", "kim", "Adrián"]}
+{"lang": "es", "text": "¿quién se apunta? yo, omar, nerea, igual Adrián", "names": ["omar", "nerea", "Adrián"]}
 {"lang": "es", "text": "Hoy no puedo, cuido a los niños de los Herrera", "names": ["Herrera"]}
 {"lang": "es", "text": "como toño ponga otra vez esa canción me voy", "names": ["toño"]}
 {"lang": "es", "text": "perdona, tuve mucho lío en el trabajo, luego lola con fiebre y me dormí con el móvil en la mano", "names": ["lola"]}
 {"lang": "es", "text": "te quiero yaya, dale un beso al abuelo pepe", "names": ["pepe"]}
 {"lang": "es", "text": "la verdad, bea tiene razón y pablo parece un crío", "names": ["bea", "pablo"]}
 {"lang": "es", "text": "Anoche nos quedamos Elena, Curro y yo en la terraza hasta las tantas", "names": ["Elena", "Curro"]}
+{"lang": "es", "text": "llego a la estación en diez minutos", "names": []}
+{"lang": "es", "text": "¿Puedes comprar leche y pan de camino?", "names": []}
+{"lang": "es", "text": "El tren viene tarde otra vez", "names": []}
+{"lang": "es", "text": "estoy muerta, el trabajo ha sido horrible", "names": []}
+{"lang": "es", "text": "¡Feliz año nuevo a todos! 🎉", "names": []}
+{"lang": "es", "text": "¿cerraste la puerta de atrás?", "names": []}
+{"lang": "es", "text": "¿Pizza o pasta esta noche?", "names": []}
+{"lang": "es", "text": "jajaja no me lo creo", "names": []}
+{"lang": "es", "text": "me quedo sin batería, hablamos luego", "names": []}
+{"lang": "es", "text": "Gracias por lo de ayer, fue precioso", "names": []}
 {"lang": "ms", "text": "aisyah dah sampai ke belum?", "names": ["aisyah"]}
 {"lang": "ms", "text": "Aisyah kata dia lambat sikit", "names": ["Aisyah"]}
 {"lang": "ms", "text": "tanya hafiz bila nak pulang duit aku", "names": ["hafiz"]}
@@ -254,7 +284,7 @@
 {"lang": "ms", "text": "Doktor Hamidah suruh rehat tiga hari", "names": ["Hamidah"]}
 {"lang": "ms", "text": "hamidah bagi ubat batuk lagi", "names": ["hamidah"]}
 {"lang": "ms", "text": "Jom makan rumah Pak Samad", "names": ["Samad"]}
-{"lang": "ms", "text": "samad masak rendang harini", "names": ["samad"]}
+{"lang": "ms", "text": "samad masak rendang hari ni", "names": ["samad"]}
 {"lang": "ms", "text": "Amirul dengan Nadhirah dah putus", "names": ["Amirul", "Nadhirah"]}
 {"lang": "ms", "text": "nadhirah yang minta putus, kesian amirul", "names": ["nadhirah", "amirul"]}
 {"lang": "ms", "text": "Siapa bawa kereta? Kau ke Izzat?", "names": ["Izzat"]}
@@ -271,7 +301,7 @@
 {"lang": "ms", "text": "khairul dah beli tiket, macam mana ni", "names": ["khairul"]}
 {"lang": "ms", "text": "Sewa bulan ni bayar kat Puan Salmah", "names": ["Salmah"]}
 {"lang": "ms", "text": "salmah naikkan sewa lagi", "names": ["salmah"]}
-{"lang": "ms", "text": "Bahagia tu nama anak dia, comel kan", "names": ["Bahagia"]}
+{"lang": "ms", "text": "Anak dia Medina, comel kan", "names": ["Medina"]}
 {"lang": "ms", "text": "Pinjam motor Shahrul kejap", "names": ["Shahrul"]}
 {"lang": "ms", "text": "shahrul tak bagi, tayar bocor", "names": ["shahrul"]}
 {"lang": "ms", "text": "Atiqah pandai masak, kau tak tahu ke", "names": ["Atiqah"]}
@@ -293,8 +323,8 @@
 {"lang": "ms", "text": "wani kata cepat sikit", "names": ["wani"]}
 {"lang": "ms", "text": "Abang Rashid baru balik dari Johor", "names": ["Rashid"]}
 {"lang": "ms", "text": "rashid bawa balik durian", "names": ["rashid"]}
-{"lang": "ms", "text": "Melur nama kucing ke nama orang?", "names": ["Melur"]}
-{"lang": "ms", "text": "melur tu nama anak jiran aku", "names": ["melur"]}
+{"lang": "ms", "text": "Melur balik lambat lagi ke?", "names": ["Melur"]}
+{"lang": "ms", "text": "melur tu anak jiran aku", "names": ["melur"]}
 {"lang": "ms", "text": "Mana Ikhwan? Dari tadi tak nampak", "names": ["Ikhwan"]}
 {"lang": "ms", "text": "ikhwan pergi surau", "names": ["ikhwan"]}
 {"lang": "ms", "text": "Terima kasih Kak Yati sebab tolong", "names": ["Yati"]}
@@ -313,13 +343,23 @@
 {"lang": "ms", "text": "Takpe Salina, jumpa kat sana nanti", "names": ["Salina"]}
 {"lang": "ms", "text": "antara aku dengan jamal, mestilah dia pilih jamal", "names": ["jamal", "jamal"]}
 {"lang": "ms", "text": "aku dah cakap kat maznah tapi dia mana nak dengar", "names": ["maznah"]}
-{"lang": "ms", "text": "siapa nak ikut? aku, osman, kim, mungkin Zarul", "names": ["osman", "kim", "Zarul"]}
+{"lang": "ms", "text": "siapa nak ikut? aku, osman, lim, mungkin Zarul", "names": ["osman", "lim", "Zarul"]}
 {"lang": "ms", "text": "Tak boleh malam ni, jaga anak Shamsul", "names": ["Shamsul"]}
 {"lang": "ms", "text": "kalau tajul pasang lagu tu lagi aku balik", "names": ["tajul"]}
 {"lang": "ms", "text": "sorry lambat balas, kerja banyak lepas tu laila demam, aku tertidur pegang telefon", "names": ["laila"]}
 {"lang": "ms", "text": "sayang nenek minah, kirim salam kat atok din", "names": ["minah", "din"]}
 {"lang": "ms", "text": "betul cakap bedah, si pian tu macam budak kecik", "names": ["bedah", "pian"]}
 {"lang": "ms", "text": "Semalam Anis, Ustaz Karim dan aku borak sampai pagi", "names": ["Anis", "Karim"]}
+{"lang": "ms", "text": "lagi sepuluh minit aku sampai stesen", "names": []}
+{"lang": "ms", "text": "Boleh beli susu dengan roti on the way balik?", "names": []}
+{"lang": "ms", "text": "Kereta api lambat lagi, tak payah tunggu", "names": []}
+{"lang": "ms", "text": "penat gila hari ni, kerja teruk", "names": []}
+{"lang": "ms", "text": "Selamat tahun baru semua! 🎉", "names": []}
+{"lang": "ms", "text": "pintu belakang dah kunci ke?", "names": []}
+{"lang": "ms", "text": "Malam ni nak makan nasi ke mi?", "names": []}
+{"lang": "ms", "text": "haha biar betul, kelakar gila", "names": []}
+{"lang": "ms", "text": "bateri nak habis, nanti cakap lagi", "names": []}
+{"lang": "ms", "text": "Terima kasih pasal semalam, memang seronok", "names": []}
 {"lang": "id", "text": "dewi udah sampai belum?", "names": ["dewi"]}
 {"lang": "id", "text": "Dewi bilang macet banget di jalan", "names": ["Dewi"]}
 {"lang": "id", "text": "tanyain bagas dong, jadi ikut nggak", "names": ["bagas"]}
@@ -398,13 +438,23 @@
 {"lang": "id", "text": "Nggak apa-apa Silvia, ketemu di sana ya", "names": ["Silvia"]}
 {"lang": "id", "text": "antara aku sama joni, ya jelas yang dipilih joni", "names": ["joni", "joni"]}
 {"lang": "id", "text": "udah aku bilang ke marni tapi mana mau denger", "names": ["marni"]}
-{"lang": "id", "text": "siapa ikut? aku, umar, kim, mungkin Yudha", "names": ["umar", "kim", "Yudha"]}
+{"lang": "id", "text": "siapa ikut? aku, umar, tika, mungkin Yudha", "names": ["umar", "tika", "Yudha"]}
 {"lang": "id", "text": "Nggak bisa malam ini, jagain anaknya Syahrul", "names": ["Syahrul"]}
 {"lang": "id", "text": "kalau tono muter lagu itu lagi aku pulang", "names": ["tono"]}
 {"lang": "id", "text": "maaf baru bales, kerjaan numpuk terus lala demam, aku ketiduran megang hp", "names": ["lala"]}
-{"lang": "id", "text": "sayang eyang uti, salam buat opa harun", "names": ["uti", "harun"]}
+{"lang": "id", "text": "sayang eyang retno, salam buat opa harun", "names": ["retno", "harun"]}
 {"lang": "id", "text": "jujur aja becca bener dan paijo kayak anak kecil", "names": ["becca", "paijo"]}
-{"lang": "id", "text": "Semalam Anggi, Pak Haji Somad sama aku ngobrol sampai pagi", "names": ["Anggi", "Somad"]}
+{"lang": "id", "text": "Semalam Anggi, Pak Haji Mukidi sama aku ngobrol sampai pagi", "names": ["Anggi", "Mukidi"]}
+{"lang": "id", "text": "sepuluh menit lagi aku sampai stasiun", "names": []}
+{"lang": "id", "text": "Bisa beliin susu sama roti nggak pas pulang?", "names": []}
+{"lang": "id", "text": "Keretanya telat lagi, nggak usah nunggu", "names": []}
+{"lang": "id", "text": "capek banget hari ini, kerjaan parah", "names": []}
+{"lang": "id", "text": "Selamat tahun baru semuanya! 🎉", "names": []}
+{"lang": "id", "text": "pintu belakang udah dikunci belum?", "names": []}
+{"lang": "id", "text": "Malam ini mau nasi atau mi?", "names": []}
+{"lang": "id", "text": "wkwk masa sih, lucu banget", "names": []}
+{"lang": "id", "text": "batre mau habis, nanti lanjut ya", "names": []}
+{"lang": "id", "text": "Makasih buat kemarin, seru banget", "names": []}
 {"lang": "zh", "text": "小雨到了吗？", "names": ["小雨"]}
 {"lang": "zh", "text": "小雨说她还在路上", "names": ["小雨"]}
 {"lang": "zh", "text": "你问一下志强要不要一起吃饭", "names": ["志强"]}
@@ -430,10 +480,10 @@
 {"lang": "zh", "text": "是思琪提的，浩然很难过", "names": ["思琪", "浩然"]}
 {"lang": "zh", "text": "谁开车？你还是小胖", "names": ["小胖"]}
 {"lang": "zh", "text": "小胖没有驾照", "names": ["小胖"]}
-{"lang": "zh", "text": "奶奶秀英问你什么时候回来", "names": ["秀英"]}
+{"lang": "zh", "text": "秀英阿姨问你什么时候回来", "names": ["秀英"]}
 {"lang": "zh", "text": "秀英阿姨送了我一箱苹果", "names": ["秀英"]}
-{"lang": "zh", "text": "新来的老板姓陈，叫陈国栋", "names": ["陈国栋"]}
-{"lang": "zh", "text": "国栋批了我的假", "names": ["国栋"]}
+{"lang": "zh", "text": "新来的老板叫陈国栋", "names": ["陈国栋"]}
+{"lang": "zh", "text": "陈国栋批了我的假", "names": ["陈国栋"]}
 {"lang": "zh", "text": "宝宝叫安安，好可爱", "names": ["安安"]}
 {"lang": "zh", "text": "安安会走路了！", "names": ["安安"]}
 {"lang": "zh", "text": "钥匙在丽华那里", "names": ["丽华"]}
@@ -501,6 +551,16 @@
 {"lang": "zh", "text": "一鸣改成七点了", "names": ["一鸣"]}
 {"lang": "zh", "text": "晨曦考上大学了", "names": ["晨曦"]}
 {"lang": "zh", "text": "晨曦想学医", "names": ["晨曦"]}
+{"lang": "zh", "text": "我十分钟后到车站", "names": []}
+{"lang": "zh", "text": "回来的时候买点牛奶和面包", "names": []}
+{"lang": "zh", "text": "火车又晚点了，别等我", "names": []}
+{"lang": "zh", "text": "今天累死了，工作太多", "names": []}
+{"lang": "zh", "text": "大家新年快乐！🎉", "names": []}
+{"lang": "zh", "text": "后门锁了吗", "names": []}
+{"lang": "zh", "text": "今晚吃米饭还是面条", "names": []}
+{"lang": "zh", "text": "哈哈不会吧，太好笑了", "names": []}
+{"lang": "zh", "text": "手机快没电了，晚点聊", "names": []}
+{"lang": "zh", "text": "昨天谢谢你，很开心", "names": []}
 {"lang": "ja", "text": "ゆいもう着いた？", "names": ["ゆい"]}
 {"lang": "ja", "text": "ゆいは電車遅れてるって", "names": ["ゆい"]}
 {"lang": "ja", "text": "健太に聞いてみて、来るかどうか", "names": ["健太"]}
@@ -561,7 +621,7 @@
 {"lang": "ja", "text": "一郎のおみやげいっぱい", "names": ["一郎"]}
 {"lang": "ja", "text": "千夏って誰？", "names": ["千夏"]}
 {"lang": "ja", "text": "千夏は前の同僚", "names": ["千夏"]}
-{"lang": "ja", "text": "悠斗どこ？さっきから見ない", "names": ["悠斗"]}
+{"lang": "ja", "text": "悠斗どこ？さっきから見かけない", "names": ["悠斗"]}
 {"lang": "ja", "text": "悠斗は走りに行った", "names": ["悠斗"]}
 {"lang": "ja", "text": "松本さん手伝ってくれてありがとう", "names": ["松本"]}
 {"lang": "ja", "text": "松本さん本当にいい人", "names": ["松本"]}
@@ -577,7 +637,7 @@
 {"lang": "ja", "text": "長谷川先生がしゃべりすぎって", "names": ["長谷川"]}
 {"lang": "ja", "text": "こはるが熱出したから家にいる", "names": ["こはる"]}
 {"lang": "ja", "text": "こはるの熱下がった", "names": ["こはる"]}
-{"lang": "ja", "text": "夜亮と映画行く", "names": ["亮"]}
+{"lang": "ja", "text": "今夜、亮と映画行く", "names": ["亮"]}
 {"lang": "ja", "text": "亮が30分遅刻した", "names": ["亮"]}
 {"lang": "ja", "text": "本は真理子に返したよ", "names": ["真理子"]}
 {"lang": "ja", "text": "真理子まだ読んでないって", "names": ["真理子"]}
@@ -597,6 +657,16 @@
 {"lang": "ja", "text": "そらが7時に変えたいって", "names": ["そら"]}
 {"lang": "ja", "text": "未来が大学受かった！", "names": ["未来"]}
 {"lang": "ja", "text": "未来は医学部行きたいって", "names": ["未来"]}
+{"lang": "ja", "text": "あと10分で駅に着くよ", "names": []}
+{"lang": "ja", "text": "帰りに牛乳とパン買ってきて", "names": []}
+{"lang": "ja", "text": "電車また遅れてる、先に行ってて", "names": []}
+{"lang": "ja", "text": "今日は疲れた、仕事がひどかった", "names": []}
+{"lang": "ja", "text": "みんな、あけましておめでとう！🎉", "names": []}
+{"lang": "ja", "text": "裏のドア閉めた？", "names": []}
+{"lang": "ja", "text": "今夜ご飯にする？麺にする？", "names": []}
+{"lang": "ja", "text": "えー嘘でしょ、面白すぎる", "names": []}
+{"lang": "ja", "text": "充電切れそう、あとでね", "names": []}
+{"lang": "ja", "text": "昨日はありがとう、楽しかった", "names": []}
 {"lang": "mixed", "text": "eh jia hui you coming anot", "names": ["jia hui"]}
 {"lang": "mixed", "text": "Jia Hui say she reach liao", "names": ["Jia Hui"]}
 {"lang": "mixed", "text": "later go Ah Seng there makan", "names": ["Ah Seng"]}
@@ -625,8 +695,8 @@
 {"lang": "mixed", "text": "ask tanaka san for the file", "names": ["tanaka"]}
 {"lang": "mixed", "text": "my Abuela Rosario made tamales 😋", "names": ["Rosario"]}
 {"lang": "mixed", "text": "rosario wants to facetime con todos", "names": ["rosario"]}
-{"lang": "mixed", "text": "Bing Bing 今天 no school, stay at home", "names": ["Bing Bing"]}
-{"lang": "mixed", "text": "bing bing fever again 😩", "names": ["bing bing"]}
+{"lang": "mixed", "text": "Bao Bao 今天 no school, stay at home", "names": ["Bao Bao"]}
+{"lang": "mixed", "text": "bao bao fever again 😩", "names": ["bao bao"]}
 {"lang": "mixed", "text": "can Ah Boy go tuition by himself", "names": ["Ah Boy"]}
 {"lang": "mixed", "text": "ah boy forgot his ez-link card again", "names": ["ah boy"]}
 {"lang": "mixed", "text": "Zhi Hao ps5 spoil liao", "names": ["Zhi Hao"]}
@@ -647,13 +717,13 @@
 {"lang": "mixed", "text": "may always order the same thing", "names": ["may"]}
 {"lang": "mixed", "text": "Kumar and Shu Fen late again", "names": ["Kumar", "Shu Fen"]}
 {"lang": "mixed", "text": "shu fen parking, kumar sleeping lol", "names": ["shu fen", "kumar"]}
-{"lang": "mixed", "text": "gehst du zu Emres party or nah", "names": ["Emre"]}
+{"lang": "mixed", "text": "gehst du zu Emre seiner party or nah", "names": ["Emre"]}
 {"lang": "mixed", "text": "emre hat gesagt bring your own drinks", "names": ["emre"]}
 {"lang": "mixed", "text": "send Chun Kiat the pic leh", "names": ["Chun Kiat"]}
 {"lang": "mixed", "text": "chun kiat say pic cannot open", "names": ["chun kiat"]}
 {"lang": "mixed", "text": "Lola Baby sends her love from manila", "names": ["Baby"]}
 {"lang": "mixed", "text": "Ate Joy cooked adobo for everyone", "names": ["Joy"]}
-{"lang": "mixed", "text": "si Tito Boy daw will pick us up", "names": ["Boy"]}
+{"lang": "mixed", "text": "si Tito Nonoy daw will pick us up", "names": ["Nonoy"]}
 {"lang": "mixed", "text": "Pei Shan's mum in hospital", "names": ["Pei Shan"]}
 {"lang": "mixed", "text": "later visit pei shan mum together?", "names": ["pei shan"]}
 {"lang": "mixed", "text": "Haruto くん forgot his lunchbox lol", "names": ["Haruto"]}
@@ -678,3 +748,13 @@
 {"lang": "mixed", "text": "ehrlich bella is right und paul is acting like a kid", "names": ["bella", "paul"]}
 {"lang": "mixed", "text": "Last night Anjali, Ah Meng and me lepak until 3am", "names": ["Anjali", "Ah Meng"]}
 {"lang": "mixed", "text": "Jing Yi and Hafeez tying the knot next year, 恭喜恭喜", "names": ["Jing Yi", "Hafeez"]}
+{"lang": "mixed", "text": "reach station in 10 min, wait for me ah", "names": []}
+{"lang": "mixed", "text": "buy milk and roti on the way back can?", "names": []}
+{"lang": "mixed", "text": "train delay again sia, 不用等我", "names": []}
+{"lang": "mixed", "text": "today damn tired, kerja banyak gila", "names": []}
+{"lang": "mixed", "text": "Happy new year everyone, 新年快乐! 🎉", "names": []}
+{"lang": "mixed", "text": "back door lock already anot?", "names": []}
+{"lang": "mixed", "text": "tonight nasi or noodles?", "names": []}
+{"lang": "mixed", "text": "wah really ah, 笑死我了", "names": []}
+{"lang": "mixed", "text": "battery dying liao, talk later", "names": []}
+{"lang": "mixed", "text": "Thanks for yesterday, war echt schön", "names": []}

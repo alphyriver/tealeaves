@@ -10,7 +10,7 @@ from test_cov_cli import _run
 
 from tealeaves import __main__ as cli
 from tealeaves import config as cfg
-from tealeaves.privacy import names, names_by_language as by
+from tealeaves.privacy import anonymiser, names, names_by_language as by
 
 ROWS = [
     {"lang": "en", "text": "Zorblax came, and quimby left", "names": ["Zorblax", "quimby"]},
@@ -45,13 +45,13 @@ def chats(tmp_path):
 
 def test_the_chats_have_about_a_hundred_names_in_each_language_and_half_of_them_in_small_letters():
     rows = by.read()
-    found, small = Counter(), Counter()
+    found, small, without = Counter(), Counter(), Counter()
     for r in rows:
         found[r["lang"]] += len(r["names"])
         small[r["lang"]] += sum(map(by.in_small_letters, r["names"]))
-        assert r["names"] and all(r["text"].count(n) >= r["names"].count(n) for n in r["names"]), r
+        without[r["lang"]] += not r["names"]
     assert set(found) == set(by.LANGUAGES)
-    assert min(found.values()) >= 90
+    assert min(found.values()) >= 90 and set(without.values()) == {10}
     assert not small["zh"] and not small["ja"]
     assert all(0.4 < small[lang] / found[lang] < 0.65 for lang in found if lang not in ("zh", "ja")), small
     assert len({r["text"] for r in rows}) == len(rows)
@@ -63,15 +63,41 @@ def test_a_name_in_small_letters():
 
 
 @pytest.mark.parametrize("row,says", [({"lang": "xx", "text": "a", "names": []}, "no language"),
-                                      ({"lang": "en", "text": "ok", "names": ["Zorblax"]}, "'Zorblax' in its text")])
+                                      ({"lang": "en", "text": "ok", "names": ["Zorblax"]}, "'Zorblax' in its text"),
+                                      ({"lang": "en", "text": "Quim", "names": ["Quim", "Quim"]}, "'Quim' in its text, after"),
+                                      ({"lang": "en", "text": "ok"}, '"names"')])
 def test_a_line_that_cant_be_read_is_named(chats, row, says):
     chats.write_text(chats.read_text() + json.dumps(row) + "\n")
     with pytest.raises(ValueError, match=f"line 4 .*{says}"):
         by.read(chats)
 
 
+def test_a_file_with_no_message(chats):
+    chats.write_text("\n")
+    with pytest.raises(ValueError, match="no message"):
+        by.read(chats)
+
+
+@pytest.mark.parametrize("text,cleaned,gone", [
+    ("Quimby came", "[NAME] came", ["Quimby"]), ("ask Quim Vexley now", "ask Person_001 now", ["Quim Vexley"]),
+    ("告诉文斌吧", "告诉 Name_001 吧", ["文斌"]), ("告诉文斌吧", "告诉[NAME]斌吧", ["文"]),
+    ("quim and quim", "quim and [NAME]", ["quim"]), ("Quim Vexley", "[NAME] [NAME]", ["Quim", "Vexley"]),
+    ("nothing here", "nothing here", []), ("one", "another", None)])
+def test_what_was_replaced_is_told_by_its_place(text, cleaned, gone):
+    found = by.replaced(text, cleaned)
+    assert (found and [text[s:e] for s, e in found]) == (gone or found) and (found is None) == (gone is None)
+    if text == "quim and quim":
+        assert found == [(9, 13)]
+
+
+def test_the_other_words_are_those_that_no_name_hangs_on():
+    text = "Quimby's hat isn't here, 文斌不去"
+    words = by.other_words(text, [(0, 6), (25, 27)])
+    assert [text[s:e] for s, e in words] == ["hat", "isn't", "here", "不", "去"]
+
+
 def _measured(conn, chats, monkeypatch, capsys, finder=None, *args):
-    monkeypatch.setattr(cli, "_name_detector", lambda _conn, _c, kind: (finder, None, None))
+    monkeypatch.setattr(cli, "_name_detector", lambda _conn, _c, kind: (finder, None, finder and {"kind": "invented", "threshold": 0.4}))
     with pytest.raises(SystemExit) as e:
         _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", *args)
     return e.value.code, capsys.readouterr().out
@@ -79,11 +105,11 @@ def _measured(conn, chats, monkeypatch, capsys, finder=None, *args):
 
 def test_without_a_name_finder_only_the_capital_is_seen(conn, secrets, no_presidio, chats, monkeypatch, capsys):
     code, out = _measured(conn, chats, monkeypatch, capsys, None, "--min", "0.3", "--missed")
-    assert code == 0
+    assert code == 1  # as no name was caught in Chinese
     assert "| English | 1 of 2 (50%) | 0 of 1 (0%) | 0 of 8 (0%) |" in out
     assert "| Chinese | 0 of 1 (0%) | - | 0 of 6 (0%) |" in out
     assert "| **All** | 1 of 3 (33%) | 0 of 1 (0%) |" in out
-    assert "the capitalised words, no name finder, no model of your own" in out
+    assert "the capitalised words; no name finder; no model of your own" in out
     assert "en: missed 'quimby' in" in out and "zh: missed '文斌'" in out and "Zorblax'" not in out.split("missed", 1)[1]
 
 
@@ -92,7 +118,22 @@ def test_with_a_name_finder(conn, secrets, no_presidio, chats, monkeypatch, caps
     assert code == 0
     assert "| English | 2 of 2 (100%) | 1 of 1 (100%) | 1 of 2 (50%) | 1 of 8 (12%) |" in out
     assert "| Chinese | 1 of 1 (100%) | - | 1 of 1 (100%) | 0 of 6 (0%) |" in out
-    assert "invented finder" in out and "missed" not in out
+    assert "kind invented, threshold 0.4" in out and "missed" not in out
+
+
+def test_a_name_half_replaced_isnt_caught_and_a_whole_clause_shows(conn, secrets, no_presidio, chats, monkeypatch, capsys):
+    _code, out = _measured(conn, chats, monkeypatch, capsys, Finds("文"))
+    assert "| Chinese | 0 of 1 (0%) | - | 0 of 1 (0%) |" in out
+    _code, out = _measured(conn, chats, monkeypatch, capsys, Finds("告诉文斌我不去了"))
+    assert "| Chinese | 1 of 1 (100%) | - | 1 of 1 (100%) | 6 of 6 (100%) |" in out
+
+
+def test_your_own_model_that_doesnt_answer_is_said(conn, secrets, no_presidio, chats, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_name_detector", lambda *_: (None, None, None))
+    monkeypatch.setattr(anonymiser.Anonymiser, "_reader_here", lambda self: False)
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--by-language", str(chats))
+    assert "3 messages were read without your own model" in capsys.readouterr().out
 
 
 def test_someone_you_know_is_measured_like_anybody(conn, secrets, no_presidio, chats, monkeypatch, capsys):
@@ -116,6 +157,12 @@ def test_a_finder_that_stops_gives_no_figure(conn, secrets, no_presidio, chats, 
     assert "stopped: it stopped" in code and not out
 
 
+@pytest.mark.parametrize("args", [["--archive"], ["--model", "x", "--name-model", "none"], ["--model", "x", "--name-model", "service"]])
+def test_what_it_doesnt_go_with(conn, secrets, chats, args):
+    with pytest.raises(SystemExit, match="goes without --archive, and --model with"):
+        _run("anonymiser-eval", "--by-language", str(chats), *args)
+
+
 @pytest.mark.parametrize("args", [["--name-model", "gliner2"], ["--archive", "--name-model", "gliner2"], ["--model", "x"],
                                   ["--archive", "--missed"]])
 def test_what_is_only_for_this_measurement(conn, secrets, args):
@@ -125,7 +172,7 @@ def test_what_is_only_for_this_measurement(conn, secrets, args):
 
 def test_gliner_2_isnt_in_any_image(conn, secrets, chats, monkeypatch):
     monkeypatch.setitem(sys.modules, "gliner2", None)
-    with pytest.raises(SystemExit, match="gliner2 isn't installed here"):
+    with pytest.raises(SystemExit, match="gliner2 can't be loaded here"):
         _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2")
 
 
