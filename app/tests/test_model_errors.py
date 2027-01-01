@@ -347,7 +347,7 @@ def _own_errors():
     yield ValueError, lambda: runs.model_server(_cfg(llm__model_server__kind="typo")), "must be one of ollama, openai, none, not 'typo'"
     yield RuntimeError, lambda: cfg.read_secret("no_such_secret"), "secret file missing or empty"
     yield ValueError, lambda: anonymiser.locale(("atlantis",)), "no patterns for atlantis"
-    yield PermissionError, lambda: outbound.send_to_outside(None, None, None, 1, "topics", None, [], {}, []), "only a pseudonymised payload"
+    yield PermissionError, lambda: outbound.send_to_outside(None, None, None, 1, "topics", None, [], {}, []), "only a payload that the anonymiser made"
 
 
 @pytest.mark.parametrize("n", range(4))

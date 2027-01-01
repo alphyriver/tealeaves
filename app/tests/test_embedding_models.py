@@ -197,7 +197,7 @@ def test_many_nearer_vectors_of_the_old_model_dont_crowd_out_the_new_ones(conn, 
         assert retrieval.choose(own, new, "person_labels", [(s, None) for s in sids], 3)[1]["by_match"] == 1
     checks_that_run(monkeypatch)
     monkeypatch.setattr("tealeaves.llm.LLM", lambda c, conn=None: new)
-    monkeypatch.setattr(server, "_gate", lambda conn, c: None)
+    monkeypatch.setattr(server, "_gate", lambda conn, c, most: None)
     assert server.search(query="lunch")["total"] == 4
 
 
