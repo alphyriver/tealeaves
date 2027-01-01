@@ -3,7 +3,7 @@
 How to see the numbers over time in Grafana. There are six dashboards, and they are optional: the web app shows everything it needs without
 them. They read two places: VictoriaMetrics, which holds the figures over time, and views in Postgres with counts, dates,
 labels and people's names. Neither holds any text from your chats
-([what the role can read](../reference/privacy.md#what-can-leave-the-server)).
+([what the role can read](../reference/what-is-kept.md#what-the-dashboards-can-read)).
 
 People appear by name, so decide who can open Grafana.
 

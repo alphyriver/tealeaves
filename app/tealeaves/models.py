@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from . import config as cfg, health, jobs, model_download, model_errors, rebuild, runs
 from .analysis import retrieval
-from .privacy import gate
+from .privacy import gate, level
 
 KEY = "models"             # the worker's record, in app state
 BUNDLED = "bundled"        # get_it's word for the Ollama of the compose files, which a command here can reach
@@ -650,7 +650,9 @@ def _reader(conn, c, routes, server, fresh) -> Role:
                "The model gateway doesn't show where it runs, so it counts as outside your network." if place == "unlisted" else
                "It counts as outside your network until the model gateway says where it runs.")
         role.note = (role.note + " " if role.note else "") + (
-            f"{why} It reads stand-ins only, the extra check doesn't run and the reviewing model's label tasks wait.")
+            f"{why} It reads stand-ins only" + (", the extra check doesn't run and the reviewing model's label tasks wait."
+                                                if level.of(c, "apps") == level.CAREFUL or "extra_check" in gate.left_on(c, "apps")
+                                                else " and the extra check doesn't run."))
         if gate.unchecked(conn):
             role.note += " Its jobs wait until the name model can read their text first."
     return role
@@ -787,7 +789,7 @@ def _backend_source(c) -> str:
 def _names(c) -> Role:
     from .privacy import names
     role = Role("names", "Name model", "Finds people's names, so they can be replaced before anything leaves this server. "
-                "Without it, no summary or conversation can be sent.", where="Your own server, in a service of its own",
+                "On the privacy level Careful, no summary or conversation can be sent without it.", where="Your own server, in a service of its own",
                 effect="The privacy checks stay shut until names caught on your own chats are measured with the new "
                        "model. docs/guides/name-model.md goes through it.")
     trained = (c.get("anonymiser.name_model.kind") or "trained") == "trained"

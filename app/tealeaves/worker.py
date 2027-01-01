@@ -360,7 +360,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         jobs.drop_answers(conn)
         gate.try_presidio(conn, c)
         if (n := outbound.release_gate_waits(conn, c)):
-            log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
+            log.info("the privacy checks let them go: %s waiting requests to the outside model queued", n)
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
         if once:  # otherwise watch_reader does it, also while a long job runs here

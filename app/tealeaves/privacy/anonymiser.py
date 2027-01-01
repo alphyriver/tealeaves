@@ -984,6 +984,8 @@ class CleanPayload:
     # Whether it was made with every check that the measurement counts (gate.EVERY_CHECK): the doors in outbound.py ask
     # for it before text from your conversations goes out (#453).
     every_check: bool = False
+    # On the privacy level "My own decision" (level.py, #595): the checks that were switched on and read it. None for any other payload.
+    left_on: frozenset[str] | None = None
     names: dict[str, str] = field(default_factory=dict, repr=False)  # what each [NAME_1] stands for; it never leaves
     _minted: bool = field(default=False, repr=False)
 
@@ -2561,7 +2563,7 @@ class Anonymiser:
     def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
                      keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
                      own: dict[str, frozenset[str]] | None = None, numbered: bool = False,
-                     leaves: bool = False, transcripts: frozenset[str] = frozenset()) -> CleanPayload:
+                     leaves: bool = False, transcripts: frozenset[str] = frozenset(), own_decision: str | None = None) -> CleanPayload:
         """Every string in payload with stand-ins, its accented letters each as one character (composed). keep: dict keys,
         at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
@@ -2570,7 +2572,8 @@ class Anonymiser:
         every_check: for text that the privacy gate lets out, such as conversations and what was written from them. It
         gets every check that the measurement behind the gate counts, whatever the settings say (gate.EVERY_CHECK, #453):
         the extra check, and capitalised words that aren't known ordinary words become [NAME] (#60). When one of them
-        can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
+        can't run, nothing is made. own_decision: the way out (level.WAYS) that is on that privacy level (level.py, #595):
+        the same, but without a check that is switched off in the settings. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
         transcripts: dict keys whose values llm_jobs.transcript() made. Only there are line headers the app's own, which stay
         as they are; every other string is read whole (no_headers, #638).
@@ -2584,12 +2587,16 @@ class Anonymiser:
         without it; local uses (the text you try on Privacy checks, your own model on your network) go on without it."""
         from . import gate
 
+        wanted = None  # what own_decision asks for
         if every_check:
             sweep, caps = gate.EVERY_CHECK["sweep"], gate.EVERY_CHECK["caps"]
-            if self.name_detector is None:
+            if own_decision:
+                wanted = gate.left_on(self.c, own_decision)
+                every_check, sweep = wanted >= gate.ALL_OF_THEM, "extra_check" in wanted
+            if self.name_detector is None and (wanted is None or "name_model" in wanted):
                 raise name_model.NameModelUnavailable("the name model is off")
-            if self.llm is None or not self._reader_here():
-                raise ExtraCheckNotRun(self._why_not_swept(True))
+            if sweep and (self.llm is None or not self._reader_here()):
+                raise ExtraCheckNotRun(self._why_not_swept(wanted is None, wanted is not None))
         elif sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
@@ -2642,7 +2649,7 @@ class Anonymiser:
         done = self._clean_all(list(strings(payload)), sweep, caps, self._capitalised,
                                {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None, as_written)
         if sweep and leaves and not self.swept:  # asked for, and it didn't run: nothing goes out without it
-            raise ExtraCheckNotRun(self._why_not_swept(every_check))
+            raise ExtraCheckNotRun(self._why_not_swept(every_check and wanted is None, wanted is not None))
         cleaned = walk(payload)
         self._found.clear()
         # Again after cleaning: if anything asked the model while cleaning and it failed, those strings were cleaned
@@ -2656,17 +2663,18 @@ class Anonymiser:
             raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
         if self.gone is not None and self.gone.waiting and leaves:
             raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
-        return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check,
+        return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check, left_on=wanted,
                             names=words, _minted=True)
 
-    def _why_not_swept(self, always: bool) -> str:
-        """always: the text may not go without the extra check, so switching it off wouldn't help."""
+    def _why_not_swept(self, always: bool, of_text: bool = False) -> str:
+        """always: the text may not go without the extra check, so switching it off wouldn't help. of_text: it is asked for only as
+        it is switched on, on the privacy level My own decision."""
         if self.llm is None:
             return "The extra check was asked for, but no model was given to run it."
         from . import gate
         return (f"The extra check is on but can't run, as {gate.why_stand_ins(self.c)}. List that model in the model "
                 "gateway with an address on your network"
-                + ("." if always else ", or switch off the extra check of figures under Settings, Sharing."))
+                + ("." if always else f", or switch off the extra check{'' if of_text else ' of figures'} under Settings, Sharing."))
 
     # ---------- local display ----------
     def unreadable_ids(self) -> list[int]:

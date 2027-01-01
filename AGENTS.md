@@ -62,7 +62,8 @@ comment "Ready for review" again with the new commit. If you're blocked, comment
 - The repository is public and the app reads private chats. Use invented or demo data only, everywhere: never a real
   person's name, initials, phone number, username, town or address.
 - Text for an outside model or a connected app goes through the anonymiser and fails closed: when it can't be checked,
-  nothing is sent. `docs/reference/privacy.md` lists everything that may leave the server and how; name any new outside
+  nothing is sent. The privacy level (`privacy/level.py`) says which failing checks stop it; new code asks it, never
+  `gate.status` alone. `docs/reference/privacy.md` lists everything that may leave the server, and `name-checks.md` beside it how; name any new outside
   connection in the PR.
 - Real names from the owner's chats must never reach Claude or any outside LLM. Only the local model may see
   them, and only when the owner has allowed it.

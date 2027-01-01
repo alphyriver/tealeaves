@@ -303,8 +303,8 @@ def test_the_demo_fills_only_an_empty_database(conn, capsys, tmp_path, monkeypat
     conn.commit()
     for change, undo in (("UPDATE auth_config SET client_id = 'mine'", "UPDATE auth_config SET client_id = ''"),
                          ("INSERT INTO mcp_tokens (name, token_hash, last4, scope) VALUES ('mine', 'x', 'abcd', '{}')", "DELETE FROM mcp_tokens"),
-                         ("UPDATE settings SET source = 'ui' WHERE key = 'me.names'",
-                          "UPDATE settings SET source = 'yaml' WHERE key = 'me.names'")):
+                         ("INSERT INTO settings (key, value, source) VALUES ('me.names', '[\"Mine\"]', 'ui')",
+                          "DELETE FROM settings WHERE key = 'me.names'")):
         conn.execute(change)
         conn.commit()
         cmd_demo(None)

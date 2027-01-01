@@ -58,7 +58,7 @@ analysis:
 
 anonymiser:
   # Countries whose own patterns also run, beside the general ones (emails, URLs, international phone numbers,
-  # street addresses, codes, dates). docs/reference/privacy.md lists the countries that have some.
+  # street addresses, codes, dates). docs/reference/how-names-are-replaced.md lists the countries that have some.
   regions: []                       # a list of their codes
   dates: relative                   # relative ("3 days ago") or exact
   llm_sweep: true
@@ -128,7 +128,7 @@ auth:
 storage:
   # Where profile pictures are kept (#270): database (the default) or s3. In S3 each picture is encrypted with a key
   # of its own, which stays in the database, under a random name: the bucket holds nothing readable and nothing that
-  # says whose a picture is, and Forget makes a person's picture unreadable at once (docs/reference/privacy.md).
+  # says whose a picture is, and Forget makes a person's picture unreadable at once (docs/guides/pictures-in-s3.md).
   # Changing this deletes the pictures kept in the other place; the next pull fetches them again.
   photos: database
   s3:

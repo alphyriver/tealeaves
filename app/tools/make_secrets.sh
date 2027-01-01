@@ -23,7 +23,7 @@ empty() { [ -e "secrets/$1" ] || { : > "secrets/$1"; echo "created secrets/$1 (e
 empty telegram_api_id      # the Telegram pull: from https://my.telegram.org (docs/guides/importing.md)
 empty telegram_api_hash
 empty oidc_client_secret   # single sign-on, if your provider gives the client a secret
-empty s3_access_key        # profile pictures in S3 (docs/reference/privacy.md), only if you choose it
+empty s3_access_key        # profile pictures in S3 (docs/guides/pictures-in-s3.md), only if you choose it
 empty s3_secret_key
 empty mcp_token            # the MCP server token; apps use tokens of their own from the Apps page (#372)
 # Before 0.10.2 the outside model's key was secrets/anthropic_api_key: carried over once, then no longer read.

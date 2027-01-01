@@ -61,11 +61,11 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | --- | --- | --- | --- |
 | `COMPOSE_PROFILES` | empty | What else to run, with commas between: `ollama`, `obs`, and `names` for the [name model](../guides/name-model.md). |  |
 | `GPU` | empty | `nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used. |  |
-| `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1`. If the reading model is there: the privacy checks have to be measured again before anything is sent. |  |
-| `LLM_READER` | `ollama_chat/qwen2.5:14b` | The reading model: it writes summaries and ratings, and answers questions. After a change, what the old one wrote stays until you [make it again](../install/switching-models.md). The privacy checks have to be measured again before anything is sent. |  |
+| `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1`. If the reading model is there: the privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
+| `LLM_READER` | `ollama_chat/qwen2.5:14b` | The reading model: it writes summaries and ratings, and answers questions. After a change, what the old one wrote stays until you [make it again](../install/switching-models.md). The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `LLM_READER_ALT` | `ollama_chat/qwen3:14b` | A second reading model, for [comparing two](../install/tuning-models.md#compare-two-models). |  |
 | `LLM_EMBED` | `ollama/bge-m3` | The search model: an embedding model with 1024 dimensions. The search index is made again when it changes. |  |
-| `LLM_READER_API_BASE` | `LLM_API_BASE` | The reading model's own address, when it runs on [another server](../install/local-models.md#each-model-on-its-own-server). The privacy checks have to be measured again before anything is sent. |  |
+| `LLM_READER_API_BASE` | `LLM_API_BASE` | The reading model's own address, when it runs on [another server](../install/local-models.md#each-model-on-its-own-server). The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `LLM_READER_ALT_API_BASE` | `LLM_API_BASE` | The second reading model's. |  |
 | `LLM_EMBED_API_BASE` | `LLM_API_BASE` | The search model's. |  |
 | `LLM_OUTSIDE` | `anthropic/claude-sonnet-5-5` | The outside model, used only by jobs you route to it. Any model LiteLLM supports, as `provider/model`. |  |
@@ -76,7 +76,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `OLLAMA_NO_CLOUD` | `1` | The bundled Ollama's cloud models are off, and it fetches no list of suggested models from `ollama.com`. `0` allows both. |  |
 | `NAMES_JOB_MEMORY` | `10g` | The memory limit of the job that trains the [name model](../guides/name-model.md). |  |
 | `llm.timeout_seconds` | `600` | How long to wait for one answer, in seconds. The gateway's own limit, `LLM_REQUEST_TIMEOUT`, applies too: the lower of the two counts. A change is used with the worker's next job. | Settings, Server |
-| `analysis.models.local` | `local-reader` | The gateway's name for the reading model. Each chat's summaries are written again after its next import. The privacy checks have to be measured again before anything is sent. |  |
+| `analysis.models.local` | `local-reader` | The gateway's name for the reading model. Each chat's summaries are written again after its next import. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `analysis.models.embed` | `local-embed` | The gateway's name for the search model. Every summary is indexed again. |  |
 | `analysis.models.outside` | `outside-reader` | The gateway's name for the outside model. If summaries are set to it, each chat's older ones are written again after its next import. That can send those conversations, and counts towards the monthly budget. |  |
 | `analysis.embeddings` | `true` | Index summaries and messages by meaning, for Ask, search and topics. Without it, a long list of topics stays ungrouped. |  |
@@ -94,7 +94,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `analysis.classifier.device` | `auto` | Where the mood model runs: auto, cpu or cuda. |  |
 | `analysis.classifier.batch_size` | `64` | How many messages the mood model scores at once. |  |
 | `analysis.classifier.half_precision` | `false` | Score faster on a graphics card, once `python -m tealeaves sentiment-check` agrees. Messages that are already scored keep their score until `python -m tealeaves rescore`. |  |
-| `llm.base_url` | `http://litellm:4000/v1` | The model gateway's address. The privacy checks have to be measured again before anything is sent. |  |
+| `llm.base_url` | `http://litellm:4000/v1` | The model gateway's address. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `llm.model_server.kind` | `ollama` | What answers for your own models: ollama, openai for any OpenAI-compatible server, or none. It is asked which model it has, never sent a message. |  |
 | `llm.model_server.url` | not set | That server's address. Not set, the address in `LLM_READER_API_BASE` or `LLM_API_BASE`. |  |
 | `llm.model_server.ids` | `{}` | That server's own name for each of the gateway's, such as {local-reader: my-model}, where it can't be worked out. |  |
@@ -111,6 +111,8 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | Setting | Default | What it does | On the page |
 | --- | --- | --- | --- |
 | `analysis.outside.enabled` | `false`, unless a job is set to the outside model | Whether any job may use the outside model. With No, every job runs on your own. A change is used with the worker's next job. If summaries are set to the outside model, each chat's older ones are written again after its next import. With Yes, that can send those conversations, and counts towards the monthly budget. | Settings, Sharing |
+| `analysis.outside.privacy_level` | `careful` | What has to hold before text goes to the outside model. careful: every [privacy check](how-names-are-replaced.md#when-text-has-to-wait) passes. own_decision: the checks that are on have to work, but how many names they caught on your chats no longer decides. | Settings, Sharing |
+| `mcp.privacy_level` | `careful` | The same for connected apps. | Settings, Sharing |
 | `analysis.outside.require_preview` | `per_job_type` | Asking before a send: per_job_type approves a kind of request for 30 days, always asks about each one, never sends without asking. | Settings, Sharing |
 | `analysis.outside.monthly_token_budget` | `2000000` | The most tokens sent to the outside model in a month. Requests over it wait. 0 is no limit. | Settings, Sharing |
 | `analysis.routes.session_summary` | `local` | Where summaries are written: local or outside. A change is used with the worker's next job. Each chat's older summaries are written again after its next import. With outside, that can send those conversations, and counts towards the monthly budget. | Settings, Sharing |
@@ -120,8 +122,8 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `analysis.routes.self_profile` | `local` | The same for your own profile. A change is used with the worker's next job. | Settings, Sharing |
 | `analysis.routes.ask` | `local` | Your own model answers the questions you ask, whatever this says. |  |
 | `analysis.own_model_reads` | `names` | What your own model reads: names, or stand_ins such as Person_001. It reads stand-ins anyway while it runs outside your network, or while the app can't tell where it runs. A change is used with the worker's next job. Every summary is written again. | Settings, Sharing |
-| `anonymiser.presidio` | `true` | A second look for names, places and numbers in anything sent out (Presidio). The privacy checks have to be measured again before anything is sent. | Settings, Sharing |
-| `anonymiser.llm_sweep` | `true` | Your own model reads each request to the outside model again and replaces what was missed. While it is off, nothing is sent. | Settings, Sharing |
+| `anonymiser.presidio` | `true` | A second look for names, places and numbers in anything sent out (Presidio). The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. | Settings, Sharing |
+| `anonymiser.llm_sweep` | `true` | Your own model reads each request to the outside model again and replaces what was missed. While it is off, nothing is sent on the privacy level careful. | Settings, Sharing |
 | `anonymiser.llm_sweep_mcp` | `false` | The same for answers to connected apps, which then take longer. | Settings, Sharing |
 | `anonymiser.dates` | `relative` | Dates in anything sent out: relative (3 days ago) or exact. | Settings, Sharing |
 | `analysis.routes.check_labels` | `none` | The reviewing model labels 50 conversations: mcp, or none for off. A change is used with the next import. | Settings, Sharing |
@@ -133,15 +135,15 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `mcp.enabled` | `true` | Whether the server for connected apps runs. |  |
 | `mcp.calls_keep_days` | `180` | How many days the record of each app's calls is kept. 0 keeps it all. |  |
 | `mcp.rate_limit_per_minute` | `60` | The most calls a minute for each token. |  |
-| `anonymiser.regions` | `[]` | Countries whose own patterns run too, such as [sg]. The [privacy page](privacy.md) lists them. The privacy checks have to be measured again before anything is sent. |  |
+| `anonymiser.regions` | `[]` | Countries whose own patterns run too, such as [sg]. [How names are replaced](how-names-are-replaced.md#patterns-for-a-country) lists them. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `anonymiser.gate.min_recall` | `0.95` | The share of names that the checks must have caught when they were last measured, before anything is sent. |  |
 | `anonymiser.gate.min_mentions` | `100` | The fewest names a measurement must have read. |  |
 | `anonymiser.gate.max_age_days` | `30` | How many days a measurement counts. |  |
-| `anonymiser.name_model.enabled` | `false` | Ask the [name model](../guides/name-model.md) too. While it doesn't answer, nothing is sent. The privacy checks have to be measured again before anything is sent. |  |
-| `anonymiser.name_model.kind` | `trained` | trained for the one you train, gliner for a ready-made one. The privacy checks have to be measured again before anything is sent. |  |
+| `anonymiser.name_model.enabled` | `false` | Ask the [name model](../guides/name-model.md) too. While it doesn't answer, nothing is sent. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
+| `anonymiser.name_model.kind` | `trained` | trained for the one you train, gliner for a ready-made one. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `anonymiser.name_model.path` | `/models/names/v1` | Where training writes the model. |  |
-| `anonymiser.name_model.gliner_model` | `urchade/gliner_multi-v2.1` | The ready-made model. The privacy checks have to be measured again before anything is sent. |  |
-| `anonymiser.name_model.threshold` | `0.5` | Lower finds more names, and replaces more ordinary words. The privacy checks have to be measured again before anything is sent. |  |
+| `anonymiser.name_model.gliner_model` | `urchade/gliner_multi-v2.1` | The ready-made model. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
+| `anonymiser.name_model.threshold` | `0.5` | Lower finds more names, and replaces more ordinary words. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `anonymiser.name_model.device` | `cpu` | Where it runs: cpu, cuda or auto. |  |
 | `anonymiser.name_model.url` | `http://names:8082` | Its address. |  |
 | `anonymiser.name_model.timeout_seconds` | `60` | How long to wait for it, in seconds. |  |

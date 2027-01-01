@@ -12,9 +12,9 @@ from ... import (config as cfg, db, jobs, model_switch, model_test, models, not_
 from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
-from ...privacy import gate, outbound, own_names
+from ...privacy import gate, level, outbound, own_names
 from .. import demo_off, guard, settings_page, signin
-from . import not_me as not_me_page
+from . import not_me as not_me_page, privacy_level
 from .shared import _go, render
 from .status import _day_and_time
 
@@ -65,7 +65,7 @@ def _settings(request: Request, section: str, index: bool):
                details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
                unread={key: u for key, f in fields.items() if (u := settings_page.unread(c, f))},
                unread_elsewhere=section == "importing" and settings_page.unread_elsewhere(c),
-               tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
+               tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, levels=level.raised(c), ways=level.ways(c), **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
@@ -226,6 +226,8 @@ async def save_settings(request: Request, section: str):
         rewrites = [k for k in settings_page.CONFIRM if k in changes]
         if rewrites and form.get("confirmed") != "1":
             return _settings_confirm(request, conn, c, sec, form, changes, rewrites)
+        if (off := privacy_level.drops(c, changes)) and (ask := privacy_level.proof(request, conn, c, sec, form, off, request.url.path)):
+            return ask
         for key, val in changes.items():
             cfg.set_ui_setting(conn, key, val)
         msg = "Saved." + _after_settings(conn, section, changes) if changes else "Nothing changed."
@@ -326,6 +328,8 @@ async def reset_settings(request: Request, section: str, key: str = ""):
         # the answer says which names it showed, so one added since is asked about too
         if (gone := settings_page.names_gone(c, changes)) and not set(gone) <= set(form.getlist("cleared")):
             return _names_confirm(request, conn, c, sec, changes, gone)
+        if (off := privacy_level.drops(c, changes)) and (ask := privacy_level.proof(request, conn, c, sec, form, off, request.url.path)):
+            return ask
         conn.execute("DELETE FROM settings WHERE key = ANY(%s) AND source = 'ui'", (list(changes),))
         cfg.sync_yaml_to_settings(conn)
         notes = _after_settings(conn, section, changes) if changes else ""

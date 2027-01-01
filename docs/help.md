@@ -21,7 +21,7 @@ See [importing your chats](guides/importing.md).
 
 **Does anything leave my server?** Nothing from your chats, until you connect something. Inside your network, a model server on
 another machine gets the real names. Outside it, a model of your own, an outside model or an AI client gets stand-ins for the names
-the app finds. A name [can be missed](reference/privacy.md#known-limits), and a detailed story can still point to a person. Wherever they run, a VictoriaMetrics that you connect gets figures, and
+the app finds. A name [can be missed](reference/how-names-are-replaced.md#known-limits), and a detailed story can still point to a person. Wherever they run, a VictoriaMetrics that you connect gets figures, and
 an S3 server gets encrypted profile pictures: see [every outside connection](reference/privacy.md#every-outside-connection).
 
 **Will others see that I use it?** A Telegram pull only reads. It never sends a message or marks one as read, and it shows up only in
@@ -31,7 +31,7 @@ your own list of devices. See [pulling from Telegram](guides/importing.md#pull-s
 analysis. It deletes no messages, so you can include them again. For a person, it deletes their profile picture at once.
 
 **How do I remove someone for good?** Use **Forget**, at the end of [their page](using/person.md#names-merging-and-forgetting). It
-can't be undone, and [some things stay](reference/privacy.md#forgetting-someone), such as earlier backups.
+can't be undone, and [some things stay](reference/forgetting.md#what-neither-can-reach), such as earlier backups.
 
 **Can I open it on my phone?** Yes, once it is behind a [reverse proxy with HTTPS](guides/reverse-proxy.md). A new install answers
 only on the machine it runs on.
