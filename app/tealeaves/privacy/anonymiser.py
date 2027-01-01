@@ -1589,7 +1589,10 @@ class Anonymiser:
         if token := row[0] if row else self._saved.get((kind, as_stored(real).lower())) or self._saved.get((kind, real.lower())):
             return token
         prefix = {"person": "Person", "place": "Place", "org": "Org", "handle": "Handle"}.get(kind, "Name")
-        if source in ("presidio", "name_model", "llm_sweep") and self._was_forgotten(real):
+        find = source in ("presidio", "name_model", "llm_sweep")
+        if find and self.saves and self.gone is not None and self.gone.more_since(self.conn):
+            self._read_gone()  # Forget deletes the saved finds with the name once, so none may be saved after it
+        if find and self._was_forgotten(real):
             # The name isn't saved again, only its hash: whoever gets the text sees the same stand-in each time, as for any other
             token = self.token_for(kind, GONE_NAME + self.gone.as_hash(real), "known")
             self._not_saved[token] = real
