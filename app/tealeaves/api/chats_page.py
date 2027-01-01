@@ -120,7 +120,7 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
            FROM telegram_dialogs""")}
     signed_in = chat_accounts.signed_in(conn)
     stored = conn.execute(
-        f"""SELECT ch.id, ch.platform, split_part(ch.platform_chat_id, '@', 1), ch.platform_chat_id LIKE '%%@%%', ch.account, ch.kind, ch.title, ch.member_count, ch.size_confirm_needed,
+        f"""SELECT ch.id, ch.platform, split_part(ch.platform_chat_id, '@', 1), ch.platform_chat_id LIKE '%%@%%', ch.account, ch.shared_numbers, ch.kind, ch.title, ch.member_count, ch.size_confirm_needed,
                   ch.excluded, ch.skipped_reason, ch.deleted_at, coalesce(s.n, 0), s.last, coalesce(s.api, false),
                   s.uploaded, ch.counterpart_person_id, o.display_name
            FROM chats ch LEFT JOIN handles h ON h.id = ch.account LEFT JOIN persons o ON o.id = h.person_id LEFT JOIN (
@@ -164,9 +164,9 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
     out = []
     # As telegram_listed_chat() has it: the chat of the account you signed in with, or the one from before with that id
     mine = {r[0] for r in conn.execute("SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE account = %s", (signed_in,))}
-    for cid, platform, pid, apart, account, *rest in stored:
+    for cid, platform, pid, apart, account, shared, *rest in stored:
         listed = platform == "telegram" and (account is not None and account == signed_in or pid not in mine and not apart
-                                             and (account is None or signed_in is None))
+                                             and (account is None or shared or signed_in is None))
         out.append(row(dialogs.pop(pid, None) if listed else None, cid, pid, *rest))
     out += [row(d, pid=pid) for pid, d in dialogs.items()]
     out.sort(key=lambda r: (r["deleted"] is not None, -r["messages"], -(r["last"].timestamp() if r["last"] else 0),

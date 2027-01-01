@@ -288,14 +288,14 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 if place.reason == chat_accounts.SECOND and place.chat_id is None:
                     total.skip(pid, place.reason)
                     continue
-                base.apart = place.chat_id is None
+                base.apart, base.into = place.chat_id is None, place.chat_id
                 # Start from the newest message older than the recheck window, so edits made in the
                 # last few days are fetched again and update the stored copy.
                 row = conn.execute(
                     """SELECT max(platform_message_id::bigint) FROM messages
                        WHERE chat_id = %s AND sent_at < now() - make_interval(days => %s)""",
                     (place.chat_id, recheck_days)).fetchone()
-                min_id = int(row[0] or 0)
+                min_id = int(row[0] or 0) if place.since is None else min(int(row[0] or 0), place.since)
                 page = []
                 while True:
                     try:
@@ -372,9 +372,9 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
     pid = base.platform_chat_id
     whose = chat_accounts.Whose(account, True, True)
     unsure = [r[0] for r in conn.execute(
-        """SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %(c)s AND account IS NULL
-             AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM chats WHERE platform = 'telegram' AND account = %(a)s
-                                                       AND split_part(platform_chat_id, '@', 1) = %(c)s AND deleted_at IS NULL)""",
+        """SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %(c)s AND deleted_at IS NULL
+             AND (account = %(a)s AND pull_looks OR account IS NULL AND NOT EXISTS (SELECT 1 FROM chats WHERE platform = 'telegram' AND account = %(a)s
+                                                       AND split_part(platform_chat_id, '@', 1) = %(c)s AND deleted_at IS NULL))""",
         {"c": pid, "a": account})]
     numbers = [] if base.shared_numbers else [r[0] for r in conn.execute(
         """SELECT n FROM (SELECT platform_message_id::int AS n, row_number() OVER (PARTITION BY chat_id ORDER BY platform_message_id::int DESC) AS nth,
@@ -392,12 +392,13 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
             break
         except FloodWaitError as e:
             await _wait_out_flood(conn, e.seconds)
-    place = _decide(conn, base, whose, sent, ends)
+    place = _decide(conn, base, whose, sent, ends, {str(n) for n in numbers})
     conn.commit()
     return place
 
 
-def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, ends: tuple | None) -> chat_accounts.Place:
+def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, ends: tuple | None,
+            asked: set[str] | None = None) -> chat_accounts.Place:
     """What an import does as it stores a chat (common.write_chats), before there is a message to store."""
     pid = base.platform_chat_id
     chat_store.hold_people(conn)
@@ -405,7 +406,9 @@ def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, ends
     chat_store.hold_rows(conn, [r[0] for r in conn.execute(
         "SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %s", (pid,))])
     chat_store.hold_words(conn)  # what doesn't count any more leaves the index of words
-    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, db.me_person_id(conn), sent, ends=ends)
+    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, db.me_person_id(conn), sent, ends=ends, asked=asked)
+    if asked and place.chat_id is not None:
+        place.since = chat_accounts.pulled_to(conn, place.chat_id, sent)
     if place.changed:
         chat_store.requeue(conn, place.changed, classify=True)
     return place
