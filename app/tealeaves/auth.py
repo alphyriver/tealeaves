@@ -238,9 +238,17 @@ def _tries(conn, key: str) -> tuple[int, datetime | None]:
     return row[0], row[1]
 
 
+def _in_turn(conn, *keys: str) -> None:
+    """Wait for the tries at these keys that are under way, until this transaction ends: tries sent at once are counted one by one.
+    The locks are always taken in the order of the kinds, so that no two wait for each other."""
+    for kind, key in enumerate(keys):
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (f"auth_failures {key}", kind))
+
+
 def use_try(conn, key: str, limit: int) -> datetime | None:
     """Count one try at key (such as the Telegram login steps), in the same table as failed sign-ins. If limit
     tries were already used in WINDOW, count nothing and return when the next one opens."""
+    _in_turn(conn, key)
     n, first = _tries(conn, key)
     if n >= limit and first is not None:
         return first + WINDOW
@@ -264,6 +272,7 @@ def check_password(conn, username: str, password: str, address: str) -> tuple[st
     The answer never says whether the username or the password was wrong."""
     if not builtin_on(conn):
         return "off", None
+    _in_turn(conn, f"user:{username.strip().lower()}", f"ip:{address}")
     until = locked_until(conn, username, address)
     if until:
         return "locked", until

@@ -77,9 +77,9 @@ def status(conn, c: cfg.Config, way: str, most: int = AS_WRITTEN) -> dict:
 
 
 def fits(conn, clean, way: str, opened: int | None = None) -> int:
-    """The level that a text which was made ready may leave on now. One with stand-ins got every check that the
-    measurement counts, or, from level 2 on, each of those that are switched on at this moment, and so never leaves on more than
-    that level. One as written (AsWritten) needs level 3 to be on still. opened: the level that the gate was
+    """The level that a text which was made ready may leave on now. One with stand-ins got each check that is switched on at this
+    moment, as a job can hold older settings, and, on level 1, every check that the measurement counts, and never leaves on more than
+    level 2. One as written (AsWritten) needs level 3 to be on still. opened: the level that the gate was
     open on, as on a lower one other checks could have shut it. Changed when it was made for a level, or with switches, that no
     longer hold; outbound.NotAllowed is for one that was never made ready to leave."""
     from ..chats import hold_people
@@ -91,10 +91,8 @@ def fits(conn, clean, way: str, opened: int | None = None) -> int:
         if clean.left_out != left_out_now(conn):
             raise Changed("somebody was forgotten or kept out while this was made ready")
         fit = level >= AS_WRITTEN
-    elif clean.left_on is None:  # made ready on Careful
-        fit = clean.every_check
     else:
-        fit = clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
+        fit = clean.left_on is not None and clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
     if fit and (opened is None or level >= opened):
         return level if isinstance(clean, AsWritten) else min(level, OWN_DECISION)
     raise Changed("the privacy level or a check was changed while this was made ready")

@@ -985,7 +985,8 @@ class CleanPayload:
     # Whether it was made with every check that the measurement counts (gate.EVERY_CHECK): the doors in outbound.py ask
     # for it before text from your conversations goes out (#453).
     every_check: bool = False
-    # On the privacy level "My own decision" (level.py, #595): the checks that were switched on and read it. None for any other payload.
+    # The checks that can be switched off and read it (gate.left_on), for text that got every check or was made ready on the privacy
+    # level "My own decision" (level.py, #595). None for any other payload.
     left_on: frozenset[str] | None = None
     names: dict[str, str] = field(default_factory=dict, repr=False)  # what each [NAME_1] stands for; it never leaves
     _minted: bool = field(default=False, repr=False)
@@ -2720,6 +2721,8 @@ class Anonymiser:
             raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
         if self.gone is not None and self.gone.waiting and leaves:
             raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
+        if every_check and wanted is None:  # the two others read it whether they are switched on or not
+            wanted = gate.ALL_OF_THEM | gate.left_on(self.c, "outside")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check, left_on=wanted,
                             names=words, _minted=True)
 
