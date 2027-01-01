@@ -68,7 +68,7 @@ def test_your_copy_of_a_group_comes_back(conn, load, part, who, worked):  # noqa
     _yes(conn, ROBIN)
     if worked:
         _work(conn)
-    assert "If you are in Book club too, your own copy isn't here whole" in _back(conn, ROBIN)
+    assert "In Book club too? Upload your newest export again" in _back(conn, ROBIN)
     load(yours)
     assert _counting(conn, CLUB) == WORDS
 
@@ -158,7 +158,7 @@ def test_an_html_group_comes_back_too(conn, tmp_path, part):
     page = _back(conn, "name:Robin Vale")
     here = "SELECT count(DISTINCT m.body) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.title = 'Choir' AND ch.skipped_reason IS NULL"
     if _one(conn, here) < 6:
-        assert "If you are in Choir too" in page
+        assert "In Choir too?" in page
         telegram_html.import_dir(conn, tmp_path / "1", cfg.Config.load(conn))
         conn.commit()
     assert _one(conn, here) >= 6
