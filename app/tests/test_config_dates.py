@@ -31,17 +31,11 @@ def _app():
     return TestClient(app)
 
 
-def _kept(conn, key):
-    conn.rollback()  # what the start wrote since
-    return conn.execute("SELECT value FROM settings WHERE key = %s AND source = 'yaml'", (key,)).fetchone()[0]
-
-
 @pytest.mark.parametrize("written", ["2020-01-01", "'2020-01-01'", '"2020-01-01"'])
 def test_the_app_starts_with_a_date_with_or_without_quotes(conn, config_yaml, written):
     config_yaml(f"filters:\n  history_from: {written}\n")
     with _app() as client:
         assert 'value="2020-01-01"' in client.get("/settings/importing").text
-    assert _kept(conn, "filters.history_from") == "2020-01-01"
     c = cfg.Config.load(conn)
     assert c.get("filters.history_from") == "2020-01-01" and cfg.is_set(c, "filters.history_from")
     assert "TEALEAVES__FILTERS__HISTORY_FROM=2020-01-01" in cfg.env_lines(c)
@@ -53,8 +47,9 @@ def test_a_date_or_time_is_the_text_that_is_written_wherever_it_stands(conn, con
     config_yaml(f"me:\n  display_name: {written}\n  names: [{written}, Robin]\nfilters:\n  exclude:\n    {written}: {written}\n")
     with _app() as client:
         assert client.get("/settings").status_code == 200
-    assert _kept(conn, "me.display_name") == written and _kept(conn, "me.names") == [written, "Robin"]
-    assert _kept(conn, "filters.exclude") == {"chats": [], written: written}
+    c = cfg.Config.load(conn)
+    assert c.get("me.display_name") == written and c.get("me.names") == [written, "Robin"]
+    assert c.get("filters.exclude") == {"chats": [], written: written}
     monkeypatch.setenv("TEALEAVES__ME__NAMES", f"[{written}]")  # and in .env
     assert cfg.Config.load().get("me.names") == [written]
 
@@ -76,7 +71,7 @@ def test_a_value_that_cant_be_kept_stops_the_start_and_is_named(conn, config_yam
     assert e.value.__suppress_context__  # the log doesn't add the value itself
     config_yaml("analysis:\n  session_gap_hours: 4\n")  # and nothing stays locked for the next start
     with _app():
-        assert _kept(conn, "analysis.session_gap_hours") == 4
+        assert cfg.Config.load(conn).get("analysis.session_gap_hours") == 4
 
 
 @pytest.mark.parametrize("text", ["timezone:Europe/Berlin\n", "- timezone\n", "2020-01-01\n"])

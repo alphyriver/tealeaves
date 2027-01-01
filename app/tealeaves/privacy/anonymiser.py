@@ -447,6 +447,9 @@ def _on_each_line(text: str, s: int, e: int) -> list[tuple[int, int]]:
     return [(s + m.start(), s + m.end()) for m in _ON_A_LINE.finditer(signs_read(text[s:e]))] if "\n" in text[s:e] else [(s, e)]
 
 
+_HAS_ID = re.compile(r"\d")  # in the placeholder of someone without a name, after "Unknown"
+
+
 def _like_nobody(name: str) -> bool:
     """Whether a name is written like the importer's placeholder but for the sign in it: "unknown_user", in no "unknown user"."""
     return re.fullmatch(r"unknown_+[^\s_]+", as_stored(name).strip(), re.IGNORECASE) is not None
@@ -1787,9 +1790,11 @@ class Anonymiser:
 
         def add(name: str, tok: str) -> None:
             """A display name in every form that is matched. "Unknown 12345" is the importer's placeholder for someone with
-            no name: neither it nor its parts ("Unknown", the bare id) is a name."""
+            no name: its parts ("Unknown", the bare id) are no names, and the whole of it is matched only as it is written."""
             written, stored, name = composed(name).strip(), as_stored(name), as_stored(composed(name))
             if re.fullmatch(r"unknown(?:\s+\S+)?", written, re.IGNORECASE):
+                if _HAS_ID.search(written):  # not "unknown caller", which is two words
+                    entries.append((written, tok))
                 return
             if re.fullmatch(r"unknown \S+", name.strip(), re.IGNORECASE):  # with a sign that the importer doesn't write
                 entries.append((name.strip(), tok))
