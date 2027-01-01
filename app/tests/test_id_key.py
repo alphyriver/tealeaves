@@ -863,7 +863,7 @@ def test_two_keys_that_are_gone_are_both_named(conn, tmp_path, keys, monkeypatch
     monkeypatch.setattr("builtins.input", lambda ask: asked.append(capsys.readouterr().out + ask) or "the key is gone")
     from tealeaves.__main__ import main
     main(["forgotten-key"])
-    assert "The ids of 2 people you forgot are kept under 2 earlier keys" in asked[0] and "If they are all gone for good" in asked[0]
+    assert "The ids and names of 2 people you forgot are kept under 2 earlier keys" in asked[0] and "If they are all gone for good" in asked[0]
     assert id_key.trouble(conn) is None
 
 

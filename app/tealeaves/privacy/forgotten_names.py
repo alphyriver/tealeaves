@@ -84,8 +84,28 @@ def _hash(key: bytes, form: str) -> bytes:
 
 
 def _plain(form: str) -> str:
-    """form with the usual one of the signs that can be between two words, and a straight apostrophe."""
-    return an.signs_read(form).replace("\u2019", "'").replace(an.HIDDEN, "")
+    """form in small letters, with the usual one of the signs that can be between two words, and a straight apostrophe."""
+    return an.signs_read(form).translate(_READ_TOO).lower().replace("i\u0307", "i").replace(an.HIDDEN, "")
+
+
+_READ_TOO = an._LIKE_ASCII | {0x2019: "'"}
+
+
+def _also(form: str) -> set[str]:
+    """form, and the other ways that a contact's name is found in: with a space for a low line or a dot between its words, and
+    without the signs around it."""
+    plain = _plain(form)
+    spaced = " ".join(_LINES_AND_DOTS.sub(" ", plain).split())
+    return {form, *(f for w in (plain, spaced) for f in (w, _trimmed(w)) if _keep_forgotten(f))}
+
+
+_LINES_AND_DOTS = re.compile(f"_|{an._DOT}")
+
+
+def _trimmed(form: str) -> str:
+    """form without what isn't a letter, a vowel sign or a digit at its ends."""
+    there = [i for i, ch in enumerate(form) if ch.isalnum() or unicodedata.category(ch).startswith("M")]
+    return form[there[0]:there[-1] + 1] if there else ""
 
 
 def forget_names(conn, display: str | None, nicknames, usernames, also=()) -> int:
@@ -93,8 +113,8 @@ def forget_names(conn, display: str | None, nicknames, usernames, also=()) -> in
     also: other names they go by whose parts count too, as those of an export's account. Without pseudonym.key nothing is
     kept, and Forget goes on."""
     key = forgotten_key()
-    forms = person_forms(display, nicknames, usernames, forgotten=True).union(
-        *(person_forms(name, None, None, forgotten=True) for name in also))
+    names = [n for name in (display, *also) if name for n in {name, name.replace("_", " ")}]  # its words count with a _ too (#651)
+    forms = person_forms(None, nicknames, usernames, forgotten=True).union(*(person_forms(n, None, None, forgotten=True) for n in names))
     if key is None:
         if forms:
             log.warning("pseudonym.key can't be read, so %d name forms of a forgotten person weren't kept", len(forms))
@@ -103,41 +123,44 @@ def forget_names(conn, display: str | None, nicknames, usernames, also=()) -> in
     with conn.cursor() as cur:
         cur.executemany("""INSERT INTO forgotten_name_hashes (hash, key_mark) VALUES (%s, %s)
                            ON CONFLICT (hash) DO UPDATE SET key_mark = EXCLUDED.key_mark""",
-                        [(form_hash(key, f), k and id_key.mark(k)) for f in sorted(forms | set(map(_plain, forms)))])
+                        [(form_hash(key, f), k and id_key.mark(k)) for f in sorted(set().union(*map(_also, forms)))])
     return len(forms)
 
 
 # ---------------------------------------------------------------- finding them
 
-CHINESE_CHARS, UNSPACED_CHARS = 4, 16  # of the longest name looked for inside a run of Chinese characters, or of others too
-WORDS, PIECES = 3, 8  # the longest name looked for, in words with a space between them and in all its pieces
+# Of the longest name looked for inside a run of Chinese characters, of Hangul, or of others too
+CHINESE_CHARS, HANGUL_CHARS, UNSPACED_CHARS = 4, 8, 16
+WORDS, PIECES = 5, 10  # the longest name looked for, in words with a space between them and in all its pieces
 _MARKS = "".join(chr(c) for c in range(0x300, 0xac00) if unicodedata.category(chr(c)).startswith("M")  # vowel signs, as in Hindi
                  and not an._LOOSE_ACCENT.match(chr(c)) and not an.UNSPACED.match(chr(c)))
 _PIECE = re.compile(rf"[{an._LATIN_LETTERS}]+|\d+|(?:(?![{an._LATIN_LETTERS}]){an._LETTER}[{_MARKS}]*)+|[{an._UNSPACED}]+")
 _UNSPACED_RUN = re.compile(f"[{an._UNSPACED}]+")
 _SIGNS = re.compile(rf"(?:[ _-]|{an._DOT})+")
 _DIGIT = re.compile(r"\d")
+_HANGUL_ONLY = re.compile(f"[{an._HANGUL}]+")
+TEXTS = 64  # read last, whose names are kept: a text is read again after each of the checks
 
 
 class Forgotten:
     """Finds forgotten people's names in a text by their hashes: each run of one to WORDS words on a line, with any signs between
     them, and each run of letters of scripts without spaces, that could have been a name form (_keep_forgotten) is hashed and
-    looked up: two to CHINESE_CHARS Chinese characters, or up to UNSPACED_CHARS letters where others, such as kana, Hangul or
-    Thai, are among them (#537). waiting: how many hashes need another key than the one here."""
+    looked up: two to CHINESE_CHARS Chinese characters, up to HANGUL_CHARS of Hangul alone, or up to UNSPACED_CHARS letters where
+    others, such as kana or Thai, are among them (#537). waiting: how many hashes need another key than the one here."""
 
     def __init__(self, key: bytes | None, hashes: set[bytes], waiting: int = 0):
         self.key, self.hashes, self.waiting = key, hashes, waiting
         self._looked: dict[str, bool] = {}
+        self._read: dict[str, list[tuple[int, int]]] = {}
 
     @classmethod
     def load(cls, conn) -> Forgotten:
         rows = conn.execute("SELECT hash, key_mark FROM forgotten_name_hashes").fetchall()
         if not rows:
             return cls(None, set())
-        k = id_key.key()
-        here, over = k and id_key.mark(k), set(cfg.get_state(conn, id_key.GIVEN_UP, []))
-        return cls(forgotten_key(), {bytes(h) for h, mark in rows if mark in (None, here)},
-                   sum(mark not in (None, here) and mark not in over for _h, mark in rows))
+        k, waits = id_key.key(), id_key.names_wait_for(conn)
+        here = k and id_key.mark(k)
+        return cls(forgotten_key(), {bytes(h) for h, mark in rows if mark in (None, here)}, sum((mark or "") in waits for _h, mark in rows))
 
     def __bool__(self) -> bool:
         return bool(self.key and self.hashes)
@@ -152,19 +175,31 @@ class Forgotten:
                 or (apart != form and _hash(self.key, apart) in self.hashes)
         return known
 
-    def is_one(self, name: str) -> bool:
-        """Whether name, as a check found it, is one of them as a whole."""
-        name = an.composed(name).strip().lstrip("@").lower()
-        return bool(self) and any(_keep_forgotten(f) and self._kept(f) for f in {name, _plain(name), _SIGNS.sub(" ", _plain(name))})
+    def in_a_find(self, name: str) -> bool:
+        """Whether name, as a check found it, is or has one of them, whatever its capitals."""
+        name = an.composed(name)
+        return bool(self) and bool(self.spans(name) or self._kept(_plain(name.strip().lstrip("@"))))
+
+    def as_hash(self, name: str) -> str:
+        return form_hash(self.key, _plain(name)).hex()
 
     def spans(self, text: str) -> list[tuple[int, int]]:
         """Where they are in text, which is as composed() has it or an ApartView's."""
         if not self:
             return []
-        return sorted({*self._in_words(text), *self._in_runs(text)})
+        if text not in self._read:
+            while len(self._read) >= TEXTS:
+                del self._read[next(iter(self._read))]
+            found, longest = [], 0
+            for s, e in sorted({*self._in_words(text), *self._in_runs(text)}, key=lambda x: (x[0], -x[1])):
+                if e > longest:  # not one inside another
+                    found.append((s, e))
+                    longest = e
+            self._read[text] = found
+        return self._read[text]
 
     def _in_words(self, text: str):
-        read = an.signs_read(text).replace("\u2019", "'")
+        read = an.signs_read(text).translate(_READ_TOO)
         pieces = [(*m.span(), m.group(0).lower()) for m in _PIECE.finditer(read)]
         ordinary = [w in ORDINARY or w.isdigit() for _s, _e, w in pieces]
         for i, (s, e, w) in enumerate(pieces):
@@ -185,7 +220,12 @@ class Forgotten:
                 for sign in others:
                     others[sign] += (sign if _SIGNS.fullmatch(shown) else shown) + word
                 nothing_but = nothing_but and ordinary[j]
-                if not nothing_but and self._is_name(read, s, end, {written, *others.values(), text[s:end].lower()}):
+                forms = {written, *others.values(), text[s:end].lower()}
+                if nothing_but:  # a name such as "sunny_day" is only found as it is written, and words with spaces never
+                    found = " " not in written and self._kept(written)
+                else:
+                    found = self._is_name(read, s, end, forms)
+                if found:
                     yield self._with_at(read, s), end
 
     @staticmethod
@@ -197,7 +237,7 @@ class Forgotten:
         if not any(_keep_forgotten(f) and self._kept(f) for f in forms):
             return False
         words = an.words_of(read[s:e])
-        if all(w in an.EVERYDAY_NAMES or w in ORDINARY or w.isdigit() for w in words):
+        if (len(words) == 1 or " " in read[s:e]) and not _DIGIT.search(read, s, e) and all(w in an.EVERYDAY_NAMES or w in ORDINARY or w.isdigit() for w in words):
             return an._capital_fits(read, s, e)  # "good" and "love" are words; "dinner with Good" has a name
         if an.UNSPACED.fullmatch(read[s]) and e - s == 2:
             return _given_fits(read, s, e)
@@ -205,17 +245,22 @@ class Forgotten:
         return not short or an._short_name_fits(read, s, e)
 
     def _in_runs(self, text: str):
+        where = range(len(text) + 1)
+        if an.HIDDEN in (read := an.signs_read(text)):  # signs that don't show can be between any two letters
+            where = [i for i, ch in enumerate(read) if ch != an.HIDDEN] + [len(text)]
+            text = "".join(text[i] for i in where[:-1])
         for m in _UNSPACED_RUN.finditer(text):
             run = m.group(0)
+            most = HANGUL_CHARS if _HANGUL_ONLY.fullmatch(run) else UNSPACED_CHARS
             other = [i for i, ch in enumerate(run) if not _CJK.match(ch)] + [len(run)]  # where letters but Chinese ones are
             for i in range(len(run)):
                 if other[0] < i:
                     other.pop(0)
-                for n in range(2, min(UNSPACED_CHARS, len(run) - i) + 1):
+                for n in range(2, min(most, len(run) - i) + 1):
                     if n > CHINESE_CHARS and other[0] >= i + n:
                         continue
                     if self._kept(run[i:i + n]) and (n > 2 or _given_fits(text, m.start() + i, m.start() + i + n)):
-                        yield m.start() + i, m.start() + i + n
+                        yield where[m.start() + i], where[m.start() + i + n - 1] + 1
 
 
 def _given_fits(text: str, s: int, e: int) -> bool:

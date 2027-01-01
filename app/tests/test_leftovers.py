@@ -315,8 +315,8 @@ def test_forgetting_says_both_and_opens_again_on_a_wrong_word(conn, ana, tmp_pat
     page = client.get(f"/people/{pid}").text
     removes, stays = _lists(page)
     assert removes[:2] == ["Your chats with them, both sides", "Their messages in group chats"]
-    assert stays == ["Other people's messages that mention them, and what was made from those messages. Their name is still replaced "
-                     "there when text leaves, except where it is also an everyday word."]
+    assert stays == ["Other people's messages that mention them, and what was made from those messages. Their name is still looked "
+                     "for there when text leaves, but one that is also an everyday word or has two letters can stay."]
     assert '<details class="folded" id="forget"><summary>Forget Ana</summary>' in page
     _everything(conn, tmp_path)
     wrong = client.post(f"/people/{pid}/forget", data={"confirm": "no"}).text

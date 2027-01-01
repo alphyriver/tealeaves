@@ -42,7 +42,7 @@ from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
 from ..api import guard
 from ..privacy import outbound
-from ..privacy.anonymiser import Anonymiser, ExtraCheckNotRun
+from ..privacy.anonymiser import Anonymiser, ExtraCheckNotRun, ForgottenUnknown
 from . import tokens
 
 log = logging.getLogger(__name__)
@@ -231,7 +231,7 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
             clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts, asked=asked)
-        except ExtraCheckNotRun as e:  # so that the app and its calls on the Apps page say why (#464)
+        except (ExtraCheckNotRun, ForgottenUnknown) as e:  # so that the app and its calls on the Apps page say why (#464)
             raise Refused(str(e)) from None
         finally:
             if llm is not None:

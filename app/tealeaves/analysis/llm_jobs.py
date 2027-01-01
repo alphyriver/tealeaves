@@ -23,7 +23,7 @@ from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed,
+from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, ForgottenUnknown, PresidioFailed,
                                   PresidioUnavailable, composed, no_headers)
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
@@ -275,13 +275,15 @@ class Ctx:
         if route == "outside":
             outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
             try:
-                clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}",
+                clean = self.anon.pseudonymise({"system": instructions, "user": user, **({"saved": saved} if saved else {})}, purpose=f"outside:{job_type}",
                                                every_check=True, own={"system": _prompt_words()}, numbered=True,
                                                transcripts=headed)
             except PresidioUnavailable as e:  # the gate is shut by now, and it isn't a failed try
                 raise outbound.GateShut(f"waits until the privacy checks pass: {e}") from e
             except PresidioFailed as e:  # this text alone: it fails as one the model can't answer does
                 raise LLMError(f"nothing was sent to the outside model: {e}") from e
+            if saved:  # read as what it is, not as the app's own words, and then one text with those
+                clean.payload["system"] += "\n\n" + clean.payload.pop("saved")
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
@@ -330,6 +332,8 @@ class Ctx:
             if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
                 raise LLMError(unsent) from e
             raise NamesUnchecked(unsent) from e
+        except ForgottenUnknown as e:  # until the key that those names need is back (#598)
+            raise NamesUnchecked(_unsent(place, e)) from e
         except PresidioUnavailable as e:  # the same, for the other name finder (#454)
             raise NamesUnchecked(_unsent(place, e)) from e
         except PresidioFailed as e:  # this text alone

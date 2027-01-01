@@ -1226,6 +1226,7 @@ def _everyday(find: str) -> bool:
 
 
 GONE = "forgotten"  # the source of a name of someone you forgot, which nothing outside this file says: a log has it as caps
+GONE_NAME = "forgotten-name:"  # with its hash, what a stand-in for such a name is saved for: never the name
 CHAT_TITLE = "chat-title:"  # with the chat's id, what the stand-in of someone known only by it is saved for: never the name
 
 
@@ -1244,7 +1245,7 @@ class Anonymiser:
         self.conn = conn
         self.saves = saves
         self._unsaved: dict[tuple[str, str], tuple[str, str, str]] = {}  # {(kind, hash): (value, stand-in, source)} without saves
-        self._not_saved: dict[tuple[str, str], tuple[str, str]] = {}  # {(kind, hash): (stand-in, name)} of people you forgot
+        self._not_saved: dict[str, str] = {}  # {stand-in: what it was given for}, where that has the name of someone you forgot
         self._own_transaction = False  # new stand-ins can't be saved apart from the caller's work
         self.c = c
         self.loc = locale_for(c)
@@ -1304,10 +1305,11 @@ class Anonymiser:
         if token := row[0] if row else self._saved.get((kind, as_stored(real).lower())) or self._saved.get((kind, real.lower())):
             return token
         prefix = {"person": "Person", "place": "Place", "org": "Org", "handle": "Handle"}.get(kind, "Name")
-        if source != "known" and self._was_forgotten(real):  # never saved again; whoever gets the text sees a stand-in as any other
-            if (kind, h) not in self._not_saved:
-                self._not_saved[kind, h] = self._next_token(prefix), real
-            return self._not_saved[kind, h][0]
+        if source in ("presidio", "name_model", "llm_sweep") and self._was_forgotten(real):
+            # The name isn't saved again, only its hash: whoever gets the text sees the same stand-in each time, as for any other
+            token = self.token_for(kind, GONE_NAME + self.gone.as_hash(real), "known")
+            self._not_saved[token] = real
+            return token
         if not self.saves:
             if (kind, h) not in self._unsaved:
                 self._unsaved[kind, h] = (real, self._unsaved_token(prefix), source)
@@ -1315,10 +1317,10 @@ class Anonymiser:
         return self._save([(kind, prefix, real, h, source, person_id)])[0]
 
     def _was_forgotten(self, name: str) -> bool:
-        """Whether this is the name of someone you forgot."""
+        """Whether this is or has the name of someone you forgot."""
         if self.gone is None:
             self._read_gone()
-        return bool(self.gone) and self.gone.is_one(name)
+        return bool(self.gone) and self.gone.in_a_find(name)
 
     def _read_gone(self) -> None:
         if self.saves:
@@ -2266,7 +2268,7 @@ class Anonymiser:
         if self.unreadable_finds and leaves:
             raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
         if self.gone is not None and self.gone.waiting and leaves:
-            raise ForgottenUnknown(f"{self.gone.waiting} names of people you forgot can't be looked for with this pseudonym.key")
+            raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check,
                             names=words, _minted=True)
 
@@ -2340,13 +2342,15 @@ class Anonymiser:
             row = self.conn.execute(
                 """SELECT ps.real_value_enc, ps.person_id, p.display_name FROM pseudonyms ps
                    LEFT JOIN persons p ON p.id = ps.person_id WHERE ps.token = %s""", (tok,)).fetchone()
-            if not row:
-                return next((name for other, name in self._not_saved.values() if other == tok), tok)
+            if tok in self._not_saved or not row:
+                return self._not_saved.get(tok, tok)
             if row[2]:
                 return row[2]
             try:
                 real = self.keys.dec(row[0])
             except Exception:
+                return tok
+            if real.startswith(GONE_NAME):
                 return tok
             if not real.startswith(CHAT_TITLE):
                 return real

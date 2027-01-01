@@ -184,7 +184,7 @@ def test_forget_keeps_hashes_of_their_name_forms_and_never_the_names(conn):
     assert res["name_hashes"] == len(forms)
     stored = {bytes(r[0]) for r in conn.execute("SELECT hash FROM forgotten_name_hashes")}
     key = forgotten_names.forgotten_key()
-    assert stored == {forgotten_names.form_hash(key, f) for f in forms}
+    assert stored == {forgotten_names.form_hash(key, f) for f in forms | {"ann ex"}}  # as it is also written
     raw = b"".join(stored)
     assert all(f.encode() not in raw for f in forms)  # hashes only
     assert conn.execute("SELECT count(*) FROM information_schema.columns "

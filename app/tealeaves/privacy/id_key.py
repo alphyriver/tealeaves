@@ -188,10 +188,15 @@ def some_unknown(conn) -> bool:
 
 
 def names_wait_for(conn) -> list[str]:
-    """The marks of the keys that the names of people you forgot wait for."""
+    """The marks of the keys that the names of people you forgot wait for. "" for those without one, as long as the ids, or the
+    names found, say that the key was replaced: it may be theirs too."""
     k = key()
-    return [r[0] for r in conn.execute("SELECT DISTINCT key_mark FROM forgotten_name_hashes WHERE NOT key_mark = ANY(%s) ORDER BY 1",
-                                       ([*cfg.get_state(conn, GIVEN_UP, []), *([mark(k)] if k else [])],))]
+    waits = [r[0] for r in conn.execute("SELECT DISTINCT key_mark FROM forgotten_name_hashes WHERE NOT key_mark = ANY(%s) ORDER BY 1",
+                                        ([*cfg.get_state(conn, GIVEN_UP, []), *([mark(k)] if k else [])],))]
+    if conn.execute("SELECT EXISTS (SELECT 1 FROM forgotten_name_hashes WHERE key_mark IS NULL)").fetchone()[0] \
+            and (t := trouble(conn)) is not None and t.why in (OTHER_KEY, NAMES):
+        waits.append("")
+    return waits
 
 
 def waits_for(conn) -> tuple[list[str], int]:
@@ -201,7 +206,7 @@ def waits_for(conn) -> tuple[list[str], int]:
         f"""SELECT coalesce(array_agg(DISTINCT split_part(said, ':', 2)), '{{}}'), count(DISTINCT person_id) FROM ({_KEPT}) kept
             WHERE NOT said ~ '^{PREFIX}[0-9a-f]{{64}}$' AND NOT split_part(said, ':', 2) = ANY(%s)""",
         ([*cfg.get_state(conn, GIVEN_UP, []), *([mark(k)] if (k := key()) else [])],)).fetchone()
-    return sorted({*marks, *names_wait_for(conn)}), people
+    return sorted({*marks, *names_wait_for(conn)} - {""}), people
 
 
 def give_up(conn, told: tuple[list[str], int]) -> None:
@@ -313,7 +318,7 @@ def update_at_start(conn) -> None:
 def _mark_names(conn) -> None:
     """Say of the names kept before 0.14.0 that they need the key that is here. Had it been replaced by then, nobody can tell: they
     are looked for with it all the same, and not found, as before."""
-    if (k := key()) and trouble(conn) is None and _reads_the_names(conn):
+    if (k := key()) and trouble(conn) is None and not some_unknown(conn) and _reads_the_names(conn):
         conn.execute("UPDATE forgotten_name_hashes SET key_mark = %s WHERE key_mark IS NULL", (mark(k),))
 
 

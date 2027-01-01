@@ -19,7 +19,7 @@ KEY = b"k" * 32
 
 def _gone(*names, nicknames=(), usernames=()):
     forms = set().union(*(gone.person_forms(n, nicknames, usernames, forgotten=True) for n in names))
-    return gone.Forgotten(KEY, {gone.form_hash(KEY, f) for f in forms | set(map(gone._plain, forms))})
+    return gone.Forgotten(KEY, {gone.form_hash(KEY, f) for f in set().union(*map(gone._also, forms))})
 
 
 def _forget(conn, name, **more):
@@ -51,8 +51,7 @@ def nfd(s):
 ])
 def test_however_it_is_written(text, found):
     spans = _gone("Zorbina Vexley").spans(text)
-    longest = [x for x in spans if not any(y != x and y[0] <= x[0] and x[1] <= y[1] for y in spans)]
-    assert [text[s:e] for s, e in longest] == found
+    assert [text[s:e] for s, e in spans] == found
 
 
 @pytest.mark.parametrize("name, text", [
@@ -70,9 +69,33 @@ def test_nicknames_and_usernames():
     assert not there.spans("ask zorb_991 or zorb 98")
 
 
+@pytest.mark.parametrize("name", ["sunny_day", "coffee.lover", "sunny-day", "good_guy_7", "lucky7"])
+def test_a_username_of_everyday_words_is_found_as_it_is_written(name):
+    there = gone.Forgotten(KEY, {gone.form_hash(KEY, f) for f in gone.person_forms(None, [], [name], forgotten=True)})
+    assert there.spans(f"ask @{name} or {name}!") == [(4, 5 + len(name)), (9 + len(name), 9 + 2 * len(name))]
+    assert not there.spans("a sunny day, a coffee lover and a good guy 7, lucky 7")
+
+
+@pytest.mark.parametrize("name, texts", [
+    ("Zorbina_Vexley", ["zorbina", "vexley", "zorbina vexley"]), ("Zorbina.Vexley", ["zorbina vexley"]), ("Zorbina\u00b7Vexley", ["zorbina vexley"]),
+    ("vexmar_", ["vexmar"]), ("_zorb_", ["zorb"]), ("J.Z.", ["j.z."]), ("Zorbina\U0001f338", ["zorbina", "zorbina\U0001f338"]), ("\u0130zmarx", ["izmarx", "IZMARX", "\u0130zmarx"]),
+    ("สมชาย", ["เจอสม\u200bชายแล้ว"])])
+@needs_db
+def test_what_a_contact_is_found_by_too(conn, name, texts):
+    """Forget keeps those forms, as another sign or none can be between the words."""
+    conn.execute("DELETE FROM forgotten_name_hashes")
+    gone.forget_names(conn, name, [], [])
+    there = gone.Forgotten.load(conn)
+    assert all(there.spans(an.composed(t)) for t in texts), texts
+
+
+def test_a_nickname_of_five_words():
+    assert _gone("Ann", nicknames=["the tall zorb from upstairs"]).spans("saw the tall zorb from upstairs") == [(4, 31)]
+
+
 @pytest.mark.parametrize("text, found", [
     ("good morning, good job", []), ("Good morning", []), ("ok. Good one", []), ("dinner with Good today", ["Good"]), ("a good jane", ["jane"]),
-    ("jane good", ["jane", "jane good"])])
+    ("jane good", ["jane good"])])
 def test_a_name_that_is_also_an_everyday_word_needs_its_capital(text, found):
     assert [text[s:e] for s, e in _gone("Jane Good").spans(text)] == found
 
@@ -167,11 +190,17 @@ def test_the_apps_own_words_and_the_clients_query_tell_nothing(conn, gate_open):
 
 @needs_db
 def test_a_find_in_the_query_looks_like_any_other(conn, gate_open):
+    """The same stand-in each time, and nothing of the name is saved."""
     _forget(conn, "Zorbina Vexley")
-    a = _anon(conn, detector=Finds("zorbina", "wrenfold"), llm=Sweep([]))
-    out = [a.pseudonymise({"query": w, "matches": []}, "mcp:search", every_check=True, asked=frozenset({"query"})).payload["query"] for w in ("wrenfold", "zorbina")]
-    assert all(re.fullmatch(r"Person_\d{3}", o) for o in out)
-    assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'known'").fetchone()[0] == 1 and a.detokenise(out[1]) == "zorbina"
+    key = an.Keyring(Fernet.generate_key().decode())
+    words, seen = ("wrenfold", "zorbina", "zorbina ottoline"), []
+    for _ in range(2):
+        a = _anon(conn, detector=Finds(*words), llm=Sweep([]))
+        a.keys = key
+        seen.append([a.pseudonymise({"query": w, "matches": []}, "mcp:search", every_check=True, asked=frozenset({"query"})).payload["query"] for w in words])
+    assert seen[0] == seen[1] and all(re.fullmatch(r"Person_\d{3}", o) for o in seen[0]) and len(set(seen[0])) == 3
+    assert a.detokenise(seen[1][1]) == "zorbina" and _anon(conn).detokenise(seen[1][1]) == seen[1][1]
+    assert not any("zorbina" in key.dec(r[0]) for r in conn.execute("SELECT real_value_enc FROM pseudonyms"))
 
 
 @needs_db
@@ -233,7 +262,7 @@ def test_with_another_key_nothing_leaves_until_the_earlier_one_is_back(conn, key
     _forget(conn, "Zorbina Vexley")
     keys()
     a = _anon(conn)
-    with pytest.raises(an.ForgottenUnknown, match="names of people you forgot"):
+    with pytest.raises(an.ForgottenUnknown, match="can't look for every name"):
         a.pseudonymise("hello", "mcp:metrics", sweep=False)
     with pytest.raises(an.ForgottenUnknown):
         a.pseudonymise("hello", "local:labels", sweep=False, leaves=True)
@@ -272,6 +301,8 @@ def test_names_kept_before_get_the_mark_of_the_key_at_the_start(conn, keys):  # 
     keys()  # another key, which the ids say: they aren't marked with it
     id_key.update_at_start(conn)
     assert {r[0] for r in conn.execute("SELECT key_mark FROM forgotten_name_hashes")} == {None}
+    with pytest.raises(an.ForgottenUnknown):  # the ids say that it was replaced, so those without a mark wait too
+        _anon(conn).pseudonymise("hello", "mcp:metrics", sweep=False)
     keys(first)
     id_key.update_at_start(conn)
     assert {r[0] for r in conn.execute("SELECT key_mark FROM forgotten_name_hashes")} == marks
@@ -295,7 +326,7 @@ def test_the_pages_say_it(conn, keys):  # noqa: F811
     from tealeaves.leftovers import can_stay
     c = cfg.Config.load(conn)
     said = {n: " ".join(x.text for x in can_stay(conn, c, **{n: True}) if x.key == "mentions") for n in ("person", "people")}
-    assert "still replaced there when text leaves" in said["person"] and "like a stranger's" in said["people"]
+    assert "still looked for there when text leaves" in said["person"] and "like a stranger's" in said["people"]
     web = TestClient(app)
     _forget(conn, "Zorbina Vexley")
     assert "Names of people you forgot" not in web.get("/requests/checks").text
@@ -303,3 +334,43 @@ def test_the_pages_say_it(conn, keys):  # noqa: F811
     keys()
     page = web.get("/requests/checks").text
     assert "Names of people you forgot" in page and "How to put the earlier key back" in page and "forgotten-key" in page
+
+
+@needs_db
+def test_follow_ups_you_saved_are_read_as_text_for_an_outside_model(conn, gate_open, monkeypatch):
+    """They stand after the app's own words, which aren't looked through."""
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.privacy import outbound
+    _forget(conn, "Zorbina Vexley")
+    sent = {}
+    ctx = llm_jobs.Ctx.__new__(llm_jobs.Ctx)
+    ctx.conn, ctx.c, ctx.job_id, ctx.moved, ctx.llm = conn, cfg.Config.load(conn), 1, None, type("M", (), {"outside_alias": "x"})()
+    ctx._anon = _anon(conn, detector=Finds(), llm=Sweep([]))
+    monkeypatch.setattr(ctx.__class__, "route", lambda self, t: "outside")
+    monkeypatch.setattr(ctx.__class__, "budget", lambda self, *a: type("B", (), {"check": lambda self, *a, **k: None})())
+    monkeypatch.setattr(outbound, "check_gate", lambda *a: None)
+
+    def send(conn, c, llm, job_id, kind, clean, msgs, *a, **more):
+        sent.update(msgs=msgs, payload=clean.payload)
+        return {"says": "[NAME_1] has it"}
+    monkeypatch.setattr(outbound, "send_to_outside", send)
+    res, *_ = ctx._run("topics", "Read this.", "met zorbina", [], [], saved="F1 give zorbina the book back")
+    assert sent["payload"] == {"system": "Read this.\n\nF1 give [NAME_1] the book back", "user": "met [NAME_1]"} and res == {"says": "zorbina has it"}
+    assert [m["content"] for m in sent["msgs"]] == list(sent["payload"].values())
+
+
+@needs_db
+def test_work_for_your_own_model_waits_for_the_key(conn, keys, monkeypatch):  # noqa: F811
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.llm import NamesUnchecked
+    from tealeaves.privacy import gate
+    first = keys()
+    _forget(conn, "Zorbina Vexley")
+    keys()
+    ctx = llm_jobs.Ctx.__new__(llm_jobs.Ctx)
+    ctx.conn, ctx.c, ctx.job_id, ctx._anon = conn, cfg.Config.load(conn), 1, _anon(conn)
+    with pytest.raises(NamesUnchecked):
+        ctx._cleaned("topics", "Read this.", "hello", "outside", frozenset(), "", False)
+    assert not gate.names_ready(conn, ctx.c)
+    keys(first)
+    assert gate.names_ready(conn, ctx.c)

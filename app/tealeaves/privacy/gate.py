@@ -514,11 +514,11 @@ def may_have_read(conn, c) -> list[str]:
 
 
 def names_ready(conn, c) -> bool:
-    """Whether what finds names can read a text now: Presidio in this process, and the names service. One that is
+    """Whether what finds names can read a text now: Presidio in this process, the names service, and the names of people you forgot. One that is
     switched off doesn't count."""
     from . import names
 
-    if PROCESS in _presidio_check(conn, c).get("where", ()):
+    if PROCESS in _presidio_check(conn, c).get("where", ()) or _forgotten_names(conn):
         return False
     if _name_model_check(conn, c)[0]["state"] in ("outside", "down"):
         return False

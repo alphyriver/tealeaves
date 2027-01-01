@@ -101,7 +101,7 @@ def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[st
     if person or people:
         who = "them" if person else "the people deleted with this chat"
         # What a name there becomes from then on (#598)
-        then = ("Their name is still replaced there when text leaves, except where it is also an everyday word." if person else
+        then = ("Their name is still looked for there when text leaves, but one that is also an everyday word or has two letters can stay." if person else
                 "tealeaves no longer knows their names, so it treats them there like a stranger's.")
         out.append(Left("mentions", f"Other people's messages that mention {who}, and what was made from those messages. {then}"))
     if names_train.trained_here(conn, c):
