@@ -19,7 +19,7 @@ from typing import Any, Callable, Protocol
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import chats, config as cfg
+from . import chat_accounts, chats, config as cfg
 from .privacy.forget import is_forgotten
 
 # How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Chats page;
@@ -297,7 +297,8 @@ def logged_in_session(conn) -> str | None:
 
 
 def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: int | None,
-                  last_message_at: datetime | None) -> None:
+                  last_message_at: datetime | None, account: int | None = None) -> None:
+    """account: whose list it is (handles.id), where that is known. Someone else can be signed in by now."""
     # A chat you deleted is listed without its title, and one with a forgotten person isn't listed: its id is theirs.
     chats.hold_people(conn)
     if kind in ("direct", "bot") and is_forgotten(conn, "telegram", f"user{pid}"):
@@ -306,12 +307,12 @@ def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: in
     conn.execute(
         """INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at)
            VALUES (%(pid)s, %(kind)s,
-                   CASE WHEN EXISTS (SELECT 1 FROM chats WHERE id = telegram_listed_chat(%(pid)s) AND deleted_at IS NOT NULL) THEN NULL ELSE %(title)s END,
+                   CASE WHEN EXISTS (SELECT 1 FROM chats WHERE id = telegram_listed_chat(%(pid)s, %(account)s) AND deleted_at IS NOT NULL) THEN NULL ELSE %(title)s END,
                    %(count)s, %(last)s)
            ON CONFLICT (platform_chat_id) DO UPDATE SET kind = EXCLUDED.kind, title = EXCLUDED.title,
                member_count = COALESCE(EXCLUDED.member_count, telegram_dialogs.member_count),
                last_message_at = EXCLUDED.last_message_at, seen_at = now()""",
-        {"pid": pid, "kind": kind, "title": title, "count": member_count, "last": last_message_at})
+        {"pid": pid, "kind": kind, "title": title, "count": member_count, "last": last_message_at, "account": account})
 
 
 def policy(mode: str) -> str:
@@ -384,6 +385,7 @@ async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
     session = logged_in_session(conn)
     if not session:
         raise LoginError("Log in to Telegram first.")
+    account = chat_accounts.signed_in(conn)
     client = client_factory(session)
     await client.connect()
     n = 0
@@ -395,7 +397,7 @@ async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
             # In a thread, as it can wait for a Forget, and the page's other requests go on. Committed one by one, so that
             # a Forget never waits for the rest of the list.
             await asyncio.to_thread(record_dialog, conn, telegram_api._peer_id(ent), telegram_api._kind(ent), title,
-                                    getattr(ent, "participants_count", None), getattr(dialog, "date", None))
+                                    getattr(ent, "participants_count", None), getattr(dialog, "date", None), account)
             conn.commit()
             n += 1
     finally:
