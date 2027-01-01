@@ -206,7 +206,7 @@ Status says what is missing.
 
 The server keeps what you import (messages, chat titles, people's names, usernames and Telegram ids), what is made from it, and people's profile pictures.
 
-That includes an index of the words in your messages, for a search by words. It holds the words of every few neighbouring messages, not in their order, and how often each word comes up. Of a very long message, only the first 50,000 characters are in it. The worker makes it on this server without a model, and nothing from it goes to connected apps, outside models or the dashboards. Service messages, chats that are kept out or not read, and what people you keep out wrote in groups aren't in it. The app shows nothing from it yet.
+That includes an index of the words in your messages, for a search by words. It holds the words of every few neighbouring messages, not in their order, and how often each word comes up. Of a very long message, only the first 50,000 characters are in it. The words of a message are in it as written, without accents and vowel signs. The worker makes it on this server without a model, and nothing from it goes to connected apps, outside models or the dashboards. Service messages, chats that are kept out or not read, and what people you keep out wrote in groups aren't in it. Only the Search page uses it. What you type there is stored nowhere on the server: it is in no address or error, and in no log unless you turn on Postgres' own log of slow queries. Your browser's tab keeps the last search until you close the tab, sign out or someone else signs in.
 
 | Protection | Status |
 |---|---|

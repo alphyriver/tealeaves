@@ -24,7 +24,7 @@ def test_every_list_with_a_search_or_a_filter_uses_the_shared_code():
     own = re.compile(r'class="[^"]*\b(?:picker|find|showfind)\b|type="search"|<select[^>]*name="(?:show|who|sort)"')
     for page in TEMPLATES.glob("*.html"):
         source = page.read_text()
-        if page.name != "_finder.html":
+        if page.name not in ("_finder.html", "_search.html"):  # that one filters no list: it searches the messages, and posts (#295)
             assert not own.search(source), f"{page.name}: use finder() from _finder.html"
         assert (page.name in LISTS) == ("{{ finder(" in source), page.name
 
