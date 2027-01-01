@@ -689,10 +689,11 @@ def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
     home = c.get("/").text
     assert 'class="read-only"' in home and "can read tealeaves but not change it" in home
     assert 'href="/settings"' not in home and 'href="/apps"' not in home
-    for path in ("/settings", "/settings/signin", "/apps", "/integrations", "/chats/1/delete", "/people/1/merge"):
+    for path in ("/settings", "/settings/signin", "/apps", "/integrations", "/chats/1/delete", "/people/1/merge", "/follow-ups/reminder"):
         r = c.get(path)
         assert r.status_code == 303 and r.headers["location"].startswith("/?msg="), path
     assert c.get("/settings", headers={"HX-Request": "true"}).status_code == 403
+    assert "/follow-ups/calendar" in c.get("/follow-ups/next").text and "/follow-ups/reminder" not in c.get("/follow-ups/next").text  # (#593)
     for path in ("/settings/signin/builtin", "/settings/signin/oidc", "/import", "/chats/pulling", "/requests/waiting/1",
                  "/settings/signin/accounts/1", "/settings/signin/sign-out-others", "/people/1/merge/2"):
         r = c.post(path, data={"on": "0"})
@@ -706,6 +707,7 @@ def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
     css = re.sub(r"/\*.*?\*/", "", c.get("/static/tealeaves.css").text, flags=re.S)
     hiding = [s.strip() for rule in re.findall(r"([^{}]+)\{[^{}]*display: none[^{}]*\}", css) if "body.read-only" in rule for s in rule.split(",")]
     assert 'body.read-only main a.button-link[href^="/settings"]' in hiding  # nor the buttons that lead where it may not go (#511)
+    assert 'body.read-only main a.button-link[href="/follow-ups/reminder"]' in hiding
     hiding = [s for s in hiding if " a.button-link" not in s]
     main = c.get("/runs").text.split("<main", 1)[1].split("</main>")[0]
     forms = [dict(re.findall(r'([\w-]+)="([^"]*)"', tag)) for tag in re.findall(r"<form\b[^>]*>", main)]
