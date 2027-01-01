@@ -150,7 +150,7 @@ def test_the_worker_downloads_what_is_missing_and_the_jobs_that_need_it_wait_mea
 
 @needs_db
 @pytest.mark.parametrize("have, left, held", [
-    ("reader:14b", "embedder", {"embed_sessions", "embed_passages", "ask", jobs.GROUPING}), ("embedder:latest", "reader:14b", set(jobs.CHAT_TYPES))])
+    ("reader:14b", "embedder", {"embed_sessions", "embed_passages", "ask", "prepare_for_apps", jobs.GROUPING}), ("embedder:latest", "reader:14b", {*jobs.CHAT_TYPES, "prepare_for_apps"})])
 def test_a_model_that_cant_be_downloaded_holds_only_its_own_jobs(conn, ollama, monkeypatch, have, left, held):
     ollama.have, ollama.lines = [have], [{"error": "no internet"}]
     assert model_download.fetch_missing(_config()) == [] and ollama.pulled == [left]
@@ -175,7 +175,7 @@ def test_a_mistyped_reader_doesnt_keep_the_search_model_away(conn, ollama, monke
     assert states[1]["model"] == "embedder" and states[1]["failed"] == {"reader:14b": "file does not exist"}
     s = model_download.state(conn)
     assert s["failed"] == {"reader:14b": "file does not exist"} and s["for"] == {"reader:14b": ["reading"]}
-    assert models.held(conn, _config()) == jobs.CHAT_TYPES
+    assert models.held(conn, _config()) == jobs.CHAT_TYPES | {"prepare_for_apps"}
 
 
 @needs_db
