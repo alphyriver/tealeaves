@@ -302,6 +302,7 @@ services:
   importer:
     <<: [*app, *read-only]
     command: ["python", "-m", "tealeaves", "importer"]
+    stop_grace_period: 1m   # it stops between two chats, and a large export takes a while to open
     volumes:
       - data:/data
       - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
