@@ -46,8 +46,7 @@ A link to it then says that it is no longer available.
 
 ## What it can't do yet
 
-You can't search the text of messages in tealeaves, reply from it, or edit a summary. [Search](search.md) says what you can look
-for.
+You can't reply from tealeaves, or edit a summary.
 
 **Next:** [a person's page](person.md) has the recent conversations with one person, and [Ask](ask.md) answers questions from
 the summaries.

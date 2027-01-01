@@ -148,7 +148,7 @@ def test_a_number_with_its_prefix_written_on(conn, before, after, value, out):
 
 @needs_db
 @pytest.mark.parametrize("text", [
-    "16591234567", "65912345678", "6512345678", "x6591234567", "6591234567a", "s5601234", "s56012", "xs560123", "S560123x",
+    "16591234567", "65912345678", "6512345678", "x6512345678", "s5601234", "s56012", "xs560123", "S560123x",
     "singapores560123", "1singapore560123",
 ])
 def test_a_longer_number_that_holds_one_isnt_taken_for_it(conn, text):

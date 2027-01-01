@@ -29,7 +29,7 @@ def _groups(page: str) -> list[tuple[str, list[str]]]:
 
 def test_the_menu_has_five_labelled_groups(conn):
     page = _client().get("/import").text
-    assert _groups(page) == [("Explore", ["Overview", "People", "You", "Ask", "Life events"]),
+    assert _groups(page) == [("Explore", ["Overview", "People", "You", "Search", "Ask", "Life events"]),
                              ("Data", ["Chats", "Import"]),
                              ("Sharing", ["Requests", "Apps"]),
                              ("Quality", ["Checks", "Findings"]),
