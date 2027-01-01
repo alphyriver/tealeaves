@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Switch {{ off|join(' and ') }} off?{% endblock %}{% block crumb %}<p class="crumb"><a href="/settings/{{ sec.id }}">{{ sec.title }}</a></p>{% endblock %}
+{% block body %}
+{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">More names can leave then, as My own decision is on for {{ ways|join(' and ') }}.</p>
+<form method="post" action="{{ action }}" data-once>
+{% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+{% if password %}<p><label for="password">Your password</label><br><input type="password" id="password" name="password" autocomplete="current-password" required></p>
+<p class="controls"><button class="primary">Save and switch it off</button>
+{% else %}<p class="key">You sign in again first. That counts for 10 minutes, and you make the change once more then.</p>
+<p class="controls"><a class="button-link primary-link" href="/settings/privacy-level/sign-in/{{ sec.id }}">Sign in again</a>
+{% endif %}<a href="/settings/{{ sec.id }}">Cancel</a></p>
+</form>
+{% endblock %}

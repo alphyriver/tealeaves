@@ -77,12 +77,13 @@ def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) 
     return out
 
 
-def _waiting_kinds(conn, job_type: str | None = None) -> list[tuple[str, int]]:
-    """Each kind of request and how many of it wait for your OK, or only one kind: approving one for its kind approves them all, also
-    those on another page of the list."""
-    return [(outbound.purpose_label(kind), n) for kind, n in conn.execute(
-        """SELECT job_type, count(*) FROM outbound_pending WHERE status = 'pending' AND (%s::text IS NULL OR job_type = %s)
-           GROUP BY job_type ORDER BY count(*) DESC, job_type""", (job_type, job_type))]
+def _waiting_kinds(conn, pid: int | None = None) -> list[tuple[str, int]]:
+    """Each kind of request on each privacy level, and how many of it wait for your OK, or only the one that a request is of:
+    approving one for its kind approves them all, also those on another page of the list."""
+    return [(outbound.purpose_label(kind) + (f" on {name}" if (name := _raised_name(on)) else ""), n) for kind, on, n in conn.execute(
+        """SELECT job_type, coalesce(level, 1), count(*) FROM outbound_pending p WHERE status = 'pending'
+             AND (%s::bigint IS NULL OR (job_type, coalesce(level, 1)) = (SELECT job_type, coalesce(level, 1) FROM outbound_pending WHERE id = %s))
+           GROUP BY 1, 2 ORDER BY count(*) DESC, 1, 2""", (pid, pid))]
 
 
 def _sample(conn, c, text: str):
@@ -309,7 +310,7 @@ def requests_preview(request: Request, pid: int, page: str = "", rows: str = "")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         found = _waiting(conn, cfg.tz(c), pid)
-        kinds = _waiting_kinds(conn, found[0]["kind"]) if found else []
+        kinds = _waiting_kinds(conn, pid) if found else []
     if not found:
         return _waiting_back(_rows_of(page, rows), "That request is no longer waiting.")
     return render(request, "requests_preview.html", w=found[0], kinds=kinds, keep=_rows_of(page, rows),
@@ -328,7 +329,10 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         gate_st = gate.status(conn, c)
         example, model = _sample(conn, c, text) if asked else None, models.set_up(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-    return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
+        # where text leaves without the extra check: on As written, and on My own decision while it is off for that way out
+        unread = [level.TITLES[way] for way in level.WAYS if level.of(c, way) >= level.AS_WRITTEN
+                  or level.of(c, way) > level.CAREFUL and "extra_check" not in gate.left_on(c, way)]
+    return render(request, "requests_checks.html", unread=unread, gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   forgotten=any(ch["key"] == "forgotten_names" for ch in gate_st["checks"]), sample=example, asked=asked, has_messages=has_messages, text=text,
                   own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c),
                   levels=level.raised(c))

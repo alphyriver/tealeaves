@@ -134,6 +134,7 @@ NOT_SAID = "the provider doesn't say that you signed in just now. Use the built-
 
 @pytest.mark.parametrize("what, said", [
     ("another user", "that was another user than the one here"), ("not asked", NOT_SAID), ("no time", NOT_SAID), ("not a time", NOT_SAID),
+    ("tomorrow", NOT_SAID), ("milliseconds", NOT_SAID), ("a huge number", NOT_SAID), ("infinite", NOT_SAID), ("NaN", NOT_SAID),
     ("out of the group", "that account may not sign in"), ("down", "the provider isn't answering")])
 def test_a_second_sign_in_that_proves_nothing(app, conn, provider, sam, what, said):
     r = sam.get(PAGE + "outside/sign-in")
@@ -146,6 +147,9 @@ def test_a_second_sign_in_that_proves_nothing(app, conn, provider, sam, what, sa
         provider.claims = {}
     elif what == "not a time":
         provider.claims = {"auth_time": "just now"}
+    elif what in (times := {"tomorrow": int(time.time()) + 86400, "milliseconds": int(time.time() * 1000), "a huge number": 10 ** 400,
+                            "infinite": float("inf"), "NaN": float("nan")}):
+        provider.claims = {"auth_time": times[what]}
     elif what == "out of the group":
         provider.groups = []
     else:
@@ -185,6 +189,71 @@ def test_with_single_sign_on_you_come_back_to_the_page_you_were_on(app, conn, pr
     assert _sign_in_again(sam, provider, "outside", "?to=as_written").headers["location"] == PAGE + "outside/as-written"
     sam.post(PAGE + "outside", data={"to": "as_written"})
     assert _now(conn)["outside"] == "As written"
+
+
+# ---------------------------------------------------------------- switching a check off on My own decision
+
+CHECKS = {"anonymiser.presidio": "on", "anonymiser.llm_sweep": "on", "anonymiser.llm_sweep_mcp": ""}
+ASKS = "More names can leave then, as My own decision is on for "
+
+
+def _checks(conn) -> dict:
+    conn.rollback()
+    c = cfg.Config.load(conn)
+    return {k: "on" if c.get(k) else "" for k in CHECKS}
+
+
+def test_switching_a_check_off_asks_for_the_password_where_a_level_is_raised(app, conn):
+    a = admin(app)
+    save = "/settings/sharing"
+    a.post(save, data=CHECKS)
+    a.post(save, data=CHECKS | {"anonymiser.llm_sweep": ""})
+    assert _checks(conn)["anonymiser.llm_sweep"] == ""        # on Careful nothing leaves without it
+    a.post(save, data=CHECKS)
+    a.post(PAGE + "outside", data={"to": "own_decision", "password": PASSWORD})
+    for key, words in (("anonymiser.llm_sweep", "the extra check"), ("anonymiser.presidio", "Presidio, the name finder")):
+        off = CHECKS | {key: ""}
+        page = " ".join(a.post(save, data=off).text.split())
+        assert f"Switch {words} off?" in page and f"{ASKS}the outside model." in page and _checks(conn) == CHECKS
+        page = " ".join(a.post(save, data=off | {"password": "not it"}).text.split())
+        assert "That password isn&#39;t right" in page and "not it" not in page and _checks(conn) == CHECKS
+        a.post(save, data=off | {"password": PASSWORD})
+        assert _checks(conn) == off
+        a.post(save, data=CHECKS)                             # switching one on asks nothing
+        assert _checks(conn) == CHECKS
+    a.post(save, data=CHECKS | {"anonymiser.llm_sweep_mcp": "on"})
+    a.post(save, data=CHECKS)                                 # only connected apps have that one, and they are on Careful
+    assert _checks(conn) == CHECKS
+    a.post(PAGE + "outside", data={"to": "as_written", "password": PASSWORD})
+    a.post(save, data=off)                                    # As written has none of them
+    assert _checks(conn) == off
+
+
+def test_going_back_to_the_file_asks_too(app, conn, tmp_path, monkeypatch):
+    a = admin(app)
+    (tmp_path / "config.yaml").write_text("anonymiser: {llm_sweep: false}\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    a.post("/settings/sharing", data=CHECKS)
+    a.post(PAGE + "apps", data={"to": "own_decision", "password": PASSWORD})
+    for path in ("/settings/sharing/reset", "/settings/sharing/reset/anonymiser.llm_sweep"):
+        assert f"{ASKS}connected apps." in " ".join(a.post(path).text.split()) and _checks(conn) == CHECKS
+    a.post(path, data={"password": PASSWORD})
+    assert _checks(conn)["anonymiser.llm_sweep"] == ""
+
+
+def test_with_single_sign_on_you_sign_in_again_to_switch_one_off(app, conn, provider, sam):
+    sam.post("/settings/sharing", data=CHECKS)
+    cfg.set_ui_setting(conn, OUTSIDE, "own_decision")
+    conn.commit()
+    off = CHECKS | {"anonymiser.llm_sweep": ""}
+    page = sam.post("/settings/sharing", data=off).text
+    assert "/settings/privacy-level/sign-in/sharing" in page and 'type="password"' not in page and _checks(conn) == CHECKS
+    provider.claims = {"auth_time": int(time.time())}
+    r = sam.get(PAGE + "sign-in/sharing")
+    r = sam.get(f"/auth/callback?code=the-code&state={provider.authorize(r.headers['location'])}")
+    assert r.headers["location"] == "/settings/sharing"
+    sam.post("/settings/sharing", data=off)
+    assert _checks(conn) == off
 
 
 # ---------------------------------------------------------------- a line in .env
@@ -241,6 +310,29 @@ def test_the_page_says_what_was_caught_and_which_checks_are_off(app, conn, monke
     assert "caught 400 of 400 names on your own chats." in _page(a, PAGE + "outside")
     st["checks"][0].update(state="old")
     assert gate.REASONS[("recall", "old")] in _page(a, PAGE + "outside")
+
+
+def test_privacy_checks_says_where_your_own_model_reads_the_text_once_more(app, conn, monkeypatch):
+    from tealeaves.api.pages import requests
+    a = admin(app)
+    monkeypatch.setattr(requests, "_sample", lambda *a: {"stored": "lunch", "sent": "lunch", "replaced": 0})
+
+    def said():
+        conn.commit()
+        return _page(a, "/requests/checks?text=lunch+at+noon")
+    once = "only after your own model has read it once more"
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.llm_sweep', 'false', 'ui')")
+    assert f"to an outside model or a connected app {once}" in said() and "without that" not in said()
+    cfg.set_ui_setting(conn, OUTSIDE, "own_decision")
+    assert f"to connected apps {once}" in said() and "To the outside model it goes without that." in said()
+    cfg.set_ui_setting(conn, APPS, "own_decision")
+    assert once not in said() and "Your own model doesn't read it once more for names now" in said()
+    cfg.set_ui_setting(conn, "anonymiser.llm_sweep_mcp", True)
+    assert f"to connected apps {once}" in said()
+    cfg.set_ui_setting(conn, "anonymiser.llm_sweep", True)
+    assert f"to an outside model or a connected app {once}" in said() and "without that" not in said()
+    cfg.set_ui_setting(conn, APPS, "as_written")
+    assert f"to the outside model {once}" in said() and "To connected apps it goes without that." in said()
 
 
 def test_a_way_out_that_is_not_there(app):
