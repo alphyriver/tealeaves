@@ -678,7 +678,7 @@ REFUSED = {"gateway": "The model gateway is at an address outside your network",
 
 def _embeddings(conn, c, routes, server, fresh) -> Role:
     alias = c.get("analysis.models.embed") or "local-embed"
-    role = Role("embeddings", "Search model", "Finds what fits a question, from the summaries, and reads your messages for "
+    role = Role("embeddings", "Search model", "Finds what fits a question, and reads your messages for "
                 "search by meaning. It has to be an embedding model with 1,024 dimensions.",
                 effect="The search index is made again in the background with the new model.")
     if c.get("analysis.embeddings", True) and not set_up(conn, c):

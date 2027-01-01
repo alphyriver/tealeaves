@@ -268,6 +268,6 @@ def state(conn, c) -> dict | None:
         f"""SELECT count(*), count(*) FILTER (WHERE n = 0), coalesce(sum(n), 0)::bigint
             FROM (SELECT count(*) FILTER (WHERE NOT {_HAS}) AS n {_FROM} GROUP BY t.session_id) each""", {"model": model}).fetchone()
     card, mine, pace = cfg.get_state(conn, CARD, True), started(conn, model), cfg.get_state(conn, PACE) or {}
-    timed = pace.get("model") == model and pace["passages"] >= ESTIMATE
+    timed = bool(pace) and pace["model"] == model and pace["passages"] >= ESTIMATE
     return {"done": done, "total": total, "asks": bool(left) and not card and not mine, "card": card, "stops": bool(left) and not card and mine,
             "takes": rebuild.how_long(left * pace["seconds"] / pace["passages"]) if timed and left else None}

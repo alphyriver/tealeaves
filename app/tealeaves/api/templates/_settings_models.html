@@ -10,7 +10,7 @@
 <h3>{{ r.title }}</h3>
 <p>{{ r.purpose }}</p>
 {% if switched.get(r.id) %}{{ details(r.id, switched[r.id]) }}{% endif %}
-{% if r.id == 'embeddings' and meaning and meaning.total %}<div data-key="meaning">
+{% if r.id == 'embeddings' and meaning and meaning.total %}<div class="by-meaning" data-key="meaning">
 <h4>Your messages by meaning</h4>
 {% if meaning.asks %}<p>{{ 'Without a graphics card this can take many hours.' if meaning.card == false else 'Without a graphics card on your model server this can take many hours.' }}</p>
 {% elif meaning.done < meaning.total %}<p>{{ '{:,}'.format(meaning.done) }} of {{ '{:,}'.format(meaning.total) }} conversations so far{% if meaning.takes %}, {{ meaning.takes }} to go{% endif %}.</p>
