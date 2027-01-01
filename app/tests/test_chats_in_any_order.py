@@ -1,11 +1,17 @@
 """Exports, parts of exports and pulls of three accounts in random orders, on top of chats that were stored before each account
-had its own (#668). After each step: nothing of yours counts twice, or stops counting, and nothing of someone else starts to.
-Invented names only. Needs DATABASE_URL (see conftest.py).
+had its own (#668). After each step: none of yours is lost, nothing of someone else starts to count, and nothing counts twice at the
+same time. That is judged by who sent what when, not by the functions that decide it. Invented names only. Needs DATABASE_URL (see
+conftest.py).
 
     TEALEAVES_ORDERS=12-500 python -m pytest tests/test_chats_in_any_order.py     # more orders than CI tries
+    TEALEAVES_BEFORE=../../v0.13.0/app python -m pytest …      # what was there before is stored by the code of that checkout
 """
+import copy
+import json
 import os
 import random
+import subprocess
+import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -19,14 +25,15 @@ from test_chats_by_account import (ARI, CLUB, KIM, LARGE, ME, NAMES, ROBIN, WORK
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 ORDERS = range(*map(int, (os.environ.get("TEALEAVES_ORDERS") or "12").split("-")))
 START = datetime(2026, 3, 1, tzinfo=timezone.utc)
+ACCOUNTS = (ME, WORK, ROBIN)
+AWAY = (5, -3, 2.5)  # where old exports were made
 
 
-def _world(rnd, service=False):
+def _world(rnd, service=False, words=True):
     """{account: {chat: its messages}}. Telegram numbers them for each account in the order that they come, over all its
-    one-to-one chats and small groups. A large group has numbers of its own."""
-    accounts = (ME, WORK, ROBIN)
-    out = {a: {ARI: [], CLUB: [], LARGE: []} for a in accounts}
-    number, at = {a: rnd.choice([0, rnd.randrange(60), rnd.randrange(5000)]) for a in accounts}, START
+    one-to-one chats and small groups. A large group has numbers of its own. words: some just say "ok"."""
+    out = {a: {ARI: [], CLUB: [], LARGE: []} for a in ACCOUNTS}
+    number, at = {a: rnd.choice([0, rnd.randrange(60), rnd.randrange(5000)]) for a in ACCOUNTS}, START
 
     def add(a, chat, n, sender, text):
         m = {"id": n, "type": "message", "date": at.strftime("%Y-%m-%dT%H:%M:%S"), "date_unixtime": str(int(at.timestamp())),
@@ -36,23 +43,24 @@ def _world(rnd, service=False):
             number[a] += 1
             out[a][chat].append({**m, "id": number[a], "type": "service", "text": "pinned a message"})
     for k in range(60):
-        at += timedelta(seconds=rnd.randrange(1, 90_000))
-        what = rnd.choice([*accounts, *accounts, CLUB, CLUB, LARGE])
+        # Often a whole number of quarters of an hour apart, as the times of two places are
+        at += timedelta(seconds=rnd.choice([rnd.randrange(1, 90_000), 900 * rnd.randrange(1, 100), rnd.randrange(1, 3)]))
+        what, ok = rnd.choice([*ACCOUNTS, *ACCOUNTS, CLUB, CLUB, LARGE]), words and rnd.random() < 0.3
         if what == CLUB:
-            for a in accounts:
+            for a in ACCOUNTS:
                 number[a] += 1
-            while len({number[a] for a in accounts}) < 3:  # each account has a number of its own for the same message
-                number[rnd.choice(accounts)] += 1
-            for a in accounts:
-                add(a, CLUB, number[a], (ME, ROBIN, WORK)[k % 3], f"club {k}")
+            while len({number[a] for a in ACCOUNTS}) < 3:  # each account has a number of its own for the same message
+                number[rnd.choice(ACCOUNTS)] += 1
+            for a in ACCOUNTS:
+                add(a, CLUB, number[a], (ME, ROBIN, WORK)[k % 3], "ok" if ok else f"club {k}")
         elif what == LARGE:
-            for a in accounts:
-                add(a, LARGE, k + 1, (ME, ROBIN, WORK)[k % 3], f"large {k}")
+            for a in ACCOUNTS:
+                add(a, LARGE, k + 1, (ME, ROBIN, WORK)[k % 3], "ok" if ok else f"large {k}")
         else:
             number[what] += 1
-            add(what, ARI, number[what], rnd.choice([what, ARI]), f"{what} {number[what]}")
+            add(what, ARI, number[what], rnd.choice([what, ARI]), "ok" if ok else f"{what} {number[what]}")
         if rnd.random() < 0.3:  # in a chat that isn't here
-            number[rnd.choice(accounts)] += rnd.randrange(1, 4)
+            number[rnd.choice(ACCOUNTS)] += rnd.randrange(1, 4)
     return out
 
 
@@ -62,102 +70,224 @@ def _part(rnd, messages):
     return rnd.choice([messages, messages, messages[a:], messages[:b], messages[a:b]])
 
 
+def _shift(at, hours) -> int:
+    """What an export of before 2022 from another place adds to a time, in seconds, with its summer."""
+    return 0 if hours is None else int(3600 * (hours + (datetime(2026, 3, 29, tzinfo=timezone.utc) < at < datetime(2026, 10, 25, tzinfo=timezone.utc))))
+
+
+def _at(m) -> datetime:
+    return datetime.fromtimestamp(int(m["date_unixtime"]), timezone.utc)
+
+
 def _local(messages, hours):
     """As an export of before 2022 has them: the times of the place where it was made, and not which that was."""
-    out = []
-    for m in messages:
-        at = datetime.fromtimestamp(int(m["date_unixtime"]), timezone.utc)
-        summer = 1 if datetime(2026, 3, 29, tzinfo=timezone.utc) < at < datetime(2026, 10, 25, tzinfo=timezone.utc) else 0
-        out.append({**{k: v for k, v in m.items() if k != "date_unixtime"},
-                    "date": (at + timedelta(hours=hours + summer)).strftime("%Y-%m-%dT%H:%M:%S")})
-    return out
+    return [{**{k: v for k, v in m.items() if k != "date_unixtime"},
+             "date": (_at(m) + timedelta(seconds=_shift(_at(m), hours))).strftime("%Y-%m-%dT%H:%M:%S")} for m in messages]
+
+
+def _first_text(text: str) -> str:
+    return text.partition(" (edited")[0]
+
+
+def _change(rnd, world):
+    """What happens in Telegram between two exports: each account can delete messages of its own copy, and the sender can edit one for
+    everybody."""
+    for chats in world.values():
+        for chat in chats:
+            chats[chat] = [m for m in chats[chat] if m["type"] == "service" or rnd.random() > 0.03]
+    sent = [m for chats in world.values() for ms in chats.values() for m in ms if m["type"] == "message"]
+    for one in rnd.sample(sent, min(len(sent), rnd.randrange(4))):
+        at = str(int(START.timestamp()) + 20_000_000 + rnd.randrange(1_000_000))
+        for m in sent:
+            if (m["date_unixtime"], m["from_id"], m["text"]) == (one["date_unixtime"], one["from_id"], one["text"]) and m is not one:
+                m |= {"text": f"{_first_text(one['text'])} (edited {at})", "edited": "2026-12-01T00:00:00", "edited_unixtime": at}
+        one |= {"text": f"{_first_text(one['text'])} (edited {at})", "edited": "2026-12-01T00:00:00", "edited_unixtime": at}
 
 
 KINDS = {ARI: "personal_chat", CLUB: "private_group", LARGE: "private_supergroup"}
 
 
-def _counted(conn, like=""):
-    """How often each of the numbered texts counts, in the chats of these ids."""
-    got = Counter(r[0] for r in conn.execute(
-        """SELECT m.body FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.skipped_reason IS NULL AND ch.deleted_at IS NULL
-             AND m.body ~ ' [0-9]+$' AND ch.platform_chat_id LIKE %s""", (like + "%",)))
-    conn.commit()
-    return got
+class _Judge:
+    """What has to hold after every step. A message is who sent it, what it says and when: at its own moment, or at that of the place
+    where an old export was made."""
 
+    def __init__(self, conn, world, like="", by_name=False):
+        self.live, world = world, copy.deepcopy(world)  # what is in Telegram now, and what ever was
+        self.conn, self.world, self.like, self.yours, self.steps, self.by_name = conn, world, like, {ME}, [], by_name
+        self.had, self.brought, self.away = Counter(), {}, {None}
+        # Before, an edit of another account's message with the same number took the place of the text: what it was isn't here any more
+        self.spoiled, self.numbers = set(), {}
 
-class _Watch:
-    """What has to hold after every step."""
+    def counted(self) -> Counter:
+        """{(sender, text, when): how often it counts}"""
+        got = Counter((r[0], _first_text(r[1]), r[2]) for r in self.conn.execute(
+            """SELECT CASE WHEN m.is_me THEN %s ELSE coalesce((SELECT min(platform_user_id) FROM handles WHERE person_id = m.sender_person_id), '') END,
+                      m.body, extract(epoch FROM m.sent_at)::bigint
+               FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               WHERE ch.skipped_reason IS NULL AND ch.deleted_at IS NULL AND m.media_type IS DISTINCT FROM 'service' AND ch.platform_chat_id LIKE %s""",
+            (self._id(ME), self.like + "%")) if r[1].split()[0] not in ("hi",))
+        self.conn.commit()
+        return got
 
-    def __init__(self, conn, like=""):
-        self.conn, self.like, self.yours, self.steps, self.away = conn, like, {ME}, [], False
-        self.theirs, self.twice = set(), Counter()  # of someone else, and the same twice, as it counted before
-        self.seen = Counter()
+    def _id(self, who) -> str:
+        who = ME if who in self.yours else who
+        return f"name:{NAMES[who]}" if self.by_name else f"user{who}"
 
-    def _of(self, text):
-        return int(text.split()[0]) if text.split()[0].isdecimal() else None
+    def _can_be(self, m) -> list[tuple]:
+        """The ways in which a message can be stored, its own moment first."""
+        return [(self._id(int(m["from_id"][4:])), _first_text(m["text"]), int(m["date_unixtime"]) + _shift(_at(m), h)) for h in sorted(self.away, key=lambda h: (h is not None, h))]
 
     def before(self):
-        self.seen = _counted(self.conn, self.like)
-        self.twice = self.seen
-        self.theirs = {t for t in self.seen if self._of(t) not in (None, ME)}
+        self.had = self.counted()
+        true = {(key[2], key[1]) for chats in self.world.values() for ms in chats.values() for m in ms for key in self._can_be(m)}
+        self.spoiled = {at for who, text, at in self.had if (at, text) not in true}
+        self.numbers = {c: {r[0] for r in self.conn.execute("SELECT platform_message_id::int FROM messages m JOIN chats ch ON ch.id = m.chat_id "
+                                                            "WHERE ch.platform_chat_id = %s", (str(c),))} for c in (ARI, CLUB, LARGE)}
+
+    def says_yes(self, account):
+        self.had = Counter({(self._id(ME) if who == f"user{account}" else who, *rest): n for (who, *rest), n in self.had.items()})
+        self.yours.add(account)
+        self.step("yes")
+
+    def brings(self, account, chats, hours=None):
+        """An import of this account with these messages. It is yours, or will be if you say so."""
+        self.away.add(hours)
+        for chat, messages in chats.items():
+            self.brought |= {(account, chat, m["id"]): dict(m) for m in messages if m["type"] == "message"}
+
+    def _of_yours(self) -> list[dict]:
+        """Each message that an import of yours brought, once."""
+        out = {}
+        for (account, chat, n), m in self.brought.items():
+            if account in self.yours and not self.spoiled & {k[2] for k in self._can_be(m)} and (chat != CLUB or len(self.yours) == 1):  # of two copies of a group, the one that was first counts
+                out[(chat, m["date_unixtime"], m["from_id"], _first_text(m["text"])) if chat == CLUB else (chat, n) if chat == LARGE else (account, chat, n)] = m
+        return list(out.values())
 
     def step(self, what):
         self.steps.append(what)
-        now = _counted(self.conn, self.like)
-        twice = {t: n for t, n in now.items() if n > max(self.twice[t], 1) and self._of(t) in (None, *self.yours)}
-        # One or two of a small group that an old export has at another time are too few to tell from chance
-        few = self.away and len(twice) < 3 and all(t.startswith("club") for t in twice)
-        assert not twice or few, ("twice", twice, self.steps)
-        assert not {t for t in self.seen if t not in now and self._of(t) in self.yours}, ("counts no more", self.steps)
-        assert not {t for t in now if self._of(t) not in (None, *self.yours) and t not in self.theirs}, ("someone else's", self.steps)
-        self.seen = now
+        now = self.counted()
+        # None of yours is lost: each has a stored message of its own, and so has each that counted before
+        left, missing = Counter(now), []
+        for m in self._of_yours():
+            if key := next((k for k in self._can_be(m) if left[k]), None):
+                left[key] -= 1
+            else:
+                missing.append(m)
+        assert not self._unmatched(missing, now), str(("lost", [(m["id"], m["from_id"], m["text"], m["date_unixtime"]) for m in missing], self.steps))
+        # None of theirs starts to count, and nothing counts twice at the same time, where it didn't before
+        may, edited = Counter(), {key for chats in self.live.values() for ms in chats.values() for m in ms if "edited" in m for key in self._can_be(m)}
+        for account in ACCOUNTS:
+            for chat, messages in self.world[account].items():
+                if account in self.yours and (chat == ARI or account == ME):
+                    for m in messages:
+                        for key in set(self._can_be(m)) if m["type"] == "message" else ():
+                            may[key] += 1 if chat != CLUB or key not in edited else len(ACCOUNTS)  # a small group's edited one may count twice
+        more = {k: (n, may[k], self.had[k]) for k, n in now.items() if n > max(may[k], self.had[k]) and k[2] not in self.spoiled}
+        assert not more, str(("counts that shouldn't", more, self.steps))
+        gone = {k: n for k, n in self.had.items() if not now[k] and not self._theirs(k) and k[2] not in self.spoiled}
+        assert not gone, str(("counts no more", gone, self.steps))
+
+    def _unmatched(self, missing, now) -> bool:
+        """Whether there is really no way to give each its own, as one message can take what another needs."""
+        if not missing:
+            return False
+        slots = [k for k, n in now.items() for _ in range(n)]
+        by_key = {}
+        for i, k in enumerate(slots):
+            by_key.setdefault(k, []).append(i)
+        taken: dict[int, int] = {}
+        mine = self._of_yours()
+
+        def give(at, seen):
+            for k in self._can_be(mine[at]):
+                for slot in by_key.get(k, ()):
+                    if slot not in seen:
+                        seen.add(slot)
+                        if slot not in taken or give(taken[slot], seen):
+                            taken[slot] = at
+                            return True
+            return False
+        return not all(give(i, set()) for i in range(len(mine)))
+
+    def _theirs(self, key) -> bool:
+        """Whether someone else has this message in their chat with Ari, and you don't: that may go to their chat."""
+        def has(accounts):
+            return any(key in self._can_be(m) for a in accounts for c, ms in self.world[a].items() if a not in accounts or c == ARI for m in ms)
+        return has(set(ACCOUNTS) - self.yours) and not any(
+            key in self._can_be(m) for a in self.yours for ms in self.world[a].values() for m in ms)
+
+
+def _store_before(conn, before_accounts, load, data, path, html=False):  # noqa: F811
+    """Store as tealeaves did before each account had its own chats."""
+    if not (code := os.environ.get("TEALEAVES_BEFORE")):
+        return before_accounts(load)
+    conn.commit()
+    if not html:
+        path.write_text(json.dumps(data))
+    run = f"""
+import sys, pathlib
+sys.path.insert(0, {os.path.abspath(code)!r})
+from tealeaves import config as cfg, db
+from tealeaves.importers import telegram_desktop, telegram_html
+with db.connect() as conn:
+    c = cfg.Config.load(conn)
+    c.data["me"]["telegram_user_id"], c.data["me"]["names"] = {None if html else ME}, {[NAMES[ME]] if html else []}
+    path = pathlib.Path({str(path)!r})
+    (telegram_html.import_dir if {html} else telegram_desktop.import_file)(conn, path, c)
+    conn.commit()
+"""
+    subprocess.run([sys.executable, "-c", run], check=True, cwd=code)
+    conn.execute("UPDATE chats SET account = NULL, mixed = true WHERE platform_chat_id NOT LIKE '%@%'")
+    conn.commit()
 
 
 @pytest.mark.parametrize("seed", ORDERS)
-def test_yours_counts_once_in_any_order(conn, load, pull, before_accounts, seed):  # noqa: F811
-    """Of the first 1,000 seeds, 407 fails: two old exports of a small group have local times, eleven hours apart, and the numbers of
-    the two accounts are so close that they could be one account's. Then it counts twice, until an export has the group whole."""
+def test_none_of_yours_is_lost_in_any_order(conn, load, pull, before_accounts, seed, tmp_path_factory):  # noqa: F811
     rnd = random.Random(seed)
-    world, watch = _world(rnd), _Watch(conn)
-    first = load(_full(ME, _chat(KIM, [])))
-    assert first["status"] == "done"
+    world = _world(rnd)
+    judge, files = _Judge(conn, world), tmp_path_factory.mktemp("before")
 
     def export(a, chats, hours=None):
         return _full(a, *(_chat(c, m if hours is None else _local(m, hours), KINDS[c]) for c, m in chats.items() if m)) | {"n": rnd.random()}
-    for _ in range(rnd.choice([0, 1, 2, 3])):  # what was here before, of one account or mixed
-        a, hours = rnd.choice([ME, ME, WORK, ROBIN]), rnd.choice([None, None, 5])
-        chats = {c: _part(rnd, world[a][c]) for c in rnd.sample([ARI, CLUB, LARGE], rnd.randrange(1, 4))}
-        before_accounts(lambda: load(export(a, chats, hours)))
-        watch.away |= hours is not None
-        watch.steps.append(("before", a, hours, {c: [m["id"] for m in ms] for c, ms in chats.items()}))
-    watch.before()
+
+    def some(a):
+        return {c: _part(rnd, world[a][c]) for c in rnd.sample([ARI, CLUB, LARGE], rnd.randrange(1, 4))}
+
+    def ids(chats):
+        return {c: [m["id"] for m in ms] for c, ms in chats.items()}
+    _store_before(conn, before_accounts, lambda: load(_full(ME, _chat(KIM, []))), _full(ME, _chat(KIM, [])), files / "first.json")
+    for i in range(rnd.choice([0, 1, 2, 3])):  # what was here before, of one account or mixed
+        _change(rnd, world)
+        a, hours = rnd.choice([ME, ME, WORK, ROBIN]), rnd.choice([None, None, rnd.choice(AWAY)])
+        chats = some(a)
+        judge.away.add(hours)
+        data = export(a, chats, hours)
+        _store_before(conn, before_accounts, lambda: load(data), data, files / f"{i}.json")
+        judge.steps.append(("before", a, hours, ids(chats)))
+    load(_full(ME, _chat(KIM, [])) | {"after": 1})
+    judge.before()
     for _ in range(rnd.randrange(2, 7)):
+        _change(rnd, world)
         a = rnd.choice([ME, ME, WORK, ROBIN, "pull", "yes"])
         if a == "yes":
-            if WORK in watch.yours or not (h := own_accounts.handle(conn, f"user{WORK}")) or not own_accounts.question(conn, h):
-                continue
-            _yes(conn, WORK)
-            watch.yours.add(WORK)
-            watch.step("yes")
+            if WORK not in judge.yours and (h := own_accounts.handle(conn, f"user{WORK}")) and own_accounts.question(conn, h):
+                _yes(conn, WORK)
+                judge.says_yes(WORK)
         elif a == "pull":
-            pull(ME, {c: world[ME][c] for c in (ARI, CLUB, LARGE) if world[ME][c]})
-            watch.step("pull")
+            newest = {c: max((n for (b, chat, n) in judge.brought if (b, chat) == (ME, c)), default=0) for c in world[ME]}
+            _, read, _ = pull(ME, {c: world[ME][c] for c in (ARI, CLUB, LARGE) if world[ME][c]})
+            # What came since, and what has a number that another account's message could have had here
+            judge.brings(ME, {c: [m for m in world[ME][c] if m["id"] > max([newest[c], *judge.numbers[c]]) or c == ARI and m["id"] in judge.numbers[c]]
+                              for c in read})
+            judge.step("pull")
         else:
-            hours = rnd.choice([None, None, None, 5, -3])
-            chats = {c: _part(rnd, world[a][c]) for c in rnd.sample([ARI, CLUB, LARGE], rnd.randrange(1, 4))}
+            hours, chats = rnd.choice([None, None, None, rnd.choice(AWAY)]), some(a)
             load(export(a, chats, hours))
-            watch.away |= hours is not None
-            watch.step((a, hours, {c: [m["id"] for m in ms] for c, ms in chats.items()}))
+            judge.brings(a, chats, hours)
+            judge.step((a, hours, ids(chats)))
     load(export(ME, world[ME]))
-    watch.step("all of yours")
-    # What still doesn't count: a number that someone else's message had before, in a chat that only one could be in
-    counts, taken = _counted(conn), {n: t for n, t in conn.execute(
-        """SELECT m.platform_message_id::int, m.body FROM messages m JOIN chats ch ON ch.id = m.chat_id
-           WHERE ch.platform_chat_id = %s AND ch.skipped_reason IS NULL""", (str(ARI),))}
-    missing = {m["text"]: m["id"] for m in world[ME][ARI] if m["text"] not in counts}
-    assert all(taken.get(n) in watch.theirs for n in missing.values()), (missing, watch.steps)
-    # Of a small group that two accounts of yours are in, one copy counts, which can be the other one
-    assert {m["text"] for c in ((LARGE,) if WORK in watch.yours else (CLUB, LARGE)) for m in world[ME][c]} <= set(counts), watch.steps
+    judge.brings(ME, world[ME])
+    judge.step("all of yours")
 
 
 # ---------------------------------------------------------------- HTML exports
@@ -175,14 +305,13 @@ def _page(root, n, title, messages):
 
 
 @pytest.mark.parametrize("seed", ORDERS)
-def test_yours_counts_once_in_any_order_of_html_exports(conn, tmp_path, before_accounts, seed):  # noqa: F811
-    """Between two exports, messages are deleted in Telegram, also those before a service line, whose time that line has here.
-    None of the first 790 seeds fails. What can: a message from the contact, with nothing but someone else's around it in a chat from
-    before, is taken for theirs where your export doesn't have it."""
+def test_none_of_yours_is_lost_in_any_order_of_html_exports(conn, tmp_path, before_accounts, seed):  # noqa: F811
+    """Between two exports, messages are deleted in Telegram, also those before a service line, whose time that line has here."""
     rnd = random.Random(seed)
-    world, watch, n = _world(rnd, service=True), _Watch(conn, "html-"), 0
+    world, n = _world(rnd, service=True), 0
+    judge = _Judge(conn, world, "html-", by_name=True)
 
-    def load_pages(a, chats):
+    def pages(a, chats):
         nonlocal n
         n += 1
         root = tmp_path / str(n)
@@ -191,6 +320,9 @@ def test_yours_counts_once_in_any_order_of_html_exports(conn, tmp_path, before_a
                                                          "from": NAMES[KIM], "text": "hi"}])
         for k, (c, messages) in enumerate(chats.items()):
             _page(root, k + 2, NAMES.get(c, f"Group {c}"), messages)
+        return root
+
+    def load_pages(root):
         c = cfg.Config.load(conn)
         c.data["me"]["names"] = [NAMES[ME]]
         res = telegram_html.import_dir(conn, root, c)
@@ -202,15 +334,18 @@ def test_yours_counts_once_in_any_order_of_html_exports(conn, tmp_path, before_a
             gone = {m["id"] for m in world[a][c] if m["type"] == "message" and rnd.random() < 0.05}
             world[a][c] = [m for m in world[a][c] if m["id"] not in gone]
         return {c: _part(rnd, world[a][c]) for c in rnd.sample([ARI, CLUB, LARGE], rnd.randrange(1, 4))}
-    load_pages(ME, {})
+
+    def ids(chats):
+        return {c: [m["id"] for m in ms] for c, ms in chats.items()}
+    load_pages(pages(ME, {}))
     for _ in range(rnd.choice([0, 1, 1, 2])):
-        a = rnd.choice([ME, ME, ROBIN])
-        chats = some(a)
-        before_accounts(lambda: load_pages(a, chats))
-        watch.steps.append(("before", a, {c: [m["id"] for m in ms] for c, ms in chats.items()}))
-    watch.before()
+        chats = some(a := rnd.choice([ME, ME, ROBIN]))
+        root = pages(a, chats)
+        _store_before(conn, before_accounts, lambda: load_pages(root), None, root, html=True)
+        judge.steps.append(("before", a, ids(chats)))
+    judge.before()
     for _ in range(rnd.randrange(2, 6)):
-        a = rnd.choice([ME, ME, ROBIN])
-        chats = some(a)
-        load_pages(a, chats)
-        watch.step((a, {c: [m["id"] for m in ms] for c, ms in chats.items()}))
+        chats = some(a := rnd.choice([ME, ME, ROBIN]))
+        load_pages(pages(a, chats))
+        judge.brings(a, chats)
+        judge.step((a, ids(chats)))

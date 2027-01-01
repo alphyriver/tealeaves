@@ -76,12 +76,14 @@ def _one(conn, sql, *args):
 
 
 def _stored(conn, base=ARI):
-    """{(account, why it doesn't count): its texts} of the chats with this Telegram id, and that none is there twice."""
+    """{(account, why it doesn't count): its texts} of the chats with this Telegram id, and that none is there twice. Without what is
+    left of a mixed one with nothing in it, which the job after an import takes away."""
     rows = conn.execute(
         """SELECT coalesce(nullif(replace(h.platform_user_id, 'user', ''), ''), '?'), ch.skipped_reason,
                   array_remove(array_agg(m.body ORDER BY m.platform_message_id::int), NULL)
            FROM chats ch LEFT JOIN handles h ON h.id = ch.account LEFT JOIN messages m ON m.chat_id = ch.id
-           WHERE split_part(ch.platform_chat_id, '@', 1) = %s AND ch.deleted_at IS NULL GROUP BY ch.id, 1, 2""", (str(base),)).fetchall()
+           WHERE split_part(ch.platform_chat_id, '@', 1) = %s AND ch.deleted_at IS NULL
+           GROUP BY ch.id, 1, 2 HAVING count(m.id) > 0 OR NOT (ch.mixed AND ch.account IS NULL AND NOT ch.excluded)""", (str(base),)).fetchall()
     conn.commit()
     out = {(int(a) if a.isdecimal() else a, why): texts for a, why, texts in rows}
     assert len(out) == len(rows)
@@ -186,13 +188,13 @@ def test_an_edit_reaches_its_own_chat_and_no_other(conn, load):
 
 
 def test_an_edit_never_changes_a_message_sent_at_another_moment(conn, load):
-    """Also where a chat was taken for another: only the contact wrote, and the numbers don't meet. Yours then starts again
-    in a chat of its own, and the one with both stays as it was, without counting."""
+    """Also where a chat was taken for another: only the contact wrote, and the numbers don't meet. Yours then
+    gets its own message, and the other one moves out, and goes on to count."""
     load(_full(ME, mine))
     load(_chat(ARI, _msgs((ARI,), ["only Ari"], first=50, day=3)))
     assert _stored(conn) == {(ME, None): [*MINE, "only Ari"]}
     load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ARI,), ["something else"], first=50, day=4, edited=[0])])))
-    assert _stored(conn) == {("?", OTHER): [*MINE, "only Ari"], (ME, None): [*MINE, "something else"]}
+    assert _stored(conn) == {("?", None): ["only Ari"], (ME, None): [*MINE, "something else"]}
 
 
 # ---------------------------------------------------------------- an export that doesn't say whose it is
@@ -238,7 +240,9 @@ def before_accounts(conn, monkeypatch):
             return chat_accounts.Place(row and row[0], chat_id, row and row[1])
         with monkeypatch.context() as m:
             m.setattr(common.chat_accounts, "place", place)
-            m.setattr(common.chat_accounts, "counted_already", lambda *a: ())
+            m.setattr(common.chat_accounts, "take_out", lambda *a: ([], set()))
+            m.setattr(common.chat_accounts, "move_out", lambda *a: [])
+            m.setattr(common.chat_accounts, "same_times", lambda conn, cid, sent: [p.shift for p in chat_accounts._pairs(conn, cid, sent)])
             step()
         conn.execute("UPDATE chats SET account = NULL, skipped_reason = NULL, shared_numbers = false, mixed = true")
         conn.commit()
@@ -284,23 +288,22 @@ def test_a_chat_that_two_accounts_were_mixed_in_is_left_and_yours_counts_once(co
                  (cid, robin, START + timedelta(days=1, seconds=7)))
     _as_before(conn)
     load(_full(ME, mine) | {"again": 1})
-    mixed = ["my first", "to me", "Robin in the middle", "to me again", "Robin in the middle"]
-    assert _stored(conn) == {("?", OTHER): mixed, (ME, None): MINE}  # nothing is lost, and nothing counts twice
+    assert _stored(conn) == {("?", None): ["Robin in the middle"] * 2, (ME, None): MINE}  # nothing is lost, and nothing counts twice
 
 
 @pytest.mark.parametrize("by", ["an export", "a pull after you cleared the chat"])
 def test_what_only_the_mixed_chat_from_before_has_goes_on_to_count(conn, load, pull, by):
-    """Yours up to 40, and Robin's from 41 on. Your next export starts at 38. Robin's five keep their numbers there, as before,
-    until an export has all of yours."""
+    """Yours up to 40, and Robin's from 41 on. Your next export starts at 38, and has all of its messages in a chat of its own. What
+    it doesn't have goes on to count in the one from before."""
     texts = [f"mine {i}" for i in range(1, 61)]
     yours, robins_later = _msgs((ME, ARI), texts), _msgs((ROBIN, ARI), [f"Robin's {i}" for i in range(41, 46)], first=41, day=1)
     load(_full(ME, _chat(ARI, [*yours[:40], *robins_later])))
     _as_before(conn)
     load(_full(ME, _chat(ARI, yours[37:]))) if by == "an export" else pull(ME, {ARI: yours[37:]})
     counts = [t for (_, why), ts in _stored(conn).items() if why is None for t in ts]
-    assert [t for t in counts if t.startswith("mine")] == texts[:40] + texts[45:]
+    assert sorted(t for t in counts if t.startswith("mine")) == sorted(texts) and _stored(conn)[(ME, None)] == texts[37:]
     load(_full(ME, _chat(ARI, yours)))
-    assert {k: v for k, v in _stored(conn).items() if k[1] is None} == {(ME, None): texts}
+    assert _stored(conn) == {(ME, None): texts, ("?", None): [m["text"] for m in robins_later]}
 
 
 def test_an_old_export_and_the_pulls_after_it_are_one_chat_of_yours(conn, load, pull):
@@ -373,11 +376,11 @@ def test_someone_elses_copy_of_a_small_group_never_stops_yours(conn, load, order
     assert _stored(conn, CLUB) == {(ME, None): ["one", "two", "three"]}
 
 
-def test_a_small_group_from_before_gives_way_to_your_own_copy(conn, load):
+def test_your_own_copy_of_a_small_group_takes_the_place_of_one_from_before(conn, load):
     load(_club(ROBIN, 11), me_setting=ME)  # one chat's export: nothing says whose
     assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"]}
     load(_full(ME, _club(ME, 10)))
-    assert _stored(conn, CLUB) == {("?", OTHER): ["one", "two", "three"], (ME, None): ["one", "two", "three"]}
+    assert _stored(conn, CLUB) == {(ME, None): ["one", "two", "three"]}
 
 
 def test_your_group_from_before_and_your_second_accounts_copy_count_once(conn, load, pull):
@@ -388,8 +391,7 @@ def test_your_group_from_before_and_your_second_accounts_copy_count_once(conn, l
     pull(ME, {ARI: mine["messages"]})
     counting = [t for (_, why), ts in _stored(conn, CLUB).items() if why is None for t in ts]
     assert counting == ["one", "two", "three"]
-    pull(ME, {CLUB: _club(ME, 10)["messages"]})
-    assert _stored(conn, CLUB) == {(ME, None): ["one", "two", "three"], (WORK, SECOND): ["one", "two", "three"]}
+    assert _stored(conn, CLUB) == {(WORK, None): ["one", "two", "three"]}
 
 
 @pytest.mark.parametrize("how", ["an export", "a pull", "a yes"])
@@ -538,7 +540,8 @@ def pull(conn, monkeypatch):
 
     def message(m):
         return SimpleNamespace(id=m["id"], date=datetime.fromtimestamp(int(m["date_unixtime"]), timezone.utc),
-                               sender_id=int(m["from_id"].removeprefix("user")), message=m["text"], media=None, edit_date=None,
+                               sender_id=int(m["from_id"].removeprefix("user")), message=m["text"], media=None,
+                               edit_date=datetime.fromtimestamp(int(m["edited_unixtime"]), timezone.utc) if "edited_unixtime" in m else None,
                                reply_to=None, fwd_from=None, sender=None)
 
     def run(account, chats):
@@ -773,7 +776,8 @@ def test_a_pull_that_leaves_a_group_out_doesnt_note_whose_it_is(conn, load, pull
     load(_full(ME))
     yours, club = {CLUB: _club(ME, 10)["messages"]}, ["one", "two", "three"]
     for limit, read, stored in ((2, {}, {("?", "group_size>2"): club}),
-                                (50, {CLUB: 0}, {("?", "group_size>2"): club, (ME, None): club})):
+                                # Robin is someone else since, as their handle was deleted
+                                (50, {CLUB: 0}, {("?", "group_size>2"): ["two"], (ME, None): club})):
         cfg.set_ui_setting(conn, "filters.group_size_limit", limit)
         conn.commit()
         assert pull(ME, yours)[1] == read and _stored(conn, CLUB) == stored
@@ -805,11 +809,11 @@ def test_someone_elses_html_export_never_takes_your_large_group(conn, load_html,
 
 
 def test_a_newer_export_of_someone_else_adds_nothing_that_counts(conn, load):
-    """It starts later than their chat from before, in which you wrote nothing."""
+    """It starts later than their chat from before, which goes on to count where the export doesn't have it."""
     _strangers(conn, load, 1)
     newer = _msgs((ROBIN, ARI), [*ROBINS, "to Robin", "new from Robin"], day=1)[2:]
     assert load(_full(ROBIN, _chat(ARI, newer)))["report"]["someone_elses"] == 1
-    assert _stored(conn) == {(ROBIN, OTHER): [*ROBINS, "to Robin", "new from Robin"]}
+    assert _stored(conn) == {("?", None): ROBINS[:2], (ROBIN, OTHER): [*ROBINS[2:], "to Robin", "new from Robin"]}
 
 
 @pytest.mark.parametrize("how", ["delete", "keep out"])
@@ -1172,13 +1176,13 @@ def test_your_whole_copy_of_a_group_counts_in_place_of_a_part_from_before(conn, 
 
 @pytest.mark.parametrize("first", ["an export", "the pull"])
 def test_a_pull_misses_nothing_below_the_numbers_of_another_account(conn, load, pull, first):
-    """Robin's in the chat from before have higher numbers than yours, and the pull goes on after the last that is yours."""
+    """Robin's in the chat from before have higher numbers than yours. The first pull reads yours whole."""
     yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 8)])
     load(_full(ME, _chat(ARI, [*yours[:3], *_msgs((ROBIN, ARI), ["Robin's 50", "Robin's 51"], first=50, day=2)])))
     _as_before(conn)
     if first == "an export":
         load(_full(ME, _chat(ARI, yours[:3])))
-    assert pull(ME, {ARI: yours[:5]})[1] == {ARI: 3}
+    assert pull(ME, {ARI: yours[:5]})[1] == {ARI: 0}
     assert pull(ME, {ARI: yours})[1] == {ARI: 5}  # and so does the next one
     assert {m["text"] for m in yours} <= set(_counting(conn))
 
@@ -1345,7 +1349,8 @@ def test_an_edit_is_found_where_an_old_export_had_local_times(conn, load, before
     now = _works(10, 16, edited=[2])
     now["messages"][2]["text"] = "w12, corrected"
     load(_full(WORK, now))
-    assert _counting(conn) == ["m21", "m22", "w10", "w11", "w12, corrected", "w13", "w14", "w15"]
+    # The times differ, so both are there, and the text from before is as it was
+    assert _stored(conn) == {(WORK, None): ["w10", "w11", "w12, corrected", "w13", "w14", "w15"], ("?", None): [*(f"w{i}" for i in range(10, 16)), "m21", "m22"]}
 
 
 def test_a_yes_keeps_the_newer_text(conn, load, before_accounts):
@@ -1385,4 +1390,4 @@ def test_a_pull_looks_for_edits_also_where_another_account_has_higher_numbers(co
     yours = [*_msgs((ME, ARI), ["old 1", "old 2"]), *_msgs((ME, ARI), ["new 3", "new 4"], first=3, day=recent)]
     load(_full(ME, _chat(ARI, [*yours, *_msgs((ROBIN, ARI), ["Robin's 50"], first=50, day=2)])))
     _as_before(conn)
-    assert [pull(ME, {ARI: yours})[1] for _ in range(2)] == [{ARI: 2}, {ARI: 2}]
+    assert [pull(ME, {ARI: yours})[1] for _ in range(2)] == [{ARI: 0}, {ARI: 2}]

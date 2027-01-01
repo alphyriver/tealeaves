@@ -64,7 +64,6 @@ class ParsedChat:
     account_name: str | None = None
     shared_numbers: bool | None = None  # a group: whether its messages have one number for everyone, or None if it isn't known
     apart: bool = False                 # it is none of the stored chats whose account isn't known
-    into: int | None = None             # the stored chat (chats.id) that a pull goes on in
 
 
 @dataclass
@@ -90,7 +89,9 @@ class ImportStats:
     asked_in_group: bool = False                         # who only wrote in a group of it: it needn't be their export
     new_people: set = field(default_factory=set)
     someone_elses: set = field(default_factory=set)      # platform chat ids: chats of an account that isn't yours (#668)
+    large: set = field(default_factory=set)              # of those, the large groups and channels, which are one chat for everyone (chats.id)
     unsure: set = field(default_factory=set)             # and those where nothing said whose they are
+    beside: set = field(default_factory=set)             # and those with an older chat that has no message in common with them
     recounted: set = field(default_factory=set)          # stored chats that count from now on, or don't any more
 
     def skip(self, platform_chat_id: str, why: str) -> None:
@@ -108,7 +109,9 @@ class ImportStats:
         self.changed_chat_ids |= other.changed_chat_ids
         self.new_people |= other.new_people
         self.someone_elses |= other.someone_elses
+        self.large |= other.large
         self.unsure |= other.unsure
+        self.beside |= other.beside
         self.recounted |= other.recounted
         self.chats |= other.chats
         self.skipped |= other.skipped
@@ -131,7 +134,7 @@ class ImportStats:
                 "not_pulled": dict(self.not_pulled), "unread": dict(self.unread), "left_out": dict(self.left_out),
                 "history_from": self.history_from, "owner": self.owner, "owner_guess": self.owner_guess,
                 "asked": self.asked, "asked_in_group": self.asked_in_group,
-                "someone_elses": len(self.someone_elses), "unsure": len(self.unsure),
+                "someone_elses": len(self.someone_elses), "large": sorted(self.large), "unsure": len(self.unsure), "beside": len(self.beside),
                 "same_name": same_name(conn, self.new_people)}
 
 
@@ -355,8 +358,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         reason = gone(conn, platform, pc, whose, me_pid)
         if reason is None:
             place = chat_accounts.place(conn, platform, pc.platform_chat_id, pc.kind, pc.shared_numbers, whose, me_pid,
-                                        sent := {m.platform_message_id: m.sent_at if m.timed else None for m in pc.messages},
-                                        pc.apart, into=pc.into, out={m.platform_message_id for m in pc.messages if before(m)})
+                                        sent := said(pc.messages, resolver.known), pc.apart)
             if place.chat_id is None and place.reason:  # nothing is stored that is neither read nor counted
                 reason = _skip_reason(pc, c, excluded_chat_ids) or (
                     chat_accounts.SECOND if place.reason == chat_accounts.SECOND and pc.shared_numbers is False else None)
@@ -386,32 +388,24 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         if place.chat_id is None and whose.known:
             resolver.resolve(pc.account, pc.account_name)
             conn.execute("UPDATE chats SET account = %s WHERE id = %s", (own_accounts.handle(conn, pc.account, platform), chat_id))
+        elif place.chat_id is None and not pc.shared_numbers and reason != chat_accounts.OTHER:
+            conn.execute("UPDATE chats SET mixed = true WHERE id = %s", (chat_id,))  # nothing says whose it is
         if reason == chat_accounts.OTHER:
             stats.someone_elses.add(pc.platform_chat_id)
+            if pc.shared_numbers:
+                stats.large.add(chat_id)
         if place.unsure:
             stats.unsure.add(pc.platform_chat_id)
+        if place.beside:
+            stats.beside.add(pc.platform_chat_id)
+        others = chat_accounts.move_out(conn, chat_id, sent) if whose.known and not pc.shared_numbers else []
         # A number can be another message's, so an edit counts only for one sent at the same moment
-        shifts = chat_accounts.compare(conn, chat_id, sent)[2] if any(m.edited_at for m in pc.messages) else (0,)
+        shifts = chat_accounts.same_times(conn, chat_id, sent) if any(m.edited_at for m in pc.messages) else [0]
         stats.chats[pc.platform_chat_id] = pc.kind
 
-        there = chat_accounts.counted_already(conn, chat_id, sent, {m.platform_message_id: m.body for m in pc.messages if m.body},
-                                              {m.platform_message_id for m in pc.messages if m.edited_at}, import_id) \
-            if whose.yours and not pc.shared_numbers else ()
         members: dict[int, list[datetime]] = {}
-        changed = False
+        changed, added = False, []
         for m in pc.messages:
-            if m.platform_message_id in there:
-                stats.messages_seen += 1
-                stats.saw(m.sent_at)
-                if m.edited_at and (row := conn.execute(
-                        """UPDATE messages SET body = %s, edited_at = %s, word_count = %s WHERE id = %s
-                             AND (edited_at IS NULL OR edited_at < %s) RETURNING chat_id, platform_message_id""",
-                        (m.body, m.edited_at, word_count(m.body), there[m.platform_message_id], m.edited_at)).fetchone()):
-                    stats.messages_updated += 1
-                    _mark_recompute(conn, *row)
-                    stats.changed_chat_ids.add(row[0])
-                    conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, row[0]))
-                continue
             if before(m):
                 stats.left_out["before"] += 1
                 stats.history_from = str(history_from)
@@ -435,10 +429,11 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                    RETURNING (xmax = 0) AS inserted""",
                 (chat_id, m.platform_message_id, sender, is_me, m.sent_at, m.edited_at, m.body,
                  word_count(m.body) if m.media_type != "service" else 0, m.reply_to, m.forwarded,
-                 m.media_type, import_id, resolver.own_handle(m.sender_platform_id) if is_me else None, list(shifts)),
+                 m.media_type, import_id, resolver.own_handle(m.sender_platform_id) if is_me else None, shifts),
             ).fetchone()
             if row is not None:
                 if row[0]:
+                    added.append(m.platform_message_id)
                     stats.messages_new += 1
                     if m.media_type and m.media_type != "service":
                         stats.unread[m.media_type] += 1
@@ -463,6 +458,13 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                       OR chat_members.first_seen IS NULL OR chat_members.last_seen IS NULL""",
                 (chat_id, pid, first, last),
             )
+        left, here = chat_accounts.take_out(conn, chat_id, added)
+        stats.messages_new -= len(here)  # they were in a chat from before
+        stats.changed_chat_ids.update(others, left)
+        if reason is not None:  # it counts no more: all that was read of it has to change
+            total.recounted.update(left)
+        for cid in {*others, *left}:
+            conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, cid))
         if changed:
             # In the same transaction as the messages, so an import stopped after this commit still knows the chat
             # changed, edits included (recover_interrupted). One row per chat, however many pages or messages.
@@ -474,6 +476,14 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         total.add(stats)
     total.new_people |= resolver.added
     return total
+
+
+def said(messages: list[ParsedMessage], known) -> chat_accounts.Sent:
+    """What an import says of its messages, to tell them from others with their numbers. known: the person with a platform id, if
+    there is one already."""
+    return {m.platform_message_id: chat_accounts.Said(
+        m.sent_at if m.timed else None, (known(m.sender_platform_id) or 0) if m.sender_platform_id else None, m.body, m.edited_at is not None)
+        for m in messages}
 
 
 def _whose(conn, resolver: PersonResolver, pc: ParsedChat, me_pid: int, known: bool) -> chat_accounts.Whose:

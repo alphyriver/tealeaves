@@ -118,8 +118,6 @@ class DbStore:
         if "display_name" in fields:  # a login, or the end of one: your messages still have the name it had (#548)
             from .privacy import own_names
             own_names.keep_connected(self.conn)
-        if fields.get("user_id"):  # how far pulls read a chat of nobody known is by the numbers of the account before
-            self.conn.execute("UPDATE chats SET pulled_to = NULL WHERE account IS NULL AND pulled_to IS NOT NULL")
         cols = list(fields)
         self.conn.execute(
             f"INSERT INTO telegram_account (id, {', '.join(cols)}) VALUES (1, {', '.join(['%s'] * len(cols))}) "
