@@ -160,7 +160,57 @@ def test_a_service_that_is_down_is_tried_twice_more(conn, write, sent):  # noqa:
     sent["result"] = notify.SENT
     _go(conn, _at(sunday + timedelta(days=7), "18:00"))
     assert sent["all"][-1][1] == 1  # today's number, not a sum
-    assert "didn't arrive" not in _client().get("/status").text
+    assert "didn't arrive" not in _flat(_client().get("/status").text)
+
+
+def test_what_went_wrong_before_it_was_set_again_is_over(conn, write, sent):  # noqa: F811
+    write("Thing")
+    _set(conn)
+    sent["result"] = notify.REFUSED
+    for _ in range(3):
+        _go(conn, _at(_day(conn, 6), "18:00"))
+        conn.execute("UPDATE reminder_messages SET next_at = now() WHERE next_at IS NOT NULL")
+        conn.commit()
+    assert reminder.in_words(conn)["wrong"] and "The last message of a day" in _client().get("/follow-ups/reminder").text
+    _set(conn, address="ntfys://ntfy.example/other")
+    assert not reminder.in_words(conn)["wrong"] and "The last message of a day" not in _client().get("/follow-ups/reminder").text
+    _go(conn, _at(_day(conn, 6), "18:05"))
+    assert len(sent["all"]) == 3  # still one message a day
+
+
+def test_one_that_may_have_arrived_isnt_sent_again(conn, write, sent):  # noqa: F811
+    write("Thing")
+    _set(conn)
+    sent["result"] = notify.UNCLEAR
+    _go(conn, _at(_day(conn, 6), "18:00"))
+    assert conn.execute("SELECT result, next_at FROM reminder_messages").fetchall() == [("no_answer", None)]
+    _go(conn, _at(_day(conn, 6), "19:00"))
+    assert len(sent["all"]) == 1
+
+
+def test_one_that_was_cut_short_says_so_after_a_while(conn):
+    _set(conn)
+    conn.execute("INSERT INTO reminder_messages (day, tries, tried_at) VALUES ('2026-03-01', 1, now()), (NULL, 1, now())")
+    assert not reminder.in_words(conn)["wrong"] and reminder.last(conn, True)["result"] is None
+    conn.execute("UPDATE reminder SET updated_at = now() - interval '1 hour'")
+    conn.execute("UPDATE reminder_messages SET tried_at = now() - interval '6 minutes'")
+    assert reminder.in_words(conn)["wrong"] == "the service didn't answer" and reminder.last(conn, True)["result"] == "no_answer"
+
+
+def test_a_test_that_nobody_sent_in_time_isnt_sent_later(conn, sent):
+    """The importer was off: no message comes in the middle of the night."""
+    _set(conn)
+    reminder.ask_for_test(conn)
+    conn.execute("UPDATE reminder_messages SET next_at = now() - interval '11 minutes'")
+    assert reminder.last(conn, True) is None
+    conn.commit()
+    _go(conn, _at(_day(conn, 2), "03:00"))
+    assert sent["all"] == [] and not conn.execute("SELECT 1 FROM reminder_messages").fetchone()
+    conn.execute("INSERT INTO reminder_messages (next_at) VALUES (now() - interval '11 minutes')")
+    reminder.ask_for_test(conn)
+    conn.commit()
+    _go(conn, _at(_day(conn, 2), "03:00"))
+    assert len(sent["all"]) == 1
 
 
 @pytest.mark.parametrize("meanwhile", ["done", "off", "tomorrow"])
@@ -178,6 +228,8 @@ def test_what_changed_between_two_tries_counts(conn, write, sent, meanwhile):  #
     conn.commit()
     _go(conn, _at(sunday + timedelta(days=meanwhile == "tomorrow"), "18:10" if meanwhile != "tomorrow" else "00:05"))
     assert len(sent["all"]) == 1
+    left = conn.execute("SELECT tries, result, next_at FROM reminder_messages").fetchall()
+    assert left == ([(1, "refused", None)] if meanwhile == "tomorrow" else [])  # no try that never was, and none that no longer matters
 
 
 def test_it_is_taken_before_it_is_sent(conn, write, monkeypatch):  # noqa: F811
@@ -244,7 +296,7 @@ def test_the_address_is_kept_encrypted_and_shown_nowhere(conn, sent, secrets, ca
     assert "Mondays and Sundays at 18:00, and at 08:00 on a day when something is due, to ntfy" in _flat(c.get("/settings/schedules").text)
     # a wrong one isn't shown again either, and changes nothing
     r = c.post("/follow-ups/reminder", data=form | {"address": "ntfys://me:other-secret@ntfy.example/topic?verify=no", "day": ["TU"]})
-    assert r.status_code == 400 and "The option verify can't be used here." in _flat(r.text) and "other-secret" not in r.text and 'value="TU" checked' in r.text
+    assert r.status_code == 400 and "After a ? only these options can be used here" in _flat(r.text) and "other-secret" not in r.text and 'value="TU" checked' in r.text
     conn.commit()
     c.post("/follow-ups/reminder/test")
     _go(conn, _at(_day(conn, 2), "12:00"))

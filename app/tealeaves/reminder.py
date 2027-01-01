@@ -86,6 +86,8 @@ def _fold(line: str) -> str:
 
 LATE = timedelta(hours=3)  # one that the server was off for is sent up to so long after its time, and then not that day
 AGAIN = (timedelta(minutes=10), timedelta(hours=1))  # after a try that failed; after the last one it is given up for the day
+TAKEN = timedelta(minutes=5)  # one that was taken so long ago and says nothing was cut short, as a try lasts a minute at most
+WAITS = timedelta(minutes=10)  # a test that nobody sent in that time isn't sent any more
 NO_KEY = "no_key"  # session.key was replaced, so the address can't be read
 KEPT_DAYS = 90
 
@@ -136,14 +138,19 @@ def remove_address(conn) -> None:
 def ask_for_test(conn) -> None:
     """A test, which the importer sends within seconds: the number that the day's message would have now, also when it is 0. One that
     waits already is enough."""
+    conn.execute("DELETE FROM reminder_messages WHERE day IS NULL AND next_at < now() - %s", (WAITS,))
     conn.execute("""INSERT INTO reminder_messages (next_at) SELECT now() WHERE NOT EXISTS (
                       SELECT 1 FROM reminder_messages WHERE day IS NULL AND next_at IS NOT NULL)""")
 
 
 def last(conn, test: bool) -> dict | None:
-    """The newest test, or the newest message of a day: {"day", "tries", "result", "at", "waits" (until when, for the next try)}."""
-    row = conn.execute("""SELECT day, tries, result, coalesce(tried_at, asked_at), next_at FROM reminder_messages WHERE (day IS NULL) = %s
-                          ORDER BY id DESC LIMIT 1""", (test,)).fetchone()
+    """The newest test, or the newest message of a day, since the reminder was last set: {"day", "tries", "result", "at", "waits" (until
+    when, for the next try)}. result: None while it is on its way; one that was cut short had no answer."""
+    row = conn.execute("""SELECT day, tries, CASE WHEN next_at IS NULL AND tried_at < now() - %s THEN coalesce(result, 'no_answer') ELSE result END,
+                                 coalesce(tried_at, asked_at), next_at
+                          FROM reminder_messages WHERE (day IS NULL) = %s AND NOT (day IS NULL AND coalesce(next_at < now() - %s, false))
+                            AND coalesce(tried_at, asked_at) >= coalesce((SELECT updated_at FROM reminder), '-infinity')
+                          ORDER BY id DESC LIMIT 1""", (TAKEN, test, WAITS)).fetchone()
     return row and dict(zip(("day", "tries", "result", "at", "waits"), row))
 
 
@@ -195,25 +202,30 @@ def plan(conn, now: datetime) -> bool:
 
 def send_next(now: datetime) -> bool:
     """Send one message that is due, if there is one. It is taken first, in a transaction of its own, so that nobody else sends it, and
-    what became of it is noted after. Should this stop in between, it isn't sent again."""
+    what became of it is noted after. Should this stop in between, it isn't sent again, nor is one that may have arrived."""
     with db.tx() as conn:
-        row = conn.execute("""UPDATE reminder_messages SET next_at = NULL, tries = tries + 1, tried_at = now() WHERE id = (
-                                SELECT id FROM reminder_messages WHERE next_at <= now() ORDER BY day IS NULL DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-                              RETURNING id, day, tries""").fetchone()
+        conn.execute("DELETE FROM reminder_messages WHERE day IS NULL AND next_at < now() - %s", (WAITS,))
+        row = conn.execute("""SELECT id, day, tries + 1 FROM reminder_messages WHERE next_at <= now() ORDER BY day IS NULL DESC, id LIMIT 1
+                              FOR UPDATE SKIP LOCKED""").fetchone()
         if row is None:
             return False
         mid, day, tries = row
         enabled, _, _, _, base_url, _, enc = _row(conn)
         what = _message(conn, now, test=day is None)
-        if day is not None and (day != now.date() or not enabled or what is None):  # over, switched off, or done meanwhile
-            conn.execute("DELETE FROM reminder_messages WHERE id = %s AND result IS NULL", (mid,))
+        if day is not None and day != now.date() and tries > 1:  # the day is over: how the tries before went stays
+            conn.execute("UPDATE reminder_messages SET next_at = NULL WHERE id = %s", (mid,))
             return True
+        if day is not None and (day != now.date() or not enabled or what is None):  # over, switched off, or done meanwhile
+            conn.execute("DELETE FROM reminder_messages WHERE id = %s", (mid,))
+            return True
+        conn.execute("UPDATE reminder_messages SET next_at = NULL, tries = tries + 1, tried_at = now() WHERE id = %s", (mid,))
         address = enc and _address(enc)
     result = notify.send(address, *what, link(base_url)) if address and base_url else NO_KEY
     log.info("the reminder%s: %s", " (a test)" if day is None else "", {notify.SENT: "sent", NO_KEY: "its address can't be read"}.get(result, "not sent"))
     wait = AGAIN[tries - 1] if day is not None and result in (notify.NO_ANSWER, notify.REFUSED) and tries <= len(AGAIN) else None
     with db.tx() as conn:
-        conn.execute("UPDATE reminder_messages SET result = %s, next_at = now() + %s WHERE id = %s", (result, wait, mid))
+        conn.execute("UPDATE reminder_messages SET result = %s, next_at = now() + %s WHERE id = %s",
+                     (notify.NO_ANSWER if result == notify.UNCLEAR else result, wait, mid))
     return True
 
 

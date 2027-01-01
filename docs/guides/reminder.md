@@ -21,18 +21,19 @@ Press **Put a reminder in your calendar** under the page with the next follow-up
 1. Press **get a message** under the same page, or **Set up a reminder** under Settings, Schedules. Only an admin can change it.
 2. Enter [the address of a service](#the-address-of-a-service). It is stored encrypted and never shown again.
 3. Choose the days and the times, check the address that you open tealeaves with, and tick **Send me a message**.
-4. Press **Save**, then **Send a test**. The page says what became of it within a few seconds: it was sent, the service didn't answer, or it
+4. Press **Save**, then **Send a test**. The page says what became of it, mostly within seconds: it was sent, the service didn't answer, or it
     refused it. What the service itself said isn't shown.
 
 - **When it comes:** on the days that you tick, and on the morning of a day on which something is due or that you put something off to. Never more than
     one a day: when both fall on one day, it comes at the earlier time.
 - **When the service is down:** it is tried again after 10 minutes and after another hour, then left for that day. Status and Settings say so.
-- **When your server was off:** it still comes up to three hours late.
+    When the service took the message and then said nothing, it isn't sent again, as it may have arrived.
+- **When your server was off:** it still comes up to three hours late, but not after midnight.
 - **Another `session.key`:** the address can't be read with it. The page asks you to enter it again.
 
 ## The address of a service
 
-The address begins with the service, and most hold a token or a password. Services that you can run yourself are marked. Write `https` services with
+The address begins with the service, and most hold a token or a password. It names one place to send to, not several. Services that you can run yourself are marked. Write `https` services with
 the `s` at the end, such as `ntfys`; without it the message, and a password in the address, goes unencrypted, which fits only inside your own network.
 
 | Service | You can run it yourself | The address | Where its parts come from |
@@ -51,9 +52,10 @@ the `s` at the end, such as `ntfys`; without it the message, and a password in t
 These work too: a webhook that takes JSON, Apprise API, Bark, Google Chat, Join, LINE, Mattermost, Microsoft Teams (Workflows), Nextcloud, Prowl, Pushbullet, Rocket.Chat,
 Simplepush, Threema Gateway, Webex and Zulip. tealeaves sends through the library [Apprise](https://github.com/caronc/apprise), whose page has the address of each.
 
-- **Signs such as `@`, `/`, `:` or `#` in a password** have to be written as in a web address: `%40`, `%2F`, `%3A` and `%23`.
+- **Signs such as `@`, `/`, `:`, `#`, `?` or `%` in a password** have to be written as in a web address: `%40`, `%2F`, `%3A`, `%23`, `%3F` and `%25`.
 - **Only some options** after a `?` are taken: `to`, `from`, `smtp`, `user`, `pass`, `name`, `mode`, `auth`, `token`, `priority`, `tags` and `sound`.
-- **Certificates are always checked.** A server at home whose certificate no one else knows is refused.
+- **Certificates are always checked.** With a certificate that your server doesn't know, such as one that a service at home made for itself, nothing is sent and the
+    page says that it was refused.
 
 ## What the service sees
 

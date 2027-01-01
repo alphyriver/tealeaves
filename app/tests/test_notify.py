@@ -5,6 +5,7 @@ import logging
 import re
 import socket
 import threading
+import time
 from urllib.parse import unquote_plus
 
 import pytest
@@ -16,6 +17,7 @@ from tealeaves import notify  # noqa: E402
 
 LINK = "https://tea.example.com/follow-ups/next"
 SECRET = "qwertyuiopasdfghjklzxcvbnmqwerty"
+JWT = ".".join(("a" * 36, "b" * 100, "c" * 43))  # how Home Assistant writes one
 # An address for each service, and what it answers when it took the message
 SERVICES = {
     "apprise": ("apprises://a.example/" + SECRET, {}), "bark": ("barks://bark.example/" + SECRET, {}),
@@ -57,7 +59,7 @@ def test_it_holds_the_number_the_link_and_nothing_else(caught, scheme, caplog):
     address, caught["body"] = SERVICES[scheme]
     caplog.set_level(logging.DEBUG)
     assert notify.name(address) == notify.SERVICES[scheme][2] and not caught["sent"]
-    assert notify.send(address, 3, False, LINK) == notify.SENT
+    assert notify._send(address, 3, False, LINK) == notify.SENT
     whole = ""
     for _method, url, headers, body, more in caught["sent"]:
         whole += " ".join((url, *headers.values(), body.decode() if isinstance(body, bytes) else body or "")) + "\n"
@@ -81,7 +83,7 @@ def test_the_words(number, due, says):
 
 def test_only_a_number_can_be_sent(caught):
     with pytest.raises(ValueError):
-        notify.send(SERVICES["ntfy"][0], "Ines wrote", False, LINK)
+        notify._send(SERVICES["ntfy"][0], "Ines wrote", False, LINK)
     assert not caught["sent"]
 
 
@@ -91,7 +93,7 @@ def test_an_answer_that_isnt_a_yes_is_a_no_and_a_redirect_isnt_followed(caught, 
     caplog.set_level(logging.DEBUG)
     for scheme in ("ntfy", "gotify", "json", "hassio"):
         caught["sent"].clear()
-        assert notify.send(SERVICES[scheme][0], 3, False, LINK) == notify.REFUSED
+        assert notify._send(SERVICES[scheme][0], 3, False, LINK) == notify.REFUSED
         assert len(caught["sent"]) == 1
     assert caplog.text == ""
 
@@ -100,12 +102,12 @@ def test_an_answer_that_isnt_a_yes_is_a_no_and_a_redirect_isnt_followed(caught, 
 def test_no_answer(caught, caplog, error):
     caught["error"] = error
     caplog.set_level(logging.DEBUG)
-    assert notify.send(SERVICES["ntfy"][0], 3, False, LINK) == notify.NO_ANSWER and caplog.text == ""
+    assert notify._send(SERVICES["ntfy"][0], 3, False, LINK) == notify.NO_ANSWER and caplog.text == ""
 
 
 def test_an_error_inside_the_library_says_nothing(caught, caplog):
     caught["error"] = RuntimeError("https://me:secret@ntfy.example")
-    assert notify.send(SERVICES["ntfy"][0], 3, False, LINK) == notify.REFUSED and "secret" not in caplog.text
+    assert notify._send(SERVICES["ntfy"][0], 3, False, LINK) == notify.REFUSED and "secret" not in caplog.text
 
 
 @pytest.mark.parametrize("address", ["syslog://", "dbus://", "windows://", "macosx://", "gnome://", "growl://127.0.0.1", "lp://printer", "file:///etc/passwd", "https://x.example",
@@ -114,15 +116,15 @@ def test_an_error_inside_the_library_says_nothing(caught, caplog):
 def test_what_cant_be_used_is_refused_without_repeating_it(address):
     with pytest.raises(ValueError) as e:
         notify.name(address)
-    assert "pass" not in str(e.value) and "example" not in str(e.value)
+    assert ":pass" not in str(e.value) and "example" not in str(e.value)
 
 
 @pytest.mark.parametrize("option", ["verify=no", "redirect=yes", "template=/etc/passwd", "attach=/etc/passwd", "image=yes", "avatar_url=https://x.example/a.png", "rto=9999",
-                                    "+X-Header=1", "-get=1", ":key=1", "overflow=split", "store=yes", "pgp=sign", "bcc=x@y.example", "VERIFY=no", "%76erify=no"])
+                                    "+X-Header=1", "-get=1", ":key=1", "overflow=split", "store=yes", "pgp=sign", "bcc=x@y.example", "VERIFY=no", "%76erify=no", "to=me;verify=no", "#?verify=no", "#?template=/etc/passwd"])
 def test_an_option_that_isnt_on_the_list_is_refused(option):
     """Some read a file, switch a check off or send more."""
-    for address in ("ntfys://ntfy.example/topic?", "ntfys://ntfy.example/topic?priority=high&"):
-        with pytest.raises(ValueError, match="can't be used here"):
+    for address in ("ntfys://ntfy.example/topic?", "ntfys://ntfy.example/topic?priority=high&", "ntfys://ntfy.example/topic#?"):
+        with pytest.raises(ValueError, match="only these options"):
             notify.name(address + option)
     assert notify.name("ntfys://ntfy.example/topic?priority=high&tags=tea") == "ntfy"
 
@@ -132,7 +134,7 @@ def test_the_addresses_in_the_guide_work():
     guide = (Path(__file__).resolve().parents[2] / "docs" / "guides" / "reminder.md").read_text()
     rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in guide.splitlines() if "://" in line and line.startswith("| ") and not line.startswith("| **")]
     real = {"webhook-id": "4174216298", "webhook-token": SECRET, "user-key": "u" * 30, "app-token": "t" * 30, "token-a": "T1JJ3T3L2", "token-b": "A1BRTD4JD",
-            "token-c": "TIiajkdnlazkcOXrIdevi7FQ", "bot-token": "123456789:abcdefg_hijklmnop", "chat-id": "12315544", "access-token": "a" * 40}
+            "token-c": "TIiajkdnlazkcOXrIdevi7FQ", "bot-token": "123456789:abcdefg_hijklmnop", "chat-id": "12315544", "access-token": JWT}
     for service, _, address, _ in rows:
         address = re.search("`([^`]+://[^`]+)`", address)[1]
         for part, value in real.items():
@@ -196,7 +198,7 @@ def test_an_email_holds_the_same(mail, caplog):
     caplog.set_level(logging.DEBUG)
     address = f"mailto://me:{SECRET}@localhost:{mail['port']}/?from=tea@home.example&to=me@home.example"
     assert notify.name(address) == "Email"
-    assert notify.send(address, 3, False, LINK) == notify.SENT
+    assert notify._send(address, 3, False, LINK) == notify.SENT
     import email
     from email import policy
     m = email.message_from_string(mail["said"].split("data\r\n")[1].split("\r\n.\r\n")[0], policy=policy.default)
@@ -209,6 +211,90 @@ def test_an_email_holds_the_same(mail, caplog):
 def test_a_mail_server_that_says_no(mail, caplog):
     mail["password"] = False
     address = f"mailto://me:{SECRET}@localhost:{mail['port']}/?from=tea@home.example&to=me@home.example"
-    assert notify.send(address, 3, False, LINK) == notify.REFUSED
-    assert notify.send("mailto://me:x@localhost:1/?from=tea@home.example&to=me@home.example", 3, False, LINK) == notify.NO_ANSWER
+    assert notify._send(address, 3, False, LINK) == notify.REFUSED
+    assert notify._send("mailto://me:x@localhost:1/?from=tea@home.example&to=me@home.example", 3, False, LINK) == notify.NO_ANSWER
     assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize("address, says", [
+    ("ntfys://ntfy.example/mine/other", "more than one"), ("nclouds://me:x@nc.example/all", "more than one"), ("nclouds://me:x@nc.example/%23team", "more than one"),
+    ("mailtos://me:x@mail.example/?from=tea@home.example&to=a@home.example,b@home.example", "more than one"),
+    (f"hassios://ha.example/{JWT}/light.turn_off", "begins with notify"),
+    ("mailtos://me:x@mail.example/?from=tea@home.example&to=a@home.example&mode=insecure", "can't be used with mailtos")])
+def test_it_goes_to_one_and_nothing_is_read_or_switched_on_the_way(address, says):
+    with pytest.raises(ValueError, match=says):
+        notify.name(address)
+
+
+def test_a_part_of_a_password_isnt_repeated():
+    with pytest.raises(ValueError) as e:
+        notify.name("ntfys://me:one?twotwo@ntfy.example/topic")
+    assert "twotwo" not in str(e.value) and "%3F" in str(e.value)
+
+
+@pytest.fixture()
+def service():
+    """A service at home on a real socket. how: what it does with each connection once it has the whole request."""
+    got = {"how": None, "calls": []}
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def run():
+        while True:
+            try:
+                c, _ = server.accept()
+            except OSError:
+                return
+            with c:
+                said = b""
+                while b"\r\n\r\n" not in said or len(said.split(b"\r\n\r\n", 1)[1]) < int(re.search(rb"(?i)content-length: (\d+)", said)[1]):
+                    said += c.recv(9999)
+                got["calls"].append(said.decode())
+                try:
+                    got["how"](c)
+                except OSError:
+                    pass
+    threading.Thread(target=run, daemon=True).start()
+    got["address"] = f"ntfy://me:{SECRET}@127.0.0.1:{server.getsockname()[1]}/topic"
+    yield got
+    server.close()
+
+
+YES = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+
+
+def test_it_is_sent_by_a_process_that_gets_nothing_else(service, monkeypatch, caplog):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x:y@z/w")
+    run, ran = notify.subprocess.run, []
+    monkeypatch.setattr(notify.subprocess, "run", lambda *a, **more: ran.append((a, more)) or run(*a, **more))
+    service["how"] = lambda c: c.sendall(YES)
+    assert notify.send(service["address"], 3, False, LINK) == notify.SENT
+    assert len(service["calls"]) == 1 and "3 things to follow up on" in service["calls"][0] and LINK in service["calls"][0]
+    (args,), more = ran[0]
+    assert SECRET not in " ".join(args) and SECRET not in str(more["env"]) and "DATABASE_URL" not in more["env"]
+    service["how"] = lambda c: c.sendall(b"HTTP/1.1 403 No\r\nContent-Length: 0\r\n\r\n")
+    assert notify.send(service["address"], 3, False, LINK) == notify.REFUSED
+    assert notify.send("ntfy://127.0.0.1:1/topic", 3, False, LINK) == notify.NO_ANSWER
+    assert caplog.text == ""
+
+
+def test_a_service_that_answers_bit_by_bit_is_left_after_a_minute(service, monkeypatch):
+    def slowly(c):
+        for _ in range(60):
+            c.sendall(b"H")
+            time.sleep(0.5)
+    service["how"] = slowly
+    monkeypatch.setattr(notify, "MOST_S", 4)
+    began = time.monotonic()
+    assert notify.send(service["address"], 3, False, LINK) == notify.UNCLEAR and time.monotonic() - began < 8
+
+
+@pytest.mark.parametrize("how", [lambda c: time.sleep(3), lambda c: None], ids=["says nothing", "hangs up"])
+def test_what_was_handed_over_without_an_answer_may_have_arrived(service, monkeypatch, how):
+    monkeypatch.setattr(notify, "READ_S", 1)
+    service["how"] = how
+    assert notify._send(service["address"], 3, False, LINK) == notify.UNCLEAR
+
+
+def test_a_certificate_that_nobody_knows_is_a_no(caught):
+    caught["error"] = requests.exceptions.SSLError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate")
+    assert notify._send(SERVICES["ntfy"][0], 3, False, LINK) == notify.REFUSED
