@@ -156,7 +156,7 @@ What works then:
 
 | Works as with a GPU | Rougher or slower | Needs a model server |
 | --- | --- | --- |
-| Importing, counts, reply times, style matching, the web app, dashboards, backups | Mood: a word list instead of a model | Summaries, topics, suggested follow-ups, ratings, Ask, search by meaning |
+| Importing, counts, reply times, style matching, search by words, the web app, dashboards, backups | Mood: a word list instead of a model | Summaries, topics, suggested follow-ups, ratings, Ask, search by meaning |
 
 For the last column, the best choice is [a model server](#your-own-model-server) on another machine that has a GPU.
 

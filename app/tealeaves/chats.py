@@ -108,6 +108,11 @@ def requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
         jobs.enqueue(conn, "self_profile", {}, priority=80, delay_seconds=300)
 
 
+def group_again(conn, chat_ids) -> None:
+    """Messages went from one of these chats to another: their conversations are grouped again, and one that is empty now goes."""
+    jobs.enqueue(conn, "post_import", {"chat_ids": sorted(chat_ids)}, priority=10)
+
+
 def keep_out_all(conn, chat_ids) -> list[int]:
     """Leave stored chats out of analysis and of every later import. Returns those that are out now, also the ones that
     were already; one that is deleted, or gone, stays as it is."""
@@ -167,8 +172,8 @@ def let_in_all(conn, chat_ids) -> list[int]:
         """UPDATE chats SET excluded = false, skipped_reason = NULL
            WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
     chat_accounts.settle(conn, db.me_person_id(conn), changed, let_in=True)  # someone else's still doesn't count
-    if twice := chat_accounts.drop_twice(conn, changed):
-        jobs.enqueue(conn, "post_import", {"chat_ids": twice}, priority=10)
+    if left := {mixed for cid in changed for mixed in chat_accounts.take_out(conn, cid)[0]}:
+        group_again(conn, left | set(changed))
     if changed:
         requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
     return changed
@@ -305,7 +310,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         conn.execute(
             """UPDATE chats SET excluded = true, skipped_reason = %s, deleted_at = now(), title = NULL,
                       member_count = NULL, member_count_source = NULL, counterpart_person_id = NULL,
-                      size_confirm_needed = false WHERE id = %s""", (reason, chat_id))
+                      size_confirm_needed = false, pulled_to = NULL WHERE id = %s""", (reason, chat_id))
         # Telegram's chat list keeps the selection flags but loses the title.
         conn.execute(
             """UPDATE telegram_dialogs SET title = NULL WHERE platform_chat_id =
@@ -317,7 +322,8 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     if reason != "forgotten" and kind in ("direct", "bot") and forget.is_forgotten(conn, platform, f"user{chat_accounts.telegram_id(platform_chat_id)}"):
         forget.hash_chat_ids(conn, {(platform, chat_accounts.telegram_id(platform_chat_id))})
     if kind == "group":  # another account's copy of it may count now
-        if chat_accounts.settle(conn, db.me_person_id(conn), chat_accounts.copies(conn, platform, platform_chat_id)):
+        if counts := chat_accounts.settle(conn, db.me_person_id(conn), chat_accounts.copies(conn, platform, platform_chat_id)):
+            group_again(conn, counts)
             jobs.enqueue(conn, "classify", {}, priority=20)
             search_index.queue(conn)
 

@@ -1,4 +1,4 @@
-{% extends "bare.html" %}{% block title %}Sign in{% endblock %}{% block body %}
+{% extends "bare.html" %}{% block head %}<script src="{{ asset('forget.js') }}"></script>{% endblock %}{% block title %}Sign in{% endblock %}{% block body %}
 {% if error %}<p class="bad" role="alert">{{ error }}</p>
 {% elif out %}<p class="ok" role="status">You're signed out.</p>
 {% else %}<p class="lede">This server keeps your chat history and what was read from it, so every page asks who
