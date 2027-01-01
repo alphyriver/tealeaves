@@ -131,15 +131,23 @@ FINDS_REMOVED = "forgotten_finds_removed"  # in app state: the finds from before
 
 
 def _someones_names(conn) -> set[str]:
-    """Every name of the people who are here, and yours."""
-    from . import names_train
+    """Every name of the people who are here, and yours, with its parts."""
+    from ..db import unnamed
+    from . import own_names
 
-    forms = set(names_train.name_forms(conn))
-    for display, nicks in conn.execute("SELECT display_name, nicknames FROM persons WHERE forgotten_at IS NULL"):
-        forms |= person_forms(display, nicks, None, forgotten=True)
-    for name in cfg.Config.load(conn).get("me.names") or []:
-        forms |= person_forms(name or "", [name or ""], None, forgotten=True)
-    return {f for form in forms for f in _whole(form)}
+    names = [n for n, in conn.execute(
+        """SELECT display_name FROM persons WHERE forgotten_at IS NULL
+           UNION SELECT unnest(nicknames) FROM persons WHERE forgotten_at IS NULL
+           UNION SELECT h.username FROM handles h JOIN persons p ON p.id = h.person_id WHERE p.forgotten_at IS NULL
+           UNION SELECT substr(h.platform_user_id, 6) FROM handles h JOIN persons p ON p.id = h.person_id
+                 WHERE p.forgotten_at IS NULL AND h.platform_user_id LIKE 'name:%'""") if n and not unnamed(n)]
+    names += [title for _id, title in an.unlinked_titles(conn)] + [value for _id, _kind, value in own_names.of_others(conn)]
+    names += [n for kind in own_names.known(conn) for n in kind] + [n for n in cfg.Config.load(conn).get("me.names") or [] if n]
+    return {f for name in names for n in (name, _PARTS_A_NAME.sub(" ", name))
+            for form in {n.lower(), *person_forms(n, [n], [n], forgotten=True)} for f in _whole(form)}
+
+
+_PARTS_A_NAME = re.compile(rf"[-_/]|{an._DOT}")
 
 
 def _whole(name: str) -> set[str]:
@@ -148,12 +156,22 @@ def _whole(name: str) -> set[str]:
     return {*_also(name), " ".join(_SIGNS.sub(" ", _plain(name)).split())}
 
 
-def remove_finds(conn) -> int:
+def _read_alone(name: str) -> list[str]:
+    """What has to be found on its own for a name to be found however it is written: its words or, of a username, all of them
+    with spaces between them."""
+    words = an.words_of(name)
+    return [" ".join(words)] if re.search(r"[_\d]", name) and not re.search(r"\s", name) else words
+
+
+def remove_finds(conn) -> int | None:
     """Delete the saved finds that are exactly the name of someone you forgot and nobody else's here, and say how many (#598).
-    They had no link to a person, so Forget couldn't tell. From then on the name is replaced by its hash, so one that is found
-    that way only with a capital, as it is an everyday word too, stays."""
+    They had no link to a person, so Forget couldn't tell. From then on the name is replaced by its hash, so one stays that is found
+    less often that way: one with a word in it that isn't found on its own, as it is an everyday word too or has two letters. None when
+    it can't be told, as names wait for another key."""
     there = Forgotten.load(conn)
-    if not there or there.waiting:
+    if there.waiting:
+        return None
+    if not there:
         return 0
     keys, others, gone = an.Keyring.load(), None, []
     for rid, enc in conn.execute("SELECT id, real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', 'name_model')").fetchall():
@@ -161,7 +179,9 @@ def remove_finds(conn) -> int:
             name = an.composed(keys.dec(enc)).strip()
         except Exception:  # noqa: S112 - saved with another key: nobody can read it
             continue
-        if there.spans(name) != [(0, len(name))] or not any(map(there.is_kept, forms := _whole(name))):
+        forms = _whole(name)
+        if not any(map(there.is_kept, forms)) or there.spans(name) != [(0, len(name))] \
+                or not all(there.spans(w) == [(0, len(w))] for w in _read_alone(name.lstrip("@"))):
             continue
         others = _someones_names(conn) if others is None else others
         if not forms & others:
@@ -174,7 +194,9 @@ def remove_finds_once(conn) -> None:
     """remove_finds for people forgotten before 0.14.0, at the first start with the right key. For later ones, Forget does it."""
     if cfg.get_state(conn, FINDS_REMOVED):
         return
-    if n := remove_finds(conn):
+    if (n := remove_finds(conn)) is None:
+        return  # at a later start
+    if n:
         log.info("%d saved finds that were the name of someone you forgot are deleted", n)
     cfg.set_state(conn, FINDS_REMOVED, True)
 

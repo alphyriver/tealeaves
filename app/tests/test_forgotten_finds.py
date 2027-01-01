@@ -84,3 +84,47 @@ def test_a_find_of_another_key_is_left(conn, keys):  # noqa: F811
     _forget(conn, "Zorbina Vexley")
     _find(conn, "Zorbina", key=an.Keyring(Fernet.generate_key().decode()))
     assert gone.remove_finds(conn) == 0 and conn.execute("SELECT count(*) FROM pseudonyms WHERE source = 'presidio'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("name, nicknames", [("Summer Lane", []), ("Rose Hunter", []), ("Ana Lu", []), ("\uc774 \ubbfc\uc900", []), ("Zed Quorra", ["Big Zorb"]), ("Zed Quorra", ["good_day"])])
+def test_a_find_that_replaces_more_than_the_hash_stays(conn, keys, name, nicknames):  # noqa: F811
+    """Nothing leaves that was replaced before, however it is written."""
+    said = (nicknames or [name])[0]
+    _find(conn, said)
+    words = an.words_of(said)
+    texts = [f"met {glue.join(words)} today" for glue in (" ", "\n", "     ", "\u200b ", "-")]
+    _person(conn, "Kai Quill")
+    before = [_clean(conn, t) for t in texts]
+    _forget(conn, name, nicknames=nicknames)
+    for text, then in zip(texts, before):
+        now = _clean(conn, text)
+        assert not [w for w in words if w in now.lower() and w not in then.lower()], (text, then, now)
+
+
+@pytest.mark.parametrize("name", ["Zorbina_Tan", "Zorbina.Tan", "Zorbina-Tan", "Zorbina/Tan", "Zorbina Tan"])
+@pytest.mark.parametrize("whose", ["contact", "nickname", "username", "html", "kept out", "typed", "account"])
+def test_a_name_that_someone_here_has_stays(conn, keys, monkeypatch, name, whose):  # noqa: F811
+    _find(conn, "Zorbina")
+    if whose == "contact":
+        _person(conn, name)
+    elif whose in ("nickname", "username"):
+        _person(conn, "Kai Quill", **({"nicknames": [name]} if whose == "nickname" else {"username": name}))
+    elif whose == "html":
+        pid = _person(conn, "Kai Quill")
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (pid, f"name:{name}"))
+    elif whose == "typed":
+        monkeypatch.setenv("TEALEAVES__ME__NAMES", f'["{name}"]')
+    elif whose == "kept out":
+        monkeypatch.setattr(an, "unlinked_titles", lambda conn: [(1, name)])
+    else:
+        conn.execute("INSERT INTO own_names (user_id, kind, value) VALUES (77, 'name', %s)", (name,))
+    conn.commit()
+    _forget(conn, "Zorbina Vexley")
+    assert _finds(conn) == {"Zorbina"}
+
+
+def test_the_one_time_run_waits_while_names_wait(conn, keys):  # noqa: F811
+    conn.execute("INSERT INTO forgotten_name_hashes (hash, key_mark) VALUES ('x', 'abcdefabcdef')")
+    conn.commit()
+    id_key.update_at_start(conn)
+    assert not cfg.get_state(conn, gone.FINDS_REMOVED)

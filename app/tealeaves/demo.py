@@ -23,6 +23,7 @@ from .analysis.sessions import build_sessions
 from .analysis.stats import STATS_VERSION, rebuild_rollups
 from .importers import telegram_desktop
 from .mcp_server import tokens
+from .privacy import forgotten_names
 
 EXPORT_END = datetime(2026, 12, 1, 22, 0, tzinfo=synth.SGT)
 TRACKED = ("Mei Ling Tan", "Darren Koh", "Priya Nair")
@@ -131,9 +132,9 @@ def nothing_stored(conn) -> bool:
              AND tablename NOT IN ('schema_migrations', 'settings', 'auth_config')""")]
     return not any(conn.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(sql.Identifier(t))).fetchone()[0] for t in tables) \
         and not conn.execute(
-            """SELECT EXISTS (SELECT 1 FROM settings WHERE source <> 'yaml' AND key NOT IN ('state.archive_id', %s, %s, %s))
+            """SELECT EXISTS (SELECT 1 FROM settings WHERE source <> 'yaml' AND key NOT IN ('state.archive_id', %s, %s, %s, %s))
                    OR EXISTS (SELECT 1 FROM auth_config a WHERE to_jsonb(a) - 'id' - 'updated_at' <> %s::jsonb)""",
-            (f"state.{db.SETUP_LIST}", f"state.{db.DATABASE}", f"state.{db.TIMEZONE}", json.dumps(sign_in))).fetchone()[0]
+            (f"state.{db.SETUP_LIST}", f"state.{db.DATABASE}", f"state.{db.TIMEZONE}", f"state.{forgotten_names.FINDS_REMOVED}", json.dumps(sign_in))).fetchone()[0]
 
 
 def _empty(conn) -> None:
