@@ -18,7 +18,7 @@ from markupsafe import escape, Markup
 
 from ... import __version__, config as cfg, db, photos, readiness
 from ...privacy.anonymiser import TOKEN_RE
-from .. import demo_off, guard, overview
+from .. import demo_off, guard, overview, signin
 
 HERE = Path(__file__).parent.parent   # tealeaves/api, where templates and static are
 
@@ -38,6 +38,15 @@ templates.env.globals.update(env_name=cfg.env_name, env_line=cfg.env_line, has_y
 
 # The demo (#502): a notice on every page, its examples marked, and what can't work switched off with the reason.
 templates.env.globals.update(is_demo=readiness.demo, demo_notice=demo_off.NOTICE, demo_off=demo_off.reason)
+
+
+def may_open(request: Request, href: str) -> bool:
+    """Whether the account signed in here can open a page of the app: one that only reads is refused the admin pages (#511)."""
+    account = getattr(request.state, "account", None)
+    return not account or account["access"] != "user" or signin.user_may("GET", re.split("[?#]", href)[0])
+
+
+templates.env.globals["may_open"] = may_open
 
 
 # Where the source is. The licence (AGPL) asks whoever runs a changed version for others to offer them its source, so
