@@ -209,8 +209,7 @@ def _delete(chat_id, pid) -> None:
 
 @needs_db
 @pytest.mark.parametrize("how", [_forget, _delete])
-def test_forget_and_deleting_a_chat_clear_what_was_stored_before(conn, how, monkeypatch, tmp_path):
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+def test_forget_and_deleting_a_chat_clear_what_was_stored_before(conn, how):
     chat_id, pid = _seed(conn, sessions=1)
     _older(conn)
     ours = f"the job stopped on an error in the app: KeyError\n{model_errors.TRACE}\n  File x\nKeyError"
@@ -260,11 +259,10 @@ def test_a_run_of_an_older_version_after_this_one_is_cleared_too(conn, server): 
 
 @needs_db
 @pytest.mark.parametrize("how", [_forget, _delete])
-def test_a_delete_and_an_import_that_queue_the_same_jobs_dont_stop_each_other(conn, how, monkeypatch, tmp_path):
+def test_a_delete_and_an_import_that_queue_the_same_jobs_dont_stop_each_other(conn, how):
     """The import's last step holds rollups and wants embed_sessions, whose job has older text to clear."""
     from concurrent.futures import ThreadPoolExecutor
     from tealeaves import db
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     chat_id, pid = _seed(conn, sessions=1)
     embed = jobs.enqueue(conn, "embed_sessions", {})
     jobs.enqueue(conn, "rollups", {})

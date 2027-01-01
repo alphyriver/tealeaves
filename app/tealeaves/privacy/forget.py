@@ -27,7 +27,7 @@ has it and it can't be anyone else's (#584). Migration 061 did the same for peop
 Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
 anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
 mentions in other people's messages out of what it learns instead of teaching their names as ordinary words
-(#255). Without pseudonym.key nothing is kept.
+(#255). Without pseudonym.key nobody can be forgotten (#596).
 
 A trained name model still holds what it learned from their names until it is trained again; the privacy gate's
 name model check counts the people forgotten since it was trained (gate.forgotten_since, #255).
@@ -42,7 +42,6 @@ from .. import ask, chats, db, jobs, photos
 from ..model_errors import ERRORS
 from . import id_key, outbound, own_names
 from .id_key import PREFIX
-
 
 
 def suppression_key(platform: str, platform_user_id: str) -> str:
@@ -243,6 +242,7 @@ def forgotten_ids(conn) -> set[int]:
     return {r[0] for r in conn.execute("SELECT id FROM persons WHERE forgotten_at IS NOT NULL")}
 
 
+@id_key.one_key()
 def forget(conn, pid: int) -> dict:
     """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
 

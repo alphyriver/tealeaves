@@ -11,10 +11,12 @@ T0 = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
 
 
 @pytest.fixture(autouse=True)
-def no_key(tmp_path, monkeypatch):
-    """No pseudonym.key unless a test writes one: Forget then keeps no name hashes (#255)."""
+def key(tmp_path, monkeypatch):
+    """A pseudonym.key of the test's own, which Forget needs (#596)."""
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
-    return tmp_path
+    return tmp_path / "pseudonym.key"
 VEC = "[" + ",".join(["0.1"] * 1024) + "]"
 
 
@@ -85,7 +87,7 @@ def test_forget_deletes_everything_about_them(conn):
     s = _seed(conn)
     res = forget(conn, s["ana"])
     conn.commit()
-    assert res == {"chats": 1, "messages": 5, "groups": 1, "name_hashes": 0}   # 4 direct, 1 in the group; no key
+    assert res.pop("name_hashes") and res == {"chats": 1, "messages": 5, "groups": 1}   # 4 direct, 1 in the group
     ana, direct, group = s["ana"], s["direct"], s["group"]
 
     # Direct chat: a nameless stub that can't be included again.
@@ -169,15 +171,9 @@ def test_rebuilt_sessions_drop_stale_embeddings(conn):
     assert count(conn, "SELECT count(*) FROM embeddings WHERE scope = 'session' AND ref_id = %s", sid) == 0
 
 
-def _with_key(no_key):
-    from cryptography.fernet import Fernet
-    (no_key / "pseudonym.key").write_text(Fernet.generate_key().decode())
-
-
-def test_forget_keeps_hashes_of_their_name_forms_and_never_the_names(conn, no_key):
+def test_forget_keeps_hashes_of_their_name_forms_and_never_the_names(conn):
     from tealeaves.privacy import names_train
     from tealeaves.privacy.forget import forget
-    _with_key(no_key)
     s = _seed(conn)
     conn.execute("UPDATE persons SET display_name = 'Ann Example', nicknames = '{annie}' WHERE id = %s", (s["ana"],))
     conn.execute("UPDATE handles SET username = '@ann_ex' WHERE person_id = %s", (s["ana"],))
@@ -197,10 +193,13 @@ def test_forget_keeps_hashes_of_their_name_forms_and_never_the_names(conn, no_ke
                         ).fetchone()[0] is False
 
 
-def test_forget_without_a_key_keeps_no_hashes_and_still_forgets(conn, caplog):
+def test_without_a_key_nobody_is_forgotten(conn, key):
+    """It would keep neither their ids nor their name forms in a way that is recognised later (#596)."""
     from tealeaves.privacy.forget import forget
+    from tealeaves.privacy.id_key import CantTell
     s = _seed(conn)
-    res = forget(conn, s["ana"])
-    assert res["name_hashes"] == 0 and res["messages"] == 5
+    key.unlink()
+    with pytest.raises(CantTell):
+        forget(conn, s["ana"])
+    assert count(conn, "SELECT count(*) FROM messages WHERE sender_person_id = %s", s["ana"]) == 5
     assert count(conn, "SELECT count(*) FROM forgotten_name_hashes") == 0
-    assert "weren't kept for training" in caplog.text and "Ana" not in caplog.text

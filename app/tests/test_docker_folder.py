@@ -196,7 +196,7 @@ def test_no_page_sends_you_to_a_secrets_folder():
     assert not [p.name for p in pages if "secrets folder" in p.read_text() or "secret file s3" in p.read_text()]
     older = re.compile(r"(\{% if older_install\(\) %\}).*?(?=\{% else %\})", re.S)
     named = {p.name for p in pages if p.suffix == ".html" and re.search(r"(?<!run/)secrets/", older.sub("", p.read_text()))}
-    assert named == {"import.html", "_password_elsewhere.html", "requests_names.html"}   # for the older install, folded
+    assert named == {"import.html", "_password_elsewhere.html", "_notice.html"}   # for the older install, folded
 
 
 def test_every_setting_can_come_from_the_environment_that_runs_compose():

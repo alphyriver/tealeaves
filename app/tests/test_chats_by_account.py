@@ -533,7 +533,7 @@ def pull(conn, monkeypatch):
 
     from tealeaves.importers import telegram_api
 
-    monkeypatch.setattr(cfg, "read_secret", lambda name: "1")
+    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "1")
     monkeypatch.setattr(telegram_api, "load_session", lambda conn=None: "")
 
     def message(m):
