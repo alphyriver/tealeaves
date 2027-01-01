@@ -1,6 +1,7 @@
 """Whose export it is, once tealeaves knows you (#550): nobody becomes you by an export, and the import's page asks. Invented
 names only. Needs DATABASE_URL (see conftest.py).
 """
+import asyncio
 import json
 import os
 import re
@@ -987,10 +988,10 @@ def test_forgetting_someone_with_your_name_leaves_yours(conn, load, known_by):
     if known_by == "handle":
         load(_OWN)
     elif known_by == "account disconnected":
-        from tealeaves.telegram_account import DbStore
-        store = DbStore(conn)
+        from tealeaves import telegram_account as tg
+        store = tg.DbStore(conn)
         store.save(user_id=SAM, display_name="Sam Orlo", username="sam_11")
-        store.save(user_id=None, display_name=None, username=None)
+        asyncio.run(tg.logout(store, None))
     else:  # nothing of yours is imported yet
         own_names.keep(conn, SAM, "Sam Orlo")
         if known_by == "setting":
