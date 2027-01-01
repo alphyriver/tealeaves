@@ -294,10 +294,11 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 # Start from the newest message older than the recheck window, so edits made in the
                 # last few days are fetched again and update the stored copy.
                 row = conn.execute(
-                    """SELECT max(platform_message_id::bigint) FILTER (WHERE sent_at < now() - make_interval(days => %s)), count(*) FROM messages
-                       WHERE chat_id = %s AND (%s::bigint IS NULL OR platform_message_id::bigint <= %s)""",
-                    (recheck_days, place.chat_id, place.since, place.since)).fetchone()
-                min_id = int(row[0] or (0 if row[1] else place.since) or 0)  # nothing of it is stored where all is from before filters.history_from
+                    """SELECT max(platform_message_id::bigint) FROM messages
+                       WHERE chat_id = %s AND sent_at < now() - make_interval(days => %s)
+                         AND (%s::bigint IS NULL OR platform_message_id::bigint <= %s)""",
+                    (place.chat_id, recheck_days, place.since, place.since)).fetchone()
+                min_id = int(row[0] or 0)
                 page = []
                 while True:
                     try:

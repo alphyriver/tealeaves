@@ -318,13 +318,16 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
         limit = int(c.get("filters.group_size_limit") or 50)
         chat_store.hold_people(conn)
         chat_store.hold_rows(conn, chat_accounts.every_copy(conn, [chat_id]))
+        yours = conn.execute("SELECT 1 FROM chats WHERE id = %s AND NOT shared_numbers AND skipped_reason IS DISTINCT FROM %s",
+                             (chat_id, chat_accounts.OTHER)).fetchone()
         conn.execute(
             """UPDATE chats SET member_count = %s, member_count_source = 'confirmed', size_confirm_needed = false,
                       skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s
                                             WHEN skipped_reason LIKE 'group\\_size>%%' THEN NULL
                                             ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
-        chat_accounts.left_too(conn, chat_id, f"group_size>{limit}" if members > limit else None)
+        if yours:
+            chat_accounts.left_too(conn, chat_id, f"group_size>{limit}" if members > limit else None)
         counts = chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
         chat_store.hold_words(conn)
         if counts:

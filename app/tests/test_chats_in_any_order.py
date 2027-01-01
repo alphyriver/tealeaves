@@ -193,8 +193,14 @@ class _Judge:
                     for m in messages:
                         for key in set(self._can_be(m)) if m["type"] == "message" else ():
                             may[key] += 1 if chat != CLUB or key not in edited else len(ACCOUNTS) + 1  # a small group's edited one may count twice
-        # and so may two that are alike in the same second, where only some of them came with each account
-        alike = {key for chats in self.world.values() for key, n in Counter(key for m in chats[CLUB] for key in set(self._can_be(m))).items() if n > 1}
+        # and so may one that could be another one of the same second, as in an album: two alike, or two accounts with close numbers
+        numbers: dict[tuple, dict] = {}
+        for account, chats in self.world.items():
+            for m in chats[CLUB]:
+                for key in set(self._can_be(m)):
+                    numbers.setdefault(key, {}).setdefault(account, []).append(m["id"])
+        alike = {key for key, by in numbers.items() if any(len(ids) > 1 for ids in by.values())
+                 or any(abs(a - b) <= 20 for x in by for y in by if x != y for a in by[x] for b in by[y])}
         for key in alike:
             may[key] *= len(ACCOUNTS)
         more = {k: (n, may[k], self.had[k]) for k, n in now.items() if n > max(may[k], self.had[k]) and k[2] not in self.spoiled}

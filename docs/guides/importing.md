@@ -79,7 +79,7 @@ Before 0.14.0, both accounts' messages went into one chat, and where they had th
 - **What an account's own chat has too** leaves the old one, with your follow-ups about it. Everything else stays there and goes on
     counting. Its page says how many messages are left from before the update, and the old chat goes when none is.
 - **Some can count twice:** messages of an export from before 2022, which has the times of where it was made, and in a small group an
-    edited message, or one of several alike in the same second, as in an album. They stay in the old chat, as nothing says for sure that they are the same.
+    edited message, or one that could be another one of the same second, as in an album. They stay in the old chat, as nothing says for sure that they are the same.
 
 You don't have to delete anything first. Once the exports of your accounts are in, you can delete the old chat if you don't want what is
 left in it, without "Keep it out of future imports".

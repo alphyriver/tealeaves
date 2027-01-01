@@ -371,6 +371,16 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             total.recounted.update(place.changed)
             for cid in place.changed:  # as below, for an import that is stopped
                 conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, cid))
+        new = chat_accounts.new_in(conn, platform, pc.platform_chat_id, [(m, resolver.known(m.sender_platform_id)) for m in pc.messages]) \
+            if reason is None and place.copy else None
+        if new is not None and not new and place.chat_id is None:  # all of it is here
+            stats.chats[pc.platform_chat_id] = pc.kind
+            stats.messages_seen = len(pc.messages)
+            for m in pc.messages:
+                stats.saw(m.sent_at)
+            total.add(stats)
+            conn.commit()
+            continue
         skipped = reason
         if skipped is None:
             # Someone new is added only once the chat is to be stored (#583)
@@ -408,7 +418,6 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
 
         members: dict[int, list[datetime]] = {}
         changed, added = False, []
-        new = chat_accounts.new_in(conn, platform, pc.platform_chat_id, [(m, resolver.known(m.sender_platform_id)) for m in pc.messages]) if place.copy else None
         for m in pc.messages:
             if new is not None and m.platform_message_id not in new:
                 stats.messages_seen += 1

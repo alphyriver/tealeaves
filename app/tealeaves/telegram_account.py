@@ -119,7 +119,10 @@ class DbStore:
             from .privacy import own_names
             own_names.keep_connected(self.conn)
         if fields.get("user_id") not in (None, self.load()["user_id"]):  # another account can have more of a large group than the one before
-            self.conn.execute("UPDATE chats SET pulled_to = 0 WHERE shared_numbers AND pulled_to IS NOT NULL")
+            from . import chats
+            chats.hold_people(self.conn)
+            chats.hold_rows(self.conn, [r[0] for r in self.conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND kind = 'group'")])
+            self.conn.execute("UPDATE chats SET pulled_to = 0 WHERE platform = 'telegram' AND kind = 'group' AND (shared_numbers OR mixed)")
         cols = list(fields)
         self.conn.execute(
             f"INSERT INTO telegram_account (id, {', '.join(cols)}) VALUES (1, {', '.join(['%s'] * len(cols))}) "
