@@ -17,21 +17,25 @@ step is only here. Status says at any time which parts are ready, and what the o
     You should see one line of 44 characters. Keep it apart from the backups, for example in your password manager.
     [Keeping the keys](../guides/backups.md#keeping-the-keys) has the other two.
 
-2. **Export your chats.** In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick "Account
+2. **Turn on backups** before you bring in everything. Each night's backup is recorded as failed until it has a public key to
+    encrypt to: [backups](../guides/backups.md#setting-it-up) makes one and takes the first copy. Status then shows when the last
+    backup was made.
+3. **Export your chats.** In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick "Account
     information", so the export says which messages are yours, and personal chats and private groups. Leave photos and files
     out, and choose **Machine-readable JSON**. You should get a folder with a `result.json`.
-3. **Import them.** Upload `result.json` on the Import page. The importer picks it up within a minute, and Status then
+4. **Import them.** Upload `result.json` on the Import page. The importer picks it up within a minute, and Status then
     shows the number of messages under Imported. [Importing](../guides/importing.md) has the other kinds of export and the nightly
     pull.
-4. **Choose who to track.** On the People page, select 10 to 20 people and press Track. Everyone is counted, but only the
-    people you track, and you, get summaries and a profile. The menu then shows how many you track beside People.
-5. **Wait for the readings.** Counts and activity show within minutes of the import. Summaries, topics and follow-ups need a
-    [language model](local-models.md). Without one, the pages say that none is set up. They follow one conversation at a time as it reads them, which can take hours on a
-    long history. Under Reading through your chats, Status shows how many are done. Ratings of a person need about 2,000
-    words from them.
-6. **Turn on backups.** Each night's backup is recorded as failed until it has a public key to encrypt to:
-    [backups](../guides/backups.md#setting-it-up) makes one and takes the first copy. Status then shows when the last backup was
-    made.
+
+Counts and activity show within minutes of the import. **Without a language model you are done here.** With
+[one](local-models.md), two steps are left:
+
+1. **Choose who to track.** Start with one or two people you know well: on the People page, select them and press Track. Everyone is
+    counted, but only the people you track, and you, get summaries and a profile. The menu then shows how many you track beside
+    People. Add more once you have seen what their pages show.
+2. **Wait for the readings.** Summaries come one conversation at a time, which can take hours on a long history. Under Reading
+    through your chats, Status shows how many are done. A person's topics and suggested follow-ups come after their summaries,
+    and their ratings need about 2,000 words from them.
 
 **What leaves your server:** nothing from your chats, until you connect something. The app sends no telemetry, and an outside
 model or an AI client gets only what you set it up for, with stand-ins for the names the app finds. A name [can be missed](../reference/privacy.md#known-limits).

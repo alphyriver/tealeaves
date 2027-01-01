@@ -31,7 +31,8 @@ def place(monkeypatch, tmp_path, request):
 
 
 class Echo(FakeLLM):
-    """Answers a summary with all that it read, and a topic with the first name in it."""
+    """Answers a summary with all that was said, without the day and time before each line (no model repeats them, and the
+    weekday there would be a word like any other, #687), and a topic with the first name in it."""
 
     def __init__(self):
         super().__init__()
@@ -43,7 +44,7 @@ class Echo(FakeLLM):
         if job_type == "topics":
             found = re.search(r"\[name_\d+\]|zorbina", said, re.IGNORECASE)
             return {"topics": [f"{found.group(0)} calls"], "sessions": [{"ref": "S1", "topics": [0]}]}
-        return {"summary": said, "mood": "warm", "topics": []}
+        return {"summary": re.sub(r"\[[^\]]*\d\d:\d\d\] ?", "", said), "mood": "warm", "topics": []}
 
 
 @needs_db

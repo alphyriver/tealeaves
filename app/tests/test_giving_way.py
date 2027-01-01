@@ -303,7 +303,7 @@ def _gave_way(conn, model, fails=(), sessions=5):
     with pytest.raises(jobs.GaveWay) as e:
         llm_jobs.job_session_summary(ctx, {"chat_id": chat_id})
     jobs.give_way(conn, job, e.value)
-    conn.commit()
+    jobs.let_go(conn, job)
     return job, chat_id
 
 

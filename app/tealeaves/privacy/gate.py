@@ -399,6 +399,8 @@ def record_reader(conn, c) -> dict | None:
     base, alias = _whose(c)
     said = {"base_url": base, "alias": alias, **now}
     old = cfg.get_state(conn, READER_KEY) or {}
+    if seen is not None and (seen, now["revision"]) == (old.get("seen"), old.get("revision")):
+        return now  # the server gave no revision this time: what it said before gets no new time, and ages out (#511)
     if {k: old.get(k) for k in said} != said or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
         cfg.set_state(conn, READER_KEY, {**said, "at": time.time(), "seen": seen})
     return now
