@@ -844,38 +844,52 @@ def cmd_forgotten_key(a):
 
     db.migrate()
     with db.connect() as conn:
-        t = id_key.trouble(conn)
+        t, told = id_key.trouble(conn), id_key.waits_for(conn)
         conn.commit()
         if t is None:
             return print("Nothing to do: no import waits for an earlier key.")
         if t.why == id_key.NO_KEY:
-            raise SystemExit("There is no pseudonym.key that works. Put your copy back, as Import in the web app says. Without one, delete what is left "
-                             "of the file: docker compose up -d makes a new one. Then run this again.")
+            raise SystemExit("""There is no pseudonym.key that works. If you have a copy, put it back, as Import in the web app says.
+
+Without one, have a new one made, then run this again. Take a value of PSEUDONYM_KEY out of .env first, and run:
+  docker compose run --rm -T --entrypoint sh keys -c 'rm -f /keys/pseudonym.key'
+  docker compose up -d
+  docker compose restart api mcp worker importer
+With app/docker-compose.yml: delete app/secrets/pseudonym.key, run sudo bash tools/make_secrets.sh in app/, and restart the same services.""")
         if t.why != id_key.OTHER_KEY:
             raise SystemExit(f"This can't help here: {t}. Import, in the web app, says what to do.")
-        who = f"{t.people:,} {'person' if t.people == 1 else 'people'} you forgot" if t.people else "people you forgot, whose chats were deleted,"
-        print(f"""The ids of {who} are kept under an earlier pseudonym.key. Without it, nobody can tell who they are, tealeaves included.
+        marks, people = told
+        who = f"{people:,} {'person' if people == 1 else 'people'} you forgot" if people else "people you forgot, whose chats were deleted,"
+        which = "an earlier pseudonym.key" if len(marks) == 1 else f"{len(marks)} earlier keys (pseudonym.key)"
+        print(f"""The ids of {who} are kept under {which}. Without {'it' if len(marks) == 1 else 'them'}, nobody can tell who they are, tealeaves included.
 
-If you have a copy of that key anywhere, don't go on. Look in your password manager, and on the server you moved from. Import,
-in the web app, says how to put it back.
+If you have a copy of {'that key' if len(marks) == 1 else 'one of them'} anywhere, don't go on. Look in your password manager, and on the server you moved from.
+Import, in the web app, says how to put it back.
 
 If you go on, imports start again, and
-  - an export or a pull that has their messages brings them back, with those messages. You can forget them again then.
+  - an export or a pull that has their messages brings them back, with those messages. Telegram's list of chats shows them again too.
+  - you can forget them again once the names that were saved with that key are retired: in the web app, Requests, Names found.
   - training a name model can't leave their names out any more.
 
-Nothing is deleted. If the earlier key turns up, put it back, and who didn't come back meanwhile is recognised again.
+Nothing is deleted. If the earlier key turns up, put it back, and they are recognised again. Who came back meanwhile stays until
+you forget them again.
 """)
         try:
-            said = input("If the key is gone for good, type: the key is gone\n> ")
+            said = input(f"If {'the key is' if len(marks) == 1 else 'they are all'} gone for good, type: the key is gone\n> ")
         except EOFError:
             said = ""
         if said.strip().lower().rstrip(".") != "the key is gone":
             raise SystemExit("Nothing was changed.")
         try:
-            id_key.give_up(conn, t.people)
+            id_key.give_up(conn, told)
         except id_key.CantTell:
             raise SystemExit("Something changed meanwhile, so nothing was done. Run this again.") from None
         conn.commit()
+        if (left := id_key.trouble(conn)) is not None and left.why == id_key.NOT_YET:  # those without a key wait for nothing else now
+            id_key.update_at_start(conn)
+            left = id_key.trouble(conn)
+    if left is not None:
+        raise SystemExit(f"That is done, but imports still wait: {left}. Import, in the web app, says what to do.")
     print("Done. What waits is imported within a minute.")
 
 

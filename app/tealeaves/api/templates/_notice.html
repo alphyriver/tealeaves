@@ -43,9 +43,9 @@ docker compose restart api mcp worker importer</pre>
 {# For when that key is gone for good (#596). #}
 {% macro gone_key() -%}
 <details class="folded"><summary>If the earlier key is gone for good</summary>
-<p>You can go on without it. Then tealeaves no longer recognises those people, and an export or a pull that has their messages brings them back. You can forget them again then. This command says how many they are, and asks before it does anything:</p>
+<p>You can go on without it. Then tealeaves no longer recognises those people, and an export or a pull that has their messages brings them back. Telegram's list of chats shows them again too. You can forget them again once the names that were saved with that key are retired on <a href="/requests/names">Names found</a>. This command says how many they are, and asks before it does anything:</p>
 <pre>docker compose exec api python -m tealeaves forgotten-key</pre>
-<p>It deletes nothing. If the key turns up later, put it back, and who didn't come back meanwhile is recognised again.</p></details>
+<p>It deletes nothing. If the key turns up later, put it back, and they are recognised again. Who came back meanwhile stays until you forget them again.</p></details>
 {%- endmacro %}
 
 {# The problems that pause work, as notices: a setting that keeps chats out but can't be read, who you forgot can't be told without the key, Telegram signed out, Telegram asking to wait, a model server down

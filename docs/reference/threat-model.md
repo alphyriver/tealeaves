@@ -185,9 +185,21 @@ docker compose exec api python -m tealeaves forgotten-key
 It says how many people it is about, and asks you to type that the key is gone. After that:
 
 - **Imports go on, without recognising those people.** An export or a pull that has their messages brings them back, with those messages.
-    Forget them again then.
+    Telegram's list of chats on Import shows them again too.
+- **You can forget them again** once the names that were saved with that key are retired on Names found.
 - **A later training of the name model** can't leave their names out any more.
-- **Nothing is deleted.** If the earlier key turns up, put it back as above, and whoever didn't come back meanwhile is recognised again.
-    Imports then pause for anyone you forgot with the newer key, and the same command goes on without that one.
+- **Nothing is deleted.** If the earlier key turns up, put it back as above, and they are recognised again. Whoever came back meanwhile
+    stays, without anything new, until you forget them again. Imports then pause for anyone you forgot with the newer key, and the same
+    command goes on without that one.
+
+If there is no key at all that works, the command says so. Have a new one made first, after taking any value of `PSEUDONYM_KEY` out of `.env`:
+
+```bash
+docker compose run --rm -T --entrypoint sh keys -c 'rm -f /keys/pseudonym.key'
+docker compose up -d
+docker compose restart api mcp worker importer
+```
+
+With `app/docker-compose.yml`, delete `app/secrets/pseudonym.key`, run `sudo bash tools/make_secrets.sh` in `app/`, and restart the same services there.
 
 There is no button for it, as it can't be undone once an import has brought someone back.

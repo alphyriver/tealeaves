@@ -75,10 +75,10 @@ def _rows(conn) -> list[str]:
     return [line for line in _everywhere(conn).splitlines() if "forgotten:" in line]
 
 
-def _nobody_is_back(conn):
+def _nobody_is_back(conn, times=1):
     assert _person(conn) is None
     assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'direct' AND m.body LIKE 'line%%'") == 0
-    assert _one(conn, "SELECT count(*) FROM persons WHERE forgotten_at IS NOT NULL") == 1
+    assert _one(conn, "SELECT count(*) FROM persons WHERE forgotten_at IS NOT NULL") == times
 
 
 def _five_places(conn, tmp_path, as_0_13, monkeypatch):
@@ -825,8 +825,102 @@ def test_the_command_goes_on_only_with_what_it_said(conn, tmp_path, keys):
     _forget(conn)
     keys()
     with pytest.raises(id_key.CantTell):
-        id_key.give_up(conn, 2)
+        id_key.give_up(conn, (id_key.waits_for(conn)[0], 2))
+    with pytest.raises(id_key.CantTell):
+        id_key.give_up(conn, (["0123456789ab"], 1))
     assert cfg.get_state(conn, id_key.GIVEN_UP) is None
+
+
+@pytest.mark.parametrize("by", ["start", "importer", "forget"])
+def test_a_key_that_was_given_up_and_is_back_is_waited_for_again(conn, tmp_path, keys, monkeypatch, capsys, by):
+    right = keys()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    keys()
+    _gone(monkeypatch, capsys, "the key is gone")
+    keys(right)
+    {"start": db.migrate, "importer": lambda: id_key.note_paused(conn), "forget": lambda: _forget(conn, "Ben Orlo")}[by]()
+    conn.commit()
+    keys()
+    assert id_key.trouble(conn).why == id_key.OTHER_KEY
+
+
+def test_two_keys_that_are_gone_are_both_named(conn, tmp_path, keys, monkeypatch, capsys):
+    """Given up with the first: who was forgotten with the second waits too once that is gone as well, and both do with the first back."""
+    first = keys()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    keys()
+    _gone(monkeypatch, capsys, "the key is gone")
+    _forget(conn, "Ben Orlo")
+    keys(first)
+    db.migrate()
+    keys()
+    marks, people = id_key.waits_for(conn)
+    conn.commit()
+    assert len(marks) == 2 and people == 2
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda ask: asked.append(capsys.readouterr().out + ask) or "the key is gone")
+    from tealeaves.__main__ import main
+    main(["forgotten-key"])
+    assert "The ids of 2 people you forgot are kept under 2 earlier keys" in asked[0] and "If they are all gone for good" in asked[0]
+    assert id_key.trouble(conn) is None
+
+
+def test_who_came_back_can_be_forgotten_again_with_the_earlier_key(conn, tmp_path, keys, monkeypatch, capsys):
+    right = keys()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    keys()
+    _gone(monkeypatch, capsys, "the key is gone")
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    keys(right)
+    db.migrate()
+    here = _one(conn, "SELECT count(*) FROM messages")
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    assert _person(conn) is not None and _one(conn, "SELECT count(*) FROM messages") == here
+    _forget(conn)
+    _nobody_is_back(conn, times=2)
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _nobody_is_back(conn, times=2)
+    assert _one(conn, "SELECT count(*) FROM handles WHERE platform_user_id LIKE 'forgotten:%%'") == 1
+
+
+def test_an_id_in_config_yaml_isnt_written_back_by_it(conn, tmp_path, keys, monkeypatch, capsys):
+    """Nobody can say whose it is without the earlier key. The file still keeps that chat out."""
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    chat = str(ANA)
+    (tmp_path / "config.yaml").write_text(json.dumps({"filters": {"exclude": {"chats": [ANA]}}}))
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    keys()
+    _gone(monkeypatch, capsys, "the key is gone")
+    db.migrate()
+    kept = forget.hide_chats(conn, cfg.Config.load(conn).data)
+    assert chat not in json.dumps(kept["filters"])
+    assert chat not in str(_one(conn, "SELECT value FROM settings WHERE key = 'filters.exclude'"))
+    assert chat in {str(x) for x in cfg.Config.load(conn).get("filters.exclude.chats")}
+
+
+def test_those_without_a_key_count_as_waiting_for_none(conn, tmp_path, keys, as_0_13, monkeypatch, capsys):
+    """Forgotten with 0.13.0, as after going back to it, beside one whose key is gone: that one alone is named, and the rest is
+    put under the key that is here, or the command says what imports still wait for."""
+    for known in (True, False):
+        conn.execute("DELETE FROM handles; DELETE FROM chats; DELETE FROM pseudonyms")
+        cfg.set_state(conn, id_key.GIVEN_UP, [])
+        conn.commit()
+        keys()
+        _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+        _forget(conn)
+        if not known:
+            _keep_a_name(conn)
+        keys()
+        as_0_13(lambda: _forget(conn, "Ben Orlo"))
+        assert id_key.trouble(conn).people == 2 and id_key.waits_for(conn)[1] == 1
+        conn.commit()
+        said = _gone(monkeypatch, capsys, "the key is gone")
+        assert said.startswith("Done.") if known else "imports still wait: the names tealeaves found were saved with a different pseudonym.key" in said
+        assert (id_key.trouble(conn) is None) == known
 
 
 def test_the_page_says_how_to_go_on_without_the_key(conn, tmp_path, keys):

@@ -1315,7 +1315,7 @@ def sync_yaml_to_settings(conn) -> None:
 
     flat = flatten(load_yaml())
     if "filters.exclude" in flat:  # the file can still list the chat of someone forgotten
-        if id_key.trouble(conn) is not None:  # nothing says which of them is: what is stored stays (#596)
+        if id_key.some_unknown(conn):  # nothing says which of them is: what is stored stays (#596)
             del flat["filters.exclude"]
         else:
             flat["filters.exclude"] = hide_excluded(conn, flat["filters.exclude"])

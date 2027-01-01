@@ -93,7 +93,7 @@ def hide_chats(conn, conf: dict) -> dict:
     filters = conf.get("filters")
     if not isinstance(filters, dict) or not filters.get("exclude"):
         return conf
-    if id_key.trouble(conn) is not None:
+    if id_key.some_unknown(conn):
         return {**conf, "filters": {k: v for k, v in filters.items() if k != "exclude"}}
     return {**conf, "filters": {**filters, "exclude": hide_excluded(conn, filters["exclude"])}}
 
@@ -142,6 +142,8 @@ def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
             """SELECT id FROM chats WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind IN ('direct', 'bot')
                  AND deleted_at IS NOT NULL ORDER BY platform_chat_id <> %s, id""", (platform, cid, cid))]
         conn.execute("DELETE FROM chats WHERE id = ANY(%s)", (stubs[1:],))
+        if stubs:  # one from the first time, where an import brought them back without the key (id_key.give_up)
+            conn.execute("DELETE FROM chats WHERE platform = %s AND platform_chat_id = %s", (platform, key))
         # One you had deleted before can't be included again either now
         conn.execute("UPDATE chats SET platform_chat_id = %s, skipped_reason = 'forgotten' WHERE id = ANY(%s)", (key, stubs[:1]))
         if platform != "telegram":
@@ -335,6 +337,8 @@ def forget(conn, pid: int) -> dict:
     for hid, platform, uid in conn.execute(
             "SELECT id, platform, platform_user_id FROM handles WHERE person_id = %s", (pid,)).fetchall():
         if not uid.startswith(PREFIX):
+            # Forgotten a second time: one hash is enough, as for the chat (hash_chat_ids)
+            conn.execute("DELETE FROM handles WHERE platform = %s AND platform_user_id = %s", (platform, suppression_key(platform, uid)))
             conn.execute(
                 "UPDATE handles SET platform_user_id = %s, username = NULL, phone_hash = NULL, yours = NULL WHERE id = %s",
                 (suppression_key(platform, uid), hid))
