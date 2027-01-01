@@ -202,6 +202,17 @@ def _short_name_fits(text: str, s: int, e: int) -> bool:
     return not beside or (e - s > 1 and not text[s:e].islower())
 
 
+def _number_fits(text: str, s: int, e: int) -> bool:
+    """Whether a contact's name with a number beside a low line ("Team_2") is one there. Where the text has another sign between
+    them, the number is a word of its own, which a digit beside it makes longer: in "Team_20", but not in "team 20" (#656).
+    There the contact is found by "Team" alone, which it isn't after an @. Not for a name such as "Chan_2", whose word is found alone
+    only with a capital."""
+    found = text[s:e].replace(HIDDEN, "")
+    longer = (re.match(r"\d", text[e:e + 1]) and re.search(r"(?<!\w)\d+$", found)
+              or s and re.match(r"\d", text[s - 1]) and re.match(r"\d+(?!\w)", found))
+    return not longer or (s > 0 and text[s - 1] == "@")
+
+
 # What can be written between the words of a name: the one list of signs, for every place that reads names or texts (#651). Each
 # is read as the first of its row, and every character stays where it is.
 _SIGNS = {
@@ -1496,6 +1507,8 @@ class Anonymiser:
         no_words: set[str] = set()   # those of them in which a _ or a - is no space all the same
         by_capitals: set[tuple[str, str, str, str]] = set()  # words such as "Do A", found only as _capital_fits says
         numbers: set[tuple[str, str, bool]] = set()  # _numbers_beside
+        number_apart: set[str] = set()  # those with a _ before or after a number, that are found without it in any case as well
+        as_called: set[str] = set()  # nicknames, and what you typed as yours: matched whole
         made_up: set[tuple[str, str]] = set()  # (a form that no name is stored with, its stand-in)
         rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
         handles = self.conn.execute(
@@ -1526,6 +1539,8 @@ class Anonymiser:
                 if parted != spaced:
                     at_dots = _parts_at_dots(parted)
                     more, surnames_too = more | at_dots[0], surnames_too | at_dots[1]
+                if (alone := re.sub(r"^\d+ | \d+$", "", spaced.strip())) != spaced.strip() and alone in more and _says_who(alone):
+                    number_apart.add(name.strip())
                 surnames |= surnames_too
                 as_one = {f for f in more - forms if not _says_who(f) and _BETWEEN_WORDS.search(f) and " " not in f}
                 only_words |= as_one
@@ -1565,6 +1580,7 @@ class Anonymiser:
             nicknames = {as_stored(composed(n)) for n in nicks or [] if n and not n.lower().startswith("unknown ")} - {""}
             entries += [(n, tok) for n in nicknames]
             names_too.update(nicknames)
+            as_called.update(nicknames)
         # Both names of someone who was merged are theirs, and so are the parts of both. After everyone's names of today, so that one
         # somebody else has stays theirs
         for pid, name in people_merge.other_names(self.conn):
@@ -1573,6 +1589,7 @@ class Anonymiser:
         mine = [n for n in (as_stored(composed(n or "")).strip() for n in self.c.get("me.names") or []) if n]
         entries += [(n, SELF_TOKEN) for n in mine]
         names_too.update(mine)
+        as_called.update(mine)
         # A contact whose chat you keep out has no person, and other people's messages can name them all the same (#583)
         for chat_id, title in unlinked_titles(self.conn):
             add(title, self.token_for("person", f"{CHAT_TITLE}{chat_id}", "known"))
@@ -1659,6 +1676,7 @@ class Anonymiser:
         self._joined = {v for v in no_spaces - with_spaces - names_too
                         if any(re.search("[ \n]", run) is None for run in _BETWEEN_WORDS.findall(v))}
         self._as_one = (usernames | ordinary - self._joined) - names_too - {v for v, *_x in saved if v not in ordinary} | no_words
+        self._number_apart = {n for n in number_apart if n.lower() not in {w.lower() for w in usernames | as_called}}
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
         entries = [(f, tok, "known", "person") for f, tok in entries] + saved
         entries.sort(key=lambda e: -len(e[0]))
@@ -1689,6 +1707,8 @@ class Anonymiser:
         if surface in self._joined:
             fits = finder.fits
             return replace(finder, fits=lambda text, s, e: _is_joined(text, s, e) and (fits is None or fits(text, s, e)))
+        if surface in self._number_apart and finder.fits is None:
+            return replace(finder, fits=_number_fits)
         return finder
 
     def _capital_finders(self) -> list[tuple[NameFinder, str, str, str]]:

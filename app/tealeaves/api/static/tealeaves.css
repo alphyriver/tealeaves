@@ -105,6 +105,7 @@ td.acts button.link { white-space: nowrap; }
 th[scope=row] { vertical-align: middle; border-bottom-color: var(--vein); }
 pre { white-space: pre-wrap; background: var(--paper-deep); padding: 0.9rem 1rem; border-radius: 4px; max-height: 480px; overflow: auto; font-size: 0.85rem; }
 pre code { padding: 0; }  /* the box is the pre's, and padding here moves only the first line */
+mark { background: var(--mark); color: inherit; border-radius: 2px; }
 mark.tok { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 0.15em; }
 
 /* Controls. One kind of button; the primary action is filled sencha; one that deletes or cuts off is outlined in plum
@@ -424,6 +425,18 @@ p.aside { margin: 0.5rem 0 0; }
 .find { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin: 2rem 0 0.5rem; }
 .find .labelled { display: inline-flex; gap: 0.5rem; align-items: center; max-width: 100%; }  /* a label never parts from its field */
 .find .labelled select, .find .labelled input { min-width: 0; }
+.searchbox { margin: 0 0 1.5rem; max-width: var(--measure); }
+.searchbox > label { flex-basis: 100%; font-size: 0.95rem; }
+.searchbox input[type=search] { flex: 1 1 16rem; min-width: 0; }
+.searchbox .labelled select { max-width: 16rem; }
+/* What a search found (#295): conversations, each with the messages that match. */
+.found { list-style: none; margin: 0 0 1.5rem; padding: 0; max-width: 56rem; }
+.found > li { padding: 0.9rem 0; }
+.found h3 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1rem; margin: 0 0 0.4rem; overflow-wrap: anywhere; }
+.found .when { font: 0.9rem var(--sans); color: var(--ink-soft); }
+.found .transcript { margin: 0 0 0.25rem; }
+.found .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.25rem; margin: 0; }
+.nothing, .only-some { margin: 0.5rem 0; font: 1.05rem/1.5 var(--serif); }
 .bulk { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
 
 .undo { border-left-color: var(--sencha); }
@@ -977,7 +990,8 @@ body.signed-out main, body.signed-out .menu ol { filter: grayscale(0.75); }  /* 
 
 /* A user (#190) reads and changes nothing but how many rows their own lists show (#600): the server refuses every other change
    (signin.USER_POSTS), and its controls aren't shown. */
-body.read-only main form[method="post"]:not([action="/rows"]), body.read-only main [hx-post] { display: none; }
+body.read-only main form[method="post"]:not([action="/rows"]):not([action="/search"]), body.read-only main [hx-post],
+body.read-only main a.button-link[href^="/settings"] { display: none; }
 .set .how code { overflow-wrap: anywhere; }
 
 /* Tags: a word saying how a line was made (Overview, #222) or how far a metric is checked (Checks, #228). Outlined,

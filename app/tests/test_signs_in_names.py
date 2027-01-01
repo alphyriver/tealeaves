@@ -1,6 +1,7 @@
 """Between the words of a name any signs are read as any others, on every way out, and what comes with that (#651, #652).
 Made-up names only, each known to one check alone. Needs DATABASE_URL (see conftest.py)."""
 import os
+import re
 import sys
 import time
 import unicodedata
@@ -116,6 +117,58 @@ def test_a_find_that_is_written_like_a_stand_in(conn, nobody):
     assert not a.known_left(text) and a.clean_text(text, False)[0] == text
     cleaned = a.clean_text("Person_1, PERSON_1 and Person_12", False)[0]
     assert cleaned.endswith(" and Person_12") and a.detokenise(cleaned) == "Person_1, Person_1 and Person_12"
+
+
+@pytest.mark.parametrize("name,text,out", [
+    ("Team_2", "team 20 people", "{} 20 people"), ("Team_2", "Team 2024", "{} 2024"), ("Team_2", "Team-20", "{}-20"), ("Team_2", "a team\n20 in all", "a {}\n20 in all"),
+    ("2_Teams", "12 teams", "12 {}"), ("2_Teams", "in 2012-Teams", "in 2012-{}"),
+    ("Team_2", "Team_2, team 2 and TEAM-2", "{0}, {0} and {0}"), ("Team_2", "team\u200b2", "{}"), ("Team_2", "Team_20", "{} 0"), ("Team_2", "team_2024", "{} 024"),
+    ("2_Teams", "2 teams, 12_teams", "{0}, 1 {0}"), ("Team_2_Vex", "team 2 vex3", "{} 3"),
+    ("Team 2", "team 20, team 2", "{0} 20, {0}"), ("Team_2", "Team_\u200b20", "{} 0"),
+])
+def test_a_number_after_a_low_line(conn, nobody, name, text, out):
+    """With another sign before it, a longer number is another one, and isn't taken apart (#656). The word alone is the
+    contact's all the same."""
+    pid = _person(conn, name)
+    a = nobody()
+    assert a.clean_text(text, False)[0] == out.format(a.person_token(pid))
+
+
+@pytest.mark.parametrize("name,text", [
+    ("Chan_2", "chan 20 people come"), ("Chan_2", "Chan 20"), ("Chan_2", "chan-20 wrote"), ("Will_2", "will 20 of us come"), ("2_June", "on 12 june"),
+    ("Chan_2", "ask chan\u200b20")])
+def test_a_longer_number_after_a_name_that_is_an_ordinary_word(conn, nobody, name, text):
+    """Such a word is the contact's only with a capital, so the whole of it is found as before."""
+    pid = _person(conn, name)
+    a = nobody()
+    cleaned = a.clean_text(text, False)[0]
+    assert a.person_token(pid) in cleaned and "[NAME]" not in cleaned and not name_left(cleaned, [name])
+
+
+@pytest.mark.parametrize("text", ["vexorra-20 wrote", "@vexorra-20", "Vexorra 20"])
+@pytest.mark.parametrize("as_well", ["username", "nickname", "yours"])
+def test_a_longer_number_where_the_username_or_the_nickname_is_the_same(conn, nobody, text, as_well):
+    pid = _person(conn, "Vexorra_2", **({"username": "vexorra_2"} if as_well == "username" else {}))
+    if as_well == "nickname":
+        conn.execute("UPDATE persons SET nicknames = '{vexorra_2}' WHERE id = %s", (pid,))
+    a = nobody()
+    if as_well == "yours":
+        a.c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"me": {"names": ["vexorra_2"]}}))
+    assert re.fullmatch(r"@?\S+ 0( wrote)?", a.clean_text(text, False)[0])
+
+
+@pytest.mark.parametrize("text,out", [
+    ("vexorra-20", "{} 0"), ("@vexorra-20", "{} 0"), ("zorblie 20 now", "{} 0 now"), ("@pellix 20", "@{} 0"),
+])
+def test_a_longer_number_where_the_word_alone_isnt_known(conn, nobody, text, out):
+    """A username, a saved find, and a name after an @: the whole of it is found as before, or nothing of it would be."""
+    _person(conn, "Ana", username="vexorra_2")
+    _person(conn, "Pellix_2")
+    a = nobody()
+    a.token_for("person", "Zorblie_2", "presidio")
+    a._names = None
+    cleaned = a.clean_text(text, False)[0]
+    assert cleaned == out.format(an.TOKEN_RE.search(cleaned).group(0))
 
 
 def test_a_contact_written_like_the_placeholder_holds_nothing_back():

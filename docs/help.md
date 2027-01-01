@@ -47,8 +47,7 @@ See [what the page needs](using/person.md#what-it-needs).
 **How right are the readings?** They are a model's opinion of how someone writes to you, and they can be wrong. The tag beside a
 heading says how each part was made. See [how far to trust it](using/person.md#how-far-to-trust-it).
 
-**Can I search my messages for a word?** Not yet. You can find people and chats by name, and conversations by what they were about.
-See [Search](using/search.md).
+**Can I search my messages for a word?** Yes, on the **Search** page, without a model. See [Search](using/search.md).
 
 **Does it remind me of a follow-up?** Not yet. You see follow-ups when you open the app.
 See [Overview and follow-ups](using/overview-and-follow-ups.md).

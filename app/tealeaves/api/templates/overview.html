@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_runs.html" import tagged, titled %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% from "_conversation.html" import read_it %}{% from "_coverage.html" import summary_read %}{% from "_demo.html" import example %}{% block title %}Overview{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_runs.html" import tagged, titled %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% from "_conversation.html" import read_it %}{% from "_coverage.html" import summary_read %}{% from "_demo.html" import example %}{% from "_search.html" import box with context %}{% block title %}Overview{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok" role="status">{{msg}}</p>{% endif %}
 {% if not o.messages %}
 <div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
@@ -9,6 +9,7 @@ Telegram, or by uploading an export of one chat.</p>
 </div>
 {% else %}
 <p class="lede" data-key="lede">Your follow-ups, what you last talked about, and what changed {% if o.first %}in the last 7 days{% else %}since you last looked, on {{ o.since.strftime('%A %-d %B') }}{% endif %}.</p>
+{{ box('Search your messages') }}
 {% endif %}
 {{ problems(paused) }}
 
@@ -30,7 +31,7 @@ Telegram, or by uploading an export of one chat.</p>
 <p class="key">{{ st.done }} of {{ st.steps|length }} steps done. A step is ticked once it has happened.</p>
 <ol>
 {% for s in st.steps %}<li class="{{ 'done' if s.done else s.state }}"><p class="name">{{ s.name }} <span class="tag{{ ' failed' if s.state == 'failed' }}">{{ 'Done' if s.done else s.word }}</span></p>
-<p>{{ s.text }}{% if s.href %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}{% if s.key == 'summary' and s.done %} <a href="/people/{{ st.first }}">Read the first one</a>{% endif %}</p></li>
+<p>{{ s.text }}{% if s.href and may_open(request, s.href) %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}{% if s.key == 'summary' and s.done %} <a href="/people/{{ st.first }}">Read the first one</a>{% endif %}</p></li>
 {% endfor %}</ol>
 <form method="post" action="/setup/close" data-once><button>Close this list</button></form>
 </section>

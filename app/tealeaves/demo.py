@@ -18,7 +18,7 @@ from pathlib import Path
 from psycopg import sql
 
 from . import config as cfg
-from . import db, demo_conversations, follow_ups, runs, schedules, synth
+from . import db, demo_conversations, follow_ups, runs, schedules, search_index, synth
 from .analysis.sessions import build_sessions
 from .analysis.stats import STATS_VERSION, rebuild_rollups
 from .importers import telegram_desktop
@@ -509,6 +509,7 @@ def seed(today: date | None = None) -> dict:
         analysis_log.add(conn, "Do the people the reviewing model rates as warmer also get longer replies from you?",
                          "A weak link at most, a rank correlation under 0.3: reply length follows the topic more "
                          "than the person.")
+        search_index.build(conn)  # no worker runs in the demo (#295). Last, as a message that is edited leaves the index
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],
