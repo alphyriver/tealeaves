@@ -357,6 +357,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     def still() -> None:
         _may_leave(conn, clean, on)
         conn.commit()  # nothing stays open while the model reads
+    still()  # the log and the locks can have been waited for
     try:
         answer = llm.complete_json(job_type, messages, schema, route="outside", gate=Gate(still))
     except (LLMError, GateShut):

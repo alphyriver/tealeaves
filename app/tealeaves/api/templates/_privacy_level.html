@@ -4,6 +4,6 @@
 <form class="inline" method="post" action="/settings/privacy-level/{{ l.way }}/careful"><input type="hidden" name="page" value="{{ page }}"><button{{ ' class="primary"'|safe if primary }}{{ off('level', 'demo-level-' ~ l.way) }} aria-label="Back to Careful for {{ l.to }}">Back to Careful</button></form>{{ why('level', 'demo-level-' ~ l.way) }}
 {%- endmacro %}
 {% macro raised(levels, page, can_edit=true) -%}
-{% for l in levels %}{% call notice(l.name ~ " is on for " ~ l.to ~ ".", "Text leaves also when the checks catch too few names, or weren't tested on your chats." ~ (" It is set by " ~ l.line ~ " in .env: take the line out and run docker compose up -d to go back to Careful." if l.line), '', 'level-' ~ l.way) %}{% if can_edit and not l.line %}{{ back(l, page) }}{% endif %}{% endcall %}
+{% for l in levels %}{% call notice(l.name ~ " is on for " ~ l.to ~ ".", "Text leaves also when the checks catch too few names, or weren't tested on your chats." ~ (" It is set by " ~ l.line ~ " in .env: set it to careful there and run docker compose up -d to go back to Careful." if l.line), '', 'level-' ~ l.way) %}{% if can_edit and not l.line %}{{ back(l, page) }}{% endif %}{% endcall %}
 {% endfor %}
 {%- endmacro %}

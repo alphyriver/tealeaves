@@ -3,13 +3,13 @@
 {% block body %}
 {% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
 <p class="lede">{{ on }} is on now.{% if careful %} Text goes to {{ to }} only while every <a href="/requests/checks">privacy check</a> passes.{% endif %}</p>
-{% if line %}<p class="prose">It is set by <code>{{ line }}</code> in <code>.env</code>, so it can't be changed here. To change it, correct that line or take it out, and run <code>docker compose up -d</code>.</p>{% endif %}
+{% if line %}<p class="prose">It is set by <code>{{ line }}</code> in <code>.env</code>, so it can't be changed here. {% if careful %}To change it, correct that line or take it out{% else %}To go back to Careful, set it to <code>careful</code> there{% endif %}, and run <code>docker compose up -d</code>.</p>{% endif %}
 {% if careful and not line %}
 <h2>My own decision</h2>
 <ul class="prose" data-key="changes">
-<li>Names and numbers still become stand-ins.</li>
+<li>The names and numbers that are found still become stand-ins.</li>
 <li>Text leaves also when the checks catch too few names, or weren't tested on your chats.</li>
-<li>A check that is on still has to work.{% if off %} Off now, and not asked for: {{ off|join(', ') }}.{% endif %}</li>
+<li>A check that is on still has to work.{% if off %} Off now, and not asked for: {{ off|join(', ') }}.{% endif %} One that you switch off later isn't asked for any more.</li>
 {% if way == 'apps' %}<li>It holds for every app you connect, and for <a href="/settings/sharing#reviewer-checks">checks by the reviewing model</a>.</li>{% endif %}
 </ul>
 <p class="prose" data-key="caught">{% if caught %}On {{ caught.on }} the checks caught {{ '{:,}'.format(caught.names) }} of {{ '{:,}'.format(caught.of) }} names on your own chats{% if caught.why %}. That figure doesn't count now: {{ caught.why }}{% elif caught.one_in %}, so about 1 in {{ '{:,}'.format(caught.one_in) }} can slip through{% endif %}.{% if tested_with %} That was with {{ tested_with|join(' and ') }} on.{% endif %}

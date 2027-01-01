@@ -48,20 +48,22 @@ before anything goes, tealeaves looks again whether someone in it was forgotten 
 Settings, Sharing has a second privacy level, one for the outside model and one for all connected apps together. On **My own
 decision**:
 
-- Names and numbers still become stand-ins, by the same checks.
+- The names and numbers that the same checks find still become stand-ins.
 - Text also goes while too few names were caught on your chats, while that figure is old, or while there is none.
 - A check that is on still has to work. One that you switched off isn't asked for, so fewer names are found.
 - What holds on every level stays: nobody you forgot or kept out is sent, the first request of each kind asks, and the monthly budget
     and the list of what was sent go on.
 
-A missed name that has left can't be taken back, so raising a level asks for your password. With single sign-on you sign in there
-again, which counts for 10 minutes from then. A provider that doesn't say when you signed in can't be used for it: take the built-in
-admin, or the line below. While a level is raised, Settings, Requests and Status say so at the top, with a button back to
-Careful. That holds from the next request on, also for a job that is running. A text that was made ready before is made again.
+A missed name that has left can't be taken back, so raising a level asks for your password, and so does switching a check off while
+a level is raised. With single sign-on you sign in there again, which counts for 10 minutes from then. A provider that doesn't say
+when you signed in can't be used for it: take the built-in admin, or the line below. While a level is raised, Settings, Requests and
+Status say so at the top, with a button back to Careful. That holds from the next request on, also for a job that is running. A text
+that was made ready before is made again.
 
 An approval for 30 days counts on the level that the request was made on.
 
-Whoever runs the server can set a level in `.env`, which then can't be changed on the page:
+Whoever runs the server can set a level in `.env`, which then can't be changed on the page. To go back, set it to
+`careful` there:
 
 ```
 TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL=own_decision

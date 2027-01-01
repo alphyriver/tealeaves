@@ -14,7 +14,7 @@ from ...analysis import tiny
 from ...metrics import push
 from ...privacy import gate, level, outbound, own_names
 from .. import demo_off, guard, settings_page, signin
-from . import not_me as not_me_page
+from . import not_me as not_me_page, privacy_level
 from .shared import _go, render
 from .status import _day_and_time
 
@@ -226,6 +226,8 @@ async def save_settings(request: Request, section: str):
         rewrites = [k for k in settings_page.CONFIRM if k in changes]
         if rewrites and form.get("confirmed") != "1":
             return _settings_confirm(request, conn, c, sec, form, changes, rewrites)
+        if (off := privacy_level.drops(c, changes)) and (ask := privacy_level.proof(request, conn, c, sec, form, off, request.url.path)):
+            return ask
         for key, val in changes.items():
             cfg.set_ui_setting(conn, key, val)
         msg = "Saved." + _after_settings(conn, section, changes) if changes else "Nothing changed."
@@ -326,6 +328,8 @@ async def reset_settings(request: Request, section: str, key: str = ""):
         # the answer says which names it showed, so one added since is asked about too
         if (gone := settings_page.names_gone(c, changes)) and not set(gone) <= set(form.getlist("cleared")):
             return _names_confirm(request, conn, c, sec, changes, gone)
+        if (off := privacy_level.drops(c, changes)) and (ask := privacy_level.proof(request, conn, c, sec, form, off, request.url.path)):
+            return ask
         conn.execute("DELETE FROM settings WHERE key = ANY(%s) AND source = 'ui'", (list(changes),))
         cfg.sync_yaml_to_settings(conn)
         notes = _after_settings(conn, section, changes) if changes else ""
