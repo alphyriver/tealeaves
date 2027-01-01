@@ -638,7 +638,7 @@ def _rest_of_words(text: str, spans: list[tuple], loc: Locale) -> list[tuple]:
     what is left of it, is an ordinary word."""
     if not _HIDDEN_BETWEEN.search(text):
         return []
-    stand_ins = [m.span() for m in TOKEN_RE.finditer(text)]
+    stand_ins = Places(m.span() for m in TOKEN_RE.finditer(text))
     out = []
     for s, e, kind, *_rest in spans:
         if kind not in _NAME_KINDS:
@@ -653,7 +653,7 @@ def _rest_of_words(text: str, spans: list[tuple], loc: Locale) -> list[tuple]:
             while b < f and text[f - 1] in _NOT_SHOWN:
                 f -= 1
             if b < f and _may_be_a_name(_shown(text[b:f]).lower(), loc) and not _WORD_CHAR.match(text, end) \
-                    and not (start and _WORD_CHAR.match(text, start - 1)) and not any(b < pe and f > ps for ps, pe in stand_ins):
+                    and not (start and _WORD_CHAR.match(text, start - 1)) and not stand_ins.over(b, f):
                 out.append((b, f, "name", "[NAME]", "caps"))
     return out
 
@@ -714,8 +714,8 @@ LINE_HEADER_RE = re.compile(r"^(?:#\d+ )?\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) (?:Mo
                             re.MULTILINE)
 # What comes before the first word of a line or a sentence: nothing but signs, a reference ("[S3]", "S3 (with Self):"), or the app's
 # header and speaker; or the end of the sentence before, which the dot of a title isn't.
-_STARTS_RE = re.compile(r"(?:^(?:\W*S\d+\b(?: \([^)]*\):)?)?|" + LINE_HEADER_RE.pattern + r" [^:]+:|(?<!\bmr)(?<!\bms)(?<!\bdr)(?<!\bst)(?<!\bmrs)"
-                        r"(?<!\bprof)[.!?\u2026\u3002\uff01\uff1f])\W*$", re.IGNORECASE)
+_LINE_STARTS_RE = re.compile(r"\W*(S\d+)( \([^)]*\):)?|" + LINE_HEADER_RE.pattern + r" [^:]+(:)", re.IGNORECASE | re.MULTILINE)
+_SENTENCE_ENDS_RE = re.compile(r"(?<!\bmr)(?<!\bms)(?<!\bdr)(?<!\bst)(?<!\bmrs)(?<!\bprof)[.!?\u2026\u3002\uff01\uff1f]", re.IGNORECASE)
 
 
 def no_headers(text: str) -> str:
@@ -766,9 +766,35 @@ def _around_structure(text: str, s: int, e: int, protected: list[tuple[int, int]
     return out
 
 
+class SentenceStarts:
+    """Whether a word of text is the first of its line or sentence, where any word has a capital. Each line is read once,
+    however many of its words are asked about."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.lines = [0, *(m.end() for m in re.finditer("\n", text))]
+        self.after: dict[int, list[int]] = {}  # for a line: where its first word can start, but for the signs before that
+
+    def at(self, s: int) -> bool:
+        line = self.lines[bisect_right(self.lines, s) - 1]
+        signs = s  # where the signs before the word start
+        while signs > line and not (self.text[signs - 1].isalnum() or self.text[signs - 1] == "_"):
+            signs -= 1
+        if signs == line or _SENTENCE_ENDS_RE.search(self.text, signs, s):
+            return True
+        if line not in self.after:
+            m = _LINE_STARTS_RE.match(self.text, line, self._end(line))
+            self.after[line] = [m.end(n) for n in (1, 2, 3) if m.group(n)] if m else []
+        return any(signs <= x <= s for x in self.after[line])
+
+    def _end(self, line: int) -> int:
+        at = bisect_right(self.lines, line)
+        return self.lines[at] - 1 if at < len(self.lines) else len(self.text)
+
+
 def starts_sentence(text: str, s: int) -> bool:
-    """Whether the word at s is the first of its line or sentence, where any word has a capital."""
-    return _STARTS_RE.search(text[text.rfind("\n", 0, s) + 1:s]) is not None
+    """Whether the word at s is the first of its line or sentence."""
+    return SentenceStarts(text).at(s)
 
 
 def structure_kept(raw: str, clean: str) -> bool:
@@ -808,8 +834,51 @@ def _any_stand_in(surface: str, spread: bool = False) -> str:
     return "".join([*out, _written_with_signs(surface[pos:], spread)])
 
 
-def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
-    return any(ps <= s and e <= pe for ps, pe in spans)
+class Places:
+    """The places of spans (start, end, ...) in a text, sorted, so that a find isn't compared with each of them in a long
+    text."""
+
+    def __init__(self, spans):
+        self.spans = sorted({(x[0], x[1]) for x in spans})
+        self.starts = [s for s, _e in self.spans]
+        self.ends = sorted(e for _s, e in self.spans)
+        self.furthest = list(itertools.accumulate((e for _s, e in self.spans), max))  # where any up to each one ends
+
+    def over(self, s: int, e: int) -> bool:
+        """Whether one of them has a part of text[s:e]."""
+        n = bisect_left(self.starts, e)
+        return n > 0 and self.furthest[n - 1] > s
+
+    def around(self, s: int, e: int) -> bool:
+        """Whether one of them has all of text[s:e]."""
+        n = bisect_right(self.starts, s)
+        return n > 0 and self.furthest[n - 1] >= e
+
+    def another_over(self, s: int, e: int) -> bool:
+        """over(), by another one than text[s:e] itself."""
+        n = bisect_left(self.spans, (s, e))
+        if self.spans[n:n + 1] != [(s, e)]:
+            return self.over(s, e)
+        return (n > 0 and self.furthest[n - 1] > s) or bisect_left(self.starts, e) > n + 1
+
+    def another_around(self, s: int, e: int) -> bool:
+        """around(), by another one than text[s:e], which is one of them."""
+        n = bisect_left(self.spans, (s, e))
+        return (n > 0 and self.furthest[n - 1] >= e) or self.starts[n + 1:n + 2] == [s]
+
+    def part_of(self, s: int, e: int) -> bool:
+        """Whether one of them has a part of text[s:e] and not all of it: it starts or ends inside."""
+        return (bisect_left(self.starts, e) > bisect_right(self.starts, s)
+                or bisect_left(self.ends, e) > bisect_right(self.ends, s))
+
+    def within(self, s: int, e: int) -> list[tuple[int, int]]:
+        """Those that text[s:e] has all of."""
+        return [x for x in self.spans[bisect_left(self.starts, s):bisect_left(self.starts, e)] if x[1] <= e]
+
+
+def _those_over(found: list[re.Match], s: int, e: int) -> list[re.Match]:
+    """Those of found, the matches of one pattern in the order of the text, that have a part of text[s:e]."""
+    return found[bisect_right(found, s, key=re.Match.end):bisect_left(found, e, key=re.Match.start)]
 
 
 # For the patterns: every sign of _SIGNS as the first of its row, and the wide forms of ASCII characters and the like as those
@@ -1093,8 +1162,8 @@ def _around_stand_ins(text: str, s: int, e: int, stand_ins: list[re.Match], head
     """The stand-ins in text[s:e], each as a span that puts itself back, for a find that takes in more than those: they stay,
     and the rest of the find is replaced as what is left over (#489). Empty when nothing is left, or when it reaches into
     one of the app's line headers."""
-    inside = [m for m in stand_ins if m.start() < e and m.end() > s]
-    if any(m.start() < e and m.end() > s for m in headers) or any(m.start() <= s and e <= m.end() for m in inside):
+    inside = _those_over(stand_ins, s, e)
+    if _those_over(headers, s, e) or any(m.start() <= s and e <= m.end() for m in inside):
         return []
     return [(*m.span(), "person", m.group(0), "known") for m in inside]
 
@@ -1109,7 +1178,7 @@ def _beside_letters(text: str, s: int, e: int, source: str, stand_ins: list[re.M
     """The spans for a name in text[s:e] that takes in stand-ins written with no space beside other letters. It isn't saved:
     who it is can't be said."""
     if STRUCTURE_RE.search(text[s:e]) or not all(re.search(r"\w", text[m.start() - 1:m.start()] + text[m.end():m.end() + 1])
-                                                 for m in stand_ins if m.start() < e and m.end() > s):
+                                                 for m in _those_over(stand_ins, s, e)):
         return []
     around = _around_stand_ins(text, s, e, stand_ins, headers)
     return [*around, (s, e, "person", "[NAME]", source)] if around else []
@@ -1157,15 +1226,15 @@ def _caps_spans(text: str, loc: Locale, own: frozenset[str]) -> list[tuple]:
     word that is also a common name (COMMON_WORDS: Grace, Mark, Will) is replaced even so. A word with 's or 't
     goes by the word before the apostrophe, and the whole of it is replaced (#60). own: words of the app's own text in
     it, spelled as there, which stay."""
-    protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
-    guarded = [(m.start(), m.end()) for r in (loc.place_re, APP_RE) for m in r.finditer(text)]
+    protected = Places(m.span() for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text))
+    guarded = Places(m.span() for r in (loc.place_re, APP_RE) for m in r.finditer(text))
     spans = []
     for m in CAPS_RE.finditer(text):
         s, e = m.start(), m.end()
         word = m.group(1)
         if not word[0].isupper() or not any(ch.islower() for ch in word[1:]):
             continue  # lower case, all capitals or a script without case: left to the other passes
-        if word in own or any(s < pe and e > ps for ps, pe in protected) or _inside(s, e, guarded) \
+        if word in own or protected.over(s, e) or guarded.around(s, e) \
                 or not _may_be_a_name(word.lower(), loc):
             continue
         spans.append((s, e, "name", "[NAME]", "caps"))
@@ -1200,12 +1269,12 @@ def _run_on_spans(raw: str, text: str, loc: Locale) -> list[tuple]:
     if not words:
         return []
     stand_ins = [m.span() for m in TOKEN_RE.finditer(text)]
-    kept = stand_ins + [m.span() for r in (LINE_HEADER_RE, loc.place_re, APP_RE) for m in r.finditer(text)]
+    kept = Places(stand_ins + [m.span() for r in (LINE_HEADER_RE, loc.place_re, APP_RE) for m in r.finditer(text)])
     starts, ends = {s for s, _e in stand_ins}, {e for _s, e in stand_ins}
     spans = []
     for m in _ONE_KIND_RE.finditer(text):
         s, e = m.span()
-        if m.group(0).lower() not in words or any(s < ke and e > ks for ks, ke in kept):
+        if m.group(0).lower() not in words or kept.over(s, e):
             continue
         if s and s not in ends and re.match(r"[\d_@#/]", text[s - 1]):
             continue  # "3pm"
@@ -1214,9 +1283,94 @@ def _run_on_spans(raw: str, text: str, loc: Locale) -> list[tuple]:
     return spans
 
 
-def _again_re(words) -> re.Pattern:
-    """Any of these words, written in any case."""
-    return re.compile(whole_words(words, not_after="@#/", digits=False), re.IGNORECASE)
+class _AnyCase(dict):
+    """For str.translate: each letter as one that stands for all that a pattern in any case takes for the same."""
+
+    def __missing__(self, code: int) -> str:
+        ch = chr(code)
+        one = next((x for x in (ch.casefold(), ch.lower()) if len(x) == 1), ch)
+        self[code] = one
+        return one
+
+
+_ANY_CASE = _AnyCase({0x130: "i", 0x131: "i", 0x1fd3: "\u0390", 0x1fe3: "\u03b0", 0xfb05: "\ufb06"})
+
+
+class _Words:
+    """Words as _ANY_CASE has them, sorted, so that those that a text goes on with at some place are found by one search."""
+    START = 3  # characters that each word has at least
+
+    def __init__(self):
+        self.ends: dict[str, set[re.Pattern | None]] = {}  # for each word: what makes it longer, None for nothing
+
+    def add(self, word: str, longer: re.Pattern | None) -> None:
+        self.ends.setdefault(word.translate(_ANY_CASE), set()).add(longer)
+
+    def sort(self) -> None:
+        self.sorted = sorted(self.ends)
+        self.starts = {w[:self.START] for w in self.sorted}
+        self.longest = max(map(len, self.sorted))
+        self.lengths: list[tuple[int, ...]] = []  # for each word: of those that it starts with, and its own
+        open_words: list[str] = []
+        for w in self.sorted:
+            while open_words and not w.startswith(open_words[-1]):
+                open_words.pop()
+            open_words.append(w)
+            self.lengths.append(tuple(map(len, open_words)))
+
+    def at(self, read: str, s: int) -> list[int]:
+        """The lengths of the words that read has at s, the longest first. All of them start the last word that isn't sorted
+        after what read has there."""
+        here = read[s:s + self.longest]
+        n = bisect_right(self.sorted, here) - 1
+        if n < 0:
+            return []
+        word = self.sorted[n]
+        same = len(word) if here.startswith(word) else bisect_left(range(len(word)), True, key=lambda k: word[:k + 1] != here[:k + 1])
+        return [*reversed(self.lengths[n][:bisect_right(self.lengths[n], same)])]
+
+
+class WordsAgain:
+    """Any of these words, of three or more characters each, written in any case: what the pattern
+    whole_words(words, not_after="@#/", digits=False) finds. A long text with thousands of them isn't compared with each one at
+    each place. What makes a word longer goes by its own first and last letter, as another one of the text can stand for it."""
+
+    def __init__(self, words):
+        groups: dict[re.Pattern | None, _Words] = {None: _Words()}  # by what makes them longer before them
+        for w in sorted(words, key=len, reverse=True):
+            before, after = (None, None) if UNSPACED.search(w) else (_longer_re(w[0], True), _longer_re(w[-1], False))
+            groups.setdefault(before, _Words()).add(w, after)
+        self.groups = [(before, group) for before, group in groups.items() if group.ends]
+        for _before, group in self.groups:
+            group.sort()
+
+    def find(self, text: str) -> list[tuple[int, int]]:
+        read, out, at = text.translate(_ANY_CASE), [], 0
+        while at <= len(read) - _Words.START:
+            end = self._end(text, read, at)
+            if end:
+                out.append((at, end))
+            at = end or at + 1
+        return out
+
+    def _end(self, text: str, read: str, s: int) -> int | None:
+        """Where the longest word ends that starts at s, if one does."""
+        start, ends = read[s:s + _Words.START], []
+        for before, group in self.groups:
+            if start not in group.starts or (before and s and (text[s - 1] in "@#/" or before.match(text, s - 1))):
+                continue
+            ends += next(([s + n] for n in group.at(read, s)
+                          if any(after is None or not after.match(text, s + n) for after in group.ends[read[s:s + n]])), [])
+        return max(ends, default=None)
+
+
+def _longer_re(ch: str, digits: bool) -> re.Pattern:
+    """What makes a word longer that starts or ends with ch."""
+    return _LONGER_RE[_LATIN_CHAR.match(ch) is not None, ch.isalnum(), digits]
+
+
+_LONGER_RE = {(_LATIN_CHAR.match(ch) is not None, ch.isalnum(), digits): re.compile(f"[{_longer(ch, digits)}]", re.IGNORECASE)
+              for ch in ("a", "_", "\u044f", "\u0301") for digits in (True, False)}
 
 
 _FROM_CONFIG = object()
@@ -1297,6 +1451,17 @@ def _numbers_beside(name: str, surnames: set[str]) -> set[tuple[str, str, bool]]
     parts = name.split()
     return {(w, n, after) for a, b in zip(parts, parts[1:]) for w, n, after in ((a, b, True), (b, a, False))
             if w in surnames and re.fullmatch("[0-9]+", n) and not _a_word(w.lower())}
+
+
+_BESIDE_A_DASH = re.compile(rf"(?<!\S)(\S*[^\d{_ANY}])([{_ANY}]+)([0-9]+)(?!\w)|(?<!\w)([0-9]+)([{_ANY}]+)([^\W\d_]\S*)")
+
+
+def _numbers_at_dashes(name: str) -> set[tuple[str, str, bool]]:
+    """_numbers_beside for the words of a name with a dash between them and a number, as in "Tan-2": those that would be found
+    alone with a space there, but for everyday and chat words."""
+    found = {(m[1], m[3], True) if m[1] else (m[6], m[4], False) for m in _BESIDE_A_DASH.finditer(name) if "-" in (m[2] or m[5])}
+    return {(w, n, after) for w, n, after in found if unicodedata.category(w[-1])[0] in "LM" and not _reads_as_text(w)
+            and any(w in forms for forms in _name_parts(f"{w} {n}"))}
 
 
 def _starts_with_capital(text: str, s: int, e: int) -> bool:
@@ -1506,7 +1671,7 @@ class Anonymiser:
         names_too: set[str] = set()  # the names in entries that aren't usernames
         no_words: set[str] = set()   # those of them in which a _ or a - is no space all the same
         by_capitals: set[tuple[str, str, str, str]] = set()  # words such as "Do A", found only as _capital_fits says
-        numbers: set[tuple[str, str, bool]] = set()  # _numbers_beside
+        numbers: set[tuple[str, str, bool]] = set()  # _numbers_beside, _numbers_at_dashes
         number_apart: set[str] = set()  # those with a _ before or after a number, that are found without it in any case as well
         as_called: set[str] = set()  # nicknames, and what you typed as yours: matched whole
         made_up: set[tuple[str, str]] = set()  # (a form that no name is stored with, its stand-in)
@@ -1559,7 +1724,7 @@ class Anonymiser:
             by_capitals.update((words, tok, "known", "person") for f in only_words if any(ch.isalpha() for ch in f)
                                for words in _with_capitals(f))
             exact.update(surnames)
-            numbers.update(_numbers_beside(name, surnames))
+            numbers.update(_numbers_beside(name, surnames) | _numbers_at_dashes(name))
             if stored != name:  # "Lệ" has four characters with its accents apart: enough to be matched in any case
                 longer = {composed(f) for f in _name_parts(stored)[0]} - forms
                 # Two letters of Hangul or kana are too much of a piece of other words for that: only in a text like it.
@@ -1753,8 +1918,8 @@ class Anonymiser:
             return [self.owner_as_self(v) for v in written]
         if not isinstance(written, str) or not _CALLED_ME.search(text := composed(written)):
             return written
-        names = [x[:2] for x in self._known_spans(text) if x[1] - x[0] > len(NO_NAME)]
-        return _CALLED_ME.sub(lambda m: m.group(0) if _inside(*m.span(), names) else SELF_TOKEN, text)
+        names = Places(x for x in self._known_spans(text) if x[1] - x[0] > len(NO_NAME))
+        return _CALLED_ME.sub(lambda m: m.group(0) if names.around(*m.span()) else SELF_TOKEN, text)
 
     # ---------- pass 2: Presidio ----------
     def _presidio_engine(self):
@@ -1850,10 +2015,10 @@ class Anonymiser:
 
     def _known_in(self, text: str, accents_apart: bool = False) -> list[tuple[int, int, str, str, str]]:
         free = _free_in(text, [*self._stand_ins(text), *LINE_HEADER_RE.finditer(text)])
-        guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
+        guarded = Places(m.span() for r in (self.loc.place_re, APP_RE) for m in r.finditer(text))
         spans = [(m.start(), m.end(), kind, tok, src) for m, tok, src, kind in self._known_matches(text, accents_apart)
                  if free(*m.span())
-                 and not (src == "saved" and _inside(m.start(), m.end(), guarded))]
+                 and not (src == "saved" and guarded.around(*m.span()))]
         # _apply takes the first of spans in the same place: a known name before a saved find, and of two people whose names
         # differ only in the signs between their words, the one whose name is written so (#652)
         spans.sort(key=lambda x: (x[4] == "saved", (signs_read(composed(text[x[0]:x[1]])).lower(), x[3]) not in self._written))
@@ -1913,18 +2078,18 @@ class Anonymiser:
             for read, where in readings_of for m in self.loc.town_re.finditer(read)))
 
     def _in_parts(self, text: str, s: int, e: int, source: str, stand_ins: list[re.Match], headers: list[re.Match],
-                  guarded: list[tuple[int, int]], view: ApartView | None) -> list[tuple] | None:
+                  guarded: Places, view: ApartView | None) -> list[tuple] | None:
         """The spans for text[s:e], a find that takes in some of the text's structure (_around_structure), which is refused whole:
         the words on each side that aren't refused themselves. They aren't saved, as whose name each of them is can't be said
         (#651). None for any other find."""
         if spans := _beside_letters(text, s, e, source, stand_ins, headers):
             return spans
-        parts = _around_structure(text, s, e, [m.span() for m in stand_ins + headers])
+        parts = _around_structure(text, s, e, [m.span() for m in _those_over(stand_ins, s, e) + _those_over(headers, s, e)])
         return None if parts is None else [
             (start, stop, "name", "[NAME]", source) for b, end in parts
             if not _PLACEHOLDER.fullmatch(text, b, end) and not refused_find(text[b:end], self.loc)
-            and not _inside(b, end, guarded) and not _mid_word(text, b, end, view)
-            for start, stop in _left_over(text, b, end) if not _inside(start, stop, guarded)]  # the "and" of "and May" stays, and says that "May" is a name
+            and not guarded.around(b, end) and not _mid_word(text, b, end, view)
+            for start, stop in _left_over(text, b, end) if not guarded.around(start, stop)]  # the "and" of "and May" stays, and says that "May" is a name
 
     def _spans(self, text: str, view: ApartView | None = None) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved. view: text's, when its
@@ -1934,16 +2099,13 @@ class Anonymiser:
             spans += view.composed_spans(self._fixed_spans(view.text))
         # Stand-ins already in place, and the app's own line headers ("[Day 3 Sun 18:00]"): nothing replaces them.
         stand_ins, headers = list(TOKEN_RE.finditer(text)), list(LINE_HEADER_RE.finditer(text))
-        protected = [m.span() for m in stand_ins + headers]
+        free = _free_in(text, stand_ins + headers)
         # No saved, Presidio or sweep find counts wholly inside a town or country name (the last word of a two-word
         # town) or the app's own wording; one that reaches beyond it (a park named after the town) still counts (#51).
         # Contacts' names, usernames and nicknames are matched everywhere, inside a town name too: over-matching is the
         # safe side.
-        guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
-        guarded += [(s, e) for s, e, _town in self._towns(text, _plainly(text))]  # it gets its stand-in as a town
-
-        def free(s, e):
-            return not any(s < pe and e > ps for ps, pe in protected)
+        guarded = Places([*(m.span() for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)),
+                          *self._towns(text, _plainly(text))])  # it gets its stand-in as a town
 
         # Both read a text with signs that don't show in its words without those too. What they find only so is saved as they read it
         shown = _as_shown(text)
@@ -1973,7 +2135,7 @@ class Anonymiser:
             if named and (parts := self._in_parts(text, s, e, "presidio", stand_ins, headers, guarded, view)) is not None:
                 spans += parts
                 continue
-            if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
+            if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or guarded.around(s, e)
                           or _mid_word(text, s, e, view)):
                 continue  # checked before token_for, so a refused find is never saved
             if entity == "PERSON":
@@ -2002,7 +2164,7 @@ class Anonymiser:
             if (parts := self._in_parts(text, s, e, "name_model", stand_ins, headers, guarded, view)) is not None:
                 spans += parts
                 continue
-            if (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
+            if (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or guarded.around(s, e)
                     or _mid_word(text, s, e, view)):
                 continue
             spans.append(saved_as(s, e, "person", "name_model", only_shown))
@@ -2113,18 +2275,18 @@ class Anonymiser:
             return not_in(caps_spans(form, self.loc, (own or {}).get(text, frozenset())), kept)
 
         def not_in(spans: list[tuple], others: list[tuple]) -> list[tuple]:
-            return [x for x in spans if not any(x[0] < o[1] and x[1] > o[0] for o in others)]
-
-        def over_another(x: tuple, spans: list[tuple]) -> bool:
-            return any(x[0] < y[1] and x[1] > y[0] and x[:2] != y[:2] for y in spans)
+            places = Places(others)
+            return [x for x in spans if not places.over(*x[:2])]
 
         def first_word(found: str) -> str:
             return _shown(re.split("['’]", found)[0]).lower()
 
-        def note_start(text: str, s: int, e: int) -> None:
-            """note, but for an everyday word whose capital only says that a sentence starts."""
-            if not ((word := first_word(text[s:e])) in EVERYDAY_NAMES and starts_sentence(text, s)):
-                note(word)
+        def note_starts(text: str, spans: list[tuple]) -> None:
+            """note for each of spans, but for an everyday word whose capital only says that a sentence starts."""
+            starts = SentenceStarts(text)
+            for s, e, *_ in spans:
+                if not ((word := first_word(text[s:e])) in EVERYDAY_NAMES and starts.at(s)):
+                    note(word)
 
         def rest(words: str) -> str:
             """What stands for the words that a find has beside another one. They were found, so they are replaced here
@@ -2158,9 +2320,10 @@ class Anonymiser:
                 words = capitalised(text, read, seen_apart, after_digits=True)
                 if seen_apart:
                     words += seen_apart.composed_spans(capitalised(text, seen_apart.text, after_digits=True))
+                places = Places(spans)
                 spans = spans + [
                     (s, e, "person", "[NAME]" if numbered is None else number(read[s:e]), "caps") for s, e, *_ in words
-                    if not _HIDDEN_BETWEEN.search(read, s, e) and any(x[0] < e and x[1] > s and (x[0] > s or x[1] < e) for x in spans)]
+                    if not _HIDDEN_BETWEEN.search(read, s, e) and places.part_of(s, e)]
             return put(text, read, spans)
 
         out, originals = {}, {}
@@ -2171,18 +2334,18 @@ class Anonymiser:
             if caps:
                 # Known names, which go first, take capitalised words from the check for those. Its other effect stays: a word
                 # replaced with its capital goes in lower case too, wherever no known name is found in that.
-                for s, e, *_ in capitalised(text, read, seen_apart):
-                    note_start(read, s, e)
-                for s, e, *_ in capitalised(text, seen_apart.text) if seen_apart else ():
-                    note_start(seen_apart.text, s, e)
+                note_starts(read, capitalised(text, read, seen_apart))
+                if seen_apart:
+                    note_starts(seen_apart.text, capitalised(text, seen_apart.text))
             originals[text] = read, seen_apart, spans
             out[text] = replaced(text, read, seen_apart, spans)
         if self._leaves:
             self._check_presidio()  # before the extra check, which can take minutes
         # A name that was found around a shorter one that is known, "Zorbina Vexley" for one: the known one went first
-        around = any(x[4] in ("presidio", "name_model") and x[3] != "[NAME]" and over_another(x, spans)
-                     and not any(y[4] in ("known", "saved") and _inside(*x[:2], [y[:2]]) for y in spans)
-                     for _read, _view, spans in originals.values() for x in spans)
+        around = any(x[4] in ("presidio", "name_model") and x[3] != "[NAME]" and places.another_over(*x[:2])
+                     and not by_name.around(*x[:2])
+                     for spans, places, by_name in ((spans, Places(spans), Places(x for x in spans if x[4] in ("known", "saved")))
+                                                    for _read, _view, spans in originals.values()) for x in spans)
         parts = any(_a_part(x) for _read, _view, spans in originals.values() for x in spans)
         hidden = any(map(_as_shown, (read for read, *_x in originals.values())))  # one of them can have a name with and without it
         new = around or (parts or hidden or len(out) > 1) and any(
@@ -2214,7 +2377,8 @@ class Anonymiser:
                 now = self._known_spans(read, seen_apart)
                 had = {x[:2] for x in before if not _a_part(x)}
                 in_parts = {x[:2] for x in before if _a_part(x)} - had
-                if any(x[:2] in in_parts or x[:2] not in had and over_another(x, before) for x in now):
+                places = Places(before)
+                if any(x[:2] in in_parts or x[:2] not in had and places.another_over(*x[:2]) for x in now):
                     out[text] = replaced(text, read, seen_apart, now + [x for x in before if x[4] not in ("known", "saved")])
                     redone.append(text)
             for text in redone if finds else ():
@@ -2233,9 +2397,8 @@ class Anonymiser:
         for text, both in forms.items():
             for _raw, form, v in both:
                 found[text, v is not None] = spans = capitalised(text, form, None if v else both[-1][2])
-                for s, e, *_ in spans:
-                    note_start(form, s, e)
-        again = {False: _again_re(seen), True: _again_re(map(apart, seen))} if seen else {}
+                note_starts(form, spans)
+        again = {False: WordsAgain(seen), True: WordsAgain(map(apart, seen))} if seen else {}
         done = {}
         for text, (cleaned, reps) in out.items():
             extra: list[tuple] = []
@@ -2245,16 +2408,16 @@ class Anonymiser:
                     here += not_in(run_on_spans(raw, form, self.loc), here)
                     if again:
                         kept = [m.span() for r in (TOKEN_RE, LINE_HEADER_RE, self.loc.place_re, APP_RE) for m in r.finditer(form)]
-                        found_again = [(*m.span(), "name", "[NAME]", "caps") for m in again[v is not None].finditer(form)]
+                        found_again = again[v is not None].find(form)
                         if shown := _as_shown(form):
-                            found_again += _in_written([(*m.span(), "name", "[NAME]", "caps") for m in again[v is not None].finditer(shown[0])],
-                                                       shown[1])
-                        here += not_in(found_again, kept + here)
+                            found_again += _in_written(again[v is not None].find(shown[0]), shown[1])
+                        here += not_in([(s, e, "name", "[NAME]", "caps") for s, e in found_again], kept + here)
                 extra += not_in(v.composed_spans(here), extra) if v else here
             if numbered is not None:  # the word alone, so that "Zorbina's" and "Zorbina" are one
                 named = []
                 if _as_shown(cleaned):  # a part of a word that goes whole has no number of its own
-                    extra = [x for x in extra if not any(y[0] <= x[0] and x[1] <= y[1] and y[:2] != x[:2] for y in extra)]
+                    places = Places(extra)
+                    extra = [x for x in extra if not places.another_around(*x[:2])]
                 for s, _e, kind, _token, source in sorted(extra):
                     word = re.split("['’]", cleaned[s:_e])[0]
                     named.append((s, s + len(word), kind, number(word), source))
@@ -2280,20 +2443,19 @@ class Anonymiser:
     def _save_around_numbers(self, text: str, finds: list[dict], spans: list[tuple], view: ApartView | None) -> None:
         """Save the finds of the extra check that are in text, as it was before any check, around a number that a pattern then
         replaced: _sweep_spans, which reads what came out, can't see those."""
-        numbers = [x[:2] for x in spans if x[4] == "regex"]
-        others = [x[:2] for x in spans if x[4] != "regex"]
-        if not numbers:
+        numbers = Places(x for x in spans if x[4] == "regex")
+        if not numbers.spans:
             return
+        others = Places([x for x in spans if x[4] != "regex"] + [m.span() for m in LINE_HEADER_RE.finditer(text)])
         read = signs_read(text)
-        headers = [m.span() for m in LINE_HEADER_RE.finditer(text)]
         for item in finds:
             surface = composed(x.strip()) if isinstance(x := item.get("text"), str) else ""
             if not surface or refused_find(surface, self.loc) or not any(map(str.isalpha, surface)):
                 continue
             for m in re.finditer(_written_with_signs(surface), read):
                 s, e = m.span()
-                if any(s <= b and f <= e and (b, f) != (s, e) for b, f in numbers) and not _mid_word(text, s, e, view) \
-                        and not any(b < e and f > s for b, f in others + headers):
+                if any(x != (s, e) for x in numbers.within(s, e)) and not _mid_word(text, s, e, view) \
+                        and not others.over(s, e):
                     kind = item.get("kind", "other")
                     self.token_for(kind if kind in ("person", "place", "org", "handle") else "other", surface, "llm_sweep")
                     self._names = None
@@ -2304,7 +2466,7 @@ class Anonymiser:
             return []
         spans = []
         stand_ins, headers = list(TOKEN_RE.finditer(text)), list(LINE_HEADER_RE.finditer(text))
-        inside = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
+        inside = Places(m.span() for r in (self.loc.place_re, APP_RE) for m in r.finditer(text))
         read = signs_read(text)
         spread = _IN_A_WORD.search(read) is not None
         for item in finds:
@@ -2322,7 +2484,7 @@ class Anonymiser:
             for m in re.finditer(_any_stand_in(surface, spread), read):
                 if (parts := self._in_parts(text, *m.span(), "llm_sweep", stand_ins, headers, inside, view)) is not None:
                     spans += parts
-                elif not _inside(m.start(), m.end(), inside) and not _mid_word(text, m.start(), m.end(), view):
+                elif not inside.around(*m.span()) and not _mid_word(text, m.start(), m.end(), view):
                     hits.append(m)
             if not (one := _one_syllable(surface, view)) and refused_find(surface, self.loc):
                 continue
@@ -2478,11 +2640,10 @@ class Anonymiser:
         if not accents_apart and has_loose_accents(text) and self.known_left(apart(text), True):
             return True
         text = text if accents_apart else composed(text)
-        protected = [m.span() for m in self._stand_ins(text)]
-        guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
+        free = _free_in(text, self._stand_ins(text))
+        guarded = Places(m.span() for r in (self.loc.place_re, APP_RE) for m in r.finditer(text))
         for m, _tok, src, _kind in self._known_matches(text, accents_apart):
-            if not any(m.start() < pe and m.end() > ps for ps, pe in protected) \
-                    and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
+            if free(*m.span()) and not (src == "saved" and guarded.around(*m.span())):
                 return True
         return False
 

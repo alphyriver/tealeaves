@@ -17,7 +17,7 @@ from tealeaves import chats, check_jobs, db, importer_service, people_merge, tel
 from tealeaves import config as cfg
 from tealeaves.analysis import llm_jobs
 from tealeaves.api.pages import imports
-from tealeaves.importers import telegram_desktop, telegram_html
+from tealeaves.importers import telegram_api, telegram_desktop, telegram_html
 from tealeaves.privacy import forget, gate, names_train, own_names
 from tealeaves.privacy.anonymiser import Anonymiser, Keyring
 from test_beside_other_scripts import _anon, _person, needs_db
@@ -251,6 +251,69 @@ def test_what_telegram_ended_or_made_is_stored_while_the_names_are_held(conn, mo
     conn.rollback()
     account = tg.DbStore(conn).load()
     assert (account["user_id"], account["pending_step"]) == (12, None) and tg.decrypt(account["session_enc"]) == "new session"
+
+
+@pytest.fixture
+def terminal(monkeypatch, login_key):
+    """Signs in from the command line as another account. meanwhile: what happens while Telegram waits for its code."""
+    import telethon
+
+    asked = []
+
+    def sign_in(meanwhile=lambda: None):
+        class Client(_Telegram):
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def start(self):
+                asked.append("start")
+                meanwhile()
+
+            async def get_me(self):
+                return SimpleNamespace(id=12, first_name="Zephyrine", last_name="Marl", username=None, phone=None)
+        monkeypatch.setattr(telethon, "TelegramClient", lambda *a: Client())
+        monkeypatch.setattr(telegram_api, "cfg", SimpleNamespace(read_secret=lambda name: "12345"))
+        asyncio.run(telegram_api.interactive_login())
+    sign_in.asked = asked
+    return sign_in
+
+
+def test_signing_in_on_the_command_line_keeps_what_the_account_before_is_called(conn, terminal):
+    _me(conn)
+    _connected(conn)
+    terminal()
+    assert tg.DbStore(conn).load()["user_id"] == 12
+    assert _clean(conn) == CLEAN and _clean(conn, "marl and quillfeather") == "Self and Self"
+
+
+def test_an_account_connected_on_the_page_during_a_sign_in_on_the_command_line_keeps_its_name(conn, terminal):
+    _me(conn)
+    conn.commit()
+    terminal(lambda: _connected(conn))
+    conn.rollback()
+    assert tg.DbStore(conn).load()["user_id"] == 12 and _clean(conn) == CLEAN
+
+
+@pytest.mark.parametrize("new", [{"display_name": "Zephyrine Ombrelle"}, {"username": "ombrelle"}])
+def test_a_new_name_from_the_page_during_a_sign_in_on_the_command_line_is_kept(conn, terminal, new):
+    _me(conn)
+    _connected(conn)
+    terminal(lambda: _connected(conn, **new))
+    conn.rollback()
+    assert tg.DbStore(conn).load()["user_id"] == 12 and _clean(conn) == CLEAN and _clean(conn, "ask ombrelle") == "ask Self"
+
+
+def test_the_command_line_asks_telegram_nothing_while_the_names_are_held(conn, monkeypatch, importer, terminal):
+    _me(conn)
+    _connected(conn)
+    monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    chats.hold_people(importer, alone=True)
+    with pytest.raises(tg.LoginError, match="An import is storing a long chat"):
+        terminal()
+    assert terminal.asked == [] and tg.DbStore(conn).load()["user_id"] == 11
 
 
 def test_the_dashboards_role_cant_read_them(conn):
