@@ -141,14 +141,6 @@ def left_over(conn) -> dict[int, int]:
                              (db.me_person_id(conn),)).fetchall())
 
 
-def give_back(conn, pid: int) -> None:
-    """Before someone you took back is forgotten or deleted: what an export said since is theirs becomes theirs. The caller holds
-    the people alone, and the index of words (chats.hold_words)."""
-    if ids := [h for (h,) in conn.execute("SELECT id FROM handles WHERE person_id = %s AND yours = 'no'", (pid,))]:
-        conn.execute("UPDATE messages SET sender_person_id = %s, is_me = false, sent_as = NULL WHERE sender_person_id = %s AND sent_as = ANY(%s)",
-                     (pid, db.me_person_id(conn), ids))
-
-
 def _taken_back(conn, handles: list[tuple[int, str]], me: int | None) -> int | None:
     """The person whom these went back to, where they did."""
     row = conn.execute("SELECT person_id FROM handles WHERE id = %s AND person_id <> %s", (handles[0][0], me)).fetchone()
