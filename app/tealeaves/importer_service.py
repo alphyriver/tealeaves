@@ -228,7 +228,7 @@ def names_in_read_exports(conn, inbox: Path) -> None:
     """Once: your name from the exports that were read before it was kept (#548), as far as they are still in done/. Only
     the start of each is read. When the folder or a file couldn't be opened, all are looked at again at the next start; one
     that is no export, or is damaged, won't get better."""
-    if cfg.get_state(conn, OWN_NAMES_READ) or id_key.trouble(conn) is not None:  # or one could be of someone you forgot
+    if cfg.get_state(conn, OWN_NAMES_READ) or id_key.some_unknown(conn):  # or one could be of someone you forgot
         return
     try:
         paths = sorted((inbox / "done").iterdir())

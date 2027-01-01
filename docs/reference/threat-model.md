@@ -142,7 +142,7 @@ For the ones made on the first start, a file the app reads at each use takes eff
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
 | `session.key` | The stored Telegram login, the stored single sign-on secret and the address of the reminder's service can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret and that address again. |
-| `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key. Nor can anyone else be forgotten until the names saved with the old one are retired. |
+| `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key ([when it is gone for good](#when-pseudonymkey-is-gone-for-good)). Nor can anyone else be forgotten until the names saved with the old one are retired. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
 | `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server and replace both here. They are read at each use, so no restart is needed; with `app/docker-compose.yml`, restart `api` and `importer`. Then remove the old key there. The pictures' own keys are in the database and don't change. |
 
@@ -176,3 +176,34 @@ pause as well, and Import says so. If you have a copy of the earlier key, put it
 4. If it says that finds can't be read, it counts what was saved with the newer key, which can't be read now, and nothing goes out until that is
     retired. Press **Retire the finds that can't be read** there. Those names are replaced in every text again once a check
     finds them.
+
+### When pseudonym.key is gone for good
+
+If you forgot anyone, imports stay paused without the key that their ids are kept under. When you have no copy of it anywhere, this
+command on the server goes on without it:
+
+```bash
+docker compose exec api python -m tealeaves forgotten-key
+```
+
+It says how many people it is about, and asks you to type that the key is gone. After that:
+
+- **Imports go on, without recognising those people.** An export or a pull that has their messages brings them back, with those messages.
+    Telegram's list of chats on Import shows them again too.
+- **You can forget them again** once the names that were saved with that key are retired on Names found.
+- **A later training of the name model** can't leave their names out any more.
+- **Nothing is deleted.** If the earlier key turns up, put it back as above, and they are recognised again. Whoever came back meanwhile
+    stays, without anything new, until you forget them again. Imports then pause for anyone you forgot with the newer key, and the same
+    command goes on without that one.
+
+If there is no key at all that works, the command says so. Have a new one made first, after taking any value of `PSEUDONYM_KEY` out of `.env`:
+
+```bash
+docker compose run --rm -T --entrypoint sh keys -c 'rm -f /keys/pseudonym.key'
+docker compose up -d
+docker compose restart api mcp worker importer
+```
+
+With `app/docker-compose.yml`, delete `app/secrets/pseudonym.key`, run `sudo bash tools/make_secrets.sh` in `app/`, and restart the same services there.
+
+There is no button for it, as it can't be undone once an import has brought someone back.

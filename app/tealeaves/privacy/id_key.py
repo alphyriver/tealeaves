@@ -11,7 +11,7 @@ into it at the start (update), all in one transaction.
 
 Without that key nobody forgotten can be recognised, and an import would bring them back. So while an id here is under
 another key, or there is none, nothing is imported and nobody can be forgotten (trouble). Where nobody was forgotten,
-nothing asks for the key.
+nothing asks for the key. When a key is gone for good, you can say so on the server (give_up): nothing waits for its ids then.
 """
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 PREFIX = "forgotten:"
 LABEL = b"forgotten-id|"
 PLAIN = re.compile(rf"{PREFIX}[0-9a-f]{{64}}(?![0-9a-f])")
+GIVEN_UP = "forgotten_keys_given_up"  # in app state: the marks of the keys that you said are gone for good
 PAUSED = "imports_paused"  # in app state: what the importer said last, as {"why", "people", "mark" of its key, "until"}
 
 NO_KEY, OTHER_KEY, NOT_YET, NAMES = "no_key", "other_key", "not_yet", "names"
@@ -125,6 +126,7 @@ def ready(conn) -> None:
     """Raise CantTell unless someone can be forgotten: with a key, this database's own, and with every id from before under
     it. With another one they would be lost again once its own is back."""
     _look_again()
+    _back_again(conn)
     if (t := trouble(conn)) is not None and t.why == NOT_YET:
         try:
             with conn.transaction():
@@ -163,15 +165,54 @@ _KEPT = f"""SELECT platform_user_id AS said, person_id FROM handles WHERE platfo
 
 
 def trouble(conn) -> Trouble | None:
-    """Why it can't be told who was forgotten, or None when it can: every id is under the key that is here."""
+    """Why it can't be told who was forgotten, or None when it can: every id is under the key that is here, or under one that you
+    said is gone for good."""
     k = key()
     n, people, is_plain = conn.execute(
         f"""SELECT count(*), count(DISTINCT person_id), bool_and(said ~ '^{PREFIX}[0-9a-f]{{64}}$') FROM ({_KEPT}) kept
-            WHERE NOT said LIKE %s""", (f"{PREFIX}{mark(k)}:%" if k else "",)).fetchone()
+            WHERE NOT split_part(said, ':', 2) = ANY(%s)""", ([*cfg.get_state(conn, GIVEN_UP, []), *([mark(k)] if k else [])],)).fetchone()
     if not n:
         return None
     why = NO_KEY if k is None else OTHER_KEY if not is_plain else NOT_YET if _reads_the_names(conn) else NAMES
     return Trouble(why, people)
+
+
+def some_unknown(conn) -> bool:
+    """Whether any id here is under a key that isn't, also under one that is gone for good. Then nobody can say that someone was
+    never forgotten, so an id from a file isn't written into the database."""
+    k = key()
+    return conn.execute(f"SELECT EXISTS (SELECT 1 FROM ({_KEPT}) kept WHERE split_part(said, ':', 2) <> %s)", (mark(k) if k else "",)).fetchone()[0]
+
+
+def waits_for(conn) -> tuple[list[str], int]:
+    """The marks of the keys that ids here wait for, and how many people those are about. What an earlier version left without
+    a key isn't among them: the key that is here does for it."""
+    return conn.execute(
+        f"""SELECT coalesce(array_agg(DISTINCT split_part(said, ':', 2)), '{{}}'), count(DISTINCT person_id) FROM ({_KEPT}) kept
+            WHERE NOT said ~ '^{PREFIX}[0-9a-f]{{64}}$' AND NOT split_part(said, ':', 2) = ANY(%s)""",
+        ([*cfg.get_state(conn, GIVEN_UP, []), *([mark(k)] if (k := key()) else [])],)).fetchone()
+
+
+def give_up(conn, told: tuple[list[str], int]) -> None:
+    """The keys that ids here wait for are gone for good: nobody waits for them any more, so an import can bring those people
+    back. The ids stay, and with the earlier key they are recognised again. told: what you were told (waits_for); raises
+    CantTell when that changed, or when there is no key now."""
+    from .. import chats
+
+    chats.hold_people(conn, alone=True)
+    _look_again()
+    if (t := trouble(conn)) is None:
+        return
+    if t.why != OTHER_KEY or waits_for(conn) != told:
+        raise CantTell(t)
+    cfg.set_state(conn, GIVEN_UP, sorted({*cfg.get_state(conn, GIVEN_UP, []), *told[0]}))
+
+
+def _back_again(conn) -> None:
+    """A key that you gave up and that is here again isn't given up any more: should it go again, imports wait again."""
+    given = cfg.get_state(conn, GIVEN_UP, [])
+    if given and (k := key()) and mark(k) in given:
+        cfg.set_state(conn, GIVEN_UP, [m for m in given if m != mark(k)])
 
 
 def check(conn) -> None:
@@ -246,6 +287,7 @@ def update_at_start(conn) -> None:
 
     conn.commit()
     try:
+        _back_again(conn)
         if done := update(conn):
             log.info("the ids of the people you forgot are under a key now: %d rows", done)
         conn.commit()
@@ -258,6 +300,7 @@ def update_at_start(conn) -> None:
 def note_paused(conn, every_s: int = 60) -> Trouble | None:
     """For the importer, each round: why it may not import, kept for the pages until a few rounds later. It can have another
     key than the web app, or none where the compose file is an older one."""
+    _back_again(conn)
     t = trouble(conn)
     if t is not None and t.why == NOT_YET:
         update_at_start(conn)
