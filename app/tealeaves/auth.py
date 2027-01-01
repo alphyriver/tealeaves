@@ -320,13 +320,13 @@ def keep_rows(conn, account_id: int, rows: int) -> None:
     conn.execute("UPDATE accounts SET list_rows = %s WHERE id = %s", (rows, account_id))
 
 
-def confirm_session(conn, token: str | None, subject: str) -> bool:
-    """Someone signed in with single sign-on again, for what asks for that (#595). It counts only for the session in this
-    browser, and only when that is the same user's."""
+def confirm_session(conn, token: str | None, subject: str, at: float) -> bool:
+    """Someone signed in with single sign-on again at this time, for what asks for that (#595). It counts only for the session in
+    this browser, and only when that is the same user's."""
     return bool(token) and conn.execute(
-        """UPDATE auth_sessions s SET confirmed_at = now() FROM accounts a
+        """UPDATE auth_sessions s SET confirmed_at = to_timestamp(%s) FROM accounts a
            WHERE s.token_hash = %s AND a.id = s.account_id AND a.provider = 'oidc' AND a.subject = %s
-             AND s.expires_at > now()""", (_hash(token), subject)).rowcount == 1
+             AND s.expires_at > now()""", (at, _hash(token), subject)).rowcount == 1
 
 
 def confirmed(conn, session_id: int | None) -> bool:

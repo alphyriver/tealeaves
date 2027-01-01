@@ -28,7 +28,16 @@ from .anonymiser import Anonymiser, CleanPayload
 
 log = logging.getLogger(__name__)
 
-GATE = object()  # never exported elsewhere: the LLM client checks identity against this
+
+class Gate:
+    """What the LLM client asks for before it calls the outside model. Made only here. still: raises when what is sent may not
+    leave any more, asked again before each further try (#595)."""
+
+    def __init__(self, still=None):
+        self.still = still or (lambda: None)
+
+
+GATE = Gate()  # for the app's own test, which has no text from your conversations
 
 
 class SourceGone(Exception):
@@ -131,48 +140,51 @@ def describe(purpose: str | None, payload, holds: dict[str, int] | None = None) 
 
 def approvals(conn) -> dict[str, datetime]:
     """The kinds of request approved as a whole and still in force: {kind: when it was approved}."""
-    return {kind: at for kind, (at, _on) in approvals_by_level(conn).items()}
+    out: dict[str, datetime] = {}
+    for (kind, _on), at in approvals_by_level(conn).items():
+        out[kind] = max(at, out.get(kind, at))
+    return out
 
 
-def approvals_by_level(conn) -> dict[str, tuple[datetime, int]]:
-    """The same with the privacy level that each was given on, the only one it counts on (#595)."""
+def approvals_by_level(conn) -> dict[tuple[str, int], datetime]:
+    """The same for each kind and the privacy level that it was approved on, the only one it counts on (#595). The state has
+    one that was given on Careful under the kind alone, and any other as kind@level."""
     raw = cfg.get_state(conn, "outside_approved_job_types", {}) or {}
     if isinstance(raw, list):  # from before approvals expired: their 30 days start now
         raw = {t: datetime.now(timezone.utc).isoformat() for t in raw}
     since = datetime.now(timezone.utc) - timedelta(days=APPROVAL_DAYS)
     out = {}
-    for kind, at in raw.items():
-        on = level.CAREFUL
+    for name, at in raw.items():
+        kind, _, on = name.partition("@")
         try:
-            if isinstance(at, dict):  # on another level than Careful
-                at, on = at["at"], int(at["level"])
-            when = datetime.fromisoformat(at)
-        except (KeyError, TypeError, ValueError):
+            on, when = int(on) if on else level.CAREFUL, datetime.fromisoformat(at)
+        except (TypeError, ValueError):
             continue
         if when.tzinfo is None:
             when = when.replace(tzinfo=timezone.utc)
         if when > since:
-            out[kind] = when, on
+            out[kind, on] = when
     return out
 
 
-def _keep_approvals(conn, kinds: dict[str, tuple[datetime, int]]) -> None:
+def _keep_approvals(conn, kinds: dict[tuple[str, int], datetime]) -> None:
     cfg.set_state(conn, "outside_approved_job_types", {
-        k: at.isoformat() if on == level.CAREFUL else {"at": at.isoformat(), "level": on} for k, (at, on) in kinds.items()})
+        kind if on == level.CAREFUL else f"{kind}@{on}": at.isoformat() for (kind, on), at in kinds.items()})
 
 
 def approved_types(conn, on: int | None = None) -> list[str]:
     """The kinds approved as a whole, or only those that were approved on this privacy level."""
-    return sorted(k for k, (_at, was) in approvals_by_level(conn).items() if on in (None, was))
+    return sorted({kind for kind, was in approvals_by_level(conn) if on in (None, was)})
 
 
 def approve_type(conn, job_type: str, on: int = level.CAREFUL) -> None:
     """on: the privacy level that the request which was looked at was made on."""
-    _keep_approvals(conn, approvals_by_level(conn) | {job_type: (datetime.now(timezone.utc), on)})
+    _keep_approvals(conn, approvals_by_level(conn) | {(job_type, on): datetime.now(timezone.utc)})
 
 
-def revoke_type(conn, job_type: str) -> None:
-    _keep_approvals(conn, {k: v for k, v in approvals_by_level(conn).items() if k != job_type})
+def revoke_type(conn, job_type: str, on: int | None = None) -> None:
+    """on: only the approval given on this privacy level."""
+    _keep_approvals(conn, {(kind, was): at for (kind, was), at in approvals_by_level(conn).items() if kind != job_type or on not in (None, was)})
 
 
 def month_tokens(conn) -> int:
@@ -208,13 +220,22 @@ def release_budget_waits(conn, c: cfg.Config) -> int:
            WHERE id = ANY(%s) AND status = 'waiting_budget'""", (go,)).rowcount
 
 
-def check_gate(conn, c: cfg.Config) -> None:
+def check_gate(conn, c: cfg.Config) -> int:
     """Raise GateShut, with its reasons, unless every privacy check passes that stops text on the level chosen for the outside
     model: a job's prompt is free text, and a name the anonymiser missed would leave with it. The same gate as the
-    reviewing model's label tasks (#3, #235)."""
+    reviewing model's label tasks (#3, #235). Returns that level."""
     st = level.status(conn, c, "outside")
     if not st["open"]:
         raise GateShut("waits until the privacy checks pass: " + "; ".join(gate.reasons(st)))
+    return st["level"]
+
+
+def _may_leave(conn, clean: CleanPayload, opened: int) -> int:
+    """level.fits for the outside model, as a wait: the text is made again, and then waits if the gate is shut on the level of now."""
+    try:
+        return level.fits(conn, clean, "outside", opened)
+    except level.Changed as e:
+        raise GateShut(f"waits for a moment: {e}") from e
 
 
 def release_gate_waits(conn, c: cfg.Config) -> int:
@@ -268,11 +289,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         raise NotAllowed("only a pseudonymised payload can be sent to the outside model")
     if not _made_for_leaving(clean):
         raise NotAllowed("this payload didn't get every check that the measurement counts")
-    check_gate(conn, c)  # before any lock: it asks the names service
-    try:
-        on = level.fits(conn, clean, "outside")
-    except level.Changed as e:  # it is made again, and then waits if the gate is shut on the level that holds now
-        raise GateShut(f"waits for a moment: {e}") from e
+    opened = check_gate(conn, c)  # before any lock: it asks the names service
+    _may_leave(conn, clean, opened)
     if _kept_out(conn, person_ids):
         raise NotAllowed("job involves an excluded person; it never goes to the outside model")
     if not lock_sources(conn, session_ids):
@@ -285,6 +303,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         conn.commit()  # let go of the locks: the job's next steps can take long
         return kept[0]
 
+    on = _may_leave(conn, clean, opened)  # again, as the locks can be waited for
     est_tokens = len(clean.json()) // 3 + 1500
     # Once you declined what a job can go on without, it isn't asked for again in that job, whatever is in it by then.
     if optional and conn.execute("""SELECT 1 FROM outbound_pending WHERE job_id = %s AND status = 'rejected'
@@ -310,8 +329,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     elif mode == "always" or (mode == "per_job_type" and job_type not in approved_types(conn, on)):
         row = conn.execute(
             """SELECT id, status FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s
-               ORDER BY id DESC LIMIT 1""",
-            (job_id, clean.hash()),
+                 AND (status <> 'approved_by_type' OR coalesce(level, 1) = %s) ORDER BY id DESC LIMIT 1""",
+            (job_id, clean.hash(), on),
         ).fetchone()
         if not row or row[1] == "pending":
             if not row:
@@ -334,9 +353,13 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
 
     _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens, holds=holds, on=on)
     conn.commit()
+
+    def still() -> None:
+        _may_leave(conn, clean, on)
+        conn.commit()  # nothing stays open while the model reads
     try:
-        answer = llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
-    except LLMError:
+        answer = llm.complete_json(job_type, messages, schema, route="outside", gate=Gate(still))
+    except (LLMError, GateShut):
         conn.commit()  # what the answers cost counts towards the month's budget, also when the job fails on them
         raise
     if key:
@@ -413,7 +436,7 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     on = level.fits(conn, clean, "apps")
     row = conn.execute(
         """SELECT status FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND payload->>'hash' = %s
-           ORDER BY id DESC LIMIT 1""", (job_type, clean.hash())).fetchone()
+             AND (status <> 'approved_by_type' OR coalesce(level, 1) = %s) ORDER BY id DESC LIMIT 1""", (job_type, clean.hash(), on)).fetchone()
     if row and row[0] == "rejected":
         return "rejected"
     if row and row[0] in ("approved", "approved_by_type"):
@@ -495,14 +518,15 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     return len(gone)
 
 
-def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None, text: bool = True, parts=()) -> int:
+def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None, text: bool = True, parts=(),
+            opened: int | None = None) -> int:
     """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id. text:
     whether it has words from your conversations in it, or written from them: False only for figures and dates, and for
-    an answer whose parts with such words were made ready one by one, which are then the parts. level.Changed when what was
+    an answer whose parts with such words were made ready one by one, which are then the parts. opened: the level that the gate was open on. level.Changed when what was
     made ready may not leave on the level that holds now."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise NotAllowed("MCP results must be pseudonymised")
     if text and not _made_for_leaving(clean):
         raise NotAllowed("this answer didn't get every check that the measurement counts")
     return _log(conn, "mcp", clean, None, "mcp_token", False, len(clean.json()) // 4, token_id,
-                on=max((level.fits(conn, x, "apps") for x in ([clean] if text else parts)), default=None))
+                on=max((level.fits(conn, x, "apps", opened) for x in ([clean] if text else parts)), default=None))

@@ -102,7 +102,7 @@ def start(conn, redirect_uri: str, purpose: str = "sign_in", next_path: str = "/
     if purpose == "confirm":
         query["max_age"] = "0"  # and then the provider says when its user last signed in (auth_time)
     pending = {"state": state, "nonce": nonce, "verifier": verifier, "purpose": purpose,
-               "next": next_path, "redirect_uri": redirect_uri}
+               "next": next_path, "redirect_uri": redirect_uri, "started": time.time()}
     cookie = _fernet().encrypt(json.dumps(pending).encode()).decode()
     return doc["authorization_endpoint"] + "?" + urlencode(query), cookie
 
@@ -205,13 +205,14 @@ def finish(conn, params: dict, cookie: str | None) -> tuple[dict, dict]:
     return p, claims
 
 
-def signed_in_again(claims: dict) -> bool:
-    """Whether the provider's user signed in just now, after it was asked for that (purpose confirm). A provider that doesn't
-    say when is taken at its word, as it was asked to have them sign in."""
+def signed_in_again(p: dict, claims: dict) -> float | None:
+    """When the provider's user signed in, if that was after they were sent there for it (purpose confirm): never later than
+    now. None where they only came back with an earlier sign-in, or where the provider doesn't say (auth_time), as then
+    nothing shows that it asked."""
     at = claims.get("auth_time")
-    if at is None:
-        return True
-    return isinstance(at, (int, float)) and not isinstance(at, bool) and at > time.time() - TTL - 60  # a minute for its clock
+    if not isinstance(at, (int, float)) or isinstance(at, bool) or at < p.get("started", time.time()) - 60:  # a minute for its clock
+        return None
+    return min(at, time.time())
 
 
 def username(claims: dict) -> str:

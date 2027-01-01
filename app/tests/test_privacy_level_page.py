@@ -129,17 +129,22 @@ def test_with_single_sign_on_you_sign_in_again(app, conn, provider, sam):
     assert _now(conn) == {"outside": "My own decision", "apps": "Careful"}
 
 
+NOT_SAID = "the provider doesn't say that you signed in just now. Use the built-in admin, or the line in .env"
+
+
 @pytest.mark.parametrize("what, said", [
-    ("another user", "that was another user than the one here"), ("not asked", "the provider didn't ask who you are"),
-    ("no time", "the provider didn't ask who you are"), ("out of the group", "that account may not sign in"), ("down", "the provider isn't answering")])
+    ("another user", "that was another user than the one here"), ("not asked", NOT_SAID), ("no time", NOT_SAID), ("not a time", NOT_SAID),
+    ("out of the group", "that account may not sign in"), ("down", "the provider isn't answering")])
 def test_a_second_sign_in_that_proves_nothing(app, conn, provider, sam, what, said):
     r = sam.get(PAGE + "outside/sign-in")
     state = provider.authorize(r.headers["location"])
     if what == "another user":
-        provider.sub, provider.username = "sub-2", "kim"
+        provider.sub, provider.username, provider.claims = "sub-2", "kim", {"auth_time": int(time.time())}
     elif what == "not asked":
         provider.claims = {"auth_time": int(time.time()) - 3600}
     elif what == "no time":
+        provider.claims = {}
+    elif what == "not a time":
         provider.claims = {"auth_time": "just now"}
     elif what == "out of the group":
         provider.groups = []
@@ -191,17 +196,19 @@ def test_the_page_says_what_was_caught_and_which_checks_are_off(app, conn, monke
     a = admin(app)
     assert "Nobody knows yet how many names the checks catch on your chats." in _page(a, PAGE + "outside")
     st = {"open": False, "checks": [{"key": "recall", "ok": False, "state": "low", "mentions": 400, "recall": 0.93,
-                                     "at": datetime(2026, 12, 20, 12, tzinfo=timezone.utc)}]}
+                                     "at": datetime(2020, 12, 20, 12, tzinfo=timezone.utc)}]}
     monkeypatch.setattr(gate, "status", lambda conn, c: st)
     page = _page(a, PAGE + "outside")
-    assert "the checks caught 93 of 100 names on 20 Dec, so about 1 in 14 can slip through. That was with every check on." in page
+    assert "On 20 Dec 2020 the checks caught 372 of 400 names on your own chats, so about 1 in 14 can slip through. That was with every check on." in page
     assert "Off now, and not asked for: the name model." in page
     for key, on in (("llm_sweep", False), ("name_model.enabled", True)):
         conn.execute("INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')", (f"anonymiser.{key}", json.dumps(on)))
     conn.commit()
     assert "Off now, and not asked for: the extra check." in _page(a, PAGE + "outside")
     st["checks"][0].update(recall=1.0)
-    assert "caught 100 of 100 names on 20 Dec." in _page(a, PAGE + "outside")
+    assert "caught 400 of 400 names on your own chats." in _page(a, PAGE + "outside")
+    st["checks"][0].update(state="old")
+    assert gate.REASONS[("recall", "old")] in _page(a, PAGE + "outside")
 
 
 def test_a_way_out_that_is_not_there(app):

@@ -522,7 +522,7 @@ class LLM:
             time.sleep(5 * (attempt + 1))
 
     def chat(self, alias: str, messages: list[dict], json_mode: bool = True, temperature: float | None = None,
-             schema: dict | None = None, max_tokens: int | None = None, with_names: bool = True) -> tuple[str, dict]:
+             schema: dict | None = None, max_tokens: int | None = None, with_names: bool = True, again=None) -> tuple[str, dict]:
         """One chat call. temperature defaults to llm.temperature. On the local route, schema goes into
         response_format when llm.json_schema is on, and llm.cache_prompt and llm.thinking are passed on.
         max_tokens caps the answer (#200); why the answer stopped is kept in last_finish_reason ("length" when
@@ -530,7 +530,8 @@ class LLM:
         can say in counts why an answer failed (#59).
         with_names: the messages may hold names, so where the model runs is asked right before each request, and they go
         only to one on your network (#480). NotOnYourNetwork or PlaceUnknown at once otherwise. Only for text that was
-        cleaned for a model outside, or that the app made up, may a caller say False."""
+        cleaned for a model outside, or that the app made up, may a caller say False. again: asked before each further try, and
+        raises when the messages may not go any more."""
         local = alias != self.outside_alias
         # disable_fallbacks: LiteLLM would pass the text on to another model, maybe outside, when this one is down (#408)
         body: dict = {"model": alias, "messages": messages, "disable_fallbacks": True,
@@ -551,6 +552,8 @@ class LLM:
         for attempt in range(3):
             if with_names:
                 self._may_read_names(alias)
+            if attempt and again:
+                again()
             t0 = time.monotonic()
             try:
                 try:
@@ -602,7 +605,7 @@ class LLM:
         from .privacy import outbound
 
         if route == "outside":
-            if gate is not outbound.GATE:
+            if not isinstance(gate, outbound.Gate):
                 raise outbound.NotAllowed("the outside model route can only be called from the anonymising module")
             alias, with_names = self.outside_alias, False
             cap = max_tokens
@@ -613,8 +616,10 @@ class LLM:
         last_err = None
         for attempt in range(2):  # validate, retry once with the error
             before = len(self.requests)
+            if attempt and route == "outside":
+                gate.still()
             try:
-                text, usage = self.chat(alias, msgs, schema=schema, max_tokens=cap, with_names=with_names,
+                text, usage = self.chat(alias, msgs, schema=schema, max_tokens=cap, with_names=with_names, again=gate.still if route == "outside" else None,
                                         temperature=self.rating_temperature if job_type in RATING_JOBS else None)
             except PromptTooLong:
                 if attempt:  # the prompt fitted: only with the wrong answer added is it too long

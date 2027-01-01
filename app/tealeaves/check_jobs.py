@@ -371,7 +371,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             ctx.anon.new_request()  # a task you approved must come out the same whichever came before it
             try:
                 clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next", keep=FIXED_FIELDS, every_check=True,
-                                              transcripts=TRANSCRIPTS, own_decision=st["level"] >= level.OWN_DECISION)
+                                              transcripts=TRANSCRIPTS, own_decision="apps" if st["level"] >= level.OWN_DECISION else None)
             except PresidioFailed:  # on this text alone (#454): left here, or it would hold up every other task
                 gone.add(item[0])
                 if _unread(ctx.conn, bid, item[0]) < UNREAD_TRIES:  # a long text can fail for want of memory just now

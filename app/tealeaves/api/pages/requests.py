@@ -257,8 +257,7 @@ def _checks_now(c, st: dict, tz) -> str:
         test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
     else:
         test = "They haven't been tested on your own chats yet."
-    where = ("off, so no text from your conversations goes to an outside model or a connected app"
-             if not c.get("anonymiser.llm_sweep") else "on"
+    where = ("off" if not c.get("anonymiser.llm_sweep") else "on"
              if c.get("anonymiser.llm_sweep_mcp") else "on for text, and off for answers with figures only")
     return f"{test} The extra check is {where}."
 
@@ -287,10 +286,10 @@ def requests_page(request: Request):
         finds = _finds(conn, tz)
         paged = _paged(request, conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0])
         ctx = {"paged": paged, "kinds": _waiting_kinds(conn), "waiting": _waiting(conn, tz, limit=paged["size"], offset=paged["offset"]),
-               "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES,
+               "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES, "on": was,
                              "until": (at + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz),
                              "asks_again": level.NAMES[was] if was != on["apps" if k in cfg.CHECK_JOB_TYPES else "outside"] else ""}
-                            for k, (at, was) in sorted(outbound.approvals_by_level(conn).items(), key=lambda kv: kv[1])],
+                            for (k, was), at in sorted(outbound.approvals_by_level(conn).items(), key=lambda kv: kv[1])],
                "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
                "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
                "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
@@ -469,14 +468,15 @@ def _decide(pid: int, action: str) -> str:
                 # the other requests of this kind that were waiting go too
                 held = [r[0] for r in conn.execute(
                     """UPDATE outbound_pending SET status = 'approved_by_type', decided_at = now()
-                       WHERE job_type = %s AND status = 'pending' RETURNING job_id""", (job_type,))]
+                       WHERE job_type = %s AND status = 'pending' AND coalesce(level, 1) = %s RETURNING job_id""", (job_type, on))]
                 if held:
                     too = (" The other one of this kind that was waiting is approved too." if len(held) == 1 else
                            f" The {len(held):,} others of this kind that were waiting are approved too.")
                     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,))
             conn.execute("UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s", (job_id,))
-            return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days.{too}"
+            while_on = f" on {level.NAMES[on]}" if on != level.CAREFUL else ""
+            return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days{while_on}.{too}"
                     if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
         conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
         if optional:  # the rest of its job goes on without it
@@ -514,9 +514,9 @@ def requests_answer(rows_of: RowsOf, approve: str = Form(""), decline: str = For
 
 
 @router.post("/requests/approved/{job_type}/stop")
-def requests_stop(job_type: str):
+def requests_stop(job_type: str, on: int | None = Form(None)):
     with db.tx() as conn:
-        outbound.revoke_type(conn, job_type)
+        outbound.revoke_type(conn, job_type, on)
     return RedirectResponse("/requests?msg=" + quote_plus(
         f"Stopped. {outbound.purpose_label(job_type)} requests ask you again from the next one.") + "#approved",
         status_code=303)

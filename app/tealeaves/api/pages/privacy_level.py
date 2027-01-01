@@ -6,6 +6,7 @@ with the password, and anyone from single sign-on by signing in there again. Goi
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Form, Request
@@ -31,13 +32,15 @@ def _to(path: str, **said) -> RedirectResponse:
 
 
 def _caught(conn, c) -> dict | None:
-    """What the last test on your own chats caught, in whole names, or None without one."""
+    """What the last test on your own chats caught, in whole names, and why that doesn't count, if it doesn't. None without one."""
     recall = next((ch for ch in gate.status(conn, c)["checks"] if ch["key"] == "recall"), {})
     if not recall.get("mentions"):
         return None
-    missed = 1 - recall["recall"]
-    return {"of_100": int(recall["recall"] * 100), "one_in": round(1 / missed) if missed > 0 else 0,
-            "on": f"{recall['at'].astimezone(cfg.tz(c)):%-d %b}"}
+    of, at = recall["mentions"], recall["at"].astimezone(cfg.tz(c))
+    caught = round(recall["recall"] * of)
+    why = "" if recall["state"] in ("ok", "low") else gate.REASONS[("recall", recall["state"])]
+    return {"names": caught, "of": of, "one_in": round(of / (of - caught)) if caught < of else 0, "why": why,
+            "on": f"{at:%-d %b}" + (f" {at:%Y}" if at.year != datetime.now(at.tzinfo).year else "")}
 
 
 @router.get("/settings/privacy-level/{way}", response_class=HTMLResponse)
@@ -50,7 +53,7 @@ def see(request: Request, way: str):
         on = level.of(c, way)
         return render(request, "settings_privacy_level.html", sec=settings_page.BY_ID["sharing"], way=way, to=level.TITLES[way],
                       on=level.NAMES[on], careful=on == level.CAREFUL, line=c.env.get(level.WAYS[way]),
-                      off=[words for key, words in SWITCHES.items() if key not in gate.left_on(c)],
+                      off=[words for key, words in SWITCHES.items() if key not in gate.left_on(c, way)],
                       caught=_caught(conn, c) if on == level.CAREFUL else None, password=me["provider"] == "builtin",
                       confirmed=auth.confirmed(conn, me.get("session_id")))
 
@@ -83,16 +86,16 @@ def raise_it(request: Request, way: str, to: str = Form(""), password: str = For
             return _to(_page(way))  # which says what the line in .env does
         if wrong := _is_them(request, conn, password):
             return _to(_page(way), error=wrong)
-        level.choose(conn, way, to)
+        level.choose(conn, way, to, request.state.account["id"])
     return _to("/settings/sharing", msg=f"{level.NAMES[level.LEVELS[to]]} is on for {level.TITLES[way]}.")
 
 
 @router.post("/settings/privacy-level/{way}/careful")
-def back_to_careful(way: str, page: str = Form("")):
+def back_to_careful(request: Request, way: str, page: str = Form("")):
     if way not in level.WAYS:
         return _to("/settings/sharing")
     with db.tx() as conn:
         if level.WAYS[way] in cfg.from_env().values:
             return _to(_page(way))
-        level.choose(conn, way, "careful")
+        level.choose(conn, way, "careful", request.state.account["id"])
     return _to(FROM.get(page, FROM["settings"]), msg=f"Back to Careful for {level.TITLES[way]}. It holds from the next request on.")

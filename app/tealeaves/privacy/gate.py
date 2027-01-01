@@ -663,11 +663,12 @@ def archive_problem(conn, model: dict) -> str | None:
 EVERY_CHECK = {"sweep": True, "caps": True}
 
 
-def left_on(c) -> frozenset[str]:
-    """Which of the checks that can be switched off are on: those that a text needs on the level "My own decision" (level.py)."""
+def left_on(c, way: str) -> frozenset[str]:
+    """Which of the checks that can be switched off are on: those that a text needs on the level "My own decision" (level.py). The
+    extra check has a switch of its own for connected apps, for their figures; either of the two has it read their text."""
     return frozenset(key for key, on in (("presidio", c.get("anonymiser.presidio", True)),
                                          ("name_model", c.get("anonymiser.name_model.enabled")),
-                                         ("extra_check", c.get("anonymiser.llm_sweep"))) if on)
+                                         ("extra_check", c.get("anonymiser.llm_sweep") or way == "apps" and c.get("anonymiser.llm_sweep_mcp"))) if on)
 
 
 def passes(c) -> dict:

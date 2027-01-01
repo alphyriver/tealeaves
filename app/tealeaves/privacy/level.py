@@ -70,13 +70,18 @@ def status(conn, c: cfg.Config, way: str) -> dict:
     return narrow(gate.status(conn, c), now(conn, way))
 
 
-def fits(conn, clean, way: str) -> int:
+def fits(conn, clean, way: str, opened: int | None = None) -> int:
     """The level in force, when a text that was made ready may leave on it. It may when it got every check that the
-    measurement counts, or, on level 2, each of those that are switched on at this moment. Changed when it was made for a
-    level, or with switches, that no longer hold; outbound.NotAllowed is for one that was never made ready to leave."""
+    measurement counts, or, on level 2, each of those that are switched on at this moment. opened: the level that the gate was
+    open on, as on a lower one other checks could have shut it. Changed when it was made for a level, or with switches, that no
+    longer hold; outbound.NotAllowed is for one that was never made ready to leave."""
     c = cfg.Config.load(conn)
     level = of(c, way)
-    if clean.every_check or (level >= OWN_DECISION and clean.left_on is not None and clean.left_on >= gate.left_on(c)):
+    if clean.left_on is None:  # made ready on Careful
+        fit = clean.every_check
+    else:
+        fit = clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
+    if fit and (opened is None or level >= opened):
         return level
     raise Changed("the privacy level or a check was changed while this was made ready")
 
@@ -92,9 +97,9 @@ def raised(c: cfg.Config) -> list[dict]:
     return [w for w in ways(c) if w["level"] > CAREFUL]
 
 
-def choose(conn, way: str, value: str) -> None:
-    """Set a level. Who may raise one is the page's to ask."""
+def choose(conn, way: str, value: str, who: str | int = "") -> None:
+    """Set a level. Who may raise one is the page's to ask. who: the account that does it, for the log."""
     if value not in LEVELS:
         raise ValueError("no such level")
     cfg.set_ui_setting(conn, WAYS[way], value)
-    log.warning("the privacy level for %s is %s now", TITLES[way], NAMES[LEVELS[value]])
+    log.warning("the privacy level for %s is %s now, set by account %s", TITLES[way], NAMES[LEVELS[value]], who or "unknown")

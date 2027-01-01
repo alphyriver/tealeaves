@@ -124,7 +124,8 @@ reviewing model's label tasks are refused until it answers again, and the Privac
 When a check can't run, nothing leaves. A payload for the reviewing model or a connected app isn't made while Presidio is switched
 on but doesn't work (#454), while the name model is switched on but doesn't answer, while the extra check is switched on but doesn't
 answer or can't run, or while saved finds can't be decrypted with the current `pseudonym.key` (#251). Text from your conversations
-isn't sent either while the name model or the extra check is switched off. The process in which Presidio doesn't work tries it again
+isn't sent either while the name model or the extra check is switched off, unless the privacy level is
+[My own decision](how-names-are-replaced.md#my-own-decision). The process in which Presidio doesn't work tries it again
 every five minutes and when it restarts, and what waits goes on once it works. If Presidio fails on one text only, that text alone
 isn't sent. A measurement stops when Presidio is on and doesn't work. The Requests page counts finds it can't read; put back the key
 they were saved with, or retire them. Local uses (the preview on the Requests page, your own model while it is known to be on your
@@ -133,7 +134,8 @@ network) go on without the missing check.
 ## Answers to connected apps
 
 The figure of [the gate](#the-gate-before-free-text-goes-out) counts all four passes, so everything the gate lets out gets every one
-of them: label tasks, jobs for an outside model, and the answers to connected apps that have text in them (#453).
+of them: label tasks, jobs for an outside model, and the answers to connected apps that have text in them (#453). On the privacy level
+My own decision, that is every one that is switched on. For connected apps, either switch of the extra check has it read their text.
 `anonymiser.llm_sweep_mcp` adds the local model's sweep to the answers that hold only figures and dates, which go out also while the
 gate is shut. With it on, such an answer is refused while the sweep can't run, also when your own model is outside your network or
 the app can't tell where it runs (#464). The sweep reads the short texts of one answer together, up to 6,000 characters at a time.
@@ -173,9 +175,11 @@ outside model, go out only while every check passes; the Privacy checks page lis
     worker, the MCP server and `names-job` hold the key and ask the gateway themselves; when it doesn't answer, they go by the
     record too. A record over 30 minutes old counts as not checked, and the gate stays shut.
 
+Where the gate says shut below, a check stops text on the privacy level that is chosen for that way out.
+
 A job routed to an outside model waits while the gate is shut, even one whose request you already approved: no name is replaced,
 nothing is put up for approval and nothing is sent. The Requests page says which requests wait and why, and they carry on by
-themselves within a minute of every check passing (#235).
+themselves within a minute of the checks letting them go (#235).
 
 ### Measuring in groups, for a small archive
 

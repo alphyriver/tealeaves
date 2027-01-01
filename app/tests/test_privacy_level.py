@@ -47,12 +47,12 @@ def _switch(conn, **switches):
     conn.commit()
 
 
-def _ask_outside(conn, mode="never", text=TEXT):
+def _ask_outside(conn, mode="never", text=TEXT, model=None):
     """One request of a job, with the settings as they are saved now."""
     from tealeaves.analysis import llm_jobs
     _set(conn, analysis__routes__session_summary="outside", analysis__outside__enabled=True, analysis__outside__require_preview=mode)
     job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', 'session_summary', gen_random_uuid(), 'running') RETURNING id").fetchone()[0]
-    ctx = llm_jobs.Ctx(conn, cfg.Config.load(conn), Model(), job_id=job)
+    ctx = llm_jobs.Ctx(conn, cfg.Config.load(conn), model or Model(), job_id=job)
     ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user, **k: None})()
     return ctx.run("session_summary", "Summarise this.", text, [])
 
@@ -202,7 +202,7 @@ def _ready(conn, purpose="outside:topics"):
     """A text made ready on My own decision, with the extra check off."""
     from tealeaves.privacy.anonymiser import Anonymiser
     _switch(conn, llm_sweep=False, name_model__enabled=True)
-    clean = Anonymiser(conn, cfg.Config.load(conn), llm=Model()).pseudonymise(TEXT, purpose=purpose, every_check=True, own_decision=True)
+    clean = Anonymiser(conn, cfg.Config.load(conn), llm=Model()).pseudonymise(TEXT, purpose=purpose, every_check=True, own_decision="outside")
     assert not clean.every_check and clean.left_on == {"presidio", "name_model"}
     return clean
 
@@ -255,6 +255,59 @@ def test_a_job_that_waited_goes_on_by_itself_on_the_level_that_lets_it(conn, che
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (job,)).fetchone()[0] == "pending"
 
 
+def test_a_check_that_was_off_when_the_text_was_made_and_is_on_now(conn, archive, checks):
+    """Presidio has no part in every_check, so a text that got the extra check and the name model had passed without it."""
+    from tealeaves.privacy.anonymiser import Anonymiser
+    _switch(conn, presidio=False, name_model__enabled=True, llm_sweep=True)
+    _on(conn, outside="own_decision")
+    clean = Anonymiser(conn, cfg.Config.load(conn), llm=Model()).pseudonymise(TEXT, purpose="outside:topics", every_check=True,
+                                                                             own_decision="outside")
+    assert level.fits(conn, clean, "outside") == level.OWN_DECISION
+    _switch(conn, presidio=True)
+    with pytest.raises(level.Changed):
+        level.fits(conn, clean, "outside")
+
+
+def test_a_gate_that_was_open_on_a_higher_level_does_not_count_on_a_lower_one(conn, archive, checks):
+    _on(conn, outside="own_decision")
+    checks["recall"] = "low"
+    c = cfg.Config.load(conn)
+    opened = outbound.check_gate(conn, c)
+    from tealeaves.privacy.anonymiser import Anonymiser
+    _switch(conn, name_model__enabled=True, llm_sweep=True)
+    clean = Anonymiser(conn, cfg.Config.load(conn), llm=Model()).pseudonymise(TEXT, purpose="outside:topics", every_check=True,
+                                                                             own_decision="outside")
+    assert opened == level.OWN_DECISION and clean.every_check
+    _on(conn)
+    with pytest.raises(level.Changed):      # it got every check, and Careful asks for the measured names too
+        level.fits(conn, clean, "outside", opened)
+
+
+@pytest.mark.parametrize("sweep, for_apps, on", [(False, True, True), (True, False, True), (False, False, False)])
+def test_either_switch_of_the_extra_check_has_it_read_for_connected_apps(conn, sweep, for_apps, on):
+    _switch(conn, llm_sweep=sweep, llm_sweep_mcp=for_apps)
+    c = cfg.Config.load(conn)
+    assert ("extra_check" in gate.left_on(c, "apps")) is on and ("extra_check" in gate.left_on(c, "outside")) is sweep
+
+
+def test_a_further_try_asks_again_whether_the_text_may_leave(conn, archive, checks):
+    """The gateway was busy, and meanwhile the level went back to Careful."""
+    still = []
+
+    class Busy(Model):
+        def complete_json(self, job_type, messages, schema=None, route="local", gate=None, with_names=True):
+            if route == "outside":
+                still.append(gate.still)
+            return super().complete_json(job_type, messages, schema, route, gate, with_names)
+    _on(conn, outside="own_decision")
+    checks["recall"] = "low"
+    _ask_outside(conn, model=Busy())
+    still[0]()
+    _on(conn)
+    with pytest.raises(outbound.GateShut):
+        still[0]()
+
+
 # ---------------------------------------------------------------- an approval counts on the level it was given on
 
 def test_an_approval_for_a_kind_counts_on_its_level_alone(conn, archive, checks):
@@ -272,19 +325,36 @@ def test_an_approval_for_a_kind_counts_on_its_level_alone(conn, archive, checks)
         _ask_outside(conn, mode="per_job_type", text=TEXT + " once more")
         assert len(SENT) == sent + 1
     assert _levels(conn, "outbound_pending") == [level.CAREFUL, level.OWN_DECISION]
-    _on(conn)                             # and back: the approval was for the other level by now
-    with pytest.raises(outbound.HeldForApproval):
-        _ask_outside(conn, mode="per_job_type")
+    _on(conn)                             # and back: the first approval is still there
+    _ask_outside(conn, mode="per_job_type", text=TEXT + " and back")
+    assert set(outbound.approvals_by_level(conn)) == {("session_summary", 1), ("session_summary", 2)}
+
+
+def test_approving_a_kind_lets_only_those_of_its_level_go(conn, archive, checks):
+    from tealeaves.api.pages.requests import _decide
+    for now in ("careful", "own_decision"):
+        _on(conn, outside=now)
+        with pytest.raises(outbound.HeldForApproval):
+            _ask_outside(conn, mode="per_job_type", text=f"{TEXT} on {now}")
+        conn.commit()
+    old, new = [r[0] for r in conn.execute("SELECT id FROM outbound_pending ORDER BY id")]
+    conn.commit()
+    assert _decide(new, "approve_type") == ("Approved. Conversation summary requests go without asking for 30 days on My own decision.")
+    conn.rollback()
+    assert conn.execute("SELECT status FROM outbound_pending WHERE id = %s", (old,)).fetchone()[0] == "pending"
 
 
 def test_an_approval_from_before_is_one_on_careful(conn):
     from datetime import datetime, timezone
     at = datetime.now(timezone.utc).isoformat()
-    cfg.set_state(conn, "outside_approved_job_types", {"topics": at, "self_profile": {"at": at, "level": 2}, "open_loops": {"at": at}})
+    cfg.set_state(conn, "outside_approved_job_types", {"topics": at, "self_profile@2": at, "open_loops@no": at})
     assert outbound.approved_types(conn) == ["self_profile", "topics"]
     assert outbound.approved_types(conn, level.CAREFUL) == ["topics"]
     outbound.revoke_type(conn, "topics")
-    assert {k: on for k, (_at, on) in outbound.approvals_by_level(conn).items()} == {"self_profile": 2}
+    outbound.approve_type(conn, "self_profile")
+    assert set(outbound.approvals_by_level(conn)) == {("self_profile", 1), ("self_profile", 2)}
+    outbound.revoke_type(conn, "self_profile", level.OWN_DECISION)
+    assert set(outbound.approvals_by_level(conn)) == {("self_profile", 1)}
 
 
 # ---------------------------------------------------------------- what Requests says
@@ -317,4 +387,4 @@ def test_requests_says_what_stays_and_on_which_level_a_text_left(conn, archive, 
     assert "On My own decision</span>" in _page(c, "/requests")
     outbound.approve_type(conn, "topics")
     conn.commit()
-    assert "It was approved on Careful, so this kind asks again now." in _page(c, "/requests")
+    assert "That counts on Careful only, which is off now." in _page(c, "/requests")

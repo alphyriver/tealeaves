@@ -31,7 +31,7 @@ JOB = "with the worker's next job"
 RATINGS = "the next time someone's ratings are made, after new messages"
 
 RESCORE = "Messages that are already scored keep their score until `python -m tealeaves rescore`."
-MEASURE = "The privacy checks have to be measured again before anything is sent."
+MEASURE = "The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision."
 MEASURE_READER = "If the reading model is there: " + MEASURE[0].lower() + MEASURE[1:]
 SENDS = "That can send those conversations, and counts towards the monthly budget."
 

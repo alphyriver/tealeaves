@@ -315,7 +315,7 @@ TEST_WORDS = {"unreachable": "the provider isn't answering", "expired": "the tes
               "needs_key": "the provider signs with the client secret (HS256) and none is set; choose a signing key "
                            "in the provider, or add the secret",
               "not_allowed": "that account may not sign in", "off": "the issuer URL or client ID is missing",
-              "not_asked": "the provider didn't ask who you are", "someone_else": "that was another user than the one here"}
+              "not_asked": "the provider doesn't say that you signed in just now. Use the built-in admin, or the line in .env", "someone_else": "that was another user than the one here"}
 
 
 @router.get("/auth/callback")
@@ -346,12 +346,12 @@ def oidc_callback(request: Request):
             auth.record_test(conn, True, who, "")
             return _clear(RedirectResponse("/settings/signin#test", status_code=303))
         if purpose == "confirm":
-            if not oidc.signed_in_again(claims):
+            if (at := oidc.signed_in_again(p, claims)) is None:
                 return _clear(_again(p["next"], _not_again("not_asked")))
+            if not auth.confirm_session(conn, request.cookies.get(auth.COOKIE), str(claims["sub"]), at):
+                return _clear(_again(p["next"], _not_again("someone_else")))
             if role is not None:  # its groups may say something else by now
                 auth.oidc_account(conn, str(claims["sub"]), who, role)
-            if not auth.confirm_session(conn, request.cookies.get(auth.COOKIE), str(claims["sub"])):
-                return _clear(_again(p["next"], _not_again("someone_else")))
             return _clear(RedirectResponse(safe_next(p["next"]), status_code=303))
         account = auth.oidc_account(conn, str(claims["sub"]), who, role)
     if account["access"] == "turned_away":

@@ -55,7 +55,8 @@ decision**:
     and the list of what was sent go on.
 
 A missed name that has left can't be taken back, so raising a level asks for your password. With single sign-on you sign in there
-again, which counts for 10 minutes. While a level is raised, Settings, Requests and Status say so at the top, with a button back to
+again, which counts for 10 minutes from then. A provider that doesn't say when you signed in can't be used for it: take the built-in
+admin, or the line below. While a level is raised, Settings, Requests and Status say so at the top, with a button back to
 Careful. That holds from the next request on, also for a job that is running. A text that was made ready before is made again.
 
 An approval for 30 days counts on the level that you gave it on.

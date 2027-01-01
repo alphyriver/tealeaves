@@ -232,7 +232,7 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
             clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts, asked=asked,
-                                      own_decision=level.of(c, "apps") >= level.OWN_DECISION)
+                                      own_decision="apps" if level.of(c, "apps") >= level.OWN_DECISION else None)
         except (ExtraCheckNotRun, ForgottenUnknown) as e:  # so that the app and its calls on the Apps page say why (#464)
             raise Refused(str(e)) from None
         finally:
@@ -242,13 +242,14 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
             raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
                           "less: a shorter window, fewer metrics or people, or the next page.")
+        opened = None
         if text or (read and read.tasks):
-            _gate(conn, cfg.Config.load(conn))  # before any lock: it asks the names service
+            opened = _gate(conn, cfg.Config.load(conn))  # before any lock: it asks the names service
         if read and not _still_there(conn, read):
             raise Refused("Someone or something in this answer was removed or changed in tealeaves while it was being "
                           "made. Ask again.")
         try:
-            oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text, parts=read.made if read else ())
+            oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text, parts=read.made if read else (), opened=opened)
         except level.Changed as e:
             raise Refused(f"{str(e)[0].upper()}{str(e)[1:]}. Ask again.") from None
     state = _CALL.get()
@@ -551,7 +552,7 @@ def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
                          "summary, labels with evidence and the model's own confidence, top topics and open loops. Quotes, summaries, topic "
-                         "names and loop texts come only while every privacy check passes; else withheld says why.")
+                         "names and loop texts come only while the privacy checks let text out; else withheld says why.")
 def person_profile(person: str, window_days: int = 180) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -584,8 +585,8 @@ def person_profile(person: str, window_days: int = 180) -> dict:
 
 @server.tool(description="Profile of Self (the archive owner) over the last window_days: metrics, labels with "
                          "evidence, how Self's style shifts by contact in that window, and open loops Self owes. "
-                         "compare_with: optional person tokens. Quotes, summaries and loop texts come only while every "
-                         "privacy check passes; else withheld says why.")
+                         "compare_with: optional person tokens. Quotes, summaries and loop texts come only while the "
+                         "privacy checks let text out; else withheld says why.")
 def self_profile(window_days: int = 180, compare_with: list[str] | None = None) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -652,7 +653,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
                          "page; pass next_cursor as cursor for the next. They are what a model found in the conversations it "
                          "last read; follow-ups that Self wrote, or keeps from before those, aren't among them. "
                          "messages_read below conversation_messages means the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
-                         "words come only while every privacy check passes; else withheld says why.")
+                         "words come only while the privacy checks let text out; else withheld says why.")
 def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -744,21 +745,23 @@ def _checks(st: dict) -> str:
             "each privacy check that is switched on works")
 
 
-def _gate(conn, c) -> None:
-    """The free-text tools answer only while no check stops free text on the level that connected apps have (#3, #595)."""
+def _gate(conn, c) -> int:
+    """The free-text tools answer only while no check stops free text on the level that connected apps have (#3, #595), which
+    is returned."""
     from .. import models
     from ..privacy import gate
     st = level.status(conn, c, "apps")
     if not st["open"]:
         raise Refused(f"This tool answers only once {_checks(st)}, and now "
                       + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in tealeaves shows the checks.")
+    return st["level"]
 
 
 _WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no stand-ins needed
 
 
 def _withheld(conn, c) -> str | None:
-    """None while every privacy check before free text leaves passes; else what the structured tools leave out of
+    """None while the privacy checks let free text out on the level of connected apps; else what the structured tools leave out of
     their answers, and why (#234). They still answer with scores, counts and dates, which carry no words."""
     from .. import models
     from ..privacy import gate

@@ -298,7 +298,22 @@ def test_the_outside_route_needs_the_outbound_gate(make):
         client.complete_json("t", [], SCHEMA, route="outside", gate=object())
     assert gw.requests == []  # nothing was sent
     assert client.complete_json("t", [], SCHEMA, route="outside", gate=outbound.GATE) == {"mood": "ok"}
+
     assert gw.bodies()[0]["model"] == "outside-reader" and conn.rows[0][:2] == ("outside", "outside-reader")
+
+
+@pytest.mark.parametrize("first", [_reply("not an answer"), _reply("", status=503)])
+def test_a_further_try_outside_is_asked_about_first(make, first):
+    """The level can go back to Careful while the gateway is busy, or while an answer that can't be read is asked for again (#595)."""
+    class Shut(Exception):
+        pass
+
+    def still():
+        raise Shut()
+    gw = Gateway(first, _reply('{"mood": "ok"}'))
+    with pytest.raises(Shut):
+        make(gw).complete_json("t", [], SCHEMA, route="outside", gate=outbound.Gate(still))
+    assert len(gw.requests) == 1
 
 
 # ---------- embeddings ----------

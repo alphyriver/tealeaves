@@ -80,7 +80,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 
 - **Off by default.** Nothing goes to an outside model unless you route a job type to it or give a token the check tools.
 - **What goes out.** Payloads are pseudonymised, checked for names the app knows, and sent only while the privacy checks pass (#3). The first of each kind waits for your approval.
-- **Raising the privacy level.** On My own decision, text also goes while the checks caught too few names or weren't measured (#595). Only an admin can switch to it, with the password or a new sign-in at the provider, so an open browser or a stolen cookie isn't enough. A provider that doesn't say when its user signed in is taken at its word that it asked them. Whoever can change `.env` can set the level too, and the pages then say so.
+- **Raising the privacy level.** On My own decision, text also goes while the checks caught too few names or weren't measured (#595). Only an admin can switch to it, with the password or a new sign-in at the provider, so an open browser or a stolen cookie isn't enough. A provider that doesn't say when its user signed in (`auth_time`) can't show that, so there it takes the built-in admin or `.env`. Whoever can change `.env` can set the level too, and the pages then say so.
 - **Records.** The outbound log records each one by hash, with its kind, size and time, and never the text.
 
 ### Container logs
