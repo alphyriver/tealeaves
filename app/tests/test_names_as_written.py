@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from tealeaves import config as cfg
 from tealeaves.check_jobs import name_left
 from tealeaves.privacy import anonymiser as an
-from tealeaves.privacy import names_train
+from tealeaves.privacy import forgotten_names, names_train
 from test_beside_other_scripts import Finds, Sweep, _anon, _person, needs_db
 
 
@@ -68,11 +68,11 @@ def test_what_the_other_checks_find_is_read_in_one_form(conn):
 
 
 def test_training_reads_both_forms_as_one():
-    assert names_train.person_forms(nfd("Zorbiné"), [], []) == {"zorbiné"}
+    assert forgotten_names.person_forms(nfd("Zorbiné"), [], []) == {"zorbiné"}
     key = b"k" * 32
-    assert names_train.form_hash(key, nfd("Zorbiné")) == names_train.form_hash(key, "zorbiné")
-    for kept in (names_train.form_hash(key, "zorbiné"), names_train._hash(key, nfd("zorbiné"))):  # now, before #526
-        assert names_train.Forgotten(key, {kept}).spans("met Zorbiné, 3") == [(4, 11)]
+    assert forgotten_names.form_hash(key, nfd("Zorbiné")) == forgotten_names.form_hash(key, "zorbiné")
+    for kept in (forgotten_names.form_hash(key, "zorbiné"), forgotten_names._hash(key, nfd("zorbiné"))):  # now, before #526
+        assert forgotten_names.Forgotten(key, {kept}).spans("met Zorbiné, 3") == [(4, 11)]
 
 
 # ---------- a digit beside a name (#534) ----------
@@ -197,21 +197,21 @@ def test_a_piece_of_another_word_isnt_a_given_name(conn, name, text):
 ])
 def test_a_forgotten_name_right_beside_other_letters(name, text, found):
     key = b"k" * 32
-    gone = names_train.Forgotten(key, {names_train.form_hash(key, f) for f in names_train.person_forms(name, [], [], forgotten=True)})
+    gone = forgotten_names.Forgotten(key, {forgotten_names.form_hash(key, f) for f in forgotten_names.person_forms(name, [], [], forgotten=True)})
     assert {text[s:e] for s, e in gone.spans(text)} == found
     assert not gone.spans("ok, なにもない, 아무도 없어, ไม่มี, 没有人在这里")
 
 
 def test_only_a_forgotten_persons_two_letter_names_are_kept():
-    assert names_train.person_forms("김민준", ["ゆい", "jo"], [], forgotten=True) == {"김민준", "민준", "ゆい"}
-    assert names_train.person_forms("김민준", ["ゆい", "jo"], []) == {"김민준"}  # what training learns from is as before
-    assert not names_train.person_forms("Unknown 12", [], [], forgotten=True)
+    assert forgotten_names.person_forms("김민준", ["ゆい", "jo"], [], forgotten=True) == {"김민준", "민준", "ゆい"}
+    assert forgotten_names.person_forms("김민준", ["ゆい", "jo"], []) == {"김민준"}  # what training learns from is as before
+    assert not forgotten_names.person_forms("Unknown 12", [], [], forgotten=True)
 
 
 @needs_db
 def test_a_message_with_a_forgotten_name_isnt_an_example_of_one_without_names(conn, tmp_path, monkeypatch):
-    monkeypatch.setattr(names_train, "forgotten_key", lambda: b"k" * 32)
-    assert names_train.forget_names(conn, "田中 ゆい", [], []) == 3
+    monkeypatch.setattr(forgotten_names, "forgotten_key", lambda: b"k" * 32)
+    assert forgotten_names.forget_names(conn, "田中 ゆい", [], []) == 3
     chat = conn.execute("INSERT INTO chats (platform, platform_chat_id, kind) VALUES ('telegram', '1', 'direct') RETURNING id").fetchone()[0]
     for i, body in enumerate(["ゆいさんが来た", "zorblax来た"]):
         conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count) "
@@ -318,8 +318,8 @@ def test_forgetting_keeps_the_name_as_written_together_and_no_role():
     key = b"k" * 32
 
     def spans(name, text):
-        forms = names_train.person_forms(name, [], [], forgotten=True)
-        gone = names_train.Forgotten(key, {names_train.form_hash(key, f) for f in forms})
+        forms = forgotten_names.person_forms(name, [], [], forgotten=True)
+        gone = forgotten_names.Forgotten(key, {forgotten_names.form_hash(key, f) for f in forms})
         return {text[s:e] for s, e in gone.spans(text)}
 
     assert spans("김 준", "김준이 왔어") == {"김준"}
@@ -415,7 +415,7 @@ def test_one_hangul_syllable_that_is_found_is_replaced_there_and_not_saved(conn,
     ("김 우리", {"김 우리", "김우리", "우리"}), ("김민준님", {"김민준님"}),
 ])
 def test_no_role_is_kept_of_a_forgotten_person(name, kept):
-    assert names_train.person_forms(name, [], [], forgotten=True) == kept
+    assert forgotten_names.person_forms(name, [], [], forgotten=True) == kept
 
 
 # ---------- a full name after an @ ----------

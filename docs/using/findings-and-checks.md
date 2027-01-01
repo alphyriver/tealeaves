@@ -49,8 +49,8 @@ example before you switch a model. A pinned run can also be [exported](../guides
 ## What it needs
 
 Findings and runs work on any install. Checks by the reviewing model need a language model, an AI client, and the
-[name-detection model](../guides/name-model.md), because conversation text leaves your server with stand-ins for the names the app finds, but a name [can be missed](../reference/privacy.md#known-limits).
-[What can leave the server](../reference/privacy.md#what-can-leave-the-server) says exactly what is sent.
+[name-detection model](../guides/name-model.md), because conversation text leaves your server with stand-ins for the names the app finds, but a name [can be missed](../reference/how-names-are-replaced.md#known-limits).
+[What can leave the server](../reference/name-checks.md#the-reviewing-models-check-tasks) says exactly what is sent.
 
 ## How far to trust it
 

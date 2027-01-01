@@ -872,6 +872,7 @@ ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__
 READER_AT = {"READER_API_BASE": "http://192.168.1.21:8080/v1", "READER_MODEL": "openai/qwen2.5-14b-instruct"}  # (#397)
 ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
+OWN_DECISION = {"TEALEAVES__MCP__PRIVACY_LEVEL": "own_decision"}  # (#595)
 NO_SUCH_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berln"}  # (#625)
 CANT_BE_READ = {"TEALEAVES__FILTERS__EXCLUDE": "chats:[1234]", "TEALEAVES__FILTERS__HISTORY_FROM": "01.01.2020"}  # (#639, #640)
 
@@ -1218,6 +1219,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
                                                     ("topics", "waiting_gate", None)),
                                            "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
         ("requests-checks-in-groups", "/requests/checks", {"in_groups": True}),
+        ("requests-own-decision", "/requests", {"env": OWN_DECISION}),
         ("requests-over-budget", "/requests", {"held": (("self_profile", "waiting_budget", 48_000),),
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
@@ -1261,6 +1263,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-sharing", "/settings/sharing", {}),
         ("settings-sharing-outside", "/settings/sharing", {"reader": "outside"}),
         ("settings-sharing-dark", "/settings/sharing", {"dark": True}),
+        ("settings-privacy-level", "/settings/privacy-level/outside", {}),  # (#595)
+        ("settings-privacy-level-dark", "/settings/privacy-level/outside", {"dark": True}),
+        ("settings-privacy-level-env", "/settings/privacy-level/apps", {"env": OWN_DECISION}),
+        ("settings-sharing-own-decision", "/settings/sharing", {"env": OWN_DECISION}),
         ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-sharing-yes-dark", "/settings/sharing",
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),

@@ -36,7 +36,7 @@ from . import chats, embedding, jobs, logs
 from .config import Config
 from .llm import NotOnYourNetwork, PlaceUnknown, embed_alias
 from .privacy import anonymiser as an
-from .privacy import gate
+from .privacy import gate, level
 from .privacy.names import NameModelUnavailable
 
 log = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ def _due(conn, alias: str, limit: int) -> list[tuple[int, int, str]]:
 
 def waits(conn, c: Config) -> bool:
     """Whether the job has something to prepare that it could prepare now."""
-    return wanted(conn, c) and bool(_due(conn, embed_alias(c), 1)) and gate.status(conn, c)["open"]
+    return wanted(conn, c) and bool(_due(conn, embed_alias(c), 1)) and level.status(conn, c, "apps")["open"]
 
 
 def queue(conn, c: Config) -> None:
@@ -139,6 +139,9 @@ class Names(an.Anonymiser):
 
     def __init__(self, conn, c: Config):
         super().__init__(conn, c, name_detector=None)
+        # On the privacy level My own decision, a summary can be read by fewer checks (#595). It is read again once there are more
+        on = gate.left_on(c, "apps") if level.of(c, "apps") >= level.OWN_DECISION else gate.ALL_OF_THEM
+        self.checks = "" if on >= gate.ALL_OF_THEM else "|".join(["fewer", *sorted(on)])
         self._at: dict[bool, tuple[dict[str, list[int]], dict[str, list[int]]]] = {}  # {accents apart: (by first word, by first letters)}
 
     def _finder(self, surface: str, tok: str, form=str):
@@ -161,7 +164,10 @@ class Names(an.Anonymiser):
         return [names[i] for i in sorted(found) if names[i][0].letters in letters]
 
     def mark(self, text: str) -> str:
-        return self.keys.hash_as_written("app-summary|" + self.with_known_names(text))
+        return self.keys.hash_as_written(f"app-summary|{self.checks}{self.with_known_names(text)}")
+
+    def names_digest(self) -> str:
+        return super().names_digest() + self.checks
 
 
 def _hold_marks(conn, wait_s: int) -> None:
@@ -287,7 +293,8 @@ def _prepare(conn, c: Config, llm, rows: list[tuple[int, int, str]]) -> None:
         people = [_people_in(names.with_known_names(t)) for t in texts]
         anon = an.Anonymiser(conn, c, llm=llm)
         anon.before_the_wait = conn.commit
-        clean = anon.pseudonymise([anon.owner_as_self(texts[i]) for i in todo], purpose="mcp:search", every_check=True).payload
+        clean = anon.pseudonymise([anon.owner_as_self(texts[i]) for i in todo], purpose="mcp:search", every_check=True,
+                                 own_decision="apps" if level.of(c, "apps") >= level.OWN_DECISION else None).payload
         conn.commit()
         # By the names of one moment after that: nothing that is known then is left in words, and mark says which they were
         names = Names(conn, c)
@@ -340,7 +347,7 @@ def prepare(conn, c: Config, llm, goes_first=lambda: None) -> tuple[int, bool]:
                 some = True
             else:
                 parts += [part[len(part) // 2:], part[:len(part) // 2]]
-        except (an.ExtraCheckUnavailable, an.PresidioUnavailable, an.UnreadableFinds, NameModelUnavailable) as e:
+        except (an.ExtraCheckUnavailable, an.PresidioUnavailable, an.UnreadableFinds, an.ForgottenUnknown, NameModelUnavailable) as e:
             conn.rollback()
             log.warning("summaries couldn't be prepared for connected apps: %s", logs.what(e))
             _not_now(conn, part)

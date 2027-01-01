@@ -124,7 +124,7 @@ def test_once_you_approve_the_payload_it_goes_and_is_logged(conn):
         _send(conn, _cfg(), model, job, clean)
     conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now()")
     assert _send(conn, _cfg(), model, job, clean) == {"summary": "fine"}
-    assert model.calls == [("session_summary", "outside", outbound.GATE)]
+    assert [c[:2] for c in model.calls] == [("session_summary", "outside")] and isinstance(model.calls[0][2], outbound.Gate)
     (dest, purpose, job_id, by, shown, reps, what, size, tokens, h, token_id), = _log_rows(conn)
     assert (dest, purpose, job_id, by, shown, reps) == ("outside", "session_summary", job, "preview", True, 1)
     assert what == "Conversation summary: 2 messages" and size == len(clean.json().encode())

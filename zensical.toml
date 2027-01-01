@@ -62,11 +62,17 @@ nav = [
     "guides/reverse-proxy.md",
     "guides/dashboards.md",
     "guides/name-model.md",
+    "guides/pictures-in-s3.md",
     "guides/troubleshooting.md",
   ] },
   { "Privacy" = [
     "reference/privacy.md",
+    "reference/forgetting.md",
+    "reference/how-names-are-replaced.md",
+    "reference/what-is-kept.md",
     "reference/threat-model.md",
+    "reference/name-checks.md",
+    "reference/own-model-outside.md",
   ] },
   { "Reference" = [
     "reference/settings.md",

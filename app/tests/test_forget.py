@@ -172,23 +172,23 @@ def test_rebuilt_sessions_drop_stale_embeddings(conn):
 
 
 def test_forget_keeps_hashes_of_their_name_forms_and_never_the_names(conn):
-    from tealeaves.privacy import names_train
+    from tealeaves.privacy import forgotten_names
     from tealeaves.privacy.forget import forget
     s = _seed(conn)
     conn.execute("UPDATE persons SET display_name = 'Ann Example', nicknames = '{annie}' WHERE id = %s", (s["ana"],))
     conn.execute("UPDATE handles SET username = '@ann_ex' WHERE person_id = %s", (s["ana"],))
     res = forget(conn, s["ana"])
     conn.commit()
-    forms = names_train.person_forms("Ann Example", ["annie"], ["@ann_ex"])
+    forms = forgotten_names.person_forms("Ann Example", ["annie"], ["@ann_ex"])
     assert {"ann example", "annie", "ann_ex"} <= forms  # the full name, the nickname and the username
     assert res["name_hashes"] == len(forms)
     stored = {bytes(r[0]) for r in conn.execute("SELECT hash FROM forgotten_name_hashes")}
-    key = names_train.forgotten_key()
-    assert stored == {names_train.form_hash(key, f) for f in forms}
+    key = forgotten_names.forgotten_key()
+    assert stored == {forgotten_names.form_hash(key, f) for f in forms | {"ann ex"}}  # as it is also written
     raw = b"".join(stored)
     assert all(f.encode() not in raw for f in forms)  # hashes only
     assert conn.execute("SELECT count(*) FROM information_schema.columns "
-                        "WHERE table_name = 'forgotten_name_hashes'").fetchone()[0] == 1  # no link to anyone
+                        "WHERE table_name = 'forgotten_name_hashes'").fetchone()[0] == 2  # with which key it needs, and no link to anyone
     assert conn.execute("SELECT has_table_privilege('grafana_ro', 'forgotten_name_hashes', 'SELECT')"
                         ).fetchone()[0] is False
 

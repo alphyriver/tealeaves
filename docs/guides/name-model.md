@@ -8,7 +8,7 @@ name-detection model learns what a name looks like in your own chats, so it find
 
 You need it only to send jobs to an outside model, or conversations and summaries to an AI client
 ([how](outside-models-and-mcp.md)). Those wait until the names caught on your own chats pass a measurement. How the whole
-gate works is in [privacy](../reference/privacy.md#how-pseudonymising-works). Everything below runs on your server and
+gate works is in [the checks in detail](../reference/name-checks.md#the-gate-before-free-text-goes-out). Everything below runs on your server and
 prints only counts.
 
 Settings are shown as `.env` lines. In `config.yaml` they are under `anonymiser`.
@@ -21,7 +21,7 @@ docker compose exec worker python -m tealeaves anonymiser-eval
 
 It runs a built-in test set of 20 invented lines with the extra check by your local model on, and prints the share caught.
 A string counts as caught only if neither it nor any word of it of three or more characters is left. The lines use the
-[Singapore patterns](../reference/privacy.md#patterns-for-a-country), whatever your own setting.
+[Singapore patterns](../reference/how-names-are-replaced.md#patterns-for-a-country), whatever your own setting.
 
 The invented lines can't show how it does on your chats. For that, write a file in the same format as
 [`anonymiser_testset.jsonl` on GitHub](https://github.com/kissahq/tealeaves/blob/main/app/tests/anonymiser_testset.jsonl), keep it on the server and add its path to the

@@ -15,7 +15,8 @@ What goes:
   cleared before it calls forget() (model_errors.clear_stored);
 - check items that show them or a group conversation they wrote in, and the requests on the Requests page made from
   their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
-  log keeps only a hash, counts and size of what was sent.
+  log keeps only a hash, counts and size of what was sent;
+- the names that a check found and saved, where one is exactly theirs and nobody else's here (forgotten_names.remove_finds, #598).
 
 What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
 rewritten to suppression_key() hashes, which are under a key made from pseudonym.key (id_key.py). An import that meets one
@@ -27,9 +28,9 @@ and the id is taken out of the settings, imports, runs and jobs that have it, wi
 has it and it can't be anyone else's (#584). Migration 061 did the same for people forgotten before 0.13.0.
 
 Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
-anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
-mentions in other people's messages out of what it learns instead of teaching their names as ordinary words
-(#255). Without pseudonym.key nobody can be forgotten (#596).
+anyone, keyed with a key derived from pseudonym.key. By it their name is replaced in other people's messages when text leaves
+(#598), and the name model's training leaves their mentions out of what it learns instead of teaching their names as ordinary
+words (#255). Without pseudonym.key nobody can be forgotten (#596).
 
 A trained name model still holds what it learned from their names until it is trained again; the privacy gate's
 name model check counts the people forgotten since it was trained (gate.forgotten_since, #255).
@@ -383,7 +384,7 @@ def forget(conn, pid: int) -> dict:
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as
     # ordinary words (#255).
-    from .names_train import forget_names
+    from .forgotten_names import forget_names, remove_finds
     display, nicks, gone = conn.execute(
         "SELECT display_name, nicknames, forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
     usernames = [r[0] for r in conn.execute(
@@ -411,6 +412,7 @@ def forget(conn, pid: int) -> dict:
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
+    remove_finds(conn)  # now that nobody here has those names but for someone else with the same one
     # An import's report lists the ids of people with one name (#404): beside a namesake's, theirs would say who they were.
     # An import that is writing one has hold_people until it is stored (common.same_name), so none is missed.
     for iid, same in conn.execute("SELECT id, report->'same_name' FROM imports WHERE report->'same_name' @> %s",

@@ -7,11 +7,12 @@ Everything runs on your own hardware until you set up one of the ways out on thi
 3. **A reviewing model checks your local model's work**, also through the MCP server.
 
 In all three, the names and identifiers that the app finds are replaced by stand-ins such as `Person_017` before anything leaves,
-and what left is listed on the Requests page. A name [can be missed](../reference/privacy.md#known-limits). A stand-in hides who, not what: a detailed enough story can still point to a person. Read
+and what left is listed on the Requests page. A name [can be missed](../reference/how-names-are-replaced.md#known-limits). A stand-in hides who, not what: a detailed enough story can still point to a person. Read
 [privacy](../reference/privacy.md) before you turn one on.
 
 Free text, such as a conversation or a summary, goes out only while every privacy check passes. That needs the
-[name-detection model](name-model.md). **Test the checks** on the Requests page lists what is missing.
+[name-detection model](name-model.md). **Test the checks** on the Requests page lists what is missing. You can also
+[let text go without that](../reference/how-names-are-replaced.md#my-own-decision), and more names are missed then.
 
 ## Send a job to an outside model
 
@@ -73,5 +74,5 @@ your local model's.
 3. On the Checks page, open a check and copy the prompt it shows into your client. tealeaves never starts the client itself.
 4. Approve the first task of each kind on the Requests page.
 
-What exactly goes out is in [privacy](../reference/privacy.md#what-can-leave-the-server), and what an agreement means is in the
+What exactly goes out is in [privacy](../reference/name-checks.md#the-reviewing-models-check-tasks), and what an agreement means is in the
 [metrics reference](../reference/metrics-reference.md#check-status-built-in-36).

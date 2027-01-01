@@ -34,6 +34,7 @@ COOKIE = "tl_session"
 BUILTIN = "admin"                 # the built-in admin's username
 MIN_CHARACTERS = 12  # of a password. NIST SP 800-63B: at least 8, and 15 for a password used on its own; 12 here
 RENEW_AFTER = timedelta(hours=1)  # a session is renewed at most this often
+CONFIRMED_FOR = timedelta(minutes=10)  # how long a new sign-in counts for what asks to sign in again (#595)
 WINDOW = timedelta(minutes=15)    # failed tries are counted over this window
 USER_TRIES = 5                    # per username in WINDOW, then that username waits
 ADDRESS_TRIES = 20                # per address in WINDOW, so one device can't try many usernames
@@ -317,6 +318,21 @@ def session(conn, token: str | None, days: int = 7, max_days: int = 30) -> tuple
 def keep_rows(conn, account_id: int, rows: int) -> None:
     """How many rows this account's long lists show from now on (#600)."""
     conn.execute("UPDATE accounts SET list_rows = %s WHERE id = %s", (rows, account_id))
+
+
+def confirm_session(conn, token: str | None, subject: str, at: float) -> bool:
+    """Someone signed in with single sign-on again at this time, for what asks for that (#595). It counts only for the session in
+    this browser, and only when that is the same user's."""
+    return bool(token) and conn.execute(
+        """UPDATE auth_sessions s SET confirmed_at = to_timestamp(%s) FROM accounts a
+           WHERE s.token_hash = %s AND a.id = s.account_id AND a.provider = 'oidc' AND a.subject = %s
+             AND s.expires_at > now()""", (at, _hash(token), subject)).rowcount == 1
+
+
+def confirmed(conn, session_id: int | None) -> bool:
+    """Whether this session's user signed in again within CONFIRMED_FOR."""
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM auth_sessions WHERE id = %s AND confirmed_at > now() - %s)",
+                        (session_id, CONFIRMED_FOR)).fetchone()[0]
 
 
 def end_session(conn, token: str | None) -> None:

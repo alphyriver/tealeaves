@@ -47,7 +47,7 @@ At the end of the page you can:
 - **Merge** two copies of the same person.
 - **Forget** them. This deletes your chats with them, their messages in group chats, your questions about them, and what was
     made from all of those. It can't be undone.
-    [Forgetting someone](../reference/privacy.md#forgetting-someone) says what goes and what stays.
+    [Forgetting someone](../reference/forgetting.md#forgetting-someone) says what goes and what stays.
 
 **Keep out**, at the top, leaves someone out of the analysis. It deletes no messages, but it deletes their profile picture at
 once. **Undo** doesn't bring the picture back; a later Telegram pull can.

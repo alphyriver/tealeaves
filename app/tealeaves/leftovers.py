@@ -1,5 +1,5 @@
 """What can stay after a chat is deleted or a person is forgotten (#403), for the page that asks and for the message
-afterwards. The delete itself is in chats.delete and privacy/forget.py; docs/reference/privacy.md has the whole account.
+afterwards. The delete itself is in chats.delete and privacy/forget.py; docs/reference/forgetting.md has the whole account.
 
 Only what applies to this install is listed: a kind of copy is named once there is a sign that one was made here.
 Whether this chat or person is in it isn't recorded, so the page says that it can stay, not that it does.
@@ -105,7 +105,10 @@ def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[st
                                 "can't be called back from here."))
     if person or people:
         who = "them" if person else "the people deleted with this chat"
-        out.append(Left("mentions", f"Other people's messages that mention {who}, and what was made from those messages."))
+        # What a name there becomes from then on (#598)
+        then = ("Their name is still looked for there when text leaves, but one that is also an everyday word or has two letters can stay." if person else
+                "tealeaves no longer knows their names, so it treats them there like a stranger's.")
+        out.append(Left("mentions", f"Other people's messages that mention {who}, and what was made from those messages. {then}"))
     if names_train.trained_here(conn, c):
         todo = ("Train the name-detection model again: docker compose --profile train run --rm names-job names-train "
                 f"--replace{' --groups' if _in_groups(conn) else ''}.")

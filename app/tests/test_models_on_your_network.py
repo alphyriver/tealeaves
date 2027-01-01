@@ -2050,7 +2050,7 @@ def test_grouping_later_waits_for_the_privacy_checks(conn, wire, monkeypatch, er
         _topics_run(conn, pid, group=True, meanwhile=stops)
     # While every check passes it is one text that can't be read, so the try counts: a job that waited would be let go
     # at once, and ask the outside model for the other groups again each time.
-    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True})
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
     with pytest.raises(type(error)):
         _topics_run(conn, pid, group=True, meanwhile=stops)
 

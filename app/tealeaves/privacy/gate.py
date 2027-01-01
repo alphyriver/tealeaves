@@ -514,11 +514,11 @@ def may_have_read(conn, c) -> list[str]:
 
 
 def names_ready(conn, c) -> bool:
-    """Whether what finds names can read a text now: Presidio in this process, and the names service. One that is
+    """Whether what finds names can read a text now: Presidio in this process, the names service, and the names of people you forgot. One that is
     switched off doesn't count."""
     from . import names
 
-    if PROCESS in _presidio_check(conn, c).get("where", ()):
+    if PROCESS in _presidio_check(conn, c).get("where", ()) or _forgotten_names(conn):
         return False
     if _name_model_check(conn, c)[0]["state"] in ("outside", "down"):
         return False
@@ -661,6 +661,17 @@ def archive_problem(conn, model: dict) -> str | None:
 # (anonymiser-eval --archive and names-train --groups), and so does everything that the gate lets out
 # (Anonymiser.pseudonymise with every_check), so neither can have a check that the other doesn't (#453).
 EVERY_CHECK = {"sweep": True, "caps": True}
+
+
+ALL_OF_THEM = frozenset({"name_model", "extra_check"})  # with these on, a text on "My own decision" gets every check that is measured
+
+
+def left_on(c, way: str) -> frozenset[str]:
+    """Which of the checks that can be switched off are on: those that a text needs on the level "My own decision" (level.py). The
+    extra check has a switch of its own for connected apps, for their figures; either of the two has it read their text."""
+    return frozenset(key for key, on in (("presidio", c.get("anonymiser.presidio", True)),
+                                         ("name_model", c.get("anonymiser.name_model.enabled")),
+                                         ("extra_check", c.get("anonymiser.llm_sweep") or way == "apps" and c.get("anonymiser.llm_sweep_mcp"))) if on)
 
 
 def passes(c) -> dict:
@@ -863,12 +874,19 @@ def _extra_check(conn, c, place: str) -> dict:
     return {"key": "extra_check", "ok": True, "state": "ok"}
 
 
+def _forgotten_names(conn) -> list[dict]:
+    """A check only while it fails: names of people you forgot can't be looked for without the key that they need (#598)."""
+    from . import id_key
+
+    return [{"key": "forgotten_names", "ok": False, "state": "other_key"}] if id_key.names_wait_for(conn) else []
+
+
 def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy checks page shows."""
     place = reader_place(c)
     model_check, serving = _name_model_check(conn, c)
     checks = [_recall_check(conn, c, serving, place), _presidio_check(conn, c), model_check, _extra_check(conn, c, place),
-              {"key": "reader", "ok": place == "lan", "state": place}]
+              {"key": "reader", "ok": place == "lan", "state": place}, *_forgotten_names(conn)]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
 
 
@@ -903,6 +921,7 @@ REASONS = {
     ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't list it or doesn't "
                            "show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
+    ("forgotten_names", "other_key"): "the names of people you forgot can't be looked for with the pseudonym.key that is here",
 }
 
 

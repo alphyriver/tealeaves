@@ -167,6 +167,30 @@ def test_only_while_an_app_may_search(people, conn):  # noqa: F811
     assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1 and _index(conn) == (7, False)
 
 
+def test_what_fewer_checks_read_is_read_again_by_all_of_them(people, conn, monkeypatch):  # noqa: F811
+    """On My own decision (#595) with the extra check off, an app can search. Back on Careful it is all made again first."""
+    from tealeaves.privacy import gate
+    swept, on = [], {"name_model", "extra_check"}
+    monkeypatch.setattr(anonymiser, "_sweep_cached", lambda *a, _real=anonymiser._sweep_cached: swept.append(1) or _real(*a))
+    monkeypatch.setattr(gate, "left_on", lambda c, way: frozenset(on))
+
+    def put_on(level):
+        cfg.set_ui_setting(conn, "mcp.privacy_level", level)
+        conn.commit()
+        swept.clear()
+    put_on("own_decision")
+    found = server.search("walk")["total"]   # every check is on, so nothing is another text
+    on.remove("extra_check")
+    swept.clear()
+    with pytest.raises(server.Refused, match="still being prepared"):
+        server.search("walk")
+    assert prepared(conn) >= found and server.search("walk")["total"] >= found and swept == []
+    put_on("careful")
+    with pytest.raises(server.Refused, match="still being prepared"):
+        server.search("walk")
+    assert prepared(conn) >= found and swept and server.search("walk")["total"] >= found
+
+
 def test_a_new_token_starts_it(people, conn):  # noqa: F811
     from test_apps_page import _client
     conn.execute("DELETE FROM app_summaries")
@@ -377,6 +401,20 @@ def _zorbina_in_anothers(conn) -> tuple[int, int, str]:
     pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Zorbina Vexmar'").fetchone()[0]
     conn.commit()
     return sid, pid, conn.execute("SELECT token FROM pseudonyms WHERE person_id = %s", (pid,)).fetchone()[0]
+
+
+def test_a_forgotten_name_counts_as_a_name_that_is_known(people, conn):  # noqa: F811
+    """What was prepared while nothing looked for it is made again (#598), and the quick reading finds it as the usual one does."""
+    from tealeaves.privacy import forgotten_names
+    sid, fid = _summary_of(conn, "blisters")
+    forgotten_names.forget_names(conn, "Blisterina Blisters", [], [])
+    conn.commit()
+    assert sid not in {m["session"] for m in server.search("walk")["matches"]} and prepared(conn) == 1
+    words = _rows(conn)[sid][0]
+    assert "blisters" not in words and "[NAME]" in words
+    text = conn.execute("SELECT payload->>'summary' FROM findings WHERE id = %s", (fid,)).fetchone()[0]
+    c = cfg.Config.load(conn)
+    assert app_index.Names(conn, c).with_known_names(text) == anonymiser.Anonymiser(conn, c, name_detector=None).with_known_names(text)
 
 
 @pytest.mark.parametrize("how", ["forget", "delete the chat"])
