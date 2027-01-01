@@ -9,7 +9,7 @@
 <p class="key">What leaves your server: how many things there are, such as “3 things to follow up on”, and a link to your tealeaves. No name and no text. The service also sees your server's internet address and when it was sent. With nothing to follow up, nothing is sent.</p>
 <form class="eventform" method="post" action="/follow-ups/reminder" data-once>
 <label class="tick span2"><input type="checkbox" name="on" value="1"{% if given.on %} checked{% endif %}> Send me a message</label>
-<fieldset class="field span2"><legend>On these days</legend><span class="choice">
+<fieldset class="field whenline"><legend>On these days</legend><span class="choice days">
 {% for key, name in names.items() %}<label><input type="checkbox" name="day" value="{{ key }}"{% if key in given.days %} checked{% endif %}> {{ name }}</label>
 {% endfor %}</span></fieldset>
 <label class="field">At<input type="time" name="at" value="{{ given.at }}" required></label>
