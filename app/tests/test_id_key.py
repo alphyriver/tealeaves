@@ -345,8 +345,12 @@ def test_an_older_version_can_add_nothing_once_an_id_is_under_the_key(conn, tmp_
     conn.rollback()
 
 
-def test_the_connection_keeps_the_options_of_an_address_of_your_own(conn, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", psycopg.conninfo.make_conninfo(db.dsn(), options="-c statement_timeout=1234"))
+@pytest.mark.parametrize("how", ["address", "environment"])
+def test_the_connection_keeps_the_options_of_your_own(conn, monkeypatch, how):
+    if how == "address":
+        monkeypatch.setenv("DATABASE_URL", psycopg.conninfo.make_conninfo(db.dsn(), options="-c statement_timeout=1234"))
+    else:
+        monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1234")
     with db.connect() as c:
         assert c.execute("SELECT current_setting('statement_timeout'), current_setting('tealeaves.forgotten_ids')").fetchone() == ("1234ms", "keyed")
 

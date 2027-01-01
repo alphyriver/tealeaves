@@ -198,8 +198,9 @@ def test_without_a_key_nobody_is_forgotten(conn, key):
     from tealeaves.privacy.forget import forget
     from tealeaves.privacy.id_key import CantTell
     s = _seed(conn)
+    before = count(conn, "SELECT count(*) FROM messages")
     key.unlink()
     with pytest.raises(CantTell):
         forget(conn, s["ana"])
-    assert count(conn, "SELECT count(*) FROM messages WHERE sender_person_id = %s", s["ana"]) == 5
+    assert count(conn, "SELECT count(*) FROM messages") == before and count(conn, "SELECT count(*) FROM persons WHERE id = %s", s["ana"]) == 1
     assert count(conn, "SELECT count(*) FROM forgotten_name_hashes") == 0

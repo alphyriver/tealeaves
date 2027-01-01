@@ -1007,8 +1007,10 @@ def test_an_error_of_the_upgrade_quotes_no_id(conn):
 def test_a_forgotten_bots_chat_from_before_can_be_deleted_on_its_page(conn, tmp_path, monkeypatch, keep_out):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
+    from tealeaves.privacy import id_key
     monkeypatch.setenv("TEALEAVES__FILTERS__INCLUDE_BOTS", "true")
     _older(conn, BOT)
+    id_key.update(conn)
     chat = _chat(conn, BOT, "bot", title="Tide Bot")
     conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body) VALUES (%s, '1', true, now(), 'hello')", (chat,))
     conn.commit()

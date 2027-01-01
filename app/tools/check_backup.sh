@@ -28,6 +28,9 @@ python3 -c "import secrets; print(secrets.token_urlsafe(24), end='')" > "$WORK/s
 for s in grafana_db_password admin_password; do   # for the new server's checks
   python3 -c "import secrets; print(secrets.token_urlsafe(24), end='')" > "$WORK/secrets/$s"
 done
+for s in pseudonym.key other.key; do   # the ids of someone forgotten are under the first (#596)
+  python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode(), end='')" > "$WORK/secrets/$s"
+done
 chmod 644 "$WORK/secrets/"*
 PW=$(cat "$WORK/secrets/postgres_password")
 export DATABASE_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT/tealeaves"
@@ -46,10 +49,13 @@ echo "== Synthetic data"
 python3 -m tealeaves migrate
 python3 -m tealeaves synth --out "$WORK/synthetic.json" >/dev/null
 python3 -m tealeaves import-file "$WORK/synthetic.json" >/dev/null
-python3 - <<'PY'
+SECRETS_DIR=$WORK/secrets python3 - <<'PY'
 import random
 from tealeaves import db
+from tealeaves.privacy import forget
 with db.connect() as c:
+    forget.forget(c, c.execute("SELECT counterpart_person_id FROM chats WHERE kind = 'direct' AND counterpart_person_id IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()[0])
+    c.commit()
     for (i,) in c.execute("SELECT id FROM messages ORDER BY id LIMIT 200").fetchall():
         vec = "[" + ",".join(f"{random.random():.4f}" for _ in range(1024)) + "]"
         c.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('message', %s, 'check', %s)", (i, vec))
@@ -178,7 +184,14 @@ with TestClient(app) as web:
     assert total in page.text, f"Chats doesn't show the {total} restored messages"
 PY
 python3 -m tealeaves synth --later --out "$WORK/later.json" >/dev/null
-DATABASE_URL=$NEW_URL python3 -m tealeaves import-file "$WORK/later.json" >/dev/null
+mkdir "$WORK/other"; cp "$WORK/secrets/other.key" "$WORK/other/pseudonym.key"
+people() { psql_new tealeaves "SELECT (SELECT count(*) FROM persons), (SELECT count(*) FROM messages), (SELECT count(*) FROM chats)"; }
+WAS=$(people)
+! DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/other python3 -m tealeaves import-file "$WORK/later.json" >/dev/null 2>&1 && [ "$(people)" = "$WAS" ] \
+  || { echo "an import ran on the new server with another pseudonym.key, which would bring back who was forgotten"; exit 1; }
+DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -m tealeaves import-file "$WORK/later.json" >/dev/null
+[ "$(people | cut -d'|' -f1)" = "${WAS%%|*}" ] && [ "$(people | cut -d'|' -f3)" = "${WAS##*|}" ] \
+  || { echo "an import on the new server brought back who was forgotten"; exit 1; }
 [ "$(psql_new tealeaves "SELECT count(*) FROM messages")" -gt "$(cut -d'|' -f3 <<<"$NEW")" ] \
   || { echo "an import on the new server added no messages"; exit 1; }
 docker rm -fv "$RUN-new" >/dev/null
@@ -281,6 +294,6 @@ echo 'age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq' > "$WORK/s
 
 echo "Backup check passed: the backup is encrypted and only the postgres user's, kept daily and weekly, recorded with"
 echo "its size, restores to the same data with a working vector index, restores on a new, empty server where the"
-echo "dashboards read counts but no message text, signing in shows the counts and an import runs, old copies are"
+echo "dashboards read counts but no message text, signing in shows the counts and an import runs, without whoever was forgotten, old copies are"
 echo "pruned to 7 daily and 4 weekly, a run stopped halfway leaves nothing behind, one by hand works after a nightly one,"
 echo "and a night that can't write its file, without a key, or with a post-quantum key, is recorded as failed with no file."

@@ -15,7 +15,7 @@ from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, n
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.api.pages import chats as chats_pages
 from tealeaves.importers import common, telegram_api
-from tealeaves.privacy import forget
+from tealeaves.privacy import forget, id_key
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 START = datetime(2026, 3, 2, 9, tzinfo=timezone.utc)
@@ -851,6 +851,19 @@ def _looks(a):
         a.conn.commit()
 
 
+def _forgotten_before(conn):
+    """Someone forgotten with an earlier version, whose ids have no key yet."""
+    pid = conn.execute("INSERT INTO persons (display_name, excluded, forgotten_at) VALUES ('Forgotten person', true, now()) RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (pid, id_key.plain("telegram", "user5")))
+    conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
+                    VALUES ('telegram', %s, 'direct', true, 'forgotten', now())""", (id_key.plain("telegram", "chat:5"),))
+
+
+def _under_a_key(a):
+    id_key.update(a.conn)
+    a.conn.commit()
+
+
 STRANGER = "user999999"
 AT_ONCE = {
     "import of someone else's account": lambda a: _import(a, _all_chats(a)[::-1], me="user999998", account=STRANGER, later=37),
@@ -861,7 +874,8 @@ AT_ONCE = {
     "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
     "delete": lambda a: chats.delete(a.conn, a.group), "keep people out": lambda a: people_actions.act(a.conn, "exclude", [a.ben, a.ada]), "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
-    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no, "not me": _not_me}
+    "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no, "not me": _not_me,
+    "ids under a key": _under_a_key}
 
 
 @needs_db
@@ -876,6 +890,8 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
         _yes(archive)
     if "let chats in" in (one, two):
         chats.keep_out_all(conn, [archive.group, archive.with_ada])
+    if "ids under a key" in (one, two):
+        _forgotten_before(conn)
     conn.commit()
     complete(conn)
     conn.execute("UPDATE sessions SET content_hash = 'other' WHERE chat_id = %s", (archive.group,))  # there is something to do
@@ -896,7 +912,7 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
             start.wait(10)
             try:
                 AT_ONCE[does](a)
-            except (LookupError, ValueError):  # the other one deleted or merged them
+            except (LookupError, ValueError, id_key.CantTell):  # the other one deleted or merged them, or has yet to put ids under a key
                 own.rollback()
         return run
     monkeypatch.setattr(psycopg.Connection, "execute", paused)

@@ -11,7 +11,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
-| The ids of the people you forgot | Postgres, as hashes under a key made from `pseudonym.key` | importer, api |
+| The ids of the people you forgot | Postgres, as hashes under a key made from `pseudonym.key` | importer, api, worker |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `OIDC_CLIENT_SECRET` in `.env` | api |
 | Sign-in sessions and MCP tokens | Postgres, as SHA-256 hashes only | api, mcp |
@@ -138,7 +138,7 @@ For the ones made on the first start, a file the app reads at each use takes eff
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
 | `session.key` | The stored Telegram login and the stored single sign-on secret can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret again. |
-| `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key. |
+| `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key. Nor can anyone else be forgotten until the names saved with the old one are retired. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
 | `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server and replace both here. They are read at each use, so no restart is needed; with `app/docker-compose.yml`, restart `api` and `importer`. Then remove the old key there. The pictures' own keys are in the database and don't change. |
 
@@ -146,7 +146,8 @@ For the ones made on the first start, a file the app reads at each use takes eff
 
 After a move or a restore without your copy of the key, tealeaves runs with a new `pseudonym.key`. The names it saved before
 can't be read then. The Names found page, under Requests, says how many, and nothing goes to the reviewing model or a connected app
-until they can. If you forgot anyone, imports pause as well, and Import says so. If you have a copy of the earlier key, put it back:
+until they can. Nobody can be forgotten until then either. If the ids of people you forgot are kept under the earlier key, imports
+pause as well, and Import says so. If you have a copy of the earlier key, put it back:
 
 1. Print the key in use now and keep it until everything works. What was saved with it since can't be read with the earlier
     one.
@@ -166,8 +167,8 @@ until they can. If you forgot anyone, imports pause as well, and Import says so.
     value, change it too, so that the two agree. With `app/docker-compose.yml`, replace the file `app/secrets/pseudonym.key`
     instead.
 
-3. Open Names found again. If there is no message about the key, you are done. If it says that no key works,
-    write the key again: it wasn't copied whole. Imports that were paused go on within a minute.
+3. Open Names found again, and Import if imports were paused. If there is no message about the key on either, you are done; imports
+    go on within a minute. If one says that no key works, write the key again: it wasn't copied whole.
 4. If it says that finds can't be read, it counts what was saved with the newer key, which can't be read now, and nothing goes out until that is
     retired. Press **Retire the finds that can't be read** there. Those names are replaced in every text again once a check
     finds them.

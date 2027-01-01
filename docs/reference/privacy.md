@@ -254,7 +254,7 @@ The id of a one-to-one chat is the person's own id, so the stub of that chat has
 
 **What the key protects.** Telegram's ids are numbers, so a plain hash could be checked by trying all of them. Since 0.14.0 the hashes are under a key made from `pseudonym.key`, which is in no backup (#596). Whoever has only the database or a backup can't tell whom you forgot. Whoever has `pseudonym.key` as well can still check an id. The first start of 0.14.0 puts the hashes of everyone you forgot earlier under the key too. Backups made before that still hold the plain ones until they are gone.
 
-**What the key is needed for.** Without it, or with another one, nobody you forgot can be recognised, and an import would bring them back. So exports and Telegram pulls then wait, and nobody else can be forgotten. Import and Status say why, and [how to put the earlier key back](threat-model.md#putting-an-earlier-pseudonymkey-back). What waits goes on by itself. Where you forgot nobody, no import needs the key.
+**What the key is needed for.** Without it, or with another one, nobody you forgot can be recognised, and an import would bring them back. So exports and Telegram pulls then wait, and nobody else can be forgotten. Import and Status say why, and [how to put the earlier key back](threat-model.md#putting-an-earlier-pseudonymkey-back). What waits goes on by itself. Where you forgot nobody, no import needs the key, only Forget does: the same key that the names found so far were saved with.
 
 Once the hashes are under the key, a version before 0.14.0 that is started on the same database can add no chat and no import, as it would recognise nobody.
 

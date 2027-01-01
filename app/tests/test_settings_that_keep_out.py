@@ -263,7 +263,7 @@ def test_import_says_that_an_upload_and_a_pull_wait(conn, config_yaml, monkeypat
     assert "within+a+minute" in client.post("/import/pull", follow_redirects=False).headers["location"]
     assert "The importer picks it up within a minute" in _text(client.get("/import?uploaded=1").text)
     config_yaml("filters:\n  history_from: 01.01.2020\n")
-    assert "The importer picks it up once the setting above is corrected" in _text(client.get("/import?uploaded=1").text)
+    assert "The importer picks it up once what the notice above says is done" in _text(client.get("/import?uploaded=1").text)
 
 
 @needs_db

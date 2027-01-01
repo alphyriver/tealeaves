@@ -89,10 +89,10 @@ python -m tealeaves api        # http://127.0.0.1:8080, with the password in $SE
 
 `app/tools/check_backup.sh` runs a whole backup and restore on synthetic data, in throwaway containers. CI runs it on every pull request. It:
 
-1. starts the Postgres image, applies the migrations, and imports a synthetic export with embeddings;
+1. starts the Postgres image, applies the migrations, imports a synthetic export with embeddings, and forgets one of its people;
 2. runs the backup service's `once` as uid 999 with only its two secrets and a key it has just made, and checks the daily and weekly files, that only uid 999 can read them, and the `done` row;
 3. decrypts the file, restores it into a new database, and checks the row counts and the vector index against the original. The index of words has to come back empty, and to be the same as before once it is made again;
-4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
+4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages, doesn't bring back who was forgotten, and is refused with another `pseudonym.key`;
 5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
 6. leaves a half-written `.part` file and backs up again, and checks that it is gone;
 7. starts the service itself, lets it make a nightly backup, and runs `once` beside it, as you would before an update;
