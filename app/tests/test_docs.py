@@ -139,8 +139,7 @@ def test_updating_sends_people_to_the_notes_that_hold_the_steps():
 
 def test_a_restore_starts_only_the_web_app_until_later_decisions_are_made_again():
     """#20: a backup brings back revoked tokens and kept out chats, so nothing else may start before they are redone."""
-    text = (DOCS / "guides" / "backups.md").read_text(encoding="utf-8")
-    restoring = text.split("## Restoring")[1].split("### After a restore")[0]
+    restoring = (DOCS / "guides" / "restoring.md").read_text(encoding="utf-8").split("## After a restore")[0]
     for block in re.findall(r"```bash\n(.*?)```", restoring, re.S):
         assert not re.search(r"docker compose up -d$", block, re.M), block
     assert restoring.count("docker compose up -d api") == 2 and restoring.count("(#after-a-restore)") == 2

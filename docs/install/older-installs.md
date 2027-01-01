@@ -1,5 +1,8 @@
 # An older install from app/docker-compose.yml
 
+How to update an install that runs from a copy of the repository, go back to an older version, or move it to the newer
+`docker-compose.yml`.
+
 Before 0.13.0, a copy of the repository ran from `app/docker-compose.yml`, with its settings in `app/config/config.yaml`
 and its secrets in `app/secrets/`. That file still works. Only an install that runs the released images has
 something to change, their address, in step 5 below. The file will be removed in a later release, whose notes will say so.
@@ -12,19 +15,11 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
 
 1. Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/releases) of every version since yours, and note the
     version you have: `git describe --tags`.
-2. Take a [backup](../guides/backups.md) from the `app` folder, and copy it to another place, because old ones are deleted after a
-    while:
+2. Take a [backup](../guides/backups.md) from the `app` folder, and
+    [copy it to another place](../guides/backups.md#copying-a-backup-off-the-server), because old ones are deleted after a while:
 
     ```bash
     docker compose exec backup tealeaves-backup.sh once
-    ```
-
-    The folder on the server belongs to root. To copy a file out of it without `sudo`, see its name and take it through the
-    service, with that name in place of `NAME`:
-
-    ```bash
-    docker compose exec backup ls -t /backups/daily
-    docker compose cp backup:/backups/daily/NAME .
     ```
 
     Two faults in 0.8.0 to 0.12.0 can stop this. 0.13.0 fixes both, and neither harms your data:
@@ -110,8 +105,8 @@ imported and analysed since is lost.
     With your next update to 0.13.0 or later, take the `postgres` part out again before you build or pull the new version, or
     delete the file if nothing else is in it.
 
-4. [Restore the backup](../guides/backups.md#restoring) in place of the live database, and go through
-    [after a restore](../guides/backups.md#after-a-restore). Add `--profile ollama` to the last `docker compose up -d` if you use it. A
+4. [Restore the backup](../guides/restoring.md#in-place-of-the-live-database) in place of the live database, and go through
+    [after a restore](../guides/restoring.md#after-a-restore). Add `--profile ollama` to the last `docker compose up -d` if you use it. A
     `tealeaves.dump` from before 0.8.0 isn't encrypted, so it skips the `age` line.
 
 ## With this file
@@ -120,6 +115,37 @@ The worker needs an NVIDIA graphics card with this file, and the models are down
 `docker compose exec ollama ollama pull` and the model's name. Every secret file has to exist, and an empty one
 counts as not set. If your secrets come from a store that only allows letters, digits and underscores in file names, the
 app also finds `pseudonym_key` and `session_key`.
+
+### The backups' key
+
+The [backups' public key](../guides/backups.md#setting-it-up) is a file here. From `app/`, `tools/make_secrets.sh` makes the empty
+key file and a `backups` folder that uid 999 can write. Run it again on an install made before 0.8.0; it keeps the files that are there:
+
+```bash
+sudo bash tools/make_secrets.sh
+printf '%s\n' 'age1...' | sudo tee secrets/backup_age_recipient >/dev/null
+sudo chgrp 10001 secrets/backup_age_recipient && sudo chmod 640 secrets/backup_age_recipient
+docker compose up -d backup
+docker compose restart backup
+docker compose exec backup tealeaves-backup.sh once
+```
+
+### A model server of your own
+
+1. Copy `litellm/config.openai-compatible.yaml`, or edit it in place: set each `api_base` and `model` as in
+    [local models](local-models.md#your-own-model-server), and keep the aliases.
+2. In `.env`: `LITELLM_CONFIG=./litellm/config.openai-compatible.yaml`.
+3. In `config/config.yaml`:
+    ```yaml
+    llm:
+      model_server:
+        kind: openai
+        url: http://192.168.1.20:8080
+    ```
+4. `docker compose up -d`, without `ollama` in `COMPOSE_PROFILES`.
+
+A LiteLLM file of your own isn't covered by the commit a run records, so each model job also records which model every
+alias led to.
 
 ## Moving it to docker-compose.yml
 
@@ -142,7 +168,10 @@ app also finds `pseudonym_key` and `session_key`.
     ```
 
 4. The new stack starts with its own empty database, so restore your newest backup into it, as
-    [backups](../guides/backups.md#on-a-new-server) describes.
+    [restoring a backup](../guides/restoring.md#on-a-new-server) describes.
 
 A value saved on the Settings page stays in the database. A line in `.env` for the same key wins over it, and the
 Settings page shows that key as set in the environment.
+
+**Next:** [settings](settings.md) and [keys](keys.md) say how `.env` works. From now on, the install updates by
+[these steps](updating.md).

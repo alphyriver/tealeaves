@@ -6,7 +6,7 @@ The Settings page shows these facts, and docs/reference/settings.md is made from
 
 tests/test_settings_list.py fails when the list, config.py, the page, the example files or the docs disagree. Defaults
 aren't written here: they are DEFAULTS in config.py, and docker-compose.yml's for the lines only that file reads. Keys and
-passwords aren't settings; docs/install/settings.md lists them.
+passwords aren't settings; docs/install/keys.md lists them.
 """
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ SETTINGS = [
     S("LLM_API_BASE", "models", "Your own model server's address, ending in `/v1`", again=MEASURE_READER),
     S("LLM_READER", "models", "The reading model: it writes summaries and ratings, and answers questions. After a "
       "change, what the old one wrote stays until you [make it again](../install/switching-models.md)", again=MEASURE),
-    S("LLM_READER_ALT", "models", "A second reading model, for [comparing two](../install/local-models.md#compare-two-models)"),
+    S("LLM_READER_ALT", "models", "A second reading model, for [comparing two](../install/tuning-models.md#compare-two-models)"),
     S("LLM_EMBED", "models", "The search model: an embedding model with 1024 dimensions. The search index is made again when it changes"),
     S("LLM_READER_API_BASE", "models", "The reading model's own address, when it runs on "
       "[another server](../install/local-models.md#each-model-on-its-own-server)", again=MEASURE),
@@ -317,7 +317,7 @@ INTRO = """# Every setting
 
 <!-- Made from app/tealeaves/settings_list.py by `python -m tealeaves config reference`. Change the list, not this page. -->
 
-What each setting does, what it is without a change, and what a change makes again. [Settings and keys](../install/settings.md)
+What each setting does, what it is without a change, and what a change makes again. [Settings](../install/settings.md)
 says how to set one, and lists the passwords and keys.
 
 - **In small letters**, such as `filters.group_size_limit`: a setting of the app. Its line in `.env` is `TEALEAVES__` and the

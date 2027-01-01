@@ -115,7 +115,7 @@ AFTER=$(counts tealeaves_restore); echo "$AFTER"
 
 echo "== Restore on a new, empty server"
 # A second server from the same image, as on a new machine: its first start makes the roles (postgres/roles.sql),
-# which a one-database dump doesn't carry. Then the steps docs/guides/backups.md gives for a new server.
+# which a one-database dump doesn't carry. Then the steps docs/guides/restoring.md gives for a new server.
 docker run -d --name "$RUN-new" -p "127.0.0.1:$PORT2:5432" \
   -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
   -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" "$PG_IMAGE" >/dev/null

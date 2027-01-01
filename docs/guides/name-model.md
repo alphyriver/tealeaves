@@ -1,5 +1,7 @@
 # The name-detection model
 
+How to train the model that finds names in your chats, measure it, and turn it on.
+
 Before a text leaves the server, the anonymiser replaces the names in it. It always knows your contacts' names. Names of
 other people are harder, above all in chats typed in lower case, where word lists and Presidio miss most of them. The
 name-detection model learns what a name looks like in your own chats, so it finds those too.
@@ -103,3 +105,5 @@ holds what it learned from their name.
     after its last epoch, and the next run clears what was left. `--no-wait` stops instead of waiting.
 - Words that Presidio or the capitalised-word pass read as a name, but that aren't your contacts', are left out of training,
     so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.
+
+**Next:** [send a job to an outside model, or connect an app](outside-models-and-mcp.md).
