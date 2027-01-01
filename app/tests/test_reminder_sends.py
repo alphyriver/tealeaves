@@ -328,6 +328,13 @@ def test_without_a_session_key_it_says_so(conn, secrets):
     assert r.status_code == 400 and "no session.key" in _flat(r.text)
 
 
+def test_a_session_key_that_isnt_one_is_said_in_our_words(conn, secrets):
+    (secrets / "session.key").write_text("not a key")
+    r = _client().post("/follow-ups/reminder", data={"on": "1", "at": "18:00", "due_at": "08:00", "base_url": "https://tea.example.com", "address": ADDRESS})
+    assert r.status_code == 400 and "no session.key that works here" in _flat(r.text) and "Fernet" not in r.text
+    assert conn.execute("SELECT count(*) FROM reminder").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("days, text", [(list(reminder.DAYS), "Every day at 18:00, and at 08:00 on a day when something is due, to ntfy"),
                                         ([], "At 08:00 on a day when something is due, to ntfy"), (["SU"], "Sundays at 18:00, and at 08:00 on a day when something is due, to ntfy")])
 def test_settings_says_when(conn, days, text):

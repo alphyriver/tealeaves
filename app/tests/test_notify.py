@@ -3,9 +3,14 @@ leaves. The addresses are made up."""
 import json
 import logging
 import re
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
+import zlib
+from pathlib import Path
 from urllib.parse import unquote_plus
 
 import pytest
@@ -293,6 +298,42 @@ def test_what_was_handed_over_without_an_answer_may_have_arrived(service, monkey
     monkeypatch.setattr(notify, "READ_S", 1)
     service["how"] = how
     assert notify._send(service["address"], 3, False, LINK) == notify.UNCLEAR
+
+
+@pytest.mark.parametrize("scheme", SERVICES)
+def test_a_proxy_that_waited_in_vain_may_have_handed_it_on(caught, scheme):
+    caught["status"] = 504
+    assert notify._send(SERVICES[scheme][0], 3, False, LINK) == notify.UNCLEAR and len(caught["sent"]) == 1
+    caught["status"] = 502  # it says this also when the service is down
+    assert notify._send(SERVICES[scheme][0], 3, False, LINK) == notify.REFUSED
+
+
+def test_no_memory_left_for_an_answer_means_that_it_may_have_arrived(caught, caplog):
+    caught["error"] = MemoryError()
+    assert notify._send(SERVICES["gotify"][0], 3, False, LINK) == notify.UNCLEAR and caplog.text == ""
+
+
+def test_an_answer_without_end_or_that_unpacks_to_gigabytes_may_have_arrived(service):
+    packed = zlib.compressobj(9, zlib.DEFLATED, 31)
+    bomb = b"".join(packed.compress(bytes(1 << 20)) for _ in range(1100)) + packed.flush()
+    service["how"] = lambda c: c.sendall(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n" % len(bomb) + bomb)
+    assert notify.send(service["address"], 3, False, LINK) == notify.UNCLEAR and len(service["calls"]) == 1
+
+    def endless(c):
+        c.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        while True:
+            c.sendall(bytes(1 << 20))
+    service["how"] = endless
+    assert notify.send(service["address"], 3, False, LINK) == notify.UNCLEAR and len(service["calls"]) == 2
+
+
+def test_it_ends_by_itself_when_whoever_started_it_is_gone(service):
+    service["how"] = lambda c: time.sleep(20)
+    began = time.monotonic()
+    code = "import runpy, signal; alarm = signal.alarm; signal.alarm = lambda s: alarm(2); runpy.run_module('tealeaves.notify', run_name='__main__')"
+    alone = subprocess.run([sys.executable, "-c", code], input=json.dumps([service["address"], 3, False, LINK]).encode(), timeout=15,
+                           capture_output=True, cwd=Path(notify.__file__).parents[1])
+    assert alone.returncode == -signal.SIGALRM and time.monotonic() - began < 10
 
 
 def test_a_certificate_that_nobody_knows_is_a_no(caught):

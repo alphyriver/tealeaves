@@ -11,6 +11,8 @@ import importlib
 import json
 import logging
 import os
+import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -69,6 +71,8 @@ class _Heard(logging.Handler):
             self.no_answer = False
         if any(words in said for words in ("read timed out", "connection aborted", "connection broken", "unexpectedly closed")):
             self.unclear = True  # the connection stood, and it may have been taken
+        if re.search(r"error=5[02]4\b", said):  # a proxy in front of the service waited for it in vain, after handing the message on
+            self.unclear = True
         if "certificate verify failed" in said:
             self.untrusted = True
 
@@ -165,6 +169,8 @@ def _send(address: str, number: int, due: bool, link: str) -> str:
     log.addHandler(heard)
     try:
         ok = service.notify(title=title, body=link)
+    except MemoryError:  # its answer is without end, or unpacks to more than MOST_MEMORY: it has the message
+        ok, heard.unclear = False, True
     except Exception:  # whatever goes wrong in the library is no reason for its words to go into a log
         ok = False
     finally:
@@ -176,6 +182,7 @@ BECAME = {20: SENT, 21: NO_ANSWER, 22: REFUSED, 23: UNCLEAR}  # how the process 
 
 if __name__ == "__main__":
     import resource
+    signal.alarm(MOST_S)  # ends it also when whoever started it is gone
     resource.setrlimit(resource.RLIMIT_AS, (MOST_MEMORY, MOST_MEMORY))
     became = _send(*json.load(sys.stdin))
     sys.exit(next(code for code, what in BECAME.items() if what == became))

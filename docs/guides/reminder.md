@@ -6,19 +6,19 @@ Everything here is off until you set it up.
 | | What you do once | What leaves your server |
 |---|---|---|
 | **[Your calendar](#in-your-calendar)** | Download one entry and add it to your calendar | Nothing |
-| **[Your phone](#on-your-phone-or-by-email)** | Enter the address that your notification app gives you, and send a test | "3 things to follow up on" and a link |
+| **[Your phone](#on-your-phone-or-by-email)** | Enter the address that your notification app gives you, and send a test | "3 things to follow up on", or "2 things are due today", and a link |
 | **[Email](#on-your-phone-or-by-email)** | The same, with your mail server | The same |
 
 With nothing to follow up, no message is sent. None ever holds a name or a text.
 
 ## In your calendar
 
-Press **Put a reminder in your calendar** under the page with the next follow-ups.
+Press **in your calendar** under the page with the next follow-ups.
 [Overview and follow-ups](../using/overview-and-follow-ups.md#have-your-calendar-remind-you) says what the entry holds. It comes on the days you chose, also when nothing is open.
 
 ## On your phone or by email
 
-1. Press **get a message** under the same page, or **Set up a reminder** under Settings, Schedules. Only an admin can change it.
+1. Press **by a message** under the same page, or **Set up a reminder** under Settings, Schedules. Only an admin can see and change it.
 2. Enter [the address of a service](#the-address-of-a-service). It is stored encrypted and never shown again.
 3. Choose the days and the times, check the address that you open tealeaves with, and tick **Send me a message**.
 4. Press **Save**, then **Send a test**. The page says what became of it, mostly within seconds: it was sent, the service didn't answer, or it
@@ -59,7 +59,7 @@ Simplepush, Threema Gateway, Webex and Zulip. tealeaves sends through the librar
 
 ## What the service sees
 
-How many things there are, the link with the address of your tealeaves, your server's internet address, and when it was sent. The link holds no key: whoever opens
+How many things there are and whether they are due today, the link with the address of your tealeaves, your server's internet address, and when it was sent. The link holds no key: whoever opens
 it has to reach your server, and then to sign in. Some chat services open a link by themselves to show a preview of it. From outside your network they reach nothing,
 and on a public address the sign-in page.
 

@@ -93,7 +93,11 @@ KEPT_DAYS = 90
 
 
 def _fernet() -> Fernet:
-    return Fernet(cfg.read_secret("session.key").encode())
+    """SecretMissing also where session.key holds something else than a key: the library says so in words of its own."""
+    try:
+        return Fernet(cfg.read_secret("session.key").encode())
+    except ValueError:
+        raise cfg.SecretMissing("session.key isn't a key") from None
 
 
 def _row(conn) -> tuple:

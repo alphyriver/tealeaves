@@ -59,7 +59,7 @@ and what you wait for from someone else that isn't late or has no date.
 
 ### Have your calendar remind you
 
-**Put a reminder in your calendar**, under that page, makes an entry for the calendar you use already. Choose the days and the time, and
+**To be reminded: in your calendar**, under that page, makes an entry for the calendar you use already. Choose the days and the time, and
 check the address. Then open the file that you get, and your calendar adds the entry.
 
 - **What is in it:** the word "Follow-ups", the days and the time, and a link to the page with the next ones. No number, no name and no text.

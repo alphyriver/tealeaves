@@ -25,7 +25,7 @@ What tealeaves connects to outside your server, and what goes there. The web pag
 | Telegram | You connect your account to pull chats | Your login, and which chats to fetch. Nothing that tealeaves made |
 | Your model server | You set `LLM_API_BASE` | What your own model reads: real names at an address known to be on your network, stand-ins at any other |
 | The outside model's provider | You switch it on for a job | Requests with stand-ins |
-| Your notification service, or your mail server | You switch the [reminder](../guides/reminder.md) on, or send a test | The number of things to follow up on and a link to your tealeaves. No name and no text. The service also sees your server's internet address and when it was sent |
+| Your notification service, or your mail server | You switch the [reminder](../guides/reminder.md) on, or send a test | How many things there are to follow up on, or are due today, and a link to your tealeaves. No name and no text. The service also sees your server's internet address and when it was sent |
 | The sign-in provider | You set up single sign-on | What signing in needs |
 | Your S3 server | You keep profile pictures there | The pictures, encrypted |
 | Your VictoriaMetrics | You set its address for the dashboards | Figures, with a number in place of each name |
