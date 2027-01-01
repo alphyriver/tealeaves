@@ -1,5 +1,6 @@
 """The name of someone you forgot, in other people's messages (#598): it is found by its hash and replaced like a stranger's,
 also in small letters, and nothing says whose it was. Invented names. Those with conn need DATABASE_URL."""
+import hashlib
 import json
 import random
 import re
@@ -77,7 +78,8 @@ def test_a_username_of_everyday_words_is_found_as_it_is_written(name):
 
 
 @pytest.mark.parametrize("name, texts", [
-    ("Zorbina_Vexley", ["zorbina", "vexley", "zorbina vexley"]), ("Zorbina.Vexley", ["zorbina vexley"]), ("Zorbina\u00b7Vexley", ["zorbina vexley"]),
+    ("Zorbina_Vexley", ["zorbina", "vexley", "zorbina vexley"]), ("Zorbina.Vexley", ["zorbina", "vexley", "zorbina vexley"]),
+    ("Zorbina\u00b7Vexley", ["zorbina", "vexley", "zorbina vexley"]), ("J.Z. Vexmar", ["j.z. vexmar", "vexmar"]),
     ("vexmar_", ["vexmar"]), ("_zorb_", ["zorb"]), ("J.Z.", ["j.z."]), ("Zorbina\U0001f338", ["zorbina", "zorbina\U0001f338"]), ("\u0130zmarx", ["izmarx", "IZMARX", "\u0130zmarx"]),
     ("สมชาย", ["เจอสม\u200bชายแล้ว"])])
 @needs_db
@@ -103,6 +105,18 @@ def test_a_name_that_is_also_an_everyday_word_needs_its_capital(text, found):
 @pytest.mark.parametrize("text, n", [("10kai", 0), ("kai3", 0), ("Kai3", 1), ("kai came", 1)])
 def test_a_short_name_beside_a_digit_needs_its_capital(text, n):
     assert len(_gone("Kai Zorbina").spans(text)) == n
+
+
+@pytest.mark.parametrize("name, text, found", [
+    ("Ah Boy", "met ah boy today", ["ah boy"]), ("Grace Lim", "met grace lim, and lim", ["grace lim"]), ("Mark Tan", "mark_tan", ["mark_tan"]),
+    ("Grace Summer", "met grace summer", []), ("Grace Summer", "met Grace Summer", ["Grace Summer"]), ("Will Young", "will young people come", []),
+    ("The Can", "then the can fell", []), ("Will Tan", "he will tan easily", []), ("Ah Can", "ah can lah", []), ("Ah Can", "met Ah Can", ["Ah Can"]),
+    ("Tan May Ling", "mr tan may be late", []), ("Lee Can Wei", "only lee can do it", []), ("Tan Lim Zorbel", "saw tan lim there", ["tan lim"]),
+    ("Mark Tan", "got full mark. tan lines", []), ("Mark Will", "got full mark. Will you come", []),
+    ("You Are", "You Are late", []), ("Zorbina Good Mark", "a good mark", [])])
+def test_a_whole_name_of_everyday_words(name, text, found):
+    """With a surname as Lim in it also in small letters, and otherwise with its capital. Never one such word alone."""
+    assert [text[s:e] for s, e in _gone(name).spans(text)] == found
 
 
 def test_a_piece_of_a_korean_or_japanese_word_is_no_name():
@@ -171,33 +185,75 @@ def test_a_find_that_is_their_name_isnt_used_or_saved_again(conn):
     out = _clean(a, "zorbina ottoline met zorbina and wrenfold")
     assert re.fullmatch(r"\[NAME\] \[NAME\] met \[NAME\] and Person_\d{3}", out)
     saved = {key.dec(r[0]) for r in conn.execute("SELECT real_value_enc FROM pseudonyms WHERE source <> 'known'")}
-    assert saved == {"zorbina vexley", "Zorbina Vexley Smith", "Quellmark", "wrenfold"}
+    assert saved == {"zorbina vexley", "Zorbina Vexley Smith", "Quellmark", "wrenfold", "zorbina ottoline"}  # somebody else's
+
+
+@pytest.mark.parametrize("gone_name, nicknames, find, later", [
+    ("Zorbina Vexley", [], "Zorbina Ottoline", "i met zorbina ottoline today"),  # a stranger with the same first name
+    ("Jane Flowers", [], "Flowers", "i met flowers today"),                      # found by its hash only with a capital
+    ("Ann Vexley", ["Big Zorb"], "Zorb", "i met zorb today"),                    # a word of a nickname
+    ("Zorbina Vexley", [], "Zorbina V", "i met zorbina v today")])
+@needs_db
+def test_what_a_check_found_stays_found_in_a_later_text(conn, gone_name, nicknames, find, later):
+    """Only a name that is found by its hash wherever it is needs no stand-in: the rest would be left in a text that no check
+    finds it in."""
+    key = an.Keyring(Fernet.generate_key().decode())
+    _forget(conn, gone_name, nicknames=nicknames)
+    for detector, text in ((Finds(find), f"Lunch with {find} today"), (Finds(), later)):
+        a = _anon(conn, detector=detector)
+        a.keys = key
+        out = _clean(a, text)
+    assert re.fullmatch(r"i met (\[NAME\]|Person_\d{3}) today", out), out
 
 
 @needs_db
-def test_the_apps_own_words_and_the_clients_query_tell_nothing(conn, gate_open):
+def test_nothing_that_a_check_finds_is_left_in_a_later_text(conn, monkeypatch):
+    """Invented names that a check finds in one text, and then in small letters where no check does: whatever goes there without
+    the names of people you forgot goes with them too."""
+    for name in ("Zorbina Vexley", "Jane Flowers", "Kai Quill-Marsh"):
+        _forget(conn, name, nicknames=["Big Zorb"] if name == "Zorbina Vexley" else ())
+    conn.commit()
+    pick, left = random.Random(717), []
+    words = ["Zorbina", "Vexley", "Flowers", "Zorb", "Kai", "Quill", "Ottoline", "Wrenfold", "Grace", "Tan", "Big", "Little", "Mo"]
+    for n in range(60):
+        find, outs = " ".join(pick.sample(words, pick.choice([1, 2, 2, 3]))), []
+        for with_them in (True, False):
+            conn.execute("DELETE FROM pseudonyms")
+            conn.commit()
+            key = an.Keyring(Fernet.generate_key().decode())
+            for detector, text in ((Finds(find), f"Lunch with {find} today"), (Finds(), f"i met {find.lower()} today")):
+                a = _anon(conn, detector=detector)
+                a.keys = key
+                if not with_them:
+                    a.gone = gone.Forgotten(None, set())
+                    monkeypatch.setattr(a, "_read_gone", lambda: None)
+                out = _clean(a, text)
+            outs.append(set(re.findall("[a-z]+", out)))
+        if more := (outs[0] - outs[1]):
+            left.append((find, more))
+    assert not left
+
+
+@needs_db
+def test_the_apps_own_words_and_the_box_for_trying_a_text_tell_nothing(conn, gate_open):
     """A word missing there would say that it was someone's name."""
     _forget(conn, "Ledger Vexley")
     a = _anon(conn, detector=Finds(), llm=Sweep([]))
     own = a.pseudonymise({"system": "fill the ledger", "user": "my ledger"}, "outside:labels", every_check=True, own={"system": frozenset()}, numbered=True)
     assert own.payload == {"system": "fill the ledger", "user": "my [NAME_1]"}
-    asked = a.pseudonymise({"query": "the ledger", "matches": ["a ledger"]}, "mcp:search", every_check=True, asked=frozenset({"query"}))
-    assert asked.payload == {"query": "the ledger", "matches": ["a [NAME]"]}
-    same = a.pseudonymise({"query": "ledger", "matches": ["ledger"]}, "mcp:search", every_check=True, asked=frozenset({"query"}))
-    assert "ledger" not in same.payload["matches"]
     assert a.pseudonymise("the ledger", purpose="preview", sweep=False, caps=True).payload == "the ledger"  # the box on Privacy checks
 
 
 @needs_db
-def test_a_find_in_the_query_looks_like_any_other(conn, gate_open):
+def test_a_find_in_the_box_for_trying_a_text_looks_like_any_other(conn):
     """The same stand-in each time, and nothing of the name is saved."""
     _forget(conn, "Zorbina Vexley")
     key = an.Keyring(Fernet.generate_key().decode())
-    words, seen = ("wrenfold", "zorbina", "zorbina ottoline"), []
+    words, seen = ("wrenfold", "zorbina", "zorbina vexley"), []
     for _ in range(2):
-        a = _anon(conn, detector=Finds(*words), llm=Sweep([]))
+        a = _anon(conn, detector=Finds(*words))
         a.keys = key
-        seen.append([a.pseudonymise({"query": w, "matches": []}, "mcp:search", every_check=True, asked=frozenset({"query"})).payload["query"] for w in words])
+        seen.append([a.pseudonymise(w, "preview", sweep=False).payload for w in words])
     assert seen[0] == seen[1] and all(re.fullmatch(r"Person_\d{3}", o) for o in seen[0]) and len(set(seen[0])) == 3
     assert a.detokenise(seen[1][1]) == "zorbina" and _anon(conn).detokenise(seen[1][1]) == seen[1][1]
     assert not any("zorbina" in key.dec(r[0]) for r in conn.execute("SELECT real_value_enc FROM pseudonyms"))
@@ -255,6 +311,49 @@ def test_nothing_that_was_replaced_before_is_left_now(conn, monkeypatch):
 
 
 # ---------------------------------------------------------------- the key
+
+def _broken(key: str) -> str:
+    """The same key with a line break in it, as a file can have it."""
+    return f"{key[:20]}\n{key[20:]}"
+
+
+@pytest.mark.parametrize("name, alone", [("Zorbina's", True), ("@zorbina", True), ("zorbina VEXLEY\u2019s", True), ("zorbina & vexley", False), ("zorbina", True),
+                                         ("Mark Tan", False), ("Wrenfold's", False), ("'s", False), ("", False), ("@", False), ("\U0001f338", False)])
+def test_whether_a_find_needs_no_stand_in_of_its_own(name, alone):
+    assert _gone("Zorbina Vexley", "Mark Tan").finds_alone(name) == alone
+
+
+@needs_db
+def test_what_a_training_run_left_out_is_read_with_either_form_of_the_key(conn, keys):  # noqa: F811
+    from tealeaves.privacy import names_train
+    broken = _broken(keys())
+    keys(broken)
+    now, before = gone.forgotten_keys()
+    for at, key in (("2026-12-01", before), ("2026-12-02", now)):
+        names_train.keep_unseen(conn, key, at, {"wrenfold"})
+        assert names_train.load_unseen(conn, at)("Wrenfold")
+
+
+@needs_db
+def test_a_line_break_in_the_key_file_changes_nothing(conn, keys):  # noqa: F811
+    """Everything else takes it as the same key."""
+    first = keys()
+    _forget(conn, "Zorbina Vexley")
+    keys(_broken(first))
+    a = _anon(conn)
+    assert not a.pseudonymise("hello", "mcp:metrics", sweep=False).payload.count("[") and not gone.Forgotten.load(conn).waiting
+    assert _clean(a, "met zorbina") == "met [NAME]"
+
+
+@needs_db
+def test_names_kept_before_with_a_line_break_in_the_key_file_are_found(conn, keys, monkeypatch):  # noqa: F811
+    """0.13.0 made their key from the text in the file."""
+    broken = _broken(keys())
+    keys(broken)
+    with monkeypatch.context() as m:
+        m.setattr(gone, "forgotten_key", lambda: hashlib.sha256(gone.FORGOTTEN_LABEL + broken.encode()).digest())
+        _forget(conn, "Zorbina Vexley")
+    assert _clean(_anon(conn), "met zorbina") == "met [NAME]"
 
 @needs_db
 def test_with_another_key_nothing_leaves_until_the_earlier_one_is_back(conn, keys, capsys, monkeypatch):  # noqa: F811

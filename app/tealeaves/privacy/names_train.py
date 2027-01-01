@@ -53,7 +53,7 @@ from .. import config as cfg
 from .. import db, jobs, logs
 from . import anonymiser as an
 from . import gate, names, own_names
-from .forgotten_names import _PLACEHOLDER, Forgotten, forgotten_key, form_hash, person_forms
+from .forgotten_names import _PLACEHOLDER, Forgotten, forgotten_key, forgotten_keys, form_hash, person_forms
 
 log = logging.getLogger(__name__)
 
@@ -542,8 +542,8 @@ def load_unseen(conn, trained_at) -> Callable[[str], bool] | None:
     """Whether the model trained at that time never saw a name, or None when that isn't known here: nothing was kept
     for that run, or pseudonym.key can't be read or is another one than then."""
     kept = (cfg.get_state(conn, UNSEEN_KEY) or {}).get(str(trained_at))
-    key = forgotten_key() if kept else None
-    if key is None or kept["key"] != _key_check(key):
+    key = next((k for k in (forgotten_key(), *forgotten_keys()[1:]) if k and kept["key"] == _key_check(k)), None) if kept else None
+    if key is None:
         return None
     hashes = set(kept["names"])
     return lambda name: form_hash(key, name).hex() in hashes

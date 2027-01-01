@@ -74,11 +74,13 @@ of letters in scripts written without spaces, and leaves any match out of what i
 
 Every text that leaves is read the same way (#598): a match becomes `[NAME]`, as a stranger's name does, also in small letters.
 Nothing says that it was someone you forgot: the outbound log counts it with the capitalised words, and the app's own instructions,
-a connected app's own search words and the box for trying a text are left out of this check, as a word missing there would say so.
+and the box for trying a text, are left out of this check, as a word missing there would say so.
 Some of their names aren't found, and are treated like a stranger's:
 
-- **Everyday words.** Forget keeps no hash of them. One that is mostly a surname (Good, Little) is replaced only with a capital
-    inside a sentence.
+- **Everyday words, and the commonest surnames** (Lim, Tan). Forget keeps no hash of one alone. One that is mostly a surname (Good,
+    Little) is replaced only with a capital inside a sentence.
+- **A full name of everyday words** (Grace Summer), in small letters. Inside a sentence it is replaced with its capitals, and with
+    a common surname in it (Mark Tan) also in small letters. A contact's is replaced in small letters too.
 - **People you forgot before 0.12.0.** Nothing of their names was kept.
 - **People deleted with a chat.** Nothing of their names is kept, on purpose.
 - **Names of two Latin letters** (Jo), and a single Chinese character.
@@ -89,7 +91,8 @@ Two-letter names in Hangul, kana, Thai and the like are kept since 0.13.0 only (
 gone, so they can't be left out. The checks also save the names that they find, encrypted and without saying whose they are. Forget
 deletes those that are exactly one of the person's names and nobody else's here (#598): from then on the hash replaces the name. One
 stays where the hash would find it less often: a name with an everyday word (Flowers) or a word of two letters in it, and a nickname
-of several words. The first start of 0.14.0 does the same once for everyone you forgot before, if the key is the right one, and the
+of several words. Such a name, when a check finds it, is also saved again after Forget, and so is one saved in the moment in which
+Forget ends: that one stays until you forget someone again. The first start of 0.14.0 does the same once for everyone you forgot before, if the key is the right one, and the
 log says how many it deleted. That can't be undone.
 
 ### What the key is for

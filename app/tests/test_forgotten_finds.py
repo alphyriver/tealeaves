@@ -6,10 +6,10 @@ import os
 import pytest
 from cryptography.fernet import Fernet
 
-from test_beside_other_scripts import _person
+from test_beside_other_scripts import Finds, _person
 from test_id_key import keys  # noqa: F401  (fixture)
 
-from tealeaves import config as cfg
+from tealeaves import config as cfg, people_merge
 from tealeaves.privacy import anonymiser as an, forget, forgotten_names as gone, id_key
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -80,6 +80,18 @@ def test_those_forgotten_before_lose_theirs_once(conn, keys, caplog):  # noqa: F
     assert _finds(conn) == {"Zorbina", "Wrenfold"}  # only once
 
 
+def test_work_that_began_before_forget_saves_no_such_find_after_it(conn, keys):  # noqa: F811
+    """It knows the names from before, and nothing would delete what it saves now."""
+    pid = _person(conn, "Zorbina Vexley")
+    conn.commit()
+    a = an.Anonymiser(conn, cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False}})), name_detector=Finds("zorbina", "wrenfold"))
+    a.clean_text("hello", False)
+    forget.forget(conn, pid)
+    conn.commit()
+    assert "orbina" not in a.clean_text("met zorbina and wrenfold", False)[0]
+    assert _finds(conn) == {"wrenfold"}
+
+
 def test_a_find_of_another_key_is_left(conn, keys):  # noqa: F811
     _forget(conn, "Zorbina Vexley")
     _find(conn, "Zorbina", key=an.Keyring(Fernet.generate_key().decode()))
@@ -102,7 +114,7 @@ def test_a_find_that_replaces_more_than_the_hash_stays(conn, keys, name, nicknam
 
 
 @pytest.mark.parametrize("name", ["Zorbina_Tan", "Zorbina.Tan", "Zorbina-Tan", "Zorbina/Tan", "Zorbina Tan"])
-@pytest.mark.parametrize("whose", ["contact", "nickname", "username", "html", "kept out", "typed", "account"])
+@pytest.mark.parametrize("whose", ["contact", "nickname", "username", "html", "kept out", "typed", "account", "merged"])
 def test_a_name_that_someone_here_has_stays(conn, keys, monkeypatch, name, whose):  # noqa: F811
     _find(conn, "Zorbina")
     if whose == "contact":
@@ -112,6 +124,11 @@ def test_a_name_that_someone_here_has_stays(conn, keys, monkeypatch, name, whose
     elif whose == "html":
         pid = _person(conn, "Kai Quill")
         conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)", (pid, f"name:{name}"))
+    elif whose == "merged":  # what Kai was called before
+        kept, other = _person(conn, "Kai Quill"), _person(conn, name)
+        conn.commit()
+        people_merge.merge_all(conn, [kept, other], kept)
+        conn.execute("UPDATE persons SET nicknames = '{}' WHERE id = %s", (kept,))  # taken off by hand since
     elif whose == "typed":
         monkeypatch.setenv("TEALEAVES__ME__NAMES", f'["{name}"]')
     elif whose == "kept out":
