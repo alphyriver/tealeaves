@@ -11,7 +11,7 @@ and what left is listed on the Requests page. A name [can be missed](../referenc
 privacy level [As written](../reference/how-names-are-replaced.md#as-written) do the real names go. Read
 [privacy](../reference/privacy.md) before you turn one on.
 
-Free text, such as a conversation or a summary, goes out only while every privacy check passes. That needs the
+On the level Careful, free text such as a conversation or a summary goes out only while every privacy check passes. That needs the
 [name-detection model](name-model.md). **Test the checks** on the Requests page lists what is missing. You can also
 [let text go without that](../reference/how-names-are-replaced.md#my-own-decision), and more names are missed then.
 

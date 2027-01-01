@@ -25,7 +25,7 @@ from .. import words as vocab
 from ..llm import LLMError
 from . import gate, level
 from .anonymiser import Anonymiser, CleanPayload
-from .as_written import AsWritten
+from .as_written import AsWritten, left_out_now
 
 log = logging.getLogger(__name__)
 
@@ -369,7 +369,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         conn.commit()  # what the answers cost counts towards the month's budget, also when the job fails on them
         raise
     if key:
-        _keep_answer(conn, job_id, key, answer, person_ids, session_ids)
+        _keep_answer(conn, job_id, key, answer, person_ids, session_ids, clean)
     return answer
 
 
@@ -390,9 +390,15 @@ def _answer_key(conn, c: cfg.Config, clean: CleanPayload | AsWritten, schema: di
     return hashlib.sha256(json.dumps([clean.hash(), schema, alias, model], sort_keys=True).encode()).hexdigest()
 
 
-def _keep_answer(conn, job_id: int, key: str, answer: dict, person_ids, session_ids) -> None:
+def _keep_answer(conn, job_id: int, key: str, answer: dict, person_ids, session_ids, clean: CleanPayload | AsWritten) -> None:
     """Keep an answer until its job ends (#477), as it came. Not when what it was made from went while the
-    model read it, nor when the job did."""
+    model read it, nor when the job did, nor one with names in it once anybody was forgotten or kept out meanwhile."""
+    from ..chats import hold_people
+
+    if isinstance(clean, AsWritten):
+        hold_people(conn)
+        if clean.left_out != left_out_now(conn):
+            return conn.commit()
     if not _kept_out(conn, person_ids) and lock_sources(conn, session_ids):
         conn.execute("""INSERT INTO outside_answers (job_id, key, answer, person_ids, session_ids)
                         SELECT id, %s, %s, %s, %s FROM jobs WHERE id = %s AND status = 'running' FOR KEY SHARE
@@ -487,7 +493,7 @@ _MADE_FROM = """(o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigi
 def _naming(conn, people: list[int]) -> tuple[list[int], list[int]]:
     """The requests and the kept answers that have a name of one of these people in them: one that goes as written (#595) has no
     stand-in that would say it. As (the requests' ids, the answers' jobs)."""
-    rows = conn.execute("SELECT id, payload FROM outbound_pending WHERE level >= %s", (level.AS_WRITTEN,)).fetchall() if people else []
+    rows = conn.execute("SELECT id, payload->'body' FROM outbound_pending WHERE level >= %s", (level.AS_WRITTEN,)).fetchall() if people else []
     answers = conn.execute("SELECT DISTINCT job_id, answer FROM outside_answers").fetchall() if people else []
     if not rows and not answers:
         return [], []
