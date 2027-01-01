@@ -259,7 +259,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                         count = None
                 title = getattr(ent, "title", None) or " ".join(
                     x for x in [getattr(ent, "first_name", None), getattr(ent, "last_name", None)] if x)
-                record_dialog(conn, pid, kind, title or None, count, getattr(dialog, "date", None))
+                record_dialog(conn, pid, kind, title or None, count, getattr(dialog, "date", None), account)
                 conn.commit()
                 if not want:
                     why = _left_alone(ent)

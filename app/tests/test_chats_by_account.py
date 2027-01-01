@@ -222,7 +222,7 @@ def test_with_no_number_in_common_it_goes_into_the_known_chat_and_the_page_says_
     res = load(_chat(ARI, _msgs((ARI,), ["later words"], first=70, day=9)))
     assert _stored(conn) == {(ME, None): [*MINE, "later words"]} and res["report"]["unsure"] == 1
     page = " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
-    assert "Nothing says whose account 1 of them is from, so its messages went into the chat that was here." in page
+    assert "Nothing says whose 1 of them is, so it joined the chat here." in page
 
 
 # ---------------------------------------------------------------- chats from before
@@ -674,7 +674,7 @@ def test_a_pull_leaves_a_chat_from_before_that_it_cant_compare(conn, load, pull,
     _as_before(conn)
     looked, read, report = pull(ME, {ARI: _msgs((ME, ARI), ["a new start"], first=90, day=8)})
     page = " ".join(client.get(f"/import/history/{_one(conn, 'SELECT max(id) FROM imports')}").text.split())
-    assert report["beside"] == 1 and "1 of them has older messages here that Telegram doesn't have any more. They stay in a chat of their own, and both count." in page
+    assert report["beside"] == 1 and "1 of them has other messages here too. Both chats count." in page
     assert looked == [1, 2, 3, 4] and read == {ARI: 0} and _stored(conn) == {("?", None): MINE, (ME, None): ["a new start"]}
     looked, read, _ = pull(ME, {ARI: _msgs((ME, ARI), ["a new start"], first=90, day=8)})
     assert looked == [] and read == {ARI: 90}  # it goes on where the first one ended
@@ -1075,15 +1075,27 @@ def test_chats_shows_whose_it_is_and_only_yours_follows_the_switch(conn, load, c
     assert _one(conn, "SELECT include FROM telegram_dialogs") is True
 
 
+def test_a_pull_lists_the_chats_of_its_own_account(conn, load):
+    """Also when you signed in with another one meanwhile, which deleted this chat."""
+    from tealeaves import telegram_account
+    load(_full(ME, mine))
+    load(_full(WORK, works))
+    _yes(conn, WORK)
+    chats.delete(conn, _chat_id(conn, WORK), keep_out=True)
+    _signed_in(conn, WORK)
+    handle = own_accounts.handle(conn, f"user{ME}")
+    for account, title in ((None, None), (handle, "Ari Lind")):
+        telegram_account.record_dialog(conn, str(ARI), "direct", "Ari Lind", None, None, account)
+        assert _one(conn, "SELECT title FROM telegram_dialogs") == title
+
+
 def test_the_imports_page_says_that_nothing_counts_them(conn, load, client):
     load(_full(ME, mine))
     res = load(_full(ROBIN, robins))
     page = " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
-    assert "1 of them is from an account that isn't yours, as far as tealeaves knows." in page
-    assert "nothing counts or reads it unless you say below that the account is yours." in page
+    assert '1 of them is from an account not known as yours. <a href="/chats?show=left">It doesn&#39;t count</a>.' in page
     res = load(_chat(ARI, _msgs((ARI,), ["not this"], first=2, day=6)))  # a stranger's, and nothing to ask about
-    page = " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
-    assert "nothing counts or reads it. Is it your own? Then connect Telegram and pull" in page
+    assert "It doesn&#39;t count</a>." in " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
 
 
 # ---------------------------------------------------------------- chats from before, and what can go wrong with them
@@ -1567,8 +1579,8 @@ def test_an_accounts_own_import_keeps_its_text(conn, load, edited):
     assert _stored(conn) == {(ROBIN, OTHER): ["the newer export's", "hi"], ("?", None): [was]}
 
 
-@pytest.mark.parametrize("since, says", [("before", "These 2 messages are from before 0.14.0. They move when an import shows whose they are."),
-                                         ("later", "Nothing says whose these 2 messages are. They move when an import shows it.")])
+@pytest.mark.parametrize("since, says", [("before", "These 2 messages are from before 0.14.0. An import with the same messages can move them."),
+                                         ("later", "Nothing says whose these 2 messages are. An import with the same messages can move them.")])
 def test_the_chats_page_says_how_many_are_left(conn, load, client, since, says):
     load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ROBIN, ARI), ["Robin's 50", "Robin's 51"], first=50, day=2)])))
     _as_before(conn)
@@ -1642,6 +1654,17 @@ def test_one_of_an_album_that_you_deleted_in_telegram_goes_on_to_count(conn, loa
     for again in range(2):
         pull(ME, {CLUB: now}) if by == "a pull" else load(_full(ME, _chat(CLUB, now, "private_group")) | {"again": again})
         assert _in_group(conn) == 10
+
+
+@pytest.mark.parametrize("text, count", [("", 2), ("ok", 1)])
+def test_a_picture_that_is_alone_in_its_second_in_both_is_no_copy(conn, load, before_accounts, text, count):
+    """Two came in one second. One account deleted the first of them, the other the second. Words are taken for the same message."""
+    club = _alike(_msgs((ME, ROBIN), ["a", "b", "c", "d"]), 1, 3, text)
+    before_accounts(lambda: load(_full(WORK, works, _chat(CLUB, [dict(m, id=m["id"] + 500) for m in club if m["id"] != 2], "private_group"))))
+    load(_full(ME, mine, _chat(CLUB, [m for m in club if m["id"] != 3], "private_group")))
+    assert _in_group(conn) == 2 + count
+    _yes(conn, WORK)
+    assert _in_group(conn) == 2 + count
 
 
 def test_nothing_is_taken_for_a_copy_where_another_account_has_more_alike(conn, load, before_accounts):

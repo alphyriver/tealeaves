@@ -572,20 +572,21 @@ def _by(rows, column: int) -> dict:
 
 def _copies(conn, chat_id: int, mixed: list[int], numbers: list[str] | None, again: bool, found: dict[int, int]) -> dict[int, int]:
     """{message of a mixed chat: the same one here} of a small group, where it has another account's number: from the same person at
-    the same moment, with the same text. found: those with the same number.
+    the same moment, with the same text. Never one without a text, such as a picture, as nothing says that it is the same one.
+    found: those with the same number.
 
-    Two of the same second can be alike, as in an album, and each account can have deleted another one of them. So only one that is
+    Two of the same second can be alike, and each account can have deleted another one of them. So only one that is
     alone stands for the other: here, and there among those of its import and with numbers close to its own. One that is alone can
-    still be the rest of an album of this account. Then its number is close to the one here, and it stays, unless its import shows that
+    still be the rest of several of this account. Then its number is close to the one here, and it stays, unless its import shows that
     it was another account's: by another message under a number that this chat has. And one that stayed before isn't looked at again
     later, when the others of its second are gone: numbers, or again (chats.compared), which takes only what came after the one here."""
     here = _groups((r[:2], *r[2:]) for r in conn.execute(
-        f"""SELECT id, platform_message_id, sent_at, sender_person_id, coalesce(body, ''), {_KIND} FROM messages
-            WHERE chat_id = %s AND sent_at IN (SELECT sent_at FROM messages WHERE chat_id = %s AND (%s::text[] IS NULL OR platform_message_id = ANY(%s)))""",
+        """SELECT id, platform_message_id, sent_at, sender_person_id, body FROM messages
+           WHERE chat_id = %s AND body <> '' AND sent_at IN (SELECT sent_at FROM messages WHERE chat_id = %s AND (%s::text[] IS NULL OR platform_message_id = ANY(%s)))""",
         (chat_id, chat_id, numbers, numbers)))
     there = _groups((r[:3], *r[3:]) for r in conn.execute(
-        f"""SELECT id, platform_message_id, (chat_id, import_id)::text, sent_at, sender_person_id, coalesce(body, ''), {_KIND} FROM messages
-            WHERE chat_id = ANY(%s) AND sent_at = ANY(%s)""", (mixed, [what[0] for what in here])))
+        """SELECT id, platform_message_id, (chat_id, import_id)::text, sent_at, sender_person_id, body FROM messages
+           WHERE chat_id = ANY(%s) AND body <> '' AND sent_at = ANY(%s)""", (mixed, [what[0] for what in here])))
     of_others = {r[0] for r in conn.execute(
         """SELECT DISTINCT (m.chat_id, m.import_id)::text FROM messages m JOIN messages x ON x.chat_id = %s AND x.platform_message_id = m.platform_message_id
            WHERE m.chat_id = ANY(%s) AND x.sent_at <> m.sent_at AND x.body IS DISTINCT FROM m.body""", (chat_id, mixed))} if there else set()
@@ -601,10 +602,6 @@ def _copies(conn, chat_id: int, mixed: list[int], numbers: list[str] | None, aga
             if alone and (another or not _is_close(n, number)) and (goes > stays or not again):
                 out[goes] = stays
     return out
-
-
-# What tells two messages without a text apart
-_KIND = "CASE WHEN coalesce(body, '') = '' THEN media_type END"
 
 
 def _is_close(n: str, other: str) -> bool:

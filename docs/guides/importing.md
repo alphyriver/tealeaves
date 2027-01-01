@@ -60,7 +60,8 @@ that only someone else's export has brought is "Not yours" until an export or a 
 
 - **Two accounts of yours:** the contact's page adds up both chats, so it shows one history.
 - **An account that isn't yours,** or that you haven't answered about yet: its chats are stored and listed on the Chats page as
-    "Not yours", and nothing counts or reads them. They still belong to the contact: forgetting them deletes these chats too. Forgetting the
+    "Not yours", and nothing counts or reads them. Is it your own? Then connect Telegram and pull, or upload an export with
+    **Account information** ticked. They still belong to the contact: forgetting them deletes these chats too. Forgetting the
     person whose account it is deletes that account's chats, and later exports of that account are skipped whole, with their groups.
 - **A small group** that two accounts are in has the same messages twice. Your own copy counts. A second account of yours adds
     no second copy, and the import's page says so.
@@ -81,7 +82,7 @@ Before 0.14.0, both accounts' messages went into one chat, and where they had th
 - **Some can count twice,** as nothing says for sure that they are the same. They stay in the old chat:
     - an edited message, until an import brings the same text
     - messages of an export from before 2022, which has the times of where it was made
-    - in a small group, several that are alike in one second, such as the pictures of an album
+    - in a small group, pictures and others without a text, and several that are alike in one second
 
 You don't have to delete anything first. Once the exports of your accounts are in, you can delete the old chat if you don't want what is
 left in it, without "Keep it out of future imports".
