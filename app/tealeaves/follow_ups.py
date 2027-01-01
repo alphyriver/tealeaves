@@ -383,7 +383,7 @@ def link_copies(conn, pid: int) -> int:
            SELECT DISTINCT u.id, twin.id, 'source' FROM follow_ups u
            JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
            JOIN messages m ON m.id = l.message_id
-           JOIN chats ch ON ch.counterpart_person_id = u.person_id AND ch.kind = 'direct' AND ch.id <> m.chat_id
+           JOIN chats ch ON ch.counterpart_person_id = u.person_id AND ch.kind = 'direct' AND ch.id <> m.chat_id AND {eligible.YOURS}
            JOIN messages twin ON twin.chat_id = ch.id AND {_SAME.format(a="twin", b="m")}
            WHERE u.person_id = %s
            ON CONFLICT DO NOTHING""", (pid,)).rowcount

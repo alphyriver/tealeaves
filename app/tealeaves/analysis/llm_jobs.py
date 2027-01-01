@@ -1783,9 +1783,10 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
     # reader model or prompt too, #278), its chat excluded or deleted, its person excluded or forgotten. The answer
     # could repeat what is gone, or cite text it never read. The question row and the summaries are locked until this
     # commits, so a delete that starts now waits and then sees the conversations this answer read.
-    if ctx.conn.execute("SELECT 1 FROM questions WHERE id = %s FOR UPDATE",
-                        (scope["question_id"],)).fetchone() is None:
+    asked = ctx.conn.execute("SELECT person_id FROM questions WHERE id = %s FOR UPDATE", (scope["question_id"],)).fetchone()
+    if asked is None:
         return {"skipped": "the question was deleted while it was being answered"}
+    pid = asked[0]  # someone else, if they were merged meanwhile (#673)
     still = ctx.conn.execute(
         f"""SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id
            JOIN chats ch ON ch.id = s.chat_id

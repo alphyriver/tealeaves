@@ -41,6 +41,12 @@ def handles(conn) -> set[str]:
                                        (db.me_person_id(conn),))}
 
 
+def handle(conn, platform_user_id: str, platform: str = "telegram") -> int | None:
+    """The number of the handle with this id."""
+    row = conn.execute("SELECT id FROM handles WHERE platform = %s AND platform_user_id = %s", (platform, platform_user_id)).fetchone()
+    return row and row[0]
+
+
 def names(conn, c: cfg.Config) -> set[str]:
     """What you are called, in small letters: from the accounts that are yours, and what you typed in the settings. Names that
     were kept from an export of an account that isn't yours here (own_names) don't count."""
