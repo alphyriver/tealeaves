@@ -69,6 +69,9 @@ npm pack axe-core@4.14.1 && tar -xzf axe-core-4.14.1.tgz package/axe.min.js
 python -m e2e.accessibility --axe package/axe.min.js --only people chats   # leave out --only for every page
 ```
 
+On GitHub both run on two machines, each with every other page. `--share 1/2` does the pages of the first here, and works for any number.
+A pull request that changes only files in `docs/` or Markdown files at the top gets the docs website's check alone.
+
 ## The web app on the demo data
 
 `tealeaves/demo.py` holds the demo's invented data. `python -m tealeaves demo` loads it into an empty database, and
@@ -99,7 +102,7 @@ The menu of the website, and the lists in `docs/README.md`, go by what a reader 
 place in the menu without a new address.
 
 The website opens on the quick start. `exclude_docs` in `zensical.toml` keeps `docs/README.md` out of it, as both would have the front
-address, so the strict build fails on a link to that page. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
+address, and `developer/history/`, which the search would show beside today's pages. The strict build fails on a link to either. `docs/_redirects` is for Cloudflare Pages, for an address that changed.
 
 Ten rules for a page:
 

@@ -55,12 +55,13 @@ Telegram pull and the Telegram user id under Settings, Account never ask, as you
 ### Two accounts with the same contact
 
 Telegram numbers messages for each account on its own. So your chat with someone and another account's chat with them are two
-chats here, each with its own messages (#668). Large groups and channels have one numbering for everyone, and stay one chat.
+chats here, each with its own messages (#668). Large groups and channels have one numbering for everyone, and stay one chat. One
+that only someone else's export has brought is "Not yours" until an export or a pull of yours has it too.
 
 - **Two accounts of yours:** the contact's page adds up both chats, so it shows one history.
 - **An account that isn't yours,** or that you haven't answered about yet: its chats are stored and listed on the Chats page as
     "Not yours", and nothing counts or reads them. They still belong to the contact: forgetting them deletes these chats too. Forgetting the
-    person whose account it is deletes that account's chats.
+    person whose account it is deletes that account's chats, and later exports of that account are skipped whole, with their groups.
 - **A small group** that two accounts are in has the same messages twice. Your own copy counts. A second account of yours adds
     no second copy, and the import's page says so.
 - **Delete** with "Keep it out of future imports" holds for that account's chat. Deleting someone else's never stops yours.
@@ -72,7 +73,7 @@ import's page says so, as they can't be taken apart later.
 
 Before 0.14.0, both accounts' messages went into one chat, and where they had the same number, only one was kept. Such a chat stays
 as it is, as nothing stored says which message was whose. When your own export or pull brings your chat whole, the mixed one
-stops counting. To put it right for good, delete the mixed chat, without "Keep it out of future imports", and upload a newer export from each account.
+stops counting. Until then it goes on, and a message of yours whose number another account's message has there is left out. To put it right for good, delete the mixed chat, without "Keep it out of future imports", and upload a newer export from each account.
 
 ### If someone else was taken as you
 
@@ -147,8 +148,9 @@ later doesn't change them.
 
 ## Choose who to track
 
-On the People page, select 10 to 20 people and press Track. Only they, and you, get summaries and a profile; everyone else
-is counted. The selection stays while you page, search and filter.
+Everyone is counted. For the people you track, and you, a [language model](../install/setups.md) also writes summaries and a
+profile, so without one you can skip this. On the People page, select one or two people to start with and press Track. Add
+more once you have seen what their pages show. The selection stays while you page, search and filter.
 
 - **Keep out** leaves people out of every analysis.
 - **Merge** joins two or more copies of the same person, after a page that says what goes and what stays.

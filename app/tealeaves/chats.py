@@ -163,11 +163,13 @@ def let_in_all(conn, chat_ids) -> list[int]:
     """Undo keep_out_all: the chats are analysed again and later imports bring them up to date. Returns those that were
     kept out."""
     hold_people(conn)
-    hold_rows(conn, chat_ids)
+    hold_rows(conn, chat_accounts.every_copy(conn, chat_ids))
     changed = [r[0] for r in conn.execute(
         """UPDATE chats SET excluded = false, skipped_reason = NULL
            WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
     chat_accounts.settle(conn, db.me_person_id(conn), changed, let_in=True)  # someone else's still doesn't count
+    if twice := chat_accounts.drop_twice(conn, changed):
+        jobs.enqueue(conn, "post_import", {"chat_ids": twice}, priority=10)
     if changed:
         requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
     return changed
@@ -287,6 +289,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
 
     # Its conversations are locked by now (purge_previews): a job storing a reading of them is waited for and found.
     readers = _forget_readings(conn, chat_id, sessions)
+    chat_accounts.read_again(conn, chat_id)
     if keep_out:
         # Messages take their scores and reactions with them; sessions take their findings.
         conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))
@@ -297,6 +300,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         conn.execute("DELETE FROM metric_rollups WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM metric_rollups_history WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM chat_members WHERE chat_id = %s", (chat_id,))
+        chat_accounts.keep_apart(conn, chat_id, db.me_person_id(conn))
         # The stub keeps only what an importer needs to recognise the chat (platform and platform id;
         # an HTML export's id is a hash of the title). Importers skip it until "Include again".
         conn.execute(

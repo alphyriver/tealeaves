@@ -235,7 +235,7 @@ def parse_chat_dir(folder: Path, tz: ZoneInfo) -> tuple[ParsedChat, str | None]:
         msgs.append(ParsedMessage(
             platform_message_id=str(m.id), sent_at=sent,
             sender_platform_id=f"name:{m.sender}" if m.sender else None, sender_name=m.sender,
-            body=body, edited_at=None, reply_to=m.reply_to, forwarded=m.forwarded, media_type=m.media))
+            body=body, edited_at=None, reply_to=m.reply_to, forwarded=m.forwarded, media_type=m.media, timed=m.date is not None))
     chat = ParsedChat(
         platform_chat_id=title_hash(title), kind=kind, title=title,
         member_count=len(names) if kind == "group" else None, member_count_source="distinct_senders",

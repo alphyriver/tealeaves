@@ -19,7 +19,7 @@ from pathlib import Path
 
 from e2e import opened
 from e2e.motion import Checks
-from e2e.screenshots import TEXT_SIZE, WIDTHS, arrange, pages, prepare, start
+from e2e.screenshots import TEXT_SIZE, WIDTHS, arrange, dealt, list_name, pages, prepare, start
 
 # Common phones, and 640 px: a desktop page at 200% zoom. 320 px is the narrowest WCAG asks for (1.4.10), and a desktop
 # at 400%.
@@ -283,6 +283,7 @@ def main(argv=None) -> int:
     p.add_argument("--axe", required=True, help="axe.min.js from the axe-core package")
     p.add_argument("--out", default="screenshots", help="folder for accessibility.md")
     p.add_argument("--only", nargs="*", help="page names to check (default: all)")
+    p.add_argument("--share", default="1/1", help="check one share of the pages, such as 2/3 for the second of three")
     a = p.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -293,18 +294,19 @@ def main(argv=None) -> int:
         browser = pw.chromium.launch()
         c = Accessibility(browser, seeded, port, sessions["admin"], out)
         c.axe = Path(a.axe).read_text()
-        c.past_the_menu()
-        c.the_header()
-        c.the_wide_tables()
-        for name, path, setup in pages(seeded):
-            # every page is checked in both schemes, whole, and with enlarged text
-            if setup.keys() & {"dark", "part", "text"} or a.only and name not in a.only:
+        if a.share.startswith("1/"):  # what isn't about one page, once
+            c.past_the_menu()
+            c.the_header()
+            c.the_wide_tables()
+        # every page is checked in both schemes, whole, and with enlarged text
+        for name, path, setup in dealt([p for p in pages(seeded) if not p[2].keys() & {"dark", "part", "text"}], a.share):
+            if a.only and name not in a.only:
                 continue
             who = setup.get("session", "admin")
             c.one_page(name, prepare(seeded, port, path, setup), setup, sessions[who] if who else None)
         browser.close()
     server.should_exit = True
-    (out / "accessibility.md").write_text("\n".join(
+    (out / list_name("accessibility", a.share)).write_text("\n".join(
         ["# What a screen reader, a keyboard and a narrow phone need, on every page of the demo seed", "",
          "| Page | Check | Holds |", "|---|---|---|", *c.lines]) + "\n")
     print(f"{len(c.lines)} checks, {c.failed} failed")

@@ -1,6 +1,6 @@
 # Architecture overview
 
-A short map of how tealeaves fits together, kept in step with the code. The first design documents are in [history](history/README.md); they describe the plan of December 2026, not today's app.
+A short map of how tealeaves fits together, kept in step with the code. The first design documents are in [the history on GitHub](https://github.com/kissahq/tealeaves/tree/main/docs/developer/history); they describe the plan of December 2026, not today's app.
 
 ## Flow
 

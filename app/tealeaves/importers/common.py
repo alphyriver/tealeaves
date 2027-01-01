@@ -46,6 +46,7 @@ class ParsedMessage:
     reply_to: str | None = None
     forwarded: bool = False
     media_type: str | None = None       # None, voice_message, photo, sticker, service, ...
+    timed: bool = True                  # False: the export has no time for it, and sent_at is the message's before it
 
 
 @dataclass
@@ -63,6 +64,7 @@ class ParsedChat:
     account_name: str | None = None
     shared_numbers: bool | None = None  # a group: whether its messages have one number for everyone, or None if it isn't known
     apart: bool = False                 # it is none of the stored chats whose account isn't known
+    into: int | None = None             # the stored chat (chats.id) that a pull goes on in
 
 
 @dataclass
@@ -292,8 +294,8 @@ def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids
     row = conn.execute(
         """INSERT INTO chats (platform, platform_chat_id, kind, title, member_count, member_count_at,
                               member_count_source, size_confirm_needed, excluded, skipped_reason,
-                              counterpart_person_id)
-           VALUES (%s, %s, %s, %s, %s, now(), %s, %s, %s, %s, %s)
+                              counterpart_person_id, shared_numbers)
+           VALUES (%s, %s, %s, %s, %s, now(), %s, %s, %s, %s, %s, %s)
            ON CONFLICT (platform, platform_chat_id) DO UPDATE SET
                title = EXCLUDED.title,
                member_count = {count},
@@ -312,7 +314,7 @@ def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids
                   COALESCE(chats.counterpart_person_id, EXCLUDED.counterpart_person_id))
            RETURNING id, skipped_reason""".format(count=_COUNT, source=_SOURCE, reason=_REASON),
         (platform, pc.platform_chat_id, pc.kind, pc.title, pc.member_count, pc.member_count_source,
-         confirm, reason == "excluded", reason, counterpart_id),
+         confirm, reason == "excluded", reason, counterpart_id, bool(pc.shared_numbers)),
     ).fetchone()
     if row is None:  # nothing changed, so nothing was written: an import calls this for every batch (#161)
         row = conn.execute("SELECT id, skipped_reason FROM chats WHERE platform = %s AND platform_chat_id = %s",
@@ -342,6 +344,9 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     history_from = c.get("filters.history_from")
     tz = cfg.tz(c)  # history_from is a day in your timezone, as every other date
 
+    def before(m: ParsedMessage) -> bool:
+        return bool(history_from) and m.sent_at.astimezone(tz).date().isoformat() < str(history_from)
+
     known = chat_accounts.is_known(conn, me_pid)
 
     for pc in chats:
@@ -355,7 +360,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         reason = gone(conn, platform, pc, whose, me_pid)
         if reason is None:
             place = chat_accounts.place(conn, platform, pc.platform_chat_id, pc.kind, pc.shared_numbers, whose, me_pid,
-                                        sent := {m.platform_message_id: m.sent_at for m in pc.messages}, pc.apart)
+                                        sent := {m.platform_message_id: m.sent_at if m.timed else None for m in pc.messages},
+                                        pc.apart, into=pc.into, out={m.platform_message_id for m in pc.messages if before(m)})
             if place.chat_id is None and place.reason:  # nothing is stored that is neither read nor counted
                 reason = _skip_reason(pc, c, excluded_chat_ids) or (
                     chat_accounts.SECOND if place.reason == chat_accounts.SECOND and pc.shared_numbers is False else None)
@@ -382,7 +388,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         if other and counterpart is None:
             conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s AND counterpart_person_id IS NULL",
                          (resolver.resolve(other, pc.counterpart_name or pc.title), chat_id))
-        if place.chat_id is None and whose.known and not pc.shared_numbers:
+        if place.chat_id is None and whose.known:
             resolver.resolve(pc.account, pc.account_name)
             conn.execute("UPDATE chats SET account = %s WHERE id = %s", (own_accounts.handle(conn, pc.account, platform), chat_id))
         if reason == chat_accounts.OTHER:
@@ -393,10 +399,25 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         shifts = chat_accounts.compare(conn, chat_id, sent)[2] if any(m.edited_at for m in pc.messages) else (0,)
         stats.chats[pc.platform_chat_id] = pc.kind
 
+        there = chat_accounts.counted_already(conn, chat_id, sent, {m.platform_message_id: m.body for m in pc.messages if m.body},
+                                              {m.platform_message_id for m in pc.messages if m.edited_at}, import_id) \
+            if whose.yours and not pc.shared_numbers else ()
         members: dict[int, list[datetime]] = {}
         changed = False
         for m in pc.messages:
-            if history_from and m.sent_at.astimezone(tz).date().isoformat() < str(history_from):
+            if m.platform_message_id in there:
+                stats.messages_seen += 1
+                stats.saw(m.sent_at)
+                if m.edited_at and (row := conn.execute(
+                        """UPDATE messages SET body = %s, edited_at = %s, word_count = %s WHERE id = %s
+                             AND (edited_at IS NULL OR edited_at < %s) RETURNING chat_id, platform_message_id""",
+                        (m.body, m.edited_at, word_count(m.body), there[m.platform_message_id], m.edited_at)).fetchone()):
+                    stats.messages_updated += 1
+                    _mark_recompute(conn, *row)
+                    stats.changed_chat_ids.add(row[0])
+                    conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, row[0]))
+                continue
+            if before(m):
                 stats.left_out["before"] += 1
                 stats.history_from = str(history_from)
                 continue

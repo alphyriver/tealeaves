@@ -131,7 +131,8 @@ def accounts_chats(conn, pid: int) -> list[tuple[int, str, str]]:
     Telegram's id). They go when the person does (#668)."""
     return conn.execute(
         """SELECT ch.id, ch.platform, split_part(ch.platform_chat_id, '@', 1) FROM chats ch JOIN handles h ON h.id = ch.account
-           WHERE h.person_id = %s AND ch.deleted_at IS NULL AND ch.platform_chat_id LIKE '%%@%%' ORDER BY ch.id""", (pid,)).fetchall()
+           WHERE h.person_id = %s AND ch.deleted_at IS NULL
+             AND (ch.platform_chat_id LIKE '%%@%%' OR ch.shared_numbers AND ch.skipped_reason IS NOT NULL) ORDER BY ch.id""", (pid,)).fetchall()
 
 
 def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
@@ -139,13 +140,13 @@ def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
     groups = _group_ids(conn, [cid for _, cid in ids])
     for platform, cid in sorted(ids):
         key = chat_key(platform, cid)
-        # One stub is enough for the chats of several accounts
-        conn.execute("""DELETE FROM chats WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND platform_chat_id <> %s
-                          AND kind IN ('direct', 'bot') AND deleted_at IS NOT NULL""", (platform, cid, cid))
+        # One stub is enough for the chats of several accounts, whichever there are
+        stubs = [r[0] for r in conn.execute(
+            """SELECT id FROM chats WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind IN ('direct', 'bot')
+                 AND deleted_at IS NOT NULL ORDER BY platform_chat_id <> %s, id""", (platform, cid, cid))]
+        conn.execute("DELETE FROM chats WHERE id = ANY(%s)", (stubs[1:],))
         # One you had deleted before can't be included again either now
-        conn.execute("""UPDATE chats SET platform_chat_id = %s, skipped_reason = 'forgotten'
-                        WHERE platform = %s AND platform_chat_id = %s AND kind IN ('direct', 'bot')
-                          AND deleted_at IS NOT NULL""", (key, platform, cid))
+        conn.execute("UPDATE chats SET platform_chat_id = %s, skipped_reason = 'forgotten' WHERE id = ANY(%s)", (key, stubs[:1]))
         if platform != "telegram":
             continue
         conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = %s AND kind IN ('direct', 'bot')", (cid,))

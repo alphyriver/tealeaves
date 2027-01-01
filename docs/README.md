@@ -1,7 +1,7 @@
 # tealeaves docs
 
-tealeaves is a private journal of your Telegram conversations, on your own server. It shows what you still have to do, who you talk
-to and how that changes, and lets you read the conversation behind it.
+tealeaves is a private journal of your Telegram conversations, on your own server. It shows who you talk to and how that changes,
+and you can note what is still open. With a language model, it also writes summaries and suggests follow-ups.
 
 **Three ways in:**
 
@@ -14,9 +14,9 @@ to and how that changes, and lets you read the conversation behind it.
 | Page | What it covers |
 |---|---|
 | [Quick start](index.md) | One path from an empty folder to your first imported chat |
-| [Try the demo](install/demo.md) | The web app on invented data: start it, sign in, stop it, remove it |
-| [First steps](install/first-steps.md) | Importing your first chats, who to track, turning on backups |
+| [First steps](install/first-steps.md) | The key to keep, turning on backups, importing your chats, who to track |
 | [Questions and help](help.md) | Short answers to common questions, and where to go when something doesn't work |
+| [Try the demo](install/demo.md) | The web app on invented data: start it, sign in, stop it, remove it |
 
 ## Using tealeaves
 

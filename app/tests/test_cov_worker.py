@@ -623,7 +623,7 @@ def test_putting_a_job_back_while_the_database_is_still_away_is_logged(conn, mon
 
     def down(*a, **k):
         raise OSError("still down")
-    monkeypatch.setattr(jobs, "fail", down)
+    monkeypatch.setattr(jobs, "still_runs", down)
     worker._put_back(conn, 1, 1, OSError("gone"))
     assert "could not put job 1 back" in caplog.text
 
