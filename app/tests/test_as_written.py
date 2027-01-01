@@ -11,7 +11,7 @@ from test_check_jobs import _archive, _as, _caller, keys  # noqa: E402, F401 - f
 from test_check_jobs import _cfg as _checks_cfg  # noqa: E402
 from test_cov_mcp_server import _person, archive, secrets  # noqa: E402, F401 - fixtures
 from test_every_check import (SENT, SWEPT, TEXT, Model, _nothing_left, every_check, everywhere)  # noqa: E402, F401 - fixtures
-from test_privacy_level import APPS, _ask_outside, _levels, _on, _page, _switch, checks  # noqa: E402, F401 - fixtures
+from test_privacy_level import _ask_outside, _levels, _on, _page, _set, _switch, checks  # noqa: E402, F401 - fixtures
 
 from tealeaves import config as cfg  # noqa: E402
 from tealeaves.privacy import level, outbound  # noqa: E402
@@ -60,7 +60,7 @@ def test_no_door_takes_it_on_another_level_or_for_the_other_way(conn, archive, c
         outbound.send_to_outside(conn, c, Model(), job, "topics", for_apps, [], {}, [])
     for door in (lambda: outbound.log_mcp(conn, clean, "topics"), lambda: outbound.hold_for_mcp(conn, c, "check_labels", clean),
                  lambda: outbound.log_mcp(conn, for_apps, "get_metrics", text=False),
-                 lambda: outbound.log_mcp(conn, AsWritten({}, [], "mcp:topics", "apps"), "topics")):
+                 lambda: outbound.log_mcp(conn, AsWritten({}, [], "mcp:topics", "apps", ""), "topics")):
         with pytest.raises(outbound.NotAllowed):
             door()
     for lower in ("own_decision", "careful"):
@@ -131,28 +131,75 @@ def test_a_request_about_someone_who_is_kept_out_is_not_sent(conn, archive, chec
         outbound.send_to_outside(conn, cfg.Config.load(conn), Model(), _job(conn), "topics", _made(conn), [], {}, [archive["cleo"]])
 
 
-def test_forget_deletes_what_waits_with_a_name_in_it(conn, archive, checks):
-    """Nothing in the text is replaced, so the request says itself who is named in it."""
-    milo = _person(conn, "Milo Quorvix")
+@pytest.mark.parametrize("name, text", [
+    ("Milo Quorvix", "Milo Quorvix has a key"), ("Ben Lim", "Ben has a key"), ("Grace Tan", "so GRACE TAN has a key")])
+def test_forget_deletes_what_names_them(conn, archive, checks, name, text):
+    """Nothing in the text is replaced, so its words say who is named in it: what waits, and an answer that was kept."""
+    from tealeaves.analysis import llm_jobs
+    them, other = _person(conn, name), _person(conn, "Ari Stone")
     _on(conn, outside="as_written")
     with pytest.raises(outbound.HeldForApproval):
-        _ask_outside(conn, mode="always", text="Milo Quorvix has a key")
+        _ask_outside(conn, mode="always", text=text)
     conn.commit()
-    assert outbound.made_from(conn, [archive["ana"]]) == (0, 0) and outbound.made_from(conn, [milo]) == (1, 0)
-    assert outbound.purge_previews(conn, [milo]) == 1
-
-
-def test_forget_deletes_an_answer_that_names_them(conn, archive, checks):
-    from tealeaves.analysis import llm_jobs
-    _on(conn, outside="as_written")
-    job, milo = _job(conn), _person(conn, "Milo Quorvix")
-    clean = _made(conn, "Milo Quorvix has a key")
-    from test_privacy_level import _set
-    _set(conn, analysis__outside__enabled=True, analysis__outside__require_preview="never")
-    outbound.send_to_outside(conn, cfg.Config.load(conn), Model(), job, "topics", clean, [{"content": "Milo Quorvix"}], llm_jobs.SCHEMAS["topics"], [])
-    assert conn.execute("SELECT person_ids FROM outside_answers").fetchall() == [([milo],)]
-    outbound.purge_previews(conn, [milo])
+    _set(conn, analysis__outside__require_preview="never")
+    outbound.send_to_outside(conn, cfg.Config.load(conn), Model(), _job(conn), "topics", _made(conn, text), [{"content": text}], llm_jobs.SCHEMAS["topics"], [])
+    assert outbound.made_from(conn, [other]) == (0, 0) and outbound.made_from(conn, [them]) == (1, 0)
+    assert outbound.purge_previews(conn, [other]) == 0 and outbound.purge_previews(conn, [them]) == 1
     assert conn.execute("SELECT count(*) FROM outside_answers").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("name, text, left", [
+    ("Grace Tan", "I saw Grace today. Ben and Tan came", "I saw [NAME] today. Ben and [NAME] came"),
+    ("Ben Lim", "ben lim and Ben Stone, then Ben", "[NAME] and Ben Stone, then [NAME]"),
+    ("Milo Quorvix", "Milo Quorvix's mum called, and Milo", "[NAME]'s mum called, and [NAME]"),
+    ("Zoë Quorvix", "zoë quorvix, Zoe\u0308 and ZOË_QUORVIX", "[NAME], [NAME] and [NAME]")])
+def test_every_name_of_someone_you_keep_out(conn, archive, name, text, left):
+    _person(conn, name, excluded=True)
+    _person(conn, "Ben Stone")
+    _person(conn, "Milo Quorvix's mum")
+    _on(conn, outside="as_written")
+    assert _made(conn, text).payload["user"] == left
+
+
+@pytest.mark.parametrize("name, text, left", [
+    ("Ben Lim", "Ben Lim and ben lim", "[NAME] and [NAME]"), ("Milo Quorvix", "Milo Quorvix's mum called", "[NAME]'s mum called"),
+    ("Milo Quorvix", "Ana Quorvix and milo", "Ana [NAME] and [NAME]")])
+def test_every_name_of_someone_you_forgot(conn, archive, name, text, left):
+    from tealeaves.privacy import forget
+    _person(conn, "Milo Quorvix's mum")
+    _person(conn, "Ana Quorvix")
+    forget.forget(conn, _person(conn, name))
+    _on(conn, outside="as_written")
+    assert _made(conn, text).payload["user"] == left
+
+
+@pytest.mark.parametrize("how", ["forgotten", "kept out"])
+def test_someone_who_goes_in_the_middle_of_a_job(conn, archive, checks, how):
+    """A job keeps one anonymiser for all its requests, and a text can wait between being made and being sent."""
+    from tealeaves.privacy import forget
+    milo = _person(conn, "Milo Quorvix")
+    _on(conn, outside="as_written")
+    anon = Anonymiser(conn, cfg.Config.load(conn), llm=Model())
+
+    def made():
+        return anon.as_written({"user": "Milo Quorvix has a key"}, purpose="outside:topics", way="outside")
+    before = made()
+    assert before.payload["user"] == "Milo Quorvix has a key"
+    if how == "forgotten":
+        forget.forget(conn, milo)
+    else:
+        conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (milo,))
+    conn.commit()
+    with pytest.raises(outbound.GateShut, match="forgotten or kept out"):
+        outbound.send_to_outside(conn, cfg.Config.load(conn), Model(), _job(conn), "topics", before, [], {}, [])
+    assert made().payload["user"] == "[NAME] has a key" and SENT == []
+
+
+def test_a_contact_with_the_name_of_a_chat_that_nobody_added(conn, archive):
+    for n, title in enumerate(("Ana Example", "Milo Quorvix")):
+        conn.execute("INSERT INTO chats (platform, platform_chat_id, kind, title) VALUES ('telegram', %s, 'direct', %s)", (f"x{n}", title))
+    _on(conn, outside="as_written")
+    assert _made(conn, "Ana Example and Milo Quorvix").payload["user"] == "Ana Example and [NAME]"
 
 
 # ---------------------------------------------------------------- connected apps
@@ -183,6 +230,16 @@ def test_someone_forgotten_while_an_answer_is_made_stops_it(conn, everywhere, ar
     monkeypatch.setattr(Anonymiser, "as_written", then_kept_out)
     with pytest.raises(server.Refused, match="removed or changed"):
         server.list_people()
+
+
+def test_their_own_question_says_nothing_about_who_was_forgotten(conn, archive, checks):
+    from tealeaves.privacy import forget
+    forget.forget(conn, _person(conn, "Zoë Quorvix"))
+    _on(conn, apps="as_written")
+    for asked in ("Zoë Quorvix", "Zoe\u0308 Quorvix"):
+        out = Anonymiser(conn, cfg.Config.load(conn)).as_written({"query": asked, "matches": ["zoë quorvix"]}, purpose="mcp:search", way="apps",
+                                                                 asked=frozenset({"query"})).payload
+        assert out == {"query": "Zoë Quorvix", "matches": ["[NAME]"]}
 
 
 def test_the_label_tasks_keep_their_stand_ins(conn, keys, checks):

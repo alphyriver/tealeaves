@@ -36,8 +36,14 @@ def _keep(form: str) -> bool:
 
 
 def _keep_forgotten(form: str) -> bool:
-    """_keep for a forgotten person's names: also those of two letters in Hangul, kana, Thai and the like (#537)."""
-    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form)))
+    """_keep for a forgotten person's names: also those of two letters in Hangul, kana, Thai and the like (#537), and a name of two
+    words or more that are each a name and an ordinary word, as "Ben Lim" (#595). Alone, such a word is left out."""
+    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form))) or _common_whole(form)
+
+
+def _common_whole(form: str) -> bool:
+    words = form.lower().split()
+    return len(words) > 1 and all(w in an.COMMON_WORDS for w in words)
 
 
 def person_forms(display: str | None, nicknames, usernames, forgotten: bool = False) -> set[str]:
@@ -299,8 +305,8 @@ class Forgotten:
                     others[sign] += (sign if _SIGNS.fullmatch(shown) else shown) + word
                 nothing_but = nothing_but and ordinary[j]
                 forms = {written, *others.values(), text[s:end].lower()}
-                if nothing_but:  # a name such as "sunny_day" is only found as it is written, and words with spaces never
-                    found = " " not in written and self._kept(written)
+                if nothing_but:  # a name such as "sunny_day" is only found as it is written, and of words with spaces only "Ben Lim"
+                    found = (" " not in written or _common_whole(written)) and self._kept(written)
                 else:
                     found = self._is_name(read, s, end, forms)
                 if found:

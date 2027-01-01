@@ -46,7 +46,7 @@ from ..db import NO_NAME
 from ..llm import PlaceUnsaid
 from . import names as name_model
 from . import own_names
-from .as_written import NAMED, AsWritten
+from .as_written import AsWritten, left_out_now
 
 log = logging.getLogger(__name__)
 
@@ -1387,6 +1387,11 @@ def _map_strings(v, change, keep: frozenset[str]):
     return [_map_strings(x, change, keep) for x in v] if isinstance(v, (list, tuple)) else v
 
 
+def _plain_words(name: str) -> str:
+    """A name in small letters, with one space between its words whatever stands there."""
+    return " ".join(re.findall(r"\w+", _LOW_LINES.sub(" ", composed(name)).lower()))
+
+
 class Anonymiser:
     def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None, name_detector=_FROM_CONFIG,
                  saves: bool = True):
@@ -1395,6 +1400,8 @@ class Anonymiser:
         runs without the names of people you forgot, as what it counts is how well a stranger's name is found."""
         self.conn = conn
         self.saves = saves
+        self._only: set[int] | None = None  # _only_names_of
+        self._titles = self._finds = True
         self._unsaved: dict[tuple[str, str], tuple[str, str, str]] = {}  # {(kind, hash): (value, stand-in, source)} without saves
         self._not_saved: dict[str, str] = {}  # {stand-in: what it was given for}, where that has the name of someone you forgot
         self._own_transaction = False  # new stand-ins can't be saved apart from the caller's work
@@ -1573,9 +1580,12 @@ class Anonymiser:
 
         # Before the people and after them: whoever becomes you or stops being you meanwhile (#547) is yours or a person in one of the two
         earlier = whose()
-        rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
+        rows = [r for r in self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
+                if self._only is None or r[0] in self._only]
         tokens = self._person_tokens([pid for pid, *_ in rows])
         names, own_usernames, of_others, handles, merged = (list(dict.fromkeys(now + was)) for now, was in zip(whose(), earlier, strict=True))
+        if self._only is not None:
+            names, own_usernames = [], []
 
         def add(name: str, tok: str) -> None:
             """A display name in every form that is matched. "Unknown 12345" is the importer's placeholder for someone with
@@ -1649,12 +1659,15 @@ class Anonymiser:
             if pid in tokens:
                 add(name, tokens[pid])
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
-        mine = [n for n in (as_stored(composed(n or "")).strip() for n in self.c.get("me.names") or []) if n]
+        mine = [n for n in (as_stored(composed(n or "")).strip() for n in self.c.get("me.names") or []) if n and self._only is None]
         entries += [(n, SELF_TOKEN) for n in mine]
         names_too.update(mine)
         as_called.update(mine)
         # A contact whose chat you keep out has no person, and other people's messages can name them all the same (#583)
-        for chat_id, title in unlinked_titles(self.conn):
+        contacts = {n for n, in self.conn.execute("SELECT display_name FROM persons WHERE NOT excluded")} if self._only is not None else ()
+        for chat_id, title in unlinked_titles(self.conn) if self._titles else ():
+            if title in contacts:
+                continue  # the same name as a contact's whom you don't keep out
             add(title, self.token_for("person", f"{CHAT_TITLE}{chat_id}", "known"))
         for pid, username in handles:
             if username.strip("@ ") and pid in tokens:
@@ -1664,7 +1677,7 @@ class Anonymiser:
             if pid in tokens:
                 (add if kind == "name" else add_username)(value, tokens[pid])
         # Not one such as "My Other Phone", which is matched whole only, as a nickname is
-        typed = [n for n in self.c.get("me.names") or [] if not all(w in STOPWORDS or ordinary_phrase(w) for w in (n or "").lower().split())]
+        typed = [n for n in self.c.get("me.names") or [] if self._only is None and not all(w in STOPWORDS or ordinary_phrase(w) for w in (n or "").lower().split())]
         for name in names:
             add(name, SELF_TOKEN)
         before = len(entries)
@@ -1716,7 +1729,7 @@ class Anonymiser:
 
         for kind, enc, tok in self.conn.execute(
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
-                "'name_model') AND retired_at IS NULL"):
+                "'name_model') AND retired_at IS NULL") if self._finds else ():
             try:
                 value = composed(self.keys.dec(enc))
             except Exception:  # pseudonym.key was replaced: counted, and nothing with it leaves the server (#251)
@@ -2499,46 +2512,67 @@ class Anonymiser:
     def as_written(self, payload, purpose: str, way: str, keep: frozenset[str] = frozenset(), own: frozenset[str] = frozenset(),
                    transcripts: frozenset[str] = frozenset(), asked: frozenset[str] = frozenset()) -> AsWritten:
         """payload for this way out (level.WAYS) with the real names in it, which only the privacy level As written lets go
-        (level.py, #595): level.Changed when it isn't on. The names of people you forgot or keep out become [NAME] all the same,
-        and a name of someone you forgot that can't be looked for stops it (ForgottenUnknown). own: dict keys whose values are the
-        app's own text. keep, transcripts and asked as in pseudonymise."""
+        (level.py, #595): level.Changed when it isn't on. Every name of someone you forgot or keep out becomes [NAME] all the same,
+        also one that somebody else has too, and ForgottenUnknown stops it when those can't be looked for. Who that is, is read
+        anew each time, as a job can go on for hours. own: dict keys whose values are the app's own text. keep, transcripts and asked
+        as in pseudonymise."""
         from . import level
 
         if level.now(self.conn, way) < level.AS_WRITTEN:
             raise level.Changed("the privacy level was changed while this was made ready")
+        stamp = left_out_now(self.conn)  # before the names, so that someone who is forgotten in between is noticed at the door
         payload = _without_headers(payload, keep | transcripts, keep)
-        fixed = keep | own
-        self._known_names()
-        if self.gone is not None and self.gone.waiting:
+        fixed, reps = keep | own, []
+        kept_out = {r[0] for r in self.conn.execute("SELECT id FROM persons WHERE excluded AND forgotten_at IS NULL").fetchall()}
+        theirs, everyone = self._only_names_of(kept_out, titles=True), self._only_names_of(None)
+        theirs._known_names()
+        if theirs.gone is not None and theirs.gone.waiting:
             raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
-        kept_out, reps, known = self._kept_out_tokens(), [], set()
+        whole, out = theirs._whole_names(), {tok for *_x, tok, _src, _kind in theirs._surfaces} | {"[NAME]"}
         # As in pseudonymise: in their own words, a name that goes missing would say who was forgotten
         as_asked = {payload[k] for k in asked} - set(_strings({k: v for k, v in payload.items() if k not in asked}, fixed)) if asked else set()
 
-        def text(t: str) -> str:
-            t, apart = composed(t), ApartView(t) if has_loose_accents(t) else None
-            spans, others = [], []
-            for s, e, kind, tok, src in self._known_spans(t, apart, gone=t not in as_asked):
-                if src == GONE or (tok in kept_out and t not in as_asked):
+        def text(raw: str) -> str:
+            t, apart = composed(raw), ApartView(composed(raw)) if has_loose_accents(raw) else None
+            if raw in as_asked:
+                return t
+            others = [(s, e) for s, e, _kind, tok, src in everyone._known_spans(t, apart, gone=False) if src == "known" and tok not in out]
+            spans = []
+            for s, e, _kind, _tok, src in theirs._known_spans(t, apart):
+                # A surname that they share is the other one's in that one's longer name. Their whole name never is: "Milo's mum"
+                part = src != GONE and _plain_words(t[s:e]) not in whole
+                if not (part and any(b <= s and e <= f and (b, f) != (s, e) for b, f in others)):
                     spans.append((s, e, "name", "[NAME]", GONE))
-                elif src == "known" and _STAND_IN.match(tok):
-                    known.add(tok)
-                    others.append((s, e))
-            # A part of their name in the longer name of someone else is that one's. Alone it can be either's, and goes
-            spans = [x for x in spans if not any(s <= x[0] and x[1] <= e and (s, e) != x[:2] for s, e in others)]
-            out, found = self._apply(t, spans)
+            out_, found = self._apply(t, spans)
             reps.extend(found)
-            return out
+            return out_
 
         cleaned = _map_strings(payload, text, fixed)
-        return AsWritten(cleaned, [*(r.as_dict() for r in reps), *({"kind": "person", "token": tok, "source": NAMED} for tok in sorted(known))],
-                         purpose, way, _minted=True)
+        return AsWritten(cleaned, [r.as_dict() for r in reps], purpose, way, stamp, _minted=True)
 
-    def _kept_out_tokens(self) -> set[str]:
-        """The stand-ins of everyone you keep out or forgot, and of a chat you keep out whose person nobody added (#583)."""
-        people = [r[0] for r in self.conn.execute("SELECT id FROM persons WHERE excluded OR forgotten_at IS NOT NULL").fetchall()]
-        return {*self._person_tokens(people).values(), *(self.token_for("person", f"{CHAT_TITLE}{chat}", "known")
-                                                         for chat, _title in unlinked_titles(self.conn))} - {SELF_TOKEN}
+    def _only_names_of(self, people: set[int] | None, titles: bool = False) -> Anonymiser:
+        """Another one that finds these people's names alone, or everybody's for None, as they are now, and no saved find. titles: and
+        those of the chats you keep out whose person nobody added (#583)."""
+        one = Anonymiser(self.conn, self.c, self.keys, name_detector=None)
+        one._only, one._titles = people, titles
+        one._finds = False
+        return one
+
+    def finder_of(self, people: set[int]) -> Callable[[object], bool]:
+        """Whether a payload names one of these people, by any name that the app knows."""
+        one = self._only_names_of(people)
+        return lambda payload: any(one._known_spans(composed(t), ApartView(composed(t)) if has_loose_accents(t) else None, gone=False)
+                                   for t in _strings(payload, frozenset()))
+
+    def _whole_names(self) -> set[str]:
+        """The names of the people that _only_names_of took, each whole, and their usernames."""
+        from .. import people_merge
+
+        people = [*(self._only or ())]
+        names = [n for row in self.conn.execute("SELECT display_name, nicknames FROM persons WHERE id = ANY(%s)", (people,)) for n in (row[0], *(row[1] or []))]
+        names += [u for u, in self.conn.execute("SELECT username FROM handles WHERE person_id = ANY(%s)", (people,))]
+        names += [n for pid, n in people_merge.other_names(self.conn) if pid in (self._only or ())] + [t for _c, t in unlinked_titles(self.conn)]
+        return {_plain_words(n) for n in names if n}
 
     def _why_not_swept(self, always: bool, of_text: bool = False) -> str:
         """always: the text may not go without the extra check, so switching it off wouldn't help. of_text: it is asked for only as

@@ -40,6 +40,7 @@ from .. import config as cfg
 from .. import db, eligible, embedding
 from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
+from ..chats import hold_people
 from ..api import guard
 from ..privacy import level, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckNotRun, ForgottenUnknown
@@ -256,7 +257,9 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
                           "less: a shorter window, fewer metrics or people, or the next page.")
         opened = None
         if text or (read and read.tasks):
-            opened = _gate(conn, cfg.Config.load(conn))  # before any lock: it asks the names service
+            opened = _gate(conn, cfg.Config.load(conn), level.OWN_DECISION if stand_ins else level.AS_WRITTEN)  # before any lock: it asks the names service
+        if as_written:
+            hold_people(conn)  # before the people's rows, as Forget does
         if read and not _still_there(conn, read):
             raise Refused("Someone or something in this answer was removed or changed in tealeaves while it was being "
                           "made. Ask again.")
@@ -768,12 +771,12 @@ def _checks(st: dict) -> str:
             "each privacy check that is switched on works")
 
 
-def _gate(conn, c) -> int:
+def _gate(conn, c, most: int = level.AS_WRITTEN) -> int:
     """The free-text tools answer only while no check stops free text on the level that connected apps have (#3, #595), which
-    is returned."""
+    is returned. most: level.status."""
     from .. import models
     from ..privacy import gate
-    st = level.status(conn, c, "apps")
+    st = level.status(conn, c, "apps", most)
     if not st["open"]:
         raise Refused(f"This tool answers only once {_checks(st)}, and now "
                       + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in tealeaves shows the checks.")
@@ -829,11 +832,11 @@ def _summary_item(c, anon, row, now: datetime) -> dict:
             "person": anon.person_token(pid), "summary": (text or "")[:SUMMARY_CHARS]}
 
 
-@server.tool(description="Conversation summaries, newest first, with stand-ins: one per conversation (a session of "
+@server.tool(description="Conversation summaries, newest first: one per conversation (a session of "
                          "messages) in the last window_days (default 30). person: a token from list_people, or all for "
                          "every tracked person. messages_read below messages means the summary was written from the "
                          "start and end of a long conversation, or before its newest messages came in. 20 come a page; pass next_cursor as cursor for the next. "
-                         "Answers only while the privacy checks in tealeaves pass.")
+                         "Answers only while tealeaves' privacy checks let text out.")
 def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -855,7 +858,7 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
                     read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 
-@server.tool(description="Topics a model found in conversations, with stand-ins: each with its person, how "
+@server.tool(description="Topics a model found in conversations: each with its person, how "
                          "many conversations it came up in and when it last did, most frequent first. person: a token "
                          "or all. 20 come a page; pass next_cursor as cursor for the next. Answers only while the "
                          "privacy checks in tealeaves pass.")
@@ -882,9 +885,9 @@ def topics(person: str = "all", cursor: str = "") -> dict:
                     read=Read(people={r[0] for r in page}, findings={r[-1] for r in page}))
 
 
-@server.tool(description="Life events written in tealeaves, newest first, with stand-ins: when, what, and the person "
+@server.tool(description="Life events written in tealeaves, newest first: when, what, and the person "
                          "it is about if any. person: a token or all. 20 come a page; pass next_cursor as cursor for "
-                         "the next. Answers only while the privacy checks in tealeaves pass.")
+                         "the next. Answers only while tealeaves' privacy checks let text out.")
 def life_events(person: str = "all", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -907,9 +910,9 @@ def life_events(person: str = "all", cursor: str = "") -> dict:
 
 
 @server.tool(description="Search the conversation summaries by meaning (the local embedding model, not word match), "
-                         "closest first, with stand-ins. query: what to look for, in plain words (up to 300 "
+                         "closest first. query: what to look for, in plain words (up to 300 "
                          "characters). person: a token or all. Up to 40 matches, 20 a page; pass next_cursor as "
-                         "cursor for the next. Answers only while the privacy checks in tealeaves pass.")
+                         "cursor for the next. Answers only while tealeaves' privacy checks let text out.")
 def search(query: str, person: str = "all", cursor: str = "") -> dict:
     query = " ".join((query or "").split())[:QUERY_CHARS]
     if not query:

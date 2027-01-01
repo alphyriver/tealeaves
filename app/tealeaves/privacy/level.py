@@ -26,7 +26,7 @@ import logging
 
 from .. import config as cfg
 from . import gate
-from .as_written import AsWritten
+from .as_written import AsWritten, left_out_now
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ TITLES = {"outside": "the outside model", "apps": "connected apps"}
 
 
 class Changed(PermissionError):
-    """The level went back, or a check was switched on, while a text was made ready: it is made again, and nothing was sent."""
+    """The level went back, a check was switched on, or somebody was forgotten, while a text was made ready: it is made again, and nothing was sent."""
 
 
 def of(c: cfg.Config, way: str) -> int:
@@ -82,9 +82,14 @@ def fits(conn, clean, way: str, opened: int | None = None) -> int:
     that level. One as written (AsWritten) needs level 3 to be on still. opened: the level that the gate was
     open on, as on a lower one other checks could have shut it. Changed when it was made for a level, or with switches, that no
     longer hold; outbound.NotAllowed is for one that was never made ready to leave."""
+    from ..chats import hold_people
+
     c = cfg.Config.load(conn)
     level = of(c, way)
     if isinstance(clean, AsWritten):
+        hold_people(conn)  # nobody is forgotten until this commits
+        if clean.left_out != left_out_now(conn):
+            raise Changed("somebody was forgotten or kept out while this was made ready")
         fit = level >= AS_WRITTEN
     elif clean.left_on is None:  # made ready on Careful
         fit = clean.every_check

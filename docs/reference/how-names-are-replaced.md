@@ -60,7 +60,9 @@ On this level nothing is replaced and nothing is checked. Real names, numbers an
 connected apps, and that includes what other people wrote to you. Raise it only for a provider you would hand the chats themselves.
 
 - **People you forgot or keep out** still aren't sent, and their names in other people's messages become `[NAME]`. So such a gap can
-    say that somebody was left out.
+    say that somebody was left out. A forgotten name that a contact has too becomes `[NAME]` as well.
+- **Two kinds of forgotten names can stay:** one that is also an ordinary word, such as Grace or Ben, where it stands alone, and the
+    whole of a name made only of such words if you forgot that person before 0.14.0.
 - **The first request of each kind** still asks, and shows the text with its names.
 - **Connected apps** still ask with stand-ins such as `Person_017`, and each answer says whose they are.
 - **The reviewing model's label tasks** keep the stand-ins and their checks.

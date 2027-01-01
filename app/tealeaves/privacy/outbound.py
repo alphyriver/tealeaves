@@ -25,7 +25,7 @@ from .. import words as vocab
 from ..llm import LLMError
 from . import gate, level
 from .anonymiser import Anonymiser, CleanPayload
-from .as_written import NAMED, AsWritten, replaced
+from .as_written import AsWritten
 
 log = logging.getLogger(__name__)
 
@@ -268,7 +268,7 @@ def _log(conn, destination: str, clean: CleanPayload | AsWritten, job_id, approv
         """INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, token_count, replacements,
                                      approved_by, preview_shown, what, size_bytes, token_id, caught, level)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (destination, clean.purpose, job_id, clean.hash(), tokens, replaced(clean.replacements), approved_by,
+        (destination, clean.purpose, job_id, clean.hash(), tokens, len(clean.replacements), approved_by,
          preview_shown, describe(clean.purpose, clean.payload, holds), len(clean.json().encode()), token_id,
          caught(clean), on),
     ).fetchone()[0]
@@ -369,16 +369,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         conn.commit()  # what the answers cost counts towards the month's budget, also when the job fails on them
         raise
     if key:
-        # One to a text as written has names where a stand-in would say who is in it, so Forget finds it by these people
-        _keep_answer(conn, job_id, key, answer, [*(person_ids or ()), *_named(conn, clean)], session_ids)
+        _keep_answer(conn, job_id, key, answer, person_ids, session_ids)
     return answer
-
-
-def _named(conn, clean) -> list[int]:
-    """The people whom the app knows in a payload that goes as written."""
-    tokens = [r["token"] for r in clean.replacements if r["source"] == NAMED]
-    return [r[0] for r in conn.execute("SELECT DISTINCT person_id FROM pseudonyms WHERE token = ANY(%s) AND person_id IS NOT NULL",
-                                       (tokens,)).fetchall()] if tokens else []
 
 
 def _kept_out(conn, person_ids) -> bool:
@@ -492,12 +484,24 @@ _MADE_FROM = """(o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigi
                         WHERE ps.person_id = ANY(%(p)s::bigint[]))))"""
 
 
+def _naming(conn, people: list[int]) -> tuple[list[int], list[int]]:
+    """The requests and the kept answers that have a name of one of these people in them: one that goes as written (#595) has no
+    stand-in that would say it. As (the requests' ids, the answers' jobs)."""
+    rows = conn.execute("SELECT id, payload FROM outbound_pending WHERE level >= %s", (level.AS_WRITTEN,)).fetchall() if people else []
+    answers = conn.execute("SELECT DISTINCT job_id, answer FROM outside_answers").fetchall() if people else []
+    if not rows and not answers:
+        return [], []
+    finder = Anonymiser(conn, cfg.Config.load(conn), name_detector=None).finder_of({*people})
+    return [i for i, x in rows if finder(x)], sorted({i for i, x in answers if finder(x)})
+
+
 def made_from(conn, person_ids=(), session_ids=()) -> tuple[int, int]:
     """How many requests purge_previews would delete: (those waiting, those decided)."""
     if not person_ids and not session_ids:
         return 0, 0
     return conn.execute(f"""SELECT count(*) FILTER (WHERE o.status = 'pending'), count(*) FILTER (WHERE o.status <> 'pending')
-                            FROM outbound_pending o WHERE {_MADE_FROM}""", {"p": [*person_ids], "s": [*session_ids]}).fetchone()
+                            FROM outbound_pending o WHERE {_MADE_FROM} OR o.id = ANY(%(n)s)""",
+                        {"p": [*person_ids], "s": [*session_ids], "n": _naming(conn, [*person_ids])[0]}).fetchone()
 
 
 def purge_previews(conn, person_ids=(), session_ids=()) -> int:
@@ -516,17 +520,18 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     # Wait for anything being held from them right now, then see it; what is held after this finds them gone.
     conn.execute("SELECT 1 FROM persons WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (p,))
     conn.execute("SELECT 1 FROM sessions WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (s,))
+    named, answers = _naming(conn, p)
     gone = conn.execute(
-        f"""DELETE FROM outbound_pending o WHERE {_MADE_FROM}
-           RETURNING o.job_id""", {"p": p, "s": s}).fetchall()
+        f"""DELETE FROM outbound_pending o WHERE {_MADE_FROM} OR o.id = ANY(%(n)s)
+           RETURNING o.job_id""", {"p": p, "s": s, "n": named}).fetchall()
     # And the answers kept for jobs that go on (#477), by what they were made from and whom they name.
     conn.execute(
         """DELETE FROM outside_answers a
-            WHERE a.person_ids && %(p)s::bigint[] OR a.session_ids && %(s)s::bigint[]
+            WHERE a.job_id = ANY(%(a)s) OR a.person_ids && %(p)s::bigint[] OR a.session_ids && %(s)s::bigint[]
                OR EXISTS (SELECT 1 FROM unnest(a.session_ids) u(id)
                            WHERE NOT EXISTS (SELECT 1 FROM sessions g WHERE g.id = u.id))
                OR EXISTS (SELECT 1 FROM pseudonyms ps WHERE ps.person_id = ANY(%(p)s::bigint[])
-                                                        AND strpos(a.answer::text, ps.token) > 0)""", {"p": p, "s": s})
+                                                        AND strpos(a.answer::text, ps.token) > 0)""", {"p": p, "s": s, "a": answers})
     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", ([r[0] for r in gone if r[0]],))
     return len(gone)

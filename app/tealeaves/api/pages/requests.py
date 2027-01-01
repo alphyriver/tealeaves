@@ -12,7 +12,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ... import config as cfg, db, eligible, jobs, models
 from ...privacy import gate, level, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
-from ...privacy.as_written import replaced
 from .. import overview
 from .shared import _int_or_none, _paged, _rows_of, render, RowsOf
 
@@ -45,7 +44,7 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
                     "what": what or outbound.purpose_label(purpose),
                     "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days",
                            "test": "You asked for the test"}.get(approved_by or "", ""),
-                    "level": _raised_name(on), "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
+                    "level": _raised_name(on), "as_written": (on or 1) >= level.AS_WRITTEN, "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
     return out
 
 
@@ -73,7 +72,7 @@ def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) 
         out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
-                    "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": replaced(reps), "as_written": (on or 1) >= level.AS_WRITTEN, "body": body,
+                    "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": len(reps or []), "as_written": (on or 1) >= level.AS_WRITTEN, "body": body,
                     "texts": _texts(body)})
     return out
 
