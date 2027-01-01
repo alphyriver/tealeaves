@@ -82,12 +82,21 @@ def sign_in_again(request: Request, way: str, to: str = ""):
 
 
 def _on_own_decision(c) -> list[dict]:
-    """The ways out that the checks' switches matter to beside Careful: As written has none of the checks."""
-    return [w for w in level.ways(c) if w["level"] == level.OWN_DECISION]
+    """The ways out that the checks' switches matter to beside Careful. As written has none of the checks, but for the reviewing
+    model's label tasks: they go to connected apps with stand-ins on every level, and then with the checks that are on."""
+    return [w for w in level.ways(c) if w["level"] == level.OWN_DECISION or w["way"] == "apps" and w["level"] >= level.AS_WRITTEN]
+
+
+def _why_it_matters(c) -> str:
+    """Why more names can leave, for the page that asks who you are."""
+    ways = _on_own_decision(c)
+    own = [w["to"] for w in ways if w["level"] == level.OWN_DECISION]
+    return " and ".join([f"My own decision is on for {' and '.join(own)}"] * bool(own)
+                        + ["the label tasks of connected apps go with the checks that are on"] * (len(own) < len(ways)))
 
 
 def drops(c, changes: dict) -> list[str]:
-    """The checks that these new settings switch off for a way out on My own decision, in words. There a check that is off isn't
+    """The checks that these new settings switch off for a way out that goes by them (_on_own_decision), in words. There a check that is off isn't
     asked for, so more names leave: as big a step as raising the level. On Careful nothing leaves without them."""
     after = copy.deepcopy(c.data)
     for key, value in changes.items():
@@ -104,7 +113,7 @@ def proof(request: Request, conn, c, sec, form, off: list[str], action: str):
         return None
     me = request.state.account
     return render(request, "settings_switch_off.html", sec=sec, action=action, off=off, password=me["provider"] == "builtin",
-                  error=wrong if "password" in form else "", ways=[w["to"] for w in _on_own_decision(c)],
+                  error=wrong if "password" in form else "", why=_why_it_matters(c),
                   fields=[(k, v) for k, v in form.multi_items() if k != "password"])
 
 
