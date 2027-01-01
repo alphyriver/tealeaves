@@ -38,15 +38,15 @@
 {{ about(o) }}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at, o.mid) }}{{ later(o, back) }}{{ choices(o, back, tomorrow) }}</li>{% endmacro %}
 
 {# One of the next few (#593): what it is, its day, the words it is from, and only the choices that deal with it. #}
-{% macro next_one(o, back, today, tomorrow, in_a_week) %}<li class="{{ 'theirs' if not o.mine }}"><b>{{ o.text }}</b>
+{% macro next_one(o, back, today, tomorrow) %}<li class="{{ 'theirs' if not o.mine }}"><b>{{ o.text }}</b>
 <span class="muted" style="display:block">With <a href="/people/{{ o.pid }}">{{ o.name }}</a>
 {%- if o.due %}, {{ 'was ' if o.due < today }}{{ 'perhaps ' if o.due_by == 'model' }}due {{ 'today' if o.due == today else o.due.strftime('%-d %b %Y') }}{{ ", the model's guess" if o.due_by == 'model' }}{% elif o.at %}, from {{ o.at.strftime('%-d %b %Y') }}{% endif %}</span>
-{% if o.said %}<blockquote>{{ 'You' if o.said_by_me else o.name }}: “{{ o.said|truncate(200, leeway=20) }}”</blockquote>{% endif %}
+{% if o.named and o.mid %}<blockquote>{{ 'You' if o.said_by_me else o.name }}: {% if o.said %}“{{ o.said|truncate(200, killwords=True, end='…', leeway=20) }}”{% else %}a message without text{% endif %}</blockquote>{% endif %}
 {{ read_it(o.sid, o.at, o.mid) }}{{ later(o, back) }}
 <div class="fu-acts"><form method="post" action="/follow-ups/decide" data-once>{{ which(o, back) }}{{ choice(o, 'done', 'Done') }}{{ choice(o, 'dismissed', 'Drop it') }}</form>
 <details class="folded"><summary>Not now<span class="visually-hidden">: {{ o.text }}</span></summary>
 <form class="fu-date" method="post" action="/follow-ups/decide" data-once>{{ which(o, back) }}<input type="hidden" name="state" value="snoozed">
-<button name="until" value="{{ tomorrow }}">Tomorrow<span class="visually-hidden">: {{ o.text }}</span></button><button name="until" value="{{ in_a_week }}">In a week<span class="visually-hidden">: {{ o.text }}</span></button></form>
+<button name="days" value="1">Tomorrow<span class="visually-hidden">: {{ o.text }}</span></button><button name="days" value="7">In a week<span class="visually-hidden">: {{ o.text }}</span></button></form>
 <form class="fu-date" method="post" action="/follow-ups/decide" data-once>{{ which(o, back) }}<input type="hidden" name="state" value="snoozed">
 <label>Another day <input type="date" name="until" min="{{ tomorrow }}" required></label> <button>Snooze<span class="visually-hidden">: {{ o.text }}</span></button></form></details></div></li>{% endmacro %}
 

@@ -119,7 +119,7 @@ def next_ones(conn, now: datetime, after: int = 0) -> dict:
     its follow-ups)], "shown": how many, "decided": how many today, "others": whether there are more, "kept": how many you keep}."""
     today = now.date()
     p = {"today": today, "pid": None, "mine": None}
-    decided = conn.execute(f"""SELECT count(*) {_FROM} AND {_NEXT} IS NOT NULL AND NOT {_SHOW['kept']}
+    decided = conn.execute(f"""SELECT count(*) {_FROM} AND NOT {_SHOW['kept']}
                                  AND u.changed_at >= %(since)s AND u.changed_at > u.created_at""",
                            p | {"since": now.replace(hour=0, minute=0, second=0, microsecond=0)}).fetchone()[0]
     left = min(AT_ONCE, max(0, AT_ONCE + after - decided))
@@ -151,7 +151,7 @@ def _with_messages(conn, which: str, order: str, p: dict, today: date) -> list[d
     """These follow-ups u for a page, each with the last message it comes from and the newest one that may have settled it."""
     rows = conn.execute(
         f"""SELECT u.id, u.text, p.id, p.display_name, u.owner = 'me', u.kind, u.state, u.snoozed_until, u.due, u.due_by,
-                   u.found_by, source.at, source.sid, source.mid, source.body, source.is_me, later.at, later.sid, later.mid, later.says,
+                   u.found_by, u.named, source.at, source.sid, source.mid, source.body, source.is_me, later.at, later.sid, later.mid, later.says,
                    later.body, later.is_me
             FROM {which}
             JOIN persons p ON p.id = u.person_id
@@ -161,17 +161,17 @@ def _with_messages(conn, which: str, order: str, p: dict, today: date) -> list[d
                                ORDER BY m.chat_id = u.chat_id DESC, m.sent_at DESC, m.id DESC
                                LIMIT 1) source ON true
             LEFT JOIN LATERAL (SELECT m.id AS mid, m.sent_at AS at, ({_SESSION}) AS sid, l.says, m.body, m.is_me
-                               FROM follow_up_messages l JOIN messages m ON m.id = l.message_id
+                               FROM follow_up_messages l JOIN messages m ON m.id = l.message_id JOIN chats ch ON ch.id = m.chat_id AND {eligible.CHAT}
                                WHERE l.follow_up_id = u.id AND l.role = 'later' ORDER BY m.sent_at DESC, m.id DESC
                                LIMIT 1) later ON true
             ORDER BY {order}""", p | {"today": today}).fetchall()
     out = []
-    for (fid, text, person, name, mine, kind, state, until, due, due_by, found_by, at, sid, mid, said, said_by_me, later_at,
+    for (fid, text, person, name, mine, kind, state, until, due, due_by, found_by, named, at, sid, mid, said, said_by_me, later_at,
          later_sid, later_mid, says, body, later_mine) in rows:
         woke = state == "snoozed" and until <= today
         out.append({"id": fid, "text": text, "pid": person, "name": name, "mine": mine, "kind": kind,
                     "state": "kept" if woke else state, "until": None if woke else until, "due": due,
-                    "due_by": due_by, "found_by": found_by, "at": at, "sid": sid, "mid": mid, "said": said, "said_by_me": said_by_me, "read": None,
+                    "due_by": due_by, "found_by": found_by, "at": at, "sid": sid, "mid": mid, "named": named, "said": said, "said_by_me": said_by_me, "read": None,
                     "later": {"at": later_at, "sid": later_sid, "mid": later_mid, "says": SAYS[says], "text": body,
                               "mine": later_mine} if says else None})
     return out
@@ -270,8 +270,10 @@ def undo(conn, follow_up_id: int, was: str, until: date | None, at: datetime | N
 
 
 def set_due(conn, follow_up_id: int, due: date | None) -> None:
-    """The owner's own date, or none; from then on it isn't the model's guess."""
-    conn.execute("UPDATE follow_ups SET due = %s, due_by = %s, changed_at = clock_timestamp() WHERE id = %s",
+    """The owner's own date, or none; from then on it isn't the model's guess. One that is closed or put off keeps the day it was
+    (next_ones counts those), but for the smallest step, by which an older Undo knows that something changed."""
+    conn.execute("""UPDATE follow_ups SET due = %s, due_by = %s, changed_at = CASE WHEN state = 'kept' THEN clock_timestamp()
+                      ELSE changed_at + interval '1 microsecond' END WHERE id = %s""",
                  (due, "you" if due else None, follow_up_id))
 
 

@@ -61,28 +61,34 @@ def note(conn, request: Request) -> dict | None:
 
 
 @router.get("/follow-ups/next", response_class=HTMLResponse)
-def next_ones(request: Request, after: str = ""):
-    """The next few to deal with, and no more than that (#593). It needs no model. after: as follow_ups.next_ones has it."""
+def next_ones(request: Request, after: str = "", on: str = ""):
+    """The next few to deal with, and no more than that (#593). It needs no model. after: as follow_ups.next_ones has it, for
+    the day in "on" only."""
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
         now = datetime.now(tz)
-        found = follow_ups.next_ones(conn, now, _int_or_none(after) or 0)
+        going_on = (_int_or_none(after) or 0) if follow_ups.day(on) == now.date() else 0
+        found = follow_ups.next_ones(conn, now, going_on)
         for _key, rows in found["groups"]:
             local_days(rows, tz)
         suggested = figures.follow_up_counts(conn)[""]
         decision = note(conn, request)
-    return render(request, "follow_ups_next.html", found=found, suggested=suggested, decision=decision, after=_int_or_none(after),
-                  today=now.date(), tomorrow=now.date() + timedelta(days=1), in_a_week=now.date() + timedelta(days=7))
+    return render(request, "follow_ups_next.html", found=found, suggested=suggested, decision=decision, after=going_on,
+                  today=now.date(), tomorrow=now.date() + timedelta(days=1))
 
 
 @router.post("/follow-ups/decide")
-def decide(finding: str = Form(""), saved: str = Form(""), state: str = Form(""), until: str = Form(""), back: str = Form("")):
-    """Keep, done, handled elsewhere, snooze or dismiss, for a suggestion or one already saved."""
+def decide(finding: str = Form(""), saved: str = Form(""), state: str = Form(""), until: str = Form(""), days: str = Form(""),
+           back: str = Form("")):
+    """Keep, done, handled elsewhere, snooze or dismiss, for a suggestion or one already saved. A snooze is until a day, or for
+    so many days from the one on which the button is pressed."""
     if state not in follow_ups.STATES:
         return HTMLResponse("No such choice.", status_code=400)
     day = follow_ups.day(until)
     with db.tx() as conn:
         now = _today(conn)
+        if days in ("1", "7"):
+            day = now + timedelta(days=int(days))
         if state == "snoozed" and (day is None or day <= now):
             return _back(back, did="day")
         try:
