@@ -13,7 +13,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, importer, api, mcp |
-| The ids of the people you forgot | Postgres, as hashes under a key made from `pseudonym.key` | importer, api, worker |
+| The ids of the people you forgot, and their names | Postgres, as hashes under a key made from `pseudonym.key` | importer, api, worker, mcp |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
 | The address of the reminder's notification service (often a password in itself) | Postgres, encrypted with `session.key` | importer, api |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `OIDC_CLIENT_SECRET` in `.env` | api |
@@ -142,7 +142,7 @@ For the ones made on the first start, a file the app reads at each use takes eff
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
 | `session.key` | The stored Telegram login, the stored single sign-on secret and the address of the reminder's service can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret and that address again. |
-| `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key ([when it is gone for good](#when-pseudonymkey-is-gone-for-good)). Nor can anyone else be forgotten until the names saved with the old one are retired. |
+| `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key ([when it is gone for good](#when-pseudonymkey-is-gone-for-good)), and nothing goes to an outside model or a connected app, as their names can't be looked for. Nor can anyone else be forgotten until the names saved with the old one are retired. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
 | `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server and replace both here. They are read at each use, so no restart is needed; with `app/docker-compose.yml`, restart `api` and `importer`. Then remove the old key there. The pictures' own keys are in the database and don't change. |
 
@@ -150,8 +150,8 @@ For the ones made on the first start, a file the app reads at each use takes eff
 
 After a move or a restore without your copy of the key, tealeaves runs with a new `pseudonym.key`. The names it saved before
 can't be read then. The Names found page, under Requests, says how many, and nothing goes to the reviewing model or a connected app
-until they can. Nobody can be forgotten until then either. If the ids of people you forgot are kept under the earlier key, imports
-pause as well, and Import says so. If you have a copy of the earlier key, put it back:
+until they can. Nobody can be forgotten until then either. If you forgot anyone under the earlier key, imports pause as well, and
+nothing that needs stand-ins leaves, as their names can't be looked for. Import and Privacy checks say so. If you have a copy of the earlier key, put it back:
 
 1. Print the key in use now and keep it until everything works. What was saved with it since can't be read with the earlier
     one.
@@ -190,6 +190,7 @@ It says how many people it is about, and asks you to type that the key is gone. 
 
 - **Imports go on, without recognising those people.** An export or a pull that has their messages brings them back, with those messages.
     Telegram's list of chats on Import shows them again too.
+- **Their names in other people's messages** are treated like a stranger's when text leaves. In small letters, one can stay.
 - **You can forget them again** once the names that were saved with that key are retired on Names found.
 - **A later training of the name model** can't leave their names out any more.
 - **Nothing is deleted.** If the earlier key turns up, put it back as above, and they are recognised again. Whoever came back meanwhile

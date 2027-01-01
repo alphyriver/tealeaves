@@ -379,6 +379,20 @@ def _zorbina_in_anothers(conn) -> tuple[int, int, str]:
     return sid, pid, conn.execute("SELECT token FROM pseudonyms WHERE person_id = %s", (pid,)).fetchone()[0]
 
 
+def test_a_forgotten_name_counts_as_a_name_that_is_known(people, conn):  # noqa: F811
+    """What was prepared while nothing looked for it is made again (#598), and the quick reading finds it as the usual one does."""
+    from tealeaves.privacy import forgotten_names
+    sid, fid = _summary_of(conn, "blisters")
+    forgotten_names.forget_names(conn, "Blisterina Blisters", [], [])
+    conn.commit()
+    assert sid not in {m["session"] for m in server.search("walk")["matches"]} and prepared(conn) == 1
+    words = _rows(conn)[sid][0]
+    assert "blisters" not in words and "[NAME]" in words
+    text = conn.execute("SELECT payload->>'summary' FROM findings WHERE id = %s", (fid,)).fetchone()[0]
+    c = cfg.Config.load(conn)
+    assert app_index.Names(conn, c).with_known_names(text) == anonymiser.Anonymiser(conn, c, name_detector=None).with_known_names(text)
+
+
 @pytest.mark.parametrize("how", ["forget", "delete the chat"])
 def test_a_stand_in_goes_with_its_person(people, conn, how):  # noqa: F811
     from tealeaves import chats

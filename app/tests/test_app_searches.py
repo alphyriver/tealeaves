@@ -128,6 +128,22 @@ def test_answers_rest_on_the_text_with_stand_ins(people, conn):
     assert _answers(typed) == here
 
 
+def test_a_forgotten_name_is_like_a_strangers(people, conn):
+    """Whether you forgot the one who is typed, or never knew them: the same answers, so nothing says which (#598)."""
+    from tealeaves.privacy import forgotten_names
+    conn.execute("UPDATE findings SET payload = jsonb_set(payload, '{summary}', to_jsonb(payload->>'summary' || ', then Crumbelda and Siti'))")
+    conn.execute("DELETE FROM app_summaries")
+    conn.commit()
+    prepared(conn)
+    typed = ["Crumbelda", "crumbelda vossink", "Crumbelda Vossink hiking", "Siti", "siti", *OTHERS, *WORDS]
+    never_known = _answers(typed)
+    assert all(m["summary"].endswith("then [NAME] and [NAME]") for out in never_known.values() for m in out["matches"])
+    forgotten_names.forget_names(conn, "Crumbelda Vossink", [], [])
+    conn.commit()
+    prepared(conn)
+    assert _answers(typed) == never_known
+
+
 def test_what_was_typed_is_what_is_searched_for(people):
     for typed, searched in (("Zorbina Vexmar's  boots", "Zorbina Vexmar's boots"), ("zor\x00bina\n\ud800 x", "zor bina x"), ("y" * 400, "y" * 300),
                             ("[NAME] on a walk with Person_001", "[NAME] on a walk with Person_001")):

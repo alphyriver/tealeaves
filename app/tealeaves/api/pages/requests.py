@@ -224,6 +224,10 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                                  "Off: it needs a language model, and none is set up.",
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
+        elif key == "forgotten_names":
+            what = "Names of people you forgot"
+            detail = ("They were kept with a different pseudonym.key, so they can't be looked for in other people's messages. No text that "
+                      "needs stand-ins leaves until the earlier key is back.")
         else:
             what = "Your own model"
             detail = "None is set up." if not model and state != "lan" else {
@@ -303,7 +307,7 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         example, model = _sample(conn, c, text) if asked else None, models.set_up(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
     return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
-                  sample=example, asked=asked, has_messages=has_messages, text=text,
+                  forgotten=any(ch["key"] == "forgotten_names" for ch in gate_st["checks"]), sample=example, asked=asked, has_messages=has_messages, text=text,
                   own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c))
 
 

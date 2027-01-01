@@ -22,7 +22,7 @@ import pytest
 from tealeaves import config as cfg
 from tealeaves import jobs
 from tealeaves import db
-from tealeaves.privacy import names, names_train
+from tealeaves.privacy import forgotten_names, names, names_train
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -715,9 +715,9 @@ def test_a_run_that_fails_after_writing_the_weights_leaves_none_behind(conn, tmp
 
 
 def test_person_forms_follow_the_same_rules_as_name_forms():
-    forms = names_train.person_forms("  Ann   Marie Example ", ["Annie", " "], ["@ann_ex"])
+    forms = forgotten_names.person_forms("  Ann   Marie Example ", ["Annie", " "], ["@ann_ex"])
     assert {"ann marie example", "ann marie", "marie example", "annie", "ann_ex"} <= forms
-    assert names_train.person_forms("Unknown 123", [], []) == set()
+    assert forgotten_names.person_forms("Unknown 123", [], []) == set()
     assert all(f == " ".join(f.split()).lower() for f in forms)
 
 
@@ -727,7 +727,7 @@ def test_a_forgotten_persons_mentions_are_left_out_of_the_loss_and_of_the_negati
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     people = _two_sides(conn)
     kept = people[False][0][1]
-    names_train.forget_names(conn, "Zorvath Quillby", [], [])  # a forgotten person: only hashes remain
+    forgotten_names.forget_names(conn, "Zorvath Quillby", [], [])  # a forgotten person: only hashes remain
     chat = _chat(conn, "a")
     _messages(conn, chat, [f"see {kept} and zorvath later"] * 2 + ["ask zorvath quillby lah"] * 3
               + ["no names here"] * 4)
@@ -744,7 +744,7 @@ def test_a_forgotten_persons_mentions_are_left_out_of_the_loss_and_of_the_negati
     assert counts["without_names_set_aside_forgotten"] == 3
     # with no key, nothing is matched
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path / "none"))
-    assert not names_train.Forgotten.load(conn)
+    assert not forgotten_names.Forgotten.load(conn)
 
 
 # ---------- measuring in groups (#316) ----------
@@ -892,7 +892,7 @@ def test_a_shared_name_is_counted_once_and_leaves_everyone_with_it_out(conn, tmp
     _group_archive(conn, tmp_path, monkeypatch, each=2, people=PEOPLE[:3])
     other = _person(conn, "Mirelda Zorblax Quill", nicknames=["zorblax"])
     town = _person(conn, "Peckham Drew")
-    monkeypatch.setattr(names_train, "ORDINARY", names_train.ORDINARY | {"peckham"})  # a name that isn't learned from
+    monkeypatch.setattr(forgotten_names, "ORDINARY", forgotten_names.ORDINARY | {"peckham"})  # a name that isn't learned from
     _messages(conn, _chat(conn, "h"), ["mirelda zorblax came", "mirelda left", "in peckham now", "Peckham said hi"])
     conn.commit()
     groups = names_train.make_groups(conn, 5, 7, 300)

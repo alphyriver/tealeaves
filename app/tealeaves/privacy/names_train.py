@@ -39,7 +39,6 @@ import random
 import re
 import shutil
 import time
-import unicodedata
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -54,6 +53,7 @@ from .. import config as cfg
 from .. import db, jobs, logs
 from . import anonymiser as an
 from . import gate, names, own_names
+from .forgotten_names import _PLACEHOLDER, Forgotten, forgotten_key, forgotten_keys, form_hash, person_forms
 
 log = logging.getLogger(__name__)
 
@@ -62,12 +62,6 @@ LABELS = ("O", "B-PER", "I-PER")
 # Of how the training data is built; kept with the weights. 2: other detectors' names ignored (#77). 3: names right beside
 # Chinese characters are seen (#489)
 VERSION = "3"
-# Words a name is never learned from: a contact called Joy or Will would teach the model that every "joy" and
-# "will" is a name.
-ORDINARY = (an.COMMON_WORDS | an.COMMON_ENGLISH | an.ORDINARY_ENGLISH | an.STOPWORDS | an.ALL_TOWNS | an.COUNTRIES
-            | an.APP_WORDS | an.CAPS_ALLOW)
-_CJK = re.compile(r"[\u3400-\u9fff]")
-_PLACEHOLDER = re.compile(r"unknown(?:\s+\S+)?", re.IGNORECASE)
 
 
 @dataclass
@@ -102,40 +96,6 @@ def held_out(key: int, seed: int, share: float) -> bool:
     return int.from_bytes(h[:8], "big") / 2 ** 64 < share
 
 
-def _keep(form: str) -> bool:
-    if _CJK.search(form):
-        return len(form) >= 2
-    words = form.lower().split()
-    return len(form) >= 3 and any(ch.isalpha() for ch in form) and not all(w in ORDINARY for w in words)
-
-
-def _keep_forgotten(form: str) -> bool:
-    """_keep for a forgotten person's names: also those of two letters in Hangul, kana, Thai and the like (#537)."""
-    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form)))
-
-
-def person_forms(display: str | None, nicknames, usernames, forgotten: bool = False) -> set[str]:
-    """One person's name forms, lower-cased: the display name, its parts and runs of parts, nicknames and usernames,
-    without ordinary words, very short words or the importer's "Unknown 123" placeholder. name_forms reads every
-    person's with it, and Forget hashes a person's with it before their names go (#255). forgotten: for that, also the
-    two-letter names and given names in scripts without spaces, which are too much of a piece of other words to learn from."""
-    cands: set[str] = set()
-    display = an.composed(" ".join((display or "").split()))
-    if display and not _PLACEHOLDER.fullmatch(display):
-        parts = display.split()
-        cands |= {display, *parts}
-        cands |= {" ".join(parts[i:i + n]) for n in range(2, len(parts)) for i in range(len(parts) - n + 1)}
-    cands |= {" ".join(n.split()) for n in (nicknames or []) if n and n.strip()}
-    cands |= {u.lstrip("@") for u in (usernames or []) if u}
-    if forgotten and not _PLACEHOLDER.fullmatch(display):
-        cands |= {*an.given_names(display), an.run_together(display) or ""}  # as the anonymiser finds them (#536)
-        words = display.split()
-        cands -= {"".join(words)} if an.only_roles(words) else set()
-        cands -= {"우리"} if words[:1] == ["우리"] and len(words) > 1 else set()
-        cands = {c for c in cands if not an.only_roles(c.split())}  # "엄마" in "민준 엄마" is an ordinary word
-    return {f.lower() for f in map(an.composed, cands) if f and (_keep_forgotten if forgotten else _keep)(f)}
-
-
 def name_forms(conn) -> dict[str, set[int]]:
     """Each name the archive knows, lower-cased, with the people it belongs to (person_forms). Forgotten people are
     left out: their names are gone. Someone known only by the title of a chat you keep out is there by the chat's id, below 0."""
@@ -164,118 +124,6 @@ def name_forms(conn) -> dict[str, set[int]]:
         for f in set().union(person_forms(None, None, usernames), *(person_forms(n, None, None) for n in names)):
             forms[f].add(me)
     return dict(forms)
-
-
-# ---------- forgotten people's names (#255) ----------
-# Forget keeps a keyed hash of each of a forgotten person's name forms, with no link to anyone, so a later training
-# run can leave their surviving mentions in other people's messages out of what it learns, instead of teaching
-# their names as ordinary words. The key is derived from pseudonym.key; without it nothing is kept or matched.
-
-FORGOTTEN_LABEL = b"tealeaves forgotten names\0"
-_WORD_RUN = re.compile(r"\S+")
-_UNSPACED_RUN = re.compile(an.UNSPACED.pattern + "+")
-CHINESE_CHARS, UNSPACED_CHARS = 4, 16  # of the longest name looked for inside a run of Chinese characters, or of others too
-
-
-def forgotten_key() -> bytes | None:
-    """The key forgotten names are hashed with, or None when pseudonym.key can't be read."""
-    try:
-        secret = cfg.read_secret("pseudonym.key", required=False)
-    except Exception:  # an unreadable secrets folder: nothing is hashed
-        return None
-    return hashlib.sha256(FORGOTTEN_LABEL + secret.encode()).digest() if secret else None
-
-
-def form_hash(key: bytes, form: str) -> bytes:
-    return _hash(key, an.composed(form))
-
-
-def _hash(key: bytes, form: str) -> bytes:
-    return hmac.new(key, " ".join(form.split()).lower().encode(), hashlib.sha256).digest()
-
-
-def forget_names(conn, display: str | None, nicknames, usernames, also=()) -> int:
-    """Keep the hashes of one person's name forms (Forget calls this before it blanks them); how many there were.
-    also: other names they go by whose parts count too, as those of an export's account. Without pseudonym.key nothing is
-    kept, and Forget goes on."""
-    key = forgotten_key()
-    forms = person_forms(display, nicknames, usernames, forgotten=True).union(
-        *(person_forms(name, None, None, forgotten=True) for name in also))
-    if key is None:
-        if forms:
-            log.warning("pseudonym.key can't be read, so %d name forms of a forgotten person weren't kept for "
-                        "training", len(forms))
-        return 0
-    with conn.cursor() as cur:
-        cur.executemany("INSERT INTO forgotten_name_hashes (hash) VALUES (%s) ON CONFLICT DO NOTHING",
-                        [(form_hash(key, f),) for f in sorted(forms)])
-    return len(forms)
-
-
-def _trim(word: str) -> tuple[int, int]:
-    """Where the word-like part of word starts and ends: punctuation around it and a leading @ don't count."""
-    s, e = 0, len(word)
-    while s < e and not word[s].isalnum():
-        s += 1
-    while e > s and not word[e - 1].isalnum():
-        e -= 1
-    return s, e
-
-
-class Forgotten:
-    """Finds forgotten people's names in a text by their hashes: each run of one to three words, and each run of letters of
-    scripts without spaces, that could have been a name form (_keep_forgotten) is hashed and looked up: two to
-    CHINESE_CHARS Chinese characters, or up to UNSPACED_CHARS letters where others, such as kana, Hangul or Thai, are among
-    them (#537)."""
-
-    def __init__(self, key: bytes | None, hashes: set[bytes]):
-        self.key, self.hashes = key, hashes
-
-    @classmethod
-    def load(cls, conn) -> "Forgotten":
-        hashes = {bytes(r[0]) for r in conn.execute("SELECT hash FROM forgotten_name_hashes")}
-        return cls(forgotten_key() if hashes else None, hashes)
-
-    def __bool__(self) -> bool:
-        return bool(self.key and self.hashes)
-
-    def _kept(self, form: str) -> bool:
-        """Whether form is one of them, also when it was kept before #526 with its accents as separate characters."""
-        apart = unicodedata.normalize("NFD", form)
-        return _hash(self.key, form) in self.hashes or (apart != form and _hash(self.key, apart) in self.hashes)
-
-    def spans(self, text: str) -> list[tuple[int, int]]:
-        """Where they are in text, which is as composed() has it."""
-        if not self:
-            return []
-        out = []
-        # Also with Chinese characters read as spaces, for a name in Latin letters right beside one (#489)
-        for read in dict.fromkeys((text, an.UNSPACED.sub(" ", text))):
-            words = []
-            for m in _WORD_RUN.finditer(read):
-                a, b = _trim(m.group(0))
-                if a < b:
-                    words.append((m.start() + a, m.start() + b))
-            for i in range(len(words)):
-                for n in (1, 2, 3):
-                    if i + n > len(words):
-                        break
-                    s, e = words[i][0], words[i + n - 1][1]
-                    run = " ".join(read[a:b] for a, b in words[i:i + n])
-                    if _keep_forgotten(run) and self._kept(run):
-                        out.append((s, e))
-        for m in _UNSPACED_RUN.finditer(text):
-            run = m.group(0)
-            other = [i for i, ch in enumerate(run) if not _CJK.match(ch)] + [len(run)]  # where letters but Chinese ones are
-            for i in range(len(run)):
-                if other[0] < i:
-                    other.pop(0)
-                for n in range(2, min(UNSPACED_CHARS, len(run) - i) + 1):
-                    if n > CHINESE_CHARS and other[0] >= i + n:
-                        continue
-                    if self._kept(run[i:i + n]):
-                        out.append((m.start() + i, m.start() + i + n))
-        return sorted(set(out))
 
 
 def _pattern(forms) -> re.Pattern:
@@ -694,8 +542,8 @@ def load_unseen(conn, trained_at) -> Callable[[str], bool] | None:
     """Whether the model trained at that time never saw a name, or None when that isn't known here: nothing was kept
     for that run, or pseudonym.key can't be read or is another one than then."""
     kept = (cfg.get_state(conn, UNSEEN_KEY) or {}).get(str(trained_at))
-    key = forgotten_key() if kept else None
-    if key is None or kept["key"] != _key_check(key):
+    key = next((k for k in (forgotten_key(), *forgotten_keys()[1:]) if k and kept["key"] == _key_check(k)), None) if kept else None
+    if key is None:
         return None
     hashes = set(kept["names"])
     return lambda name: form_hash(key, name).hex() in hashes

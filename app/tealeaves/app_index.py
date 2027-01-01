@@ -340,7 +340,7 @@ def prepare(conn, c: Config, llm, goes_first=lambda: None) -> tuple[int, bool]:
                 some = True
             else:
                 parts += [part[len(part) // 2:], part[:len(part) // 2]]
-        except (an.ExtraCheckUnavailable, an.PresidioUnavailable, an.UnreadableFinds, NameModelUnavailable) as e:
+        except (an.ExtraCheckUnavailable, an.PresidioUnavailable, an.UnreadableFinds, an.ForgottenUnknown, NameModelUnavailable) as e:
             conn.rollback()
             log.warning("summaries couldn't be prepared for connected apps: %s", logs.what(e))
             _not_now(conn, part)

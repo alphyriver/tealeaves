@@ -3,7 +3,8 @@
 Passes, in order:
 1. Known names: every person's display name (and its parts), Telegram usernames, saved nicknames
    and your own names, which become Self: those your export or Telegram account gives (own_names.py) and those from
-   Settings, Account (me.names).
+   Settings, Account (me.names). With them go the names of people you forgot, found by their hashes (forgotten_names.py):
+   those become [NAME], as the app can't say whose they are, nor that it knows them.
 2. Pattern and NER pass: emails, URLs, international phone numbers, street addresses, codes and dates; the
    patterns of each country set in anonymiser.regions (#204), such as Singapore's (sg: towns, phone numbers, NRIC
    and FIN, postal codes, block and unit numbers); then Presidio with spaCy for names, places and organisations when installed.
@@ -1170,7 +1171,7 @@ def _around_stand_ins(text: str, s: int, e: int, stand_ins: list[re.Match], head
 
 def _a_part(span: tuple) -> bool:
     """Whether a span is a part of a find that was read in parts (Anonymiser._in_parts): a name found whole there goes first."""
-    return span[2] == "name" and span[4] != "caps"
+    return span[2] == "name" and span[4] not in ("caps", GONE)
 
 
 def _beside_letters(text: str, s: int, e: int, source: str, stand_ins: list[re.Match], headers: list[re.Match]
@@ -1506,6 +1507,8 @@ def _everyday(find: str) -> bool:
     return any(map(_only_a_word, words)) and all(map(_a_word, words))
 
 
+GONE = "forgotten"  # the source of a name of someone you forgot, which nothing outside this file says: a log has it as caps
+GONE_NAME = "forgotten-name:"  # with its hash, what a stand-in for such a name is saved for: never the name
 CHAT_TITLE = "chat-title:"  # with the chat's id, what the stand-in of someone known only by it is saved for: never the name
 
 
@@ -1519,10 +1522,12 @@ class Anonymiser:
     def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None, name_detector=_FROM_CONFIG,
                  saves: bool = True):
         """name_detector: the name-detection model to ask (#67), or None for none; by default the names service
-        when anonymiser.name_model.enabled is on. saves: False for a measurement, whose finds only this object knows."""
+        when anonymiser.name_model.enabled is on. saves: False for a measurement, whose finds only this object knows, and which
+        runs without the names of people you forgot, as what it counts is how well a stranger's name is found."""
         self.conn = conn
         self.saves = saves
         self._unsaved: dict[tuple[str, str], tuple[str, str, str]] = {}  # {(kind, hash): (value, stand-in, source)} without saves
+        self._not_saved: dict[str, str] = {}  # {stand-in: what it was given for}, where that has the name of someone you forgot
         self._own_transaction = False  # new stand-ins can't be saved apart from the caller's work
         self.c = c
         self.loc = locale_for(c)
@@ -1534,6 +1539,7 @@ class Anonymiser:
         self.swept = False  # whether the last texts went through the extra check
         self.before_the_wait = None  # called before your own model reads them, which can take minutes
         self._capitalised: set[str] = set()  # words that the capitalised-word pass replaced in an earlier payload
+        self.gone = None  # the names of people you forgot (forgotten_names.Forgotten), read with the known ones
         self.unreadable_finds = 0  # saved finds the key can't decrypt: they can't be replaced (#251)
         self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
         self._names: list[tuple[NameFinder, str, str, str]] | None = None
@@ -1583,11 +1589,27 @@ class Anonymiser:
         if token := row[0] if row else self._saved.get((kind, as_stored(real).lower())) or self._saved.get((kind, real.lower())):
             return token
         prefix = {"person": "Person", "place": "Place", "org": "Org", "handle": "Handle"}.get(kind, "Name")
+        if source in ("presidio", "name_model", "llm_sweep") and self._was_forgotten(real):
+            # The name isn't saved again, only its hash: whoever gets the text sees the same stand-in each time, as for any other
+            token = self.token_for(kind, GONE_NAME + self.gone.as_hash(real), "known")
+            self._not_saved[token] = real
+            return token
         if not self.saves:
             if (kind, h) not in self._unsaved:
                 self._unsaved[kind, h] = (real, self._unsaved_token(prefix), source)
             return self._unsaved[kind, h][1]
         return self._save([(kind, prefix, real, h, source, person_id)])[0]
+
+    def _was_forgotten(self, name: str) -> bool:
+        """Whether this is the name of someone you forgot, and found as such wherever it is."""
+        if self.gone is None:
+            self._read_gone()
+        return bool(self.gone) and self.gone.finds_alone(name)
+
+    def _read_gone(self) -> None:
+        if self.saves:
+            from .forgotten_names import Forgotten
+            self.gone = Forgotten.load(self.conn)
 
     def _save(self, new: list[tuple]) -> list[str]:
         """The stand-in of each (kind, prefix, value, hash, source, person id), saved in a short transaction of its own.
@@ -1784,6 +1806,7 @@ class Anonymiser:
         self._need_capital = {e for e in entries[before:] if _squeezed(e[0]) not in as_one} - set(entries[:before])
         for username in own_usernames:
             add_username(username, SELF_TOKEN)
+        self._read_gone()  # after the people: whoever is forgotten in between is found by one or the other
         # Saved finds from earlier Presidio and LLM sweeps.
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
@@ -2008,10 +2031,25 @@ class Anonymiser:
     def _may_be_in(self, _text: str, names: list[tuple[NameFinder, str, str, str]], _accents_apart: bool):
         return names
 
-    def _known_spans(self, text: str, view: ApartView | None = None) -> list[tuple[int, int, str, str, str]]:
-        """The part of _spans that needs no detection: contacts' names and saved finds. view: text's, when its accents were
-        apart."""
-        return self._known_in(text) + (view.composed_spans(self._known_in(view.text, True)) if view else [])
+    def _known_spans(self, text: str, view: ApartView | None = None, gone: bool = True) -> list[tuple[int, int, str, str, str]]:
+        """The part of _spans that needs no detection: contacts' names, those of people you forgot and saved finds. view: text's,
+        when its accents were apart. gone: False for text in which a missing word would say who was forgotten."""
+        spans = self._known_in(text) + (view.composed_spans(self._known_in(view.text, True)) if view else [])
+        if not gone or not (them := self._gone_in(text) + (view.composed_spans(self._gone_in(view.text, True)) if view else [])):
+            return spans
+        # After a contact with the same name, who keeps their stand-in, and before a saved find: one that has such a name in it
+        # goes with it, whole
+        return [x for x in spans if x[4] != "saved"] + them + [
+            (*x[:2], "name", "[NAME]", GONE) if any(x[0] < e and x[1] > s for s, e, *_ in them) else x for x in spans if x[4] == "saved"]
+
+    def _gone_in(self, text: str, accents_apart: bool = False) -> list[tuple[int, int, str, str, str]]:
+        """The names of people you forgot."""
+        self._known_names()
+        if not self.gone:
+            return []
+        free = _free_in(text, [*self._stand_ins(text), *LINE_HEADER_RE.finditer(text)])
+        guarded = Places(m.span() for r in (self.loc.place_re, APP_RE) for m in r.finditer(text))
+        return [(s, e, "name", "[NAME]", GONE) for s, e in self.gone.spans(text) if free(s, e) and not guarded.around(s, e)]
 
     def _known_in(self, text: str, accents_apart: bool = False) -> list[tuple[int, int, str, str, str]]:
         free = _free_in(text, [*self._stand_ins(text), *LINE_HEADER_RE.finditer(text)])
@@ -2038,7 +2076,7 @@ class Anonymiser:
         names = self._known_names()
         found = [[(f.letters, *rest) for f, *rest in names], self._surfaces, self._by_capitals, self._by_numbers, self._written,
                  self._need_capital, self._as_one, self._as_saved, self._no_dots, self._joined, self._numbered, self._number_apart,
-                 self._parted, self._like_stand_ins]
+                 self._parted, self._like_stand_ins, [h.hex() for h in self.gone.hashes] if self.gone else []]
         read = json.dumps([[sorted(map(json.dumps, x)) for x in found], self.unreadable_finds, self.loc.regions,
                            self.c.get("anonymiser.dates"), __version__])
         return hmac.new(self.keys.hmac_key, b"names|" + read.encode(), hashlib.sha256).hexdigest()
@@ -2091,10 +2129,15 @@ class Anonymiser:
             and not guarded.around(b, end) and not _mid_word(text, b, end, view)
             for start, stop in _left_over(text, b, end) if not guarded.around(start, stop)]  # the "and" of "and May" stays, and says that "May" is a name
 
-    def _spans(self, text: str, view: ApartView | None = None) -> list[tuple[int, int, str, str, str]]:
+    def _spans(self, text: str, view: ApartView | None = None, gone: bool = True) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved. view: text's, when its
-        accents were apart."""
-        spans = self._known_spans(text, view) + self._fixed_spans(text)
+        accents were apart. gone: as for _known_spans."""
+        spans = self._known_spans(text, view, gone) + self._fixed_spans(text)
+
+        def someone_gone(s: int, e: int) -> bool:
+            """Whether a find is the name of someone you forgot. Saved, it would bring the name back, and its hash finds it."""
+            return gone and any(map(self._was_forgotten, {text[s:e], _shown(text[s:e])}))
+
         if view:
             spans += view.composed_spans(self._fixed_spans(view.text))
         # Stand-ins already in place, and the app's own line headers ("[Day 3 Sun 18:00]"): nothing replaces them.
@@ -2138,6 +2181,9 @@ class Anonymiser:
             if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or guarded.around(s, e)
                           or _mid_word(text, s, e, view)):
                 continue  # checked before token_for, so a refused find is never saved
+            if named and someone_gone(s, e):
+                spans.append((s, e, "name", "[NAME]", "presidio"))
+                continue
             if entity == "PERSON":
                 spans.append(saved_as(s, e, "person", "presidio", only_shown))
             elif entity == "LOCATION":
@@ -2167,16 +2213,19 @@ class Anonymiser:
             if (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or guarded.around(s, e)
                     or _mid_word(text, s, e, view)):
                 continue
+            if someone_gone(s, e):
+                spans.append((s, e, "name", "[NAME]", "name_model"))
+                continue
             spans.append(saved_as(s, e, "person", "name_model", only_shown))
         return spans
 
     @staticmethod
     def _apply(text: str, spans, rest=None) -> tuple[str, list[Replacement]]:
         """text with every span replaced. Earlier passes win; then longer spans. Of a span that overlaps those, the words
-        that they don't cover are replaced as well (#455): beside a person by rest(words) or [NAME], and otherwise by the
+        that they don't cover are replaced as well (#455): beside a person, or someone you forgot, by rest(words) or [NAME], and otherwise by the
         span's own stand-in. Nobody can say here whose the rest of another person's name is, and the stand-in of a place is
         for its whole name: "Quellmark Street" beside a known Quellmark was put back as "Quellmark Quellmark Street" (#511)."""
-        order = {"known": 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
+        order = {"known": 0, GONE: 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
 
         def rank(s) -> int:
             """An everyday surname on its own says less than a full name that was found, and a part of a find least."""
@@ -2204,7 +2253,7 @@ class Anonymiser:
         for s in overlapping:
             covered = under(s)
             whole = s[2] == "person" or s[4] != "town" and _STAND_IN.match(s[3])  # a town's is the same however it is written
-            beside = any(c[2] == "person" for c in covered)
+            beside = any(c[2] == "person" or c[4] == GONE for c in covered)
             edges = [s[0], *(x for c in covered for x in c[:2]), s[1]]
             for start, end in zip(edges[::2], edges[1::2]):
                 for b, e in _left_over(text, start, end):
@@ -2212,7 +2261,7 @@ class Anonymiser:
                         choose((b, e, "name", "[NAME]", s[4]))
                     else:
                         choose((b, e, *s[2:]))
-        chosen = sorted((s, e, kind, rest(text[s:e]) if rest and kind == "name" else rep, src) for s, e, kind, rep, src in chosen)
+        chosen = sorted((s, e, kind, rest(text[s:e], src) if rest and kind == "name" else rep, src) for s, e, kind, rep, src in chosen)
         out, pos, reps = [], 0, []
         begin = {s[0] for s in chosen}
         for s, e, kind, rep, src in chosen:
@@ -2224,7 +2273,7 @@ class Anonymiser:
             after = e not in begin and (_STAND_IN.match(text, e) or (word and _IN_WORD.match(text, e)))
             out += [text[pos:s], " " if apart else "", rep, " " if after else ""]
             if rep != text[s:e]:
-                reps.append(Replacement(kind, rep, src))
+                reps.append(Replacement(kind, rep, "caps" if src == GONE else src))
             pos = e
         out.append(text[pos:])
         return "".join(out), reps
@@ -2238,14 +2287,16 @@ class Anonymiser:
         return self._clean_all([text], sweep, caps, set())[text]
 
     def _clean_all(self, texts: list[str], sweep: bool, caps: bool, seen: set[str],
-                   own: dict[str, frozenset[str]] | None = None, numbered: dict[str, str] | None = None
-                   ) -> dict[str, tuple[str, str, list[Replacement]]]:
+                   own: dict[str, frozenset[str]] | None = None, numbered: dict[str, str] | None = None,
+                   as_written: frozenset[str] = frozenset()) -> dict[str, tuple[str, str, list[Replacement]]]:
         """clean_steps for each text, which is read as composed() has it and comes out so. The extra check reads short ones together, several to a
         request, as an answer to a connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
         capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
         however they are written, as a topic is all in lower case; the ones found here are added. own: for a text of the
         app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered:
-        filled with {[NAME_1]: word}, so that each word can be told apart and put back; without it each is [NAME]."""
+        filled with {[NAME_1]: word}, so that each word can be told apart and put back; without it each is [NAME].
+        as_written: texts that whoever gets them wrote. Neither those nor the app's own are looked through for the names of
+        people you forgot: a word missing there would say which one it was."""
         tokens = {word.lower(): token for token, word in (numbered or {}).items()}
         # One that somebody typed stands for no word, so put_back() must not find one for it (#651)
         typed = {m.group(0).upper() for text in texts for m in _NUMBERED_NAME.finditer(text)} if numbered is not None else set()
@@ -2256,6 +2307,9 @@ class Anonymiser:
                 tokens[word.lower()] = next(numbers)
                 numbered[tokens[word.lower()]] = word
             return tokens[word.lower()]
+
+        def gone(text: str) -> bool:
+            return text not in (own or {}) and text not in as_written
 
         apps_own = {w.lower() for words in (own or {}).values() for w in words}
 
@@ -2288,10 +2342,10 @@ class Anonymiser:
                 if not ((word := first_word(text[s:e])) in EVERYDAY_NAMES and starts.at(s)):
                     note(word)
 
-        def rest(words: str) -> str:
+        def rest(words: str, source: str = "") -> str:
             """What stands for the words that a find has beside another one. They were found, so they are replaced here
             whatever they are; elsewhere only those that a capitalised word would be replaced for."""
-            for word in re.findall(f"{_LETTER}+|[{_UNSPACED}]+", words.lower()):
+            for word in re.findall(f"{_LETTER}+|[{_UNSPACED}]+", words.lower()) if source != GONE else ():
                 note(word)
             return "[NAME]" if numbered is None else number(words)
 
@@ -2307,7 +2361,7 @@ class Anonymiser:
                 spans = spans + _rest_of_words(form, spans, self.loc)
             cleaned, reps = self._apply(form, spans, beside)
             if any(_ONTO.search(form[max(x[0] - 1, 0):x[0]] + form[x[1]:x[1] + 1]) for x in spans):
-                spans = self._known_spans(cleaned, view(text, cleaned)) + self._fixed_spans(cleaned)
+                spans = self._known_spans(cleaned, view(text, cleaned), gone(text)) + self._fixed_spans(cleaned)
                 cleaned, more = self._apply(cleaned, spans, rest)
                 reps += more
             return cleaned, reps
@@ -2330,7 +2384,7 @@ class Anonymiser:
         for text in dict.fromkeys(texts):
             read = composed(text)
             seen_apart = view(text, read)
-            spans = self._spans(read, seen_apart)
+            spans = self._spans(read, seen_apart, gone(text))
             if caps:
                 # Known names, which go first, take capitalised words from the check for those. Its other effect stays: a word
                 # replaced with its capital goes in lower case too, wherever no known name is found in that.
@@ -2374,19 +2428,19 @@ class Anonymiser:
                 # Where one reaches over something that was replaced already, it is matched in the text as it was written,
                 # longest first: a shorter name in it, your own or a contact's, would leave the rest of it as it is. Where a
                 # check found it there itself, the rest went already and the known person keeps their stand-in (#455)
-                now = self._known_spans(read, seen_apart)
+                now = self._known_spans(read, seen_apart, gone(text))
                 had = {x[:2] for x in before if not _a_part(x)}
                 in_parts = {x[:2] for x in before if _a_part(x)} - had
                 places = Places(before)
                 if any(x[:2] in in_parts or x[:2] not in had and places.another_over(*x[:2]) for x in now):
-                    out[text] = replaced(text, read, seen_apart, now + [x for x in before if x[4] not in ("known", "saved")])
+                    out[text] = replaced(text, read, seen_apart, now + [x for x in before if x[4] not in ("known", GONE, "saved")])
                     redone.append(text)
             for text in redone if finds else ():
                 cleaned, reps = out[text]
                 cleaned, more = put(text, cleaned, self._sweep_spans(cleaned, finds, view(text, cleaned)))
                 out[text] = cleaned, reps + more
             for text, (cleaned, reps) in out.items():
-                cleaned, more = put(text, cleaned, self._known_spans(cleaned, view(text, cleaned)))
+                cleaned, more = put(text, cleaned, self._known_spans(cleaned, view(text, cleaned), gone(text)))
                 out[text] = (cleaned, reps + more)
         if not caps:
             return {text: (cleaned, cleaned, reps) for text, (cleaned, reps) in out.items()}
@@ -2574,8 +2628,11 @@ class Anonymiser:
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
         words: dict[str, str] = {}
+        as_written = frozenset()
+        if purpose == "preview":  # the box for trying a text: it would tell whoever signs in whether a name was forgotten
+            as_written = frozenset(strings(payload))
         done = self._clean_all(list(strings(payload)), sweep, caps, self._capitalised,
-                               {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None)
+                               {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None, as_written)
         if sweep and leaves and not self.swept:  # asked for, and it didn't run: nothing goes out without it
             raise ExtraCheckNotRun(self._why_not_swept(every_check))
         cleaned = walk(payload)
@@ -2589,6 +2646,8 @@ class Anonymiser:
             raise ExtraCheckUnavailable(self.sweep_down)
         if self.unreadable_finds and leaves:
             raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
+        if self.gone is not None and self.gone.waiting and leaves:
+            raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check,
                             names=words, _minted=True)
 
@@ -2645,7 +2704,7 @@ class Anonymiser:
         for m, _tok, src, _kind in self._known_matches(text, accents_apart):
             if free(*m.span()) and not (src == "saved" and guarded.around(*m.span())):
                 return True
-        return False
+        return bool(self._gone_in(text, accents_apart))
 
     def detokenise(self, text: str) -> str:
         """Swap tokens back to real names, for showing an outside model's answer to you locally."""
@@ -2661,13 +2720,15 @@ class Anonymiser:
             row = self.conn.execute(
                 """SELECT ps.real_value_enc, ps.person_id, p.display_name FROM pseudonyms ps
                    LEFT JOIN persons p ON p.id = ps.person_id WHERE ps.token = %s""", (tok,)).fetchone()
-            if not row:
-                return tok
+            if tok in self._not_saved or not row:
+                return self._not_saved.get(tok, tok)
             if row[2]:
                 return row[2]
             try:
                 real = self.keys.dec(row[0])
             except Exception:
+                return tok
+            if real.startswith(GONE_NAME):
                 return tok
             if not real.startswith(CHAT_TITLE):
                 return real
@@ -2688,6 +2749,10 @@ class ExtraCheckUnavailable(RuntimeError):
 class ExtraCheckNotRun(ExtraCheckUnavailable):
     """The extra check was asked for and never ran, as your own model isn't known to be on your network (#464). The
     message is for the owner: why, and what to do. No names in it."""
+
+
+class ForgottenUnknown(RuntimeError):
+    """Nobody can say whether the name of someone you forgot is in a text, as that needs another pseudonym.key (#598)."""
 
 
 class UnreadableFinds(RuntimeError):
