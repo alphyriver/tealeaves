@@ -251,7 +251,7 @@ def forget(conn, pid: int) -> dict:
     Raises chats.Busy when an import stores one chat for longer than a page waits. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
-    from .. import config as cfg, own_accounts  # here: it reads this module while it loads
+    from .. import config as cfg, own_accounts, people_merge  # here: it reads this module while it loads
 
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
@@ -264,6 +264,7 @@ def forget(conn, pid: int) -> dict:
     chats.hold_words(conn)
     own, own_ids = _own_chats(conn, pid)
     names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
+    merged = [name for p, name in people_merge.other_names(conn) if p == pid]  # what they were called before they were merged
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)
     from_theirs = [r[0] for r in accounts_chats(conn, pid) if r[0] not in {r[0] for r in own}]
     direct = [chat_id for chat_id, _, _, deleted in own if not deleted] + from_theirs
@@ -329,7 +330,7 @@ def forget(conn, pid: int) -> dict:
     usernames = [r[0] for r in conn.execute(
         "SELECT username FROM handles WHERE person_id = %s AND username IS NOT NULL", (pid,))]
     names_kept = 0 if gone else forget_names(conn, display, nicks, usernames + [v for k, v in exported if k == "username"],
-                                             also=[v for k, v in exported if k == "name"])
+                                             also=merged + [v for k, v in exported if k == "name"])
 
     # Handles become hashes: enough to recognise them in a later import, not enough to name them.
     for hid, platform, uid in conn.execute(

@@ -219,8 +219,11 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                            [getattr(me, "username", None), *(getattr(u, "username", None) for u in getattr(me, "usernames", None) or ())])
             conn.commit()
             write_chats(conn, "telegram", "api", [], me_id, iid, c)  # first, so that the account and its chats are yours
+            account = own_accounts.handle(conn, me_id)
+            chat_accounts.pulls_as(conn, account)
+            conn.commit()
             # Deleted chats, and direct chats with someone you forgot, are not fetched at all.
-            deleted, kept_out = chat_accounts.left_out(conn, account := own_accounts.handle(conn, me_id))
+            deleted, kept_out = chat_accounts.left_out(conn, account)
             kept_out |= by_setting
 
             def _wanted(ent) -> bool:
@@ -348,9 +351,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         _progress_end(conn, iid, max(done - 1, 0))
         if signed_out_error(e):
             from ..telegram_account import mark_signed_out
+            mark_signed_out(conn, type(e).__name__)
             finish_import(conn, iid, total, "failed", SIGNED_OUT)
             queue_post_import(conn, iid, total)
-            mark_signed_out(conn, type(e).__name__)
             conn.commit()
             log.warning("Telegram signed tealeaves out (%s); pulls pause until you log in again", type(e).__name__)
             return {"import_id": iid, "status": "signed_out", "messages_new": total.messages_new}
@@ -396,7 +399,7 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
 
 
 def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, found: list[ParsedMessage],
-            asked: list[str]) -> chat_accounts.Place:
+            asked: list[str] | None = None) -> chat_accounts.Place:
     """What an import does as it stores a chat (common.write_chats), before there is a message to store."""
     pid, me = base.platform_chat_id, db.me_person_id(conn)
     chat_store.hold_people(conn)

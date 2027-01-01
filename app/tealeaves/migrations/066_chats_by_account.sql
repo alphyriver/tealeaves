@@ -21,6 +21,11 @@ ALTER TABLE chats ALTER COLUMN mixed SET DEFAULT false;
 CREATE INDEX chats_telegram_id ON chats (split_part(platform_chat_id, '@', 1));
 CREATE INDEX chats_account ON chats (account) WHERE account IS NOT NULL;
 
+-- Whose the last pull was (chat_accounts.pulls_as): of the account you are signed in with.
+INSERT INTO settings (key, value, source)
+SELECT 'state.telegram_pulled_as', to_jsonb(h.id), 'state' FROM telegram_account t JOIN handles h ON h.platform = 'telegram'
+   AND h.platform_user_id = 'user' || t.user_id WHERE t.id = 1 ON CONFLICT (key) DO NOTHING;
+
 -- The stored chat that Telegram's own list, which is of the account you signed in with, means by an id. NULL when none is.
 CREATE FUNCTION telegram_listed_chat(listed text) RETURNS bigint LANGUAGE sql STABLE AS $$
     WITH signed_in AS (SELECT h.id FROM telegram_account t JOIN handles h ON h.platform = 'telegram'

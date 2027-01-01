@@ -99,7 +99,7 @@ docker compose exec -T postgres createdb -U tealeaves tealeaves
 docker compose up -d
 ```
 
-Then upload your own export. On an install with more in it, [restore a backup](backups.md#restoring) from before that
+Then upload your own export. On an install with more in it, [restore a backup](restoring.md) from before that
 upload instead.
 
 **HTML exports** work too, with less detail. They carry no ids for people, only names, so someone who also comes in through

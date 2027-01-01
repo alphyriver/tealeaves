@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import NamedTuple
 
+from . import config as cfg
+
 OTHER, SECOND = APART = ("other_account", "second_copy")
 
 QUARTER_S, ZONES_S = 15 * 60, 26 * 3600  # what a time zone is a multiple of, and how far two can be apart
@@ -313,6 +315,18 @@ def read_to(conn, platform: str, base: str, account: int | None, number: int) ->
     """Note how far a pull has read an account's own chat, or a large group."""
     if own := _own(conn, platform, base, account):
         conn.execute("UPDATE chats SET pulled_to = %s WHERE id = %s AND pulled_to IS DISTINCT FROM %s", (number, own[0], number))
+
+
+def pulls_as(conn, account: int) -> None:
+    """A pull is of this account. Where the last one was of another, it reads the large groups from the start once, as this one can
+    have more of them."""
+    from . import chats
+    if cfg.get_state(conn, "telegram_pulled_as") == account:
+        return
+    chats.hold_people(conn)
+    chats.hold_rows(conn, [r[0] for r in conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND kind = 'group'")])
+    conn.execute("UPDATE chats SET pulled_to = 0 WHERE platform = 'telegram' AND kind = 'group' AND (shared_numbers OR mixed)")
+    cfg.set_state(conn, "telegram_pulled_as", account)
 
 
 def read_again(conn, chat_id: int) -> None:

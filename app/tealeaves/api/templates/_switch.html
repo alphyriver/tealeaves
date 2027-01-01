@@ -22,9 +22,9 @@
 {{ count(s.left) }} still {{ 'have' if s.left != 1 else 'has' }} to be indexed again. {{ 'That waits until text may be sent to the new model.' if s.waits else 'That happens by itself, in the background.' }} Until then a question finds only the others.
 {%- endmacro %}
 
-{# For Status. A kept one isn't asked about again. #}
+{# For Status. A kept one isn't asked about again, and a hidden one isn't shown there. #}
 {% macro switched(reading, search, admin) -%}
-{% if reading and (reading.running or not reading.kept) %}{% call notice(title('reading', reading), reading_left(reading), '', 'reader-switched') %}{% if admin %}<a class="button-link" href="/settings/models#reader">See what changes</a>{% if not reading.running and not reading.by_itself %}<form class="inline" method="post" action="/settings/models/keep"><button>Keep the summaries as they are</button></form>{% endif %}{% endif %}{% endcall %}{% endif %}
+{% if reading and (reading.running or not (reading.kept or reading.hidden)) %}{% call notice(title('reading', reading), reading_left(reading), '', 'reader-switched') %}{% if admin %}<a class="button-link" href="/settings/models#reader">See what changes</a>{% if not reading.running and not reading.by_itself %}<form class="inline" method="post" action="/settings/models/keep"><button>Keep the summaries as they are</button></form>{% elif not reading.running %}<form class="inline" method="post" action="/settings/models/hide"><button>Hide this</button></form>{% endif %}{% endif %}{% endcall %}{% endif %}
 {% if search %}{% call notice(title('search', search), search_left(search), '', 'search-switched') %}{% if admin %}<a class="button-link" href="/settings/models#embeddings">See what changes</a>{% endif %}{% endcall %}{% endif %}
 {%- endmacro %}
 

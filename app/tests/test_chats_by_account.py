@@ -7,6 +7,7 @@ import json
 import os
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1999,6 +2000,7 @@ def test_a_first_pull_goes_on_in_a_small_group_with_albums(conn, load, pull):
     full = _album(_msgs((ME, ROBIN), [f"m{i}" for i in range(1, 401)]), *range(5, 400, 10), n=3)
     load(_full(ME, mine, _chat(CLUB, full[:390], "private_group")))
     _as_before(conn)
+    cfg.set_state(conn, "telegram_pulled_as", own_accounts.handle(conn, f"user{ME}"))  # as the update notes it
     cid = _one(conn, "SELECT id FROM chats WHERE platform_chat_id = %s", str(CLUB))
     looked, read, _ = pull(ME, {CLUB: full})
     assert len(looked) < 100 and read[CLUB] >= 380 and _chat_id(conn, ME, CLUB) == cid and _in_group(conn) == 400
@@ -2115,3 +2117,16 @@ def test_the_size_of_someone_elses_group_says_nothing_about_what_is_left_of_your
     load(_full(ROBIN, robins, _club(ROBIN, 500, words=["other", "words"])))
     client.post(f"/chats/{_chat_id(conn, ROBIN, CLUB)}/confirm-size", data={"members": 900})
     assert _counting(conn, CLUB) == sorted(words)
+
+
+def test_the_update_notes_whose_the_last_pull_was(conn, load, pull):
+    """Else the first pull after it would read every large group from the start."""
+    large = _large([f"m{i}" for i in range(1, 21)], (KIM, ARI))["messages"]
+    _signed_in(conn, ME)
+    pull(ME, {LARGE: large})
+    conn.execute("UPDATE chats SET account = NULL, pulled_to = NULL, mixed = true, shared_numbers = false")
+    conn.execute("DELETE FROM settings WHERE key = 'state.telegram_pulled_as'")
+    sql = (Path(db.__file__).parent / "migrations" / "066_chats_by_account.sql").read_text()
+    conn.execute(sql[sql.index("INSERT INTO settings"):sql.index("-- The stored chat that Telegram")])
+    conn.commit()
+    assert pull(ME, {LARGE: large})[1] == {LARGE: 20}
