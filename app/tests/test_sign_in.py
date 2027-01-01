@@ -705,6 +705,8 @@ def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
     conn.commit()
     css = re.sub(r"/\*.*?\*/", "", c.get("/static/tealeaves.css").text, flags=re.S)
     hiding = [s.strip() for rule in re.findall(r"([^{}]+)\{[^{}]*display: none[^{}]*\}", css) if "body.read-only" in rule for s in rule.split(",")]
+    assert 'body.read-only main a.button-link[href^="/settings"]' in hiding  # nor the buttons that lead where it may not go (#511)
+    hiding = [s for s in hiding if " a.button-link" not in s]
     main = c.get("/runs").text.split("<main", 1)[1].split("</main>")[0]
     forms = [dict(re.findall(r'([\w-]+)="([^"]*)"', tag)) for tag in re.findall(r"<form\b[^>]*>", main)]
     shown = {f.get("action") for f in forms if not any(_matches(s, f) for s in hiding)}

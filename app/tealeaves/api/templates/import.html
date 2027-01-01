@@ -75,8 +75,8 @@ TELEGRAM_API_HASH=your api_hash</pre></div></li>
 <h2 id="upload">Upload an export</h2>
 {% set q = request.query_params %}{% set ue = q.get('upload_error') %}{% set dup = q.get('duplicate') %}
 {% if q.get('uploaded') %}<p class="ok">Export saved. The importer picks it up {{ 'once what the notice above says is done' if unread else 'within a minute' }}. <a href="/chats#imports">See the latest imports</a></p>{% endif %}
-{% if ue %}<div class="notice bad-notice" role="alert"><p class="title">{{ "That zip can't be opened." if ue == 'bad_zip' else "That file isn't a Telegram export." }}</p>
-<p>{% if ue == 'bad_zip' %}It may be cut short or damaged. Make the zip again, or upload the export's result.json on its own.{% else %}Upload the result.json from a Telegram Desktop export, the whole export folder as a .zip, or its messages.html.{% endif %}</p>
+{% if ue %}<div class="notice bad-notice" role="alert"><p class="title">{{ "That zip can't be opened." if ue == 'bad_zip' else "An import is storing a long chat right now." if ue == 'busy' else "That file isn't a Telegram export." }}</p>
+<p>{% if ue == 'bad_zip' %}It may be cut short or damaged. Make the zip again, or upload the export's result.json on its own.{% elif ue == 'busy' %}This export was already imported, and your name couldn't be read from it now. Upload it again in a few minutes.{% else %}Upload the result.json from a Telegram Desktop export, the whole export folder as a .zip, or its messages.html.{% endif %}</p>
 <a class="button-link" href="#export-file">Choose another file</a></div>{% endif %}
 {% if dup is not none %}<div class="notice" role="status"><p class="title">This export was already imported{% if dup %} on {{ dup }}{% endif %}.</p>
 <p>{% if q.get('own_name') %}No new messages were found in it, but your name was learned from it. Anything sent to an outside model or a connected app says Self instead.{% else %}Nothing new was found in it.{% endif %} Delete that chat first if you want to import it again from scratch.</p></div>{% endif %}
