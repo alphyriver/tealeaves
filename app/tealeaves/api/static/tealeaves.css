@@ -638,7 +638,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .eventform .choice label { padding: 0.35rem 0; color: var(--ink); }
 .add-event .eventform { margin-top: 0.75rem; }
 .eventform .whenline { grid-column: 1 / -1; margin: 0; }
-.add-event .choice { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.add-event .choice, .eventform .days { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 .mirror.pick span { cursor: pointer; }
 .mirror.pick span:hover { background: color-mix(in srgb, var(--vein) 45%, transparent); }
 

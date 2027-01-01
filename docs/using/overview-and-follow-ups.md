@@ -57,6 +57,18 @@ another day. After three in one day, here or on any other page, it says that tha
 It shows only what you keep. Suggestions are counted under the list and never in it. So is what you keep with a date further off,
 and what you wait for from someone else that isn't late or has no date.
 
+### Have your calendar remind you
+
+**Put a reminder in your calendar**, under that page, makes an entry for the calendar you use already. Choose the days and the time, and
+check the address. Then open the file that you get, and your calendar adds the entry.
+
+- **What is in it:** the word "Follow-ups", the days and the time, and a link to the page with the next ones. No number, no name and no text.
+- **Who sees it:** tealeaves sends the file nowhere. If a provider keeps your calendar, they can see the entry, and with it your server's address.
+- **The reminder:** some calendars leave out the one in the file, or use their own. Open the entry once to check, and set one if there is none.
+- **The link** opens only where your device can reach tealeaves, for example at home or over your VPN. It asks you to sign in if you aren't.
+
+The time is that of wherever your device is, though some calendars keep to the time zone that is set in them. To change or stop it, change or delete the entry in your calendar.
+
 ## What it needs
 
 Suggestions need a [language model](../install/setups.md) and people you track. By default, they come from the last 90 days of
@@ -69,6 +81,7 @@ person or in another app. Read the conversation before you act on one.
 
 ## What it can't do yet
 
-tealeaves doesn't send reminders. A date or a snooze changes only what the pages show, so you see it when you open the app.
+tealeaves sends no reminders itself. A date or a snooze changes only what the pages show, so you see it when you open the app, for
+example from the entry in your calendar.
 
 **Next:** [read a conversation](conversations.md), or see [everything with one person](person.md).
