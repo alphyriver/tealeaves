@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .. import config as cfg
-from .. import db, jobs, logs
+from .. import db, eligible, jobs, logs
 
 log = logging.getLogger(__name__)
 
@@ -213,9 +213,9 @@ def rollup_series(conn, c) -> list[tuple[str, dict, float, date]]:
     me = db.me_person_id(conn)
     min_msgs = int(c.get("metrics.min_messages_for_series") or 20)
     allowed = {r[0] for r in conn.execute(
-        """SELECT p.id FROM persons p WHERE (p.tracked AND NOT p.excluded)
+        f"""SELECT p.id FROM persons p WHERE (p.tracked AND NOT p.excluded)
              AND (SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-                  WHERE ch.counterpart_person_id = p.id) >= %s""", (min_msgs,))}
+                  WHERE ch.counterpart_person_id = p.id AND {eligible.YOURS}) >= %s""", (min_msgs,))}
     rows = conn.execute(
         """SELECT scope, person_id, period, period_start, metric, value FROM metric_rollups
            WHERE scope IN ('person', 'all', 'self') AND period IN ('day', 'week', 'month')"""
