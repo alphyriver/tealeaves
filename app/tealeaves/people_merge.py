@@ -19,7 +19,7 @@ import json
 import logging
 import re
 
-from . import ask, chats, config as cfg, db, follow_ups, jobs, photos, search_index
+from . import ask, chat_accounts, chats, config as cfg, db, follow_ups, jobs, photos, search_index
 from .privacy import own_names
 
 log = logging.getLogger(__name__)
@@ -243,6 +243,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
                last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""", p)
     conn.execute("DELETE FROM findings WHERE person_id = %(g)s AND kind = ANY(%(r)s)", p | {"r": list(_REBUILT)})
     ask.forget_person(conn, gone, [])
+    moved_handles = [r[0] for r in conn.execute("SELECT id FROM handles WHERE person_id = %(g)s", p)]
     known_by = [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE person_id = %(g)s AND platform = 'telegram'", p)]
     for sql in ("UPDATE handles SET person_id = %(me)s, yours = %(how)s, came_with = %(h)s WHERE person_id = %(g)s",
                 "UPDATE chats SET counterpart_person_id = %(me)s WHERE counterpart_person_id = %(g)s",
@@ -273,6 +274,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
         own_names.keep_of_person(conn, [platform_user_id] if platform_user_id.startswith("user") else known_by, g[1])
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
+    chat_ids = sorted({*chat_ids, *chat_accounts.now_yours(conn, me, moved_handles)})  # that account's chats count from now on (#668)
     if chat_ids:
         jobs.enqueue(conn, "post_import", {"chat_ids": chat_ids, "reason": "own_handle"}, priority=35)
     jobs.enqueue(conn, "rollups", {}, priority=30)

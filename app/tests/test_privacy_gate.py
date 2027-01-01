@@ -12,6 +12,7 @@ import html
 import json
 import os
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -769,6 +770,39 @@ def test_a_model_server_that_doesnt_say_which_weights_it_has(conn, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(runs, "litellm_routes", lambda c: [{"alias": "local-reader", "model": "openai/x"}])
     assert gate.record_reader(conn, c)["revision"] is None   # a kind it doesn't know doesn't stop the worker
+
+
+def test_only_a_new_look_renews_what_the_mcp_server_goes_by(conn, monkeypatch):
+    """The MCP server has the gateway's key and not the model server's, so it goes by the worker's record of the weights (#511)."""
+    from tealeaves import worker
+    c = _cfg()
+    monkeypatch.setattr(cfg.Config, "load", staticmethod(lambda conn=None: c))
+    now = [time.time()]
+    monkeypatch.setattr(gate.time, "time", lambda: now[0])
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b", "api_base": "http://192.168.1.9:11434"}])
+
+    def look(served):
+        """The worker looks once, and then the MCP server, which the model server tells nothing."""
+        _served(monkeypatch, served)
+        stop = threading.Event()
+        monkeypatch.setattr(stop, "wait", lambda s: stop.set())
+        worker.watch_reader(stop)
+        gate._forget_place()
+        _served(monkeypatch, None)
+        return (gate.reader_model(c) or {}).get("revision")
+    assert look("aaa") == "aaa"
+    for _ in range(5):   # as long as a long import takes
+        now[0] += gate.RECORD_REFRESH_SECONDS + 1
+        assert look("aaa") == "aaa"
+    at = cfg.get_state(conn, gate.READER_KEY)["at"]
+    conn.commit()
+    assert at == now[0]
+    now[0] += gate.RECORD_REFRESH_SECONDS + 1
+    assert look(None) == "aaa" and cfg.get_state(conn, gate.READER_KEY)["at"] == at   # a look that failed renews nothing
+    conn.commit()
+    now[0] = at + gate.RECORD_MAX_SECONDS + 1
+    assert look(None) is None   # so it ends, as before
+    assert look("aaa") == "aaa" and look("bbb") == "bbb"   # and another answer holds at once
 
 
 def test_the_worker_records_which_model_is_behind_the_name(conn, monkeypatch):

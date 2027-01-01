@@ -476,7 +476,7 @@ def _whose(seeded: dict, answer: str | None) -> None:
         if answer:
             _REPORT["handle"] = conn.execute("UPDATE handles SET yours = %s WHERE person_id = %s RETURNING id",
                                              (answer, seeded["people"]["Mei Ling Tan"])).fetchone()[0]
-            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint) WHERE id = %s",
+            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint, 'someone_elses', 1) WHERE id = %s",
                          (_REPORT["handle"], _REPORT["shown"]))
 
 
@@ -521,6 +521,22 @@ def _kept_out(on: bool) -> None:
         if on:
             conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
                             VALUES ('telegram', 'demo-deleted', 'direct', true, 'deleted', now() - interval '9 days')""")
+
+
+def _not_yours(seeded: dict, on: bool) -> None:
+    """Someone else's chat with one of your contacts, from an export of theirs (#668), or none."""
+    from tealeaves import db
+    mei, darren = seeded["people"]["Mei Ling Tan"], seeded["people"]["Darren Koh"]
+    with db.tx() as conn:
+        conn.execute("DELETE FROM chats WHERE platform_chat_id = 'demo-theirs@2'")
+        if on:
+            _REPORT["not_yours"] = conn.execute(
+                """INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, account, skipped_reason)
+                   SELECT 'telegram', 'demo-theirs@2', 'direct', p.display_name, p.id, (SELECT min(id) FROM handles WHERE person_id = %s), 'other_account'
+                   FROM persons p WHERE p.id = %s RETURNING id""", (darren, mei)).fetchone()[0]
+            conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
+                            SELECT %s, n, CASE WHEN n %% 2 = 0 THEN %s ELSE %s END, now() - make_interval(days => 40 - n), 'Example text'
+                            FROM generate_series(1, 9) n""", (_REPORT["not_yours"], darren, mei))
 
 
 def _uploaded(on: bool) -> None:
@@ -1008,13 +1024,14 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chats-selected-dark", "/chats", {"select": 3, "uploaded": True, "kept_out": True, "dark": True}),
         ("chats-kept-out", "/chats?show=out", {"kept_out": True}),
         ("chats-kept-out-dark", "/chats?show=out", {"kept_out": True, "dark": True}),
-        ("chats-left-out", "/chats?show=left", {}),
+        ("chats-left-out", "/chats?show=left", {"not_yours": True}),
         ("chats-changed", "/chats?done=no&at=c" + str(chat), {}),
         ("chats-read-only", "/chats", {"session": "user", "deploy": True}),
         ("chat", f"/chats/{chat}", {}),
         ("chat-dark", f"/chats/{chat}", {"dark": True}),
         ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
+        ("chat-not-yours", "/chats/not-yours", {"not_yours": True}),  # someone else's chat with a contact of yours (#668)
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
         ("chat-delete-maybe-search", f"/chats/{chat}/delete", {"maybe_search": True}),  # the search model alone (#572)
@@ -1248,6 +1265,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     for n, which in enumerate(("first", "second")):
         if f"/waiting/{which}" in path:
             path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
+    path = path.replace("/chats/not-yours", f"/chats/{_REPORT.get('not_yours')}")
     return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
 
 
@@ -1302,6 +1320,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     _reader_switched(setup.get("reader_switched"))
     when("new_chats", _new_chats)
     when("kept_out", _kept_out)
+    when("not_yours", lambda on: _not_yours(seeded, on))
     when("uploaded", _uploaded)
     when("requests", _requests)
     when("long_names", lambda on: _long_names(seeded, on))
@@ -1356,10 +1375,23 @@ def shoot(page, path: Path, part: tuple[str, int] | None = None) -> None:
     page.screenshot(path=str(path), full_page=True, clip=clip)
 
 
+def dealt(listed: list, share: str) -> list:
+    """The pages of one share, "2/3" being the second of three: every third page from the second on."""
+    which, of = map(int, share.split("/"))
+    assert 1 <= which <= of, share
+    return listed[which - 1::of]
+
+
+def list_name(what: str, share: str) -> str:
+    """The name of a share's list, which says how many there are, so that whoever puts them together knows if one is missing."""
+    return f"{what}.md" if share == "1/1" else f"{what}-{share.replace('/', '-of-')}.md"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
+    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md (with --share 1/2: index-1-of-2.md)")
     p.add_argument("--only", nargs="*", help="page names to take (default: all)")
+    p.add_argument("--share", default="1/1", help="take one share of the pages, such as 2/3 for the second of three")
     a = p.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1370,7 +1402,7 @@ def main(argv=None) -> int:
     problems, rows = [], []
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for name, path, setup in pages(seeded):
+        for name, path, setup in dealt(pages(seeded), a.share):
             if a.only and name not in a.only:
                 continue
             widths = setup.get("pictures", tuple(WIDTHS))  # not at a width where another page's picture shows the same
@@ -1407,7 +1439,7 @@ def main(argv=None) -> int:
     lines += [f"| {n} | `{p_}` | {wn} | {f} | {'yes' if wide else ''} |" for n, p_, wn, f, wide in rows]
     if problems:
         lines += ["", "## Problems", ""] + [f"- {x}" for x in problems]
-    (out / "index.md").write_text("\n".join(lines) + "\n")
+    (out / list_name("index", a.share)).write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 1 if problems else 0
 

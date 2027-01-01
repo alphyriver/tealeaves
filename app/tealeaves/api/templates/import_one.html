@@ -26,6 +26,8 @@
 {% if r.dates %}The messages are from {{ r.dates }}.{% endif %}{% endif %}
 {% if r.gone %}{{ r.gone }} {{ 'was' if r.gone[:2] == '1 ' and ' and ' not in r.gone else 'were' }} left alone.{% endif %}
 {% if r.off %}{{ n(r.off, 'more chat') if r.found else n(r.off, 'chat') }} in your Telegram list {{ "isn't" if r.off == 1 else "aren't" }} switched on, so nothing was asked for. <a href="/chats?show=no">Choose what to pull</a>{% endif %}</p>
+{% if r.someone_elses %}<p class="prose" data-key="someone-elses">{{ n(r.someone_elses, 'of them is', 'of them are') }} from an account that isn't yours, as far as tealeaves knows. {{ 'It is' if r.someone_elses == 1 else 'They are' }} on <a href="/chats?show=left">Chats</a>, but nothing counts or reads {{ 'it' if r.someone_elses == 1 else 'them' }}{{ ' unless you say below that the account is yours' if asked and asked.answer != 'yes' }}.{% if not asked %} Is it your own? Then connect Telegram and pull, or upload an export with <b>Account information</b> ticked.{% endif %}</p>{% endif %}
+{% if r.unsure %}<p class="prose" data-key="unsure">Nothing says whose account {{ n(r.unsure, 'of them is', 'of them are') }} from, so {{ 'its' if r.unsure == 1 else 'their' }} messages went into the chat that was here already. They can't be taken apart later.</p>{% endif %}
 </section>{% endif %}
 
 <section data-key="messages">

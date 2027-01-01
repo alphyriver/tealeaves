@@ -30,7 +30,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from .. import chats as chat_store, config as cfg
+from .. import chat_accounts, chats as chat_store, config as cfg, db, own_accounts
 from .. import photos
 from .common import (ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
                      write_chats)
@@ -134,6 +134,13 @@ def _kind(entity) -> str:
     return "group"
 
 
+def _shared_numbers(entity) -> bool:
+    """Whether the messages of a chat have one number for everyone in it: in large groups and channels (#668)."""
+    from telethon.tl.types import Channel
+
+    return isinstance(entity, Channel)
+
+
 def _peer_id(entity) -> str:
     # Desktop exports use the bare id for every chat type, so the API route does the same,
     # which makes an export and an API pull of the same chat dedupe against each other.
@@ -199,12 +206,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
 
         mode = c.get("import.platforms.telegram.selection") or "ask"
         include, exclude = selection(conn)
-        # Deleted chats, and direct chats with someone you forgot, are not fetched at all.
-        deleted = {r[0] for r in conn.execute(
-            "SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND deleted_at IS NOT NULL")}
-        kept_out = {r[0] for r in conn.execute(
-            "SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND excluded AND deleted_at IS NULL")}
-        kept_out |= {str(x) for x in c.get("filters.exclude.chats") or []}  # also those no import has met yet
+        by_setting = {str(x) for x in c.get("filters.exclude.chats") or []}  # also those no import has met yet
         suppressed = {r[0] for r in conn.execute(
             "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id LIKE 'forgotten:%'")}
         async with TelegramClient(StringSession(load_session(conn)), api_id, api_hash,
@@ -216,6 +218,10 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             own_names.keep(conn, me.id, own_names.full_name(getattr(me, "first_name", None), getattr(me, "last_name", None)),
                            [getattr(me, "username", None), *(getattr(u, "username", None) for u in getattr(me, "usernames", None) or ())])
             conn.commit()
+            write_chats(conn, "telegram", "api", [], me_id, iid, c)  # first, so that the account and its chats are yours
+            # Deleted chats, and direct chats with someone you forgot, are not fetched at all.
+            deleted, kept_out = chat_accounts.left_out(conn, account := own_accounts.handle(conn, me_id))
+            kept_out |= by_setting
 
             def _wanted(ent) -> bool:
                 return _left_alone(ent) is None
@@ -269,20 +275,27 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 base = ParsedChat(platform_chat_id=pid, kind=kind, title=title,
                                   member_count=count, member_count_source="api",
                                   counterpart_platform_id=f"user{ent.id}" if kind == "direct" else None,
-                                  counterpart_name=title)
+                                  counterpart_name=title, account=me_id, account_name=own_names.full_name(
+                                      getattr(me, "first_name", None), getattr(me, "last_name", None)),
+                                  shared_numbers=_shared_numbers(ent))
                 # Record skipped chats without fetching any messages.
                 if (kind in ("channel", "bot", "saved") or pid in kept_out
                         or (kind == "group" and count is not None and count > limit)):
                     write_chats(conn, "telegram", "api", [base], me_id, iid, c)
                     total.skip(pid, _never_pulled(kind, pid in kept_out, limit))
                     continue
+                place = await _place(client, conn, ent, base, account)
+                if place.reason == chat_accounts.SECOND and place.chat_id is None:
+                    total.skip(pid, place.reason)
+                    continue
+                base.apart, base.into = place.chat_id is None, place.chat_id
                 # Start from the newest message older than the recheck window, so edits made in the
                 # last few days are fetched again and update the stored copy.
                 row = conn.execute(
-                    """SELECT max(platform_message_id::bigint) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-                       WHERE ch.platform = 'telegram' AND ch.platform_chat_id = %s
-                         AND m.sent_at < now() - make_interval(days => %s)""",
-                    (pid, recheck_days)).fetchone()
+                    """SELECT max(platform_message_id::bigint) FROM messages
+                       WHERE chat_id = %s AND sent_at < now() - make_interval(days => %s)
+                         AND (%s::bigint IS NULL OR platform_message_id::bigint <= %s)""",
+                    (place.chat_id, recheck_days, place.since, place.since)).fetchone()
                 min_id = int(row[0] or 0)
                 page = []
                 while True:
@@ -306,7 +319,11 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                         await _wait_out_flood(conn, e.seconds)
                 if page:
                     _write_page(conn, base, page, me_id, iid, c, total)
+                    min_id = int(page[-1].platform_message_id)
                     page = []
+                if place.chat_id is not None:
+                    chat_accounts.read_to(conn, place.chat_id, max(min_id, place.since or 0))
+                    conn.commit()
                 total.chats[pid] = kind  # read to its end, whether or not there was anything new in it
             _progress_end(conn, iid, done)
             finish_import(conn, iid, total, "done")
@@ -347,6 +364,70 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         except Exception:  # never let clearing a note hide the pull's own outcome
             conn.rollback()
         restore()
+
+
+PEEK = 60  # messages of a chat that a pull looks up, once, to see whether it is this account's
+
+
+async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> chat_accounts.Place:
+    """The stored chat that this one goes on in. Where nothing says yet whose that is, it asks Telegram for the messages with
+    some of its numbers: another account's were sent at other moments (#668)."""
+    from telethon.errors import FloodWaitError
+
+    pid = base.platform_chat_id
+    whose = chat_accounts.Whose(account, True, True)
+    read = None if base.shared_numbers else conn.execute(
+        """SELECT id, pulled_to FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %(c)s AND deleted_at IS NULL
+             AND mixed AND pulled_to IS NOT NULL AND skipped_reason IS DISTINCT FROM %(o)s AND (account = %(a)s OR account IS NULL)
+           ORDER BY account IS NULL LIMIT 1""", {"c": pid, "a": account, "o": chat_accounts.OTHER}).fetchone()
+    if read:  # a pull went on in it before
+        base.into = read[0]
+        place = _decide(conn, base, whose, {}, None)
+        conn.commit()
+        place.since = read[1]
+        return place
+    unsure = [r[0] for r in conn.execute(
+        """SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %(c)s AND deleted_at IS NULL
+             AND (account = %(a)s AND mixed AND pulled_to IS NULL OR account IS NULL AND NOT EXISTS (SELECT 1 FROM chats WHERE platform = 'telegram' AND account = %(a)s
+                                                       AND split_part(platform_chat_id, '@', 1) = %(c)s AND deleted_at IS NULL))""",
+        {"c": pid, "a": account})]
+    numbers = [] if base.shared_numbers else [r[0] for r in conn.execute(
+        """SELECT n FROM (SELECT platform_message_id::int AS n, row_number() OVER (PARTITION BY chat_id ORDER BY platform_message_id::int DESC) AS nth,
+                                 count(*) OVER (PARTITION BY chat_id) AS every
+                          FROM messages WHERE chat_id = ANY(%s)) m
+           WHERE nth <= %s OR nth %% greatest(every / %s, 1) = 0 GROUP BY n ORDER BY n""",
+        (unsure, PEEK // 3, PEEK // 3))][-100:]
+    conn.commit()  # nothing is held while Telegram answers
+    sent, ends = {}, None
+    while numbers:
+        try:
+            sent = {str(m.id): m.date for m in await client.get_messages(ent, ids=numbers) if m}
+            if not sent and (oldest := [m for m in await client.get_messages(ent, limit=1, reverse=True) if m]):
+                ends = (oldest[0].id, oldest[0].date), (chat_accounts.LAST, datetime.now(timezone.utc))
+            break
+        except FloodWaitError as e:
+            await _wait_out_flood(conn, e.seconds)
+    place = _decide(conn, base, whose, sent, ends, {str(n) for n in numbers})
+    conn.commit()
+    return place
+
+
+def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, ends: tuple | None,
+            asked: set[str] | None = None) -> chat_accounts.Place:
+    """What an import does as it stores a chat (common.write_chats), before there is a message to store."""
+    pid = base.platform_chat_id
+    chat_store.hold_people(conn)
+    chat_store.hold(conn, "telegram", pid)
+    chat_store.hold_rows(conn, [r[0] for r in conn.execute(
+        "SELECT id FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %s", (pid,))])
+    chat_store.hold_words(conn)  # what doesn't count any more leaves the index of words
+    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, db.me_person_id(conn), sent, ends=ends, asked=asked,
+                                into=base.into)
+    if asked and place.chat_id is not None:
+        place.since = chat_accounts.known_to(conn, place.chat_id, sent)
+    if place.changed:
+        chat_store.requeue(conn, place.changed, classify=True)
+    return place
 
 
 async def _pull_photos(client, conn, seen: dict) -> None:

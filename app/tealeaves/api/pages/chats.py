@@ -8,7 +8,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, search_index, telegram_account as tg
+from ... import ask as ask_store, chat_accounts, chats as chat_store, config as cfg, db, jobs, leftovers, model_errors, photos, readiness, search_index, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import chats_page, demo_off
@@ -107,12 +107,13 @@ def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
     there."""
     row = conn.execute(
         """SELECT id, platform, platform_chat_id, excluded, skipped_reason FROM chats
-           WHERE deleted_at IS NULL AND (id = %s OR (%s::text IS NOT NULL AND platform = 'telegram' AND platform_chat_id = %s))""",
-        (chat_id, pid, pid)).fetchone()
+           WHERE deleted_at IS NULL AND id = coalesce(%s, telegram_listed_chat(%s))""", (chat_id, pid)).fetchone()
     if row is None and (pid is None or choice == "in"):
         return False
     if row:
-        pid = row[2] if row[1] == "telegram" else None
+        pid = chat_accounts.telegram_id(row[2]) if row[1] == "telegram" else None
+        if pid is not None and chat_accounts.listed(conn, pid) not in (row[0], None):
+            pid = None  # another account's chat: the switch in Telegram's list isn't about it
         if choice == "out":
             if not chat_store.keep_out(conn, row[0]):
                 return False
@@ -191,8 +192,8 @@ def chats_pulling(request: Request, pull: str = Form(""), chat: str = Form(""), 
             tg.set_pull(conn, pids, pull == "night", c.get("import.platforms.telegram.selection") or "ask")
         else:
             found = _choose(conn, c, pull, _int_or_none(chat), pid or None)
-            row = conn.execute("SELECT id FROM chats WHERE id = %s OR (platform = 'telegram' AND platform_chat_id = %s)",
-                               (_int_or_none(chat), pid)).fetchone()
+            row = conn.execute("SELECT id FROM chats WHERE id = coalesce(%s, telegram_listed_chat(%s))",
+                               (_int_or_none(chat), pid or None)).fetchone()
     if which:
         return _chats_back({k: place[k] for k in ("q", "show")}, msg=chats_page.said_many(pull, len(pids), nightly))
     if not found:
@@ -233,9 +234,11 @@ def include_deleted_chat(chat_id: int, place: CameFrom):
     """Let a deleted chat back in: the next import that includes it fills it again. A forgotten person's
     chats stay out (their messages are left out of every import anyway)."""
     with db.tx() as conn:
-        conn.execute(
-            """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
-               WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
+        if not chat_accounts.drop_stub(conn, chat_id):
+            conn.execute(
+                """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
+                   WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
+            chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
     return _chats_back(place | {"show": "out"}, msg="Included again. The next import that has this chat brings it back.")
 
 
@@ -313,12 +316,14 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
         c = cfg.Config.load(conn)
         limit = int(c.get("filters.group_size_limit") or 50)
         chat_store.hold_people(conn)
+        chat_store.hold_rows(conn, chat_accounts.every_copy(conn, [chat_id]))
         conn.execute(
             """UPDATE chats SET member_count = %s, member_count_source = 'confirmed', size_confirm_needed = false,
                       skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s
                                             WHEN skipped_reason LIKE 'group\\_size>%%' THEN NULL
                                             ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
+        chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
         chat_store.hold_words(conn)
         jobs.enqueue(conn, "rollups", {}, priority=30)
         search_index.queue(conn)

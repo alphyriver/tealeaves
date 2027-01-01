@@ -72,7 +72,7 @@ def _group_ids(conn, ids: list[str]) -> set[str]:
     """Which of these numbers are a group's or a channel's here. Telegram numbers those on their own, so one can be the
     same as a person's."""
     return {r[0] for r in conn.execute(
-        """SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND platform_chat_id = ANY(%(i)s)
+        """SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = ANY(%(i)s)
              AND kind NOT IN ('direct', 'bot')
            UNION SELECT platform_chat_id FROM telegram_dialogs WHERE platform_chat_id = ANY(%(i)s)
              AND kind NOT IN ('direct', 'bot')""", {"i": ids})}
@@ -106,7 +106,7 @@ def hide_chats(conn, conf: dict) -> dict:
 def _own_chats(conn, pid: int) -> tuple[list[tuple[int, str, str, bool]], set[tuple[str, str]]]:
     """The one-to-one chats with this person, bots included, as (id, platform, platform id, already deleted), and
     (platform, id) of every such chat they could have, stored or not. A chat you deleted or kept out before anything
-    of it was stored isn't linked to them, but its id is theirs."""
+    of it was stored isn't linked to them, but its id is theirs. Of every account: also one whose chat doesn't count (#668)."""
     from ..importers.telegram_html import title_hash
 
     ids = set()
@@ -117,15 +117,24 @@ def _own_chats(conn, pid: int) -> tuple[list[tuple[int, str, str, bool]], set[tu
             ids.add((platform, title_hash(uid.removeprefix("name:"))))
     # A chat linked to someone else is theirs: two people of an HTML export can differ only in the case of their names
     ids -= {(r[0], r[1]) for r in conn.execute(
-        """SELECT platform, platform_chat_id FROM chats WHERE counterpart_person_id <> %s AND platform_chat_id LIKE 'html-%%'
-             AND (platform, platform_chat_id) IN (SELECT * FROM unnest(%s::text[], %s::text[]))""",
+        """SELECT platform, split_part(platform_chat_id, '@', 1) FROM chats WHERE counterpart_person_id <> %s AND platform_chat_id LIKE 'html-%%'
+             AND (platform, split_part(platform_chat_id, '@', 1)) IN (SELECT * FROM unnest(%s::text[], %s::text[]))""",
         (pid, [p for p, _ in ids], [i for _, i in ids]))}
     found = conn.execute(
-        """SELECT id, platform, platform_chat_id, deleted_at IS NOT NULL FROM chats
-           WHERE counterpart_person_id = %s OR (counterpart_person_id IS NULL AND kind IN ('direct', 'bot') AND (platform, platform_chat_id) IN
+        """SELECT id, platform, split_part(platform_chat_id, '@', 1), deleted_at IS NOT NULL FROM chats
+           WHERE counterpart_person_id = %s OR (counterpart_person_id IS NULL AND kind IN ('direct', 'bot') AND (platform, split_part(platform_chat_id, '@', 1)) IN
                  (SELECT * FROM unnest(%s::text[], %s::text[]))) ORDER BY id""",
         (pid, [p for p, _ in ids], [i for _, i in ids])).fetchall()
     return found, ids | {(platform, cid) for _, platform, cid, _ in found if not cid.startswith(PREFIX)}
+
+
+def accounts_chats(conn, pid: int) -> list[tuple[int, str, str]]:
+    """The chats that came with an export of this person's own account and don't count, as it isn't yours: (id, platform,
+    Telegram's id). They go when the person does (#668)."""
+    return conn.execute(
+        """SELECT ch.id, ch.platform, split_part(ch.platform_chat_id, '@', 1) FROM chats ch JOIN handles h ON h.id = ch.account
+           WHERE h.person_id = %s AND ch.deleted_at IS NULL
+             AND (ch.platform_chat_id LIKE '%%@%%' OR ch.shared_numbers AND ch.skipped_reason IS NOT NULL) ORDER BY ch.id""", (pid,)).fetchall()
 
 
 def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
@@ -133,10 +142,13 @@ def hash_chat_ids(conn, ids: set[tuple[str, str]]) -> None:
     groups = _group_ids(conn, [cid for _, cid in ids])
     for platform, cid in sorted(ids):
         key = chat_key(platform, cid)
+        # One stub is enough for the chats of several accounts, whichever there are
+        stubs = [r[0] for r in conn.execute(
+            """SELECT id FROM chats WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind IN ('direct', 'bot')
+                 AND deleted_at IS NOT NULL ORDER BY platform_chat_id <> %s, id""", (platform, cid, cid))]
+        conn.execute("DELETE FROM chats WHERE id = ANY(%s)", (stubs[1:],))
         # One you had deleted before can't be included again either now
-        conn.execute("""UPDATE chats SET platform_chat_id = %s, skipped_reason = 'forgotten'
-                        WHERE platform = %s AND platform_chat_id = %s AND kind IN ('direct', 'bot')
-                          AND deleted_at IS NOT NULL""", (key, platform, cid))
+        conn.execute("UPDATE chats SET platform_chat_id = %s, skipped_reason = 'forgotten' WHERE id = ANY(%s)", (key, stubs[:1]))
         if platform != "telegram":
             continue
         conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = %s AND kind IN ('direct', 'bot')", (cid,))
@@ -293,13 +305,14 @@ def forget(conn, pid: int) -> dict:
     if not conn.execute("SELECT 1 FROM persons WHERE id = %s", (pid,)).fetchone():
         raise LookupError(pid)
 
-    for platform, cid in sorted(_own_chats(conn, pid)[1]):
+    for platform, cid in sorted(_own_chats(conn, pid)[1] | {(p, cid) for _, p, cid in accounts_chats(conn, pid)}):
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
     own, own_ids = _own_chats(conn, pid)
     names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)
-    direct = [chat_id for chat_id, _, _, deleted in own if not deleted]
+    from_theirs = [r[0] for r in accounts_chats(conn, pid) if r[0] not in {r[0] for r in own}]
+    direct = [chat_id for chat_id, _, _, deleted in own if not deleted] + from_theirs
     # The conversations they were in, for the questions whose answers read them (#68), deleted below.
     their_sessions = [r[0] for r in conn.execute(
         """SELECT s.id FROM sessions s WHERE s.chat_id = ANY(%s) OR EXISTS (
@@ -310,7 +323,7 @@ def forget(conn, pid: int) -> dict:
     outbound.purge_previews(conn, [pid], their_sessions)
     deleted_messages = 0
     for chat_id in direct:
-        deleted_messages += chats.delete(conn, chat_id, keep_out=True, delete_people=False,
+        deleted_messages += chats.delete(conn, chat_id, keep_out=chat_id not in from_theirs, delete_people=False,
                                          reason="forgotten")["messages"]
 
     # Their messages in group chats. The conversations those messages sat in are summarised from them,
@@ -345,6 +358,7 @@ def forget(conn, pid: int) -> dict:
                 "DELETE FROM reactions WHERE person_id = %(p)s",
                 "DELETE FROM chat_members WHERE person_id = %(p)s",
                 "UPDATE chats SET counterpart_person_id = NULL WHERE counterpart_person_id = %(p)s",
+                "UPDATE chats SET account = NULL WHERE account IN (SELECT id FROM handles WHERE person_id = %(p)s)",
                 "UPDATE sessions SET initiator_person_id = NULL WHERE initiator_person_id = %(p)s",
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import psycopg
 
-from . import ask, db, eligible, jobs, search_index
+from . import ask, chat_accounts, db, eligible, jobs, search_index
 from .analysis import classifier
 from .privacy import outbound
 
@@ -64,8 +64,9 @@ def hold_people(conn, alone: bool = False, wait_s: int | None = None) -> None:
 
 def hold(conn, platform: str, platform_chat_id: str, wait_s: int | None = None) -> None:
     """Wait until nobody else imports, deletes or forgets this chat, and keep them waiting until the transaction ends. An
-    import that is in the middle of the chat would otherwise bring back what was just deleted."""
-    _lock(conn, f"tealeaves.chat:{platform}:{platform_chat_id}", wait_s=wait_s)
+    import that is in the middle of the chat would otherwise bring back what was just deleted. Every account's chat with the
+    same Telegram id is held together, as an import looks at all of them (chat_accounts.place)."""
+    _lock(conn, f"tealeaves.chat:{platform}:{chat_accounts.telegram_id(platform_chat_id)}", wait_s=wait_s)
 
 
 def hold_words(conn) -> None:
@@ -85,7 +86,7 @@ def hold_rows(conn, chat_ids) -> None:
     conn.execute("SELECT 1 FROM chats WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (list(chat_ids),))
 
 
-def _requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
+def requeue(conn, chat_ids: list[int], classify: bool = False) -> None:
     """After chats are kept out or let back in, the figures are counted again. For a direct chat its person's open
     loops, topics and labels are worked out again too, from the chats that count now (#237): through their summaries,
     which queue those jobs when they end. Once for all of them, so that the jobs are queued in the order everyone has."""
@@ -116,7 +117,7 @@ def keep_out_all(conn, chat_ids) -> list[int]:
         """UPDATE chats SET excluded = true, skipped_reason = 'excluded'
            WHERE id = ANY(%s) AND deleted_at IS NULL AND NOT excluded RETURNING id""", (list(chat_ids),))]
     if changed:
-        _requeue(conn, changed)
+        requeue(conn, changed)
     return [r[0] for r in conn.execute("SELECT id FROM chats WHERE id = ANY(%s) AND deleted_at IS NULL", (list(chat_ids),))]
 
 
@@ -136,28 +137,40 @@ def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
     if forget.is_forgotten(conn, "telegram", f"user{platform_chat_id}") and not conn.execute(
             "SELECT 1 FROM telegram_dialogs WHERE platform_chat_id = %s AND kind NOT IN ('direct', 'bot')", (platform_chat_id,)).fetchone():
         return None
+    stored = chat_accounts.listed(conn, platform_chat_id)
+    if stored is None:
+        stored = _add_kept_out(conn, platform_chat_id, platform_chat_id, None) or chat_accounts.listed(conn, platform_chat_id)
+    if stored is None:  # the id is taken by the chat of another account of yours
+        hold(conn, "telegram", platform_chat_id)
+        stored = _add_kept_out(conn, platform_chat_id, chat_accounts.free_id(conn, "telegram", platform_chat_id),
+                               chat_accounts.signed_in(conn))
+    return stored
+
+
+def _add_kept_out(conn, listed: str, platform_chat_id: str, account: int | None) -> int | None:
     row = conn.execute(
         """INSERT INTO chats (platform, platform_chat_id, kind, title, member_count, member_count_source, excluded,
-                              skipped_reason)
-           SELECT 'telegram', platform_chat_id, kind, title, member_count,
-                  CASE WHEN member_count IS NOT NULL THEN 'api' END, true, 'excluded'
+                              skipped_reason, account)
+           SELECT 'telegram', %s, kind, title, member_count,
+                  CASE WHEN member_count IS NOT NULL THEN 'api' END, true, 'excluded', %s
            FROM telegram_dialogs WHERE platform_chat_id = %s
-           ON CONFLICT (platform, platform_chat_id) DO NOTHING RETURNING id""", (platform_chat_id,)).fetchone()
-    row = row or conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s",
-                              (platform_chat_id,)).fetchone()
-    return row[0] if row else None
+           ON CONFLICT (platform, platform_chat_id) DO NOTHING RETURNING id""", (platform_chat_id, account, listed)).fetchone()
+    return row and row[0]
 
 
 def let_in_all(conn, chat_ids) -> list[int]:
     """Undo keep_out_all: the chats are analysed again and later imports bring them up to date. Returns those that were
     kept out."""
     hold_people(conn)
-    hold_rows(conn, chat_ids)
+    hold_rows(conn, chat_accounts.every_copy(conn, chat_ids))
     changed = [r[0] for r in conn.execute(
         """UPDATE chats SET excluded = false, skipped_reason = NULL
            WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
+    chat_accounts.settle(conn, db.me_person_id(conn), changed, let_in=True)  # someone else's still doesn't count
+    if twice := chat_accounts.drop_twice(conn, changed):
+        jobs.enqueue(conn, "post_import", {"chat_ids": twice}, priority=10)
     if changed:
-        _requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
+        requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
     return changed
 
 
@@ -172,12 +185,15 @@ def _people_only_here(conn, chat_id: int, me: int | None) -> list[tuple[int, str
         """WITH here AS (
                SELECT person_id AS id FROM chat_members WHERE chat_id = %(c)s
                UNION SELECT sender_person_id FROM messages WHERE chat_id = %(c)s AND sender_person_id IS NOT NULL
-               UNION SELECT counterpart_person_id FROM chats WHERE id = %(c)s AND counterpart_person_id IS NOT NULL)
+               UNION SELECT counterpart_person_id FROM chats WHERE id = %(c)s AND counterpart_person_id IS NOT NULL
+               UNION SELECT h.person_id FROM chats ch JOIN handles h ON h.id = ch.account WHERE ch.id = %(c)s)
            SELECT p.id, p.display_name FROM persons p JOIN here ON here.id = p.id
            WHERE p.id IS DISTINCT FROM %(me)s
              AND NOT EXISTS (SELECT 1 FROM chat_members cm WHERE cm.person_id = p.id AND cm.chat_id <> %(c)s)
              AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sender_person_id = p.id AND m.chat_id <> %(c)s)
              AND NOT EXISTS (SELECT 1 FROM chats ch WHERE ch.counterpart_person_id = p.id AND ch.id <> %(c)s)
+             AND NOT EXISTS (SELECT 1 FROM chats ch JOIN handles h ON h.id = ch.account
+                             WHERE h.person_id = p.id AND ch.id <> %(c)s AND ch.deleted_at IS NULL)
            ORDER BY p.display_name""",
         {"c": chat_id, "me": me},
     ).fetchall()
@@ -250,7 +266,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     hold_words(conn)
     # An import that took you from this chat keeps the sender's name (importers/telegram_desktop.py), which goes with it.
     conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
-                      (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
+                      (SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
     people = [p[0] for p in _people_only_here(conn, chat_id, db.me_person_id(conn))] if delete_people else []
     import_ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT import_id FROM messages WHERE chat_id = %s AND import_id IS NOT NULL", (chat_id,))]
@@ -272,6 +288,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
 
     # Its conversations are locked by now (purge_previews): a job storing a reading of them is waited for and found.
     readers = _forget_readings(conn, chat_id, sessions)
+    chat_accounts.read_again(conn, chat_id)
     if keep_out:
         # Messages take their scores and reactions with them; sessions take their findings.
         conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))
@@ -282,6 +299,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         conn.execute("DELETE FROM metric_rollups WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM metric_rollups_history WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM chat_members WHERE chat_id = %s", (chat_id,))
+        chat_accounts.keep_apart(conn, chat_id, db.me_person_id(conn))
         # The stub keeps only what an importer needs to recognise the chat (platform and platform id;
         # an HTML export's id is a hash of the title). Importers skip it until "Include again".
         conn.execute(
@@ -291,12 +309,17 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         # Telegram's chat list keeps the selection flags but loses the title.
         conn.execute(
             """UPDATE telegram_dialogs SET title = NULL WHERE platform_chat_id =
-                 (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
+                 (SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE id = %s AND platform = 'telegram')
+                 AND telegram_listed_chat(platform_chat_id) = %s""", (chat_id, chat_id))
     else:
         conn.execute("DELETE FROM chats WHERE id = %s", (chat_id,))  # everything else cascades
     # A bot you forgot before 0.13.0 kept its chat, which has the bot's own id: now that goes as Forget would have done it.
-    if reason != "forgotten" and kind in ("direct", "bot") and forget.is_forgotten(conn, platform, f"user{platform_chat_id}"):
-        forget.hash_chat_ids(conn, {(platform, platform_chat_id)})
+    if reason != "forgotten" and kind in ("direct", "bot") and forget.is_forgotten(conn, platform, f"user{chat_accounts.telegram_id(platform_chat_id)}"):
+        forget.hash_chat_ids(conn, {(platform, chat_accounts.telegram_id(platform_chat_id))})
+    if kind == "group":  # another account's copy of it may count now
+        if chat_accounts.settle(conn, db.me_person_id(conn), chat_accounts.copies(conn, platform, platform_chat_id)):
+            jobs.enqueue(conn, "classify", {}, priority=20)
+            search_index.queue(conn)
 
     if people:
         own_names.forget_accounts(conn, people, but_asked=True)  # from an export of their account (#550): no foreign key takes them

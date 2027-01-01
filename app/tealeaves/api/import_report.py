@@ -21,8 +21,10 @@ SKIPPED = {
                  "/chats?show=out", "See the chats kept out"),
     "deleted": ("chat you deleted", "chats you deleted", "A chat you deleted here isn't stored again.",
                 "/chats?show=out", "See the chats deleted"),
-    "forgotten": ("chat with someone you asked to forget", "chats with people you asked to forget",
-                  "Nothing is stored about someone you asked to forget.", None, None),
+    "second_copy": ("group that is here from another account of yours", "groups that are here from another account of yours",
+                    "Both accounts have the same messages, so a second copy would count them twice.", None, None),
+    "forgotten": ("chat with or from someone you asked to forget", "chats with or from people you asked to forget",
+                  "Nothing is stored about someone you asked to forget, or from an export of their account.", None, None),
 }
 
 # A pull never reads these kinds, whatever the setting for exports says.
@@ -90,6 +92,7 @@ def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
             "gone": _list([_count(not_pulled[k], SKIPPED[k][:2]) for k in ("deleted", "forgotten") if not_pulled.get(k)]),
             "before": left_out.get("before", 0), "since": _setting_day(since),
             "forgotten": left_out.get("forgotten", 0),
+            "someone_elses": rep.get("someone_elses", 0), "unsure": rep.get("unsure", 0),
             "owner": rep.get("owner"), "guess": _guess(conn, rep.get("owner_guess")),
             "unread": [_count(n, words) for words, n in sorted(others.items(), key=lambda x: (-x[1], x[0]))],
             "same_name": _same_name(conn, rep.get("same_name") or [])}
@@ -100,8 +103,8 @@ def _guess(conn, guess: dict | None) -> dict | None:
     Nothing when that was someone you forgot since."""
     if not guess or guess["id"].startswith(PREFIX):
         return None
-    row = conn.execute("SELECT title FROM chats WHERE platform = 'telegram' AND platform_chat_id = %s "
-                       "AND deleted_at IS NULL", (guess["chat"],)).fetchone()
+    row = conn.execute("SELECT title FROM chats WHERE platform = 'telegram' AND split_part(platform_chat_id, '@', 1) = %s "
+                       "AND deleted_at IS NULL ORDER BY id LIMIT 1", (guess["chat"],)).fetchone()
     return guess | {"number": guess["id"].removeprefix("user"), "title": row and row[0]}
 
 
@@ -113,8 +116,8 @@ def asked(conn, rep: dict | None) -> dict | None:
 
 def chats_of(conn, iid: int) -> dict:
     """The chats an import added messages to that are still here: {"only": those that hold nothing else, "shared": those with
-    messages from other imports, "more": how many aren't listed}. A chat is known by the contact's id, so someone else's chat
-    with a contact of yours lands in yours."""
+    messages from other imports, "more": how many aren't listed}. Until 0.14.0, someone else's chat with a contact of yours
+    landed in yours."""
     rows = [{"id": i, "title": title, "messages": n, "others": others} for i, title, n, others in conn.execute(
         """SELECT ch.id, ch.title, count(*) FILTER (WHERE m.import_id = %(i)s),
                   count(*) FILTER (WHERE m.import_id IS DISTINCT FROM %(i)s)
