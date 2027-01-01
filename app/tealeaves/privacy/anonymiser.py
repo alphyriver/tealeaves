@@ -527,13 +527,17 @@ CODE_RE = re.compile(r"[a-z]{0,3}\d+(?:[.:/-]\d+)*[a-z]{0,2}")
 # A letter or digit of a Latin-script word. Chinese has no spaces between words, so only these count when
 # telling whether a find starts or ends inside a word. Narrower than _LATIN: a find refused here isn't replaced at all.
 _LATIN_WORD = re.compile(r"[A-Za-z0-9\u00c0-\u024f]")
+_ONTO = re.compile(r"[A-Za-z0-9_\u00c0-\u024f]")
 
 
 def mid_word(text: str, s: int, e: int) -> bool:
     """Whether text[s:e] starts or ends inside a longer Latin-script word (#134). spaCy splits "haven't" into
-    "have" and "n't", and Presidio can tag such a piece as a place; replacing it would leave "havePlace_001"."""
+    "have" and "n't", and Presidio can tag such a piece as a place; replacing it would leave "havePlace_001". A digit right
+    beside a find is no part of its word (#567), unless the find is as short as a unit ("10min") or has a digit itself."""
+    alone = len(letters_of(text[s:e])) > SHORT and not _DIGIT.search(text, s, e)
+
     def joined(a: str, b: str) -> bool:
-        return bool(_LATIN_WORD.match(a) and _LATIN_WORD.match(b))
+        return bool(_LATIN_WORD.match(a) and _LATIN_WORD.match(b)) and not (alone and (_DIGIT.match(a) or _DIGIT.match(b)))
     return (s > 0 and joined(text[s - 1], text[s])) or (e < len(text) and joined(text[e - 1], text[e]))
 
 
@@ -751,8 +755,9 @@ PATTERNS: list[tuple[str, re.Pattern, str | None]] = [
     ("URL", re.compile(rf"{WORD_START}https?://\S+|{WORD_START}www\.\S+|{WORD_START}[\w-]+\.(?:com|sg|net|org|io|me|co)"
                        rf"(?:(?:/\S*)?\b|{WORD_END})", re.I), None),
     ("ID", re.compile(rf"{WORD_START}[STFGM]\d{{7}}[A-Z]{WORD_END}", re.I), "sg"),                 # NRIC and FIN shapes
-    # mobiles and landlines, the country code also written onto them (#535)
-    ("PHONE", re.compile(rf"(?:(?:\+?65[\s-]?)?{WORD_START}|(?:{WORD_START}|\+)65)[3689]\d{{3}}[\s-]?\d{{4}}{WORD_END}"), "sg"),
+    # mobiles and landlines, the country code also written onto them (#535), and letters before and after them, as in
+    # "hp91234567" (#567). In doubt it goes: an order number can have that shape too
+    ("PHONE", re.compile(r"(?:(?:\+?65[\s-]?)?(?<![0-9_])|(?:(?<![0-9_])|\+)65)[3689]\d{3}[\s-]?\d{4}(?![0-9_])"), "sg"),
     ("PHONE", re.compile(rf"\+\d{{1,3}}[\s-]?\d{{2,4}}[\s-]?\d{{3,4}}[\s-]?\d{{3,4}}{WORD_END}"), None),
     ("ADDRESS", re.compile(rf"{WORD_START}\d{{1,4}}[a-z]?\s+(?:[A-Z][a-z]+\s+){{1,4}}(?:Avenue|Ave|Street|St|Road|Rd|Drive|Dr|"
                            r"Crescent|Cres|Lane|Ln|Way|Walk|Close|Link|Central|Rise|Place|Pl|Terrace|Ter|Grove|View)"
@@ -760,7 +765,7 @@ PATTERNS: list[tuple[str, re.Pattern, str | None]] = [
     ("ADDRESS", re.compile(rf"{WORD_START}(?:blk|block)\s*\d{{1,4}}[a-z]?{WORD_END}(?:[^\n,.]{{0,30}}#\d{{1,3}}-\d{{1,5}}[a-z]?)?",
                            re.I), "sg"),
     ("ADDRESS", re.compile(rf"#\d{{1,3}}-\d{{1,5}}[a-z]?{WORD_END}", re.I), "sg"),
-    ("POSTCODE", re.compile(rf"{WORD_START}(?:singapore\s*|s\(?)?\d{{6}}{WORD_END}\)?", re.I), "sg"),
+    ("POSTCODE", re.compile(rf"{WORD_START}(?:singapore\s*|sg\s*|s\(?)?\d{{6}}{WORD_END}\)?", re.I), "sg"),
     # booking refs, OTP-like codes
     ("CODE", re.compile(rf"{WORD_START}(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{{8,}}{WORD_END}"), None),
     ("DATE", re.compile(rf"{WORD_START}(?:\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|\d{{4}}-\d{{2}}-\d{{2}}){WORD_END}"), None),
@@ -1719,7 +1724,7 @@ class Anonymiser:
             return spans
         parts = _around_structure(text, s, e, [m.span() for m in stand_ins + headers])
         return None if parts is None else [
-            (b, end, "name", "[NAME]", source) for b, end in parts
+            (b, end, "name", "[NAME]", source) for part in parts for b, end in _left_over(text, *part)
             if not _PLACEHOLDER.fullmatch(text, b, end) and not refused_find(text[b:end], self.loc)
             and not _inside(b, end, guarded) and not _mid_word(text, b, end, view)]
 
@@ -1791,8 +1796,9 @@ class Anonymiser:
     @staticmethod
     def _apply(text: str, spans, rest=None) -> tuple[str, list[Replacement]]:
         """text with every span replaced. Earlier passes win; then longer spans. Of a span that overlaps those, the words
-        that they don't cover are replaced as well (#455): beside a person, in another person's name, by rest(words) or
-        [NAME], as nobody can say here whose they are; and otherwise by the span's own stand-in."""
+        that they don't cover are replaced as well (#455), by rest(words) or [NAME]: as nobody can say here whose they are
+        beside a person, in another person's name, and as the stand-in of a place is for its whole name, so that "Quellmark
+        Street" beside a known Quellmark would be put back as "Quellmark Quellmark Street" (#511)."""
         order = {"known": 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
 
         def rank(s) -> int:
@@ -1824,7 +1830,7 @@ class Anonymiser:
             edges = [s[0], *(x for c in covered for x in c[:2]), s[1]]
             for start, end in zip(edges[::2], edges[1::2]):
                 for b, e in _left_over(text, start, end):
-                    if whose:
+                    if whose or s[2] != "person" and _STAND_IN.match(s[3]):  # it would be put back as the whole name
                         choose((b, e, "name", "[NAME]", s[4]))
                     else:
                         choose((b, e, *s[2:]))
@@ -1926,7 +1932,13 @@ class Anonymiser:
                 spans = spans + [
                     (s, e, "person", "[NAME]" if numbered is None else number(read[s:e]), "caps") for s, e, *_ in words
                     if any(x[0] < e and x[1] > s and (x[0] > s or x[1] < e) for x in spans)]
-            return self._apply(read, spans, rest)
+            cleaned, reps = self._apply(read, spans, rest)
+            if any(_ONTO.search(read[max(x[0] - 1, 0):x[0]] + read[x[1]:x[1] + 1]) for x in spans):
+                # What was written onto one of them stands alone now: a short known name on a number, or a number on a name (#567)
+                spans = self._known_spans(cleaned, view(text, cleaned)) + self._fixed_spans(cleaned)
+                cleaned, more = self._apply(cleaned, spans, rest)
+                reps += more
+            return cleaned, reps
 
         out, originals = {}, {}
         for text in dict.fromkeys(texts):
