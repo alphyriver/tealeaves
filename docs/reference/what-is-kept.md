@@ -17,7 +17,7 @@ profile pictures. [Forgetting and deleting](forgetting.md) says how any of it go
 | Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `BACKUP_AGE_RECIPIENT` holds the public key |
 
 Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym
-table and the Telegram login can't be read.
+table, the Telegram login and the address of the reminder's service can't be read.
 
 ## What the dashboards can read
 
