@@ -46,7 +46,7 @@ from ..db import NO_NAME
 from ..llm import PlaceUnsaid
 from . import names as name_model
 from . import own_names
-from .as_written import AsWritten, left_out_now
+from .as_written import AsWritten, left_out_now, names_of
 
 log = logging.getLogger(__name__)
 
@@ -1387,6 +1387,22 @@ def _map_strings(v, change, keep: frozenset[str]):
     return [_map_strings(x, change, keep) for x in v] if isinstance(v, (list, tuple)) else v
 
 
+def without_accents(text: str) -> str:
+    """text with Latin letters as they are typed without their accents: "Zoe Muller"."""
+    return text if text.isascii() else _ACCENTED.sub(lambda m: unicodedata.normalize("NFD", m.group(0))[0].translate(_PLAIN_LATIN), text)
+
+
+_ACCENTED = re.compile(f"(?![ -~])[{_LATIN_LETTERS}]")
+_PLAIN_LATIN = str.maketrans("øØłŁđĐıßþÞðÐ", "oOlLdDistTdD")
+
+
+def _as_typed(name: str) -> set[str]:
+    """A name, and how people write it who don't look for the right keys."""
+    name = composed(name)
+    both = {name, without_accents(name)}
+    return both | {n.replace("'", "\u2019") for n in both} | {n.replace("\u2019", "'") for n in both}
+
+
 def _plain_words(name: str) -> str:
     """A name in small letters, with one space between its words whatever stands there."""
     return " ".join(re.findall(r"\w+", _LOW_LINES.sub(" ", composed(name)).lower()))
@@ -1402,6 +1418,7 @@ class Anonymiser:
         self.saves = saves
         self._only: set[int] | None = None  # _only_names_of
         self._titles = self._finds = True
+        self._left_out: tuple | None = None  # as_written
         self._unsaved: dict[tuple[str, str], tuple[str, str, str]] = {}  # {(kind, hash): (value, stand-in, source)} without saves
         self._not_saved: dict[str, str] = {}  # {stand-in: what it was given for}, where that has the name of someone you forgot
         self._own_transaction = False  # new stand-ins can't be saved apart from the caller's work
@@ -1624,6 +1641,9 @@ class Anonymiser:
             no_words.update(only_words)
             by_capitals.update((words, tok, "known", "person") for f in only_words if any(ch.isalpha() for ch in f)
                                for words in _with_capitals(f))
+            if self._only is not None:
+                capitals = {s.upper() for s in surnames}
+                surnames, forms = surnames | capitals, forms | capitals
             exact.update(surnames)
             numbers.update(_numbers_beside(name, surnames))
             if stored != name:  # "Lệ" has four characters with its accents apart: enough to be matched in any case
@@ -1658,6 +1678,13 @@ class Anonymiser:
         for pid, name in merged:
             if pid in tokens:
                 add(name, tokens[pid])
+        if self._only is not None:  # no other check reads a text that goes as written
+            for pid, name, whole_only in names_of(self.conn, self._only):
+                for form in _as_typed(name):
+                    if whole_only:
+                        entries.append((as_stored(form).lstrip("@"), tokens[pid]))
+                    else:
+                        add(form, tokens[pid])
         # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         mine = [n for n in (as_stored(composed(n or "")).strip() for n in self.c.get("me.names") or []) if n and self._only is None]
         entries += [(n, SELF_TOKEN) for n in mine]
@@ -2523,12 +2550,18 @@ class Anonymiser:
         stamp = left_out_now(self.conn)  # before the names, so that someone who is forgotten in between is noticed at the door
         payload = _without_headers(payload, keep | transcripts, keep)
         fixed, reps = keep | own, []
-        kept_out = {r[0] for r in self.conn.execute("SELECT id FROM persons WHERE excluded AND forgotten_at IS NULL").fetchall()}
-        theirs, everyone = self._only_names_of(kept_out, titles=True), self._only_names_of(None)
-        theirs._known_names()
+        if self._left_out is None or self._left_out[0] != stamp:
+            names = names_of(self.conn)
+            theirs = self._only_names_of({pid for pid, *_n in names}, titles=True)
+            theirs._known_names()
+            if theirs.gone is not None:
+                theirs.gone.any_case = True  # no other check reads the text, and a word too many is the smaller harm
+            self._left_out = stamp, theirs, {_plain_words(f) for n in [*(n for _p, n, _w in names), *(t for _c, t in unlinked_titles(self.conn))]
+                                             for f in _as_typed(n)}, self._only_names_of(None)
+        _stamp, theirs, whole, everyone = self._left_out
         if theirs.gone is not None and theirs.gone.waiting:
             raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
-        whole, out = theirs._whole_names(), {tok for *_x, tok, _src, _kind in theirs._surfaces} | {"[NAME]"}
+        out = {tok for *_x, tok, _src, _kind in theirs._surfaces} | {"[NAME]"}
         # As in pseudonymise: in their own words, a name that goes missing would say who was forgotten
         as_asked = {payload[k] for k in asked} - set(_strings({k: v for k, v in payload.items() if k not in asked}, fixed)) if asked else set()
 
@@ -2536,15 +2569,13 @@ class Anonymiser:
             t, apart = composed(raw), ApartView(composed(raw)) if has_loose_accents(raw) else None
             if raw in as_asked:
                 return t
-            others = [(s, e) for s, e, _kind, tok, src in everyone._known_spans(t, apart, gone=False) if src == "known" and tok not in out]
-            spans = []
-            for s, e, _kind, _tok, src in theirs._known_spans(t, apart):
+            found = [(s, e, src != GONE and _plain_words(t[s:e]) not in whole) for s, e, _kind, _tok, src in theirs._known_spans(t, apart)]
+            if any(part for *_x, part in found):
                 # A surname that they share is the other one's in that one's longer name. Their whole name never is: "Milo's mum"
-                part = src != GONE and _plain_words(t[s:e]) not in whole
-                if not (part and any(b <= s and e <= f and (b, f) != (s, e) for b, f in others)):
-                    spans.append((s, e, "name", "[NAME]", GONE))
-            out_, found = self._apply(t, spans)
-            reps.extend(found)
+                others = [(s, e) for s, e, _kind, tok, src in everyone._known_spans(t, apart, gone=False) if src == "known" and tok not in out]
+                found = [(s, e, part) for s, e, part in found if not (part and any(b <= s and e <= f and (b, f) != (s, e) for b, f in others))]
+            out_, replaced = self._apply(t, [(s, e, "name", "[NAME]", GONE) for s, e, _part in found])
+            reps.extend(replaced)
             return out_
 
         cleaned = _map_strings(payload, text, fixed)
@@ -2561,18 +2592,20 @@ class Anonymiser:
     def finder_of(self, people: set[int]) -> Callable[[object], bool]:
         """Whether a payload names one of these people, by any name that the app knows."""
         one = self._only_names_of(people)
-        return lambda payload: any(one._known_spans(composed(t), ApartView(composed(t)) if has_loose_accents(t) else None, gone=False)
-                                   for t in _strings(payload, frozenset()))
+        one._known_names()
 
-    def _whole_names(self) -> set[str]:
-        """The names of the people that _only_names_of took, each whole, and their usernames."""
-        from .. import people_merge
+        def bare(text: str) -> str:
+            return without_accents(composed(signs_read(text).replace(HIDDEN, ""))).lower()
+        # Most texts name none of them, and looking for one word of each name is enough to see that
+        words = {max(re.findall(r"[^\W_]+", bare(f)) or [""], key=len) for f, *_x in one._surfaces}
 
-        people = [*(self._only or ())]
-        names = [n for row in self.conn.execute("SELECT display_name, nicknames FROM persons WHERE id = ANY(%s)", (people,)) for n in (row[0], *(row[1] or []))]
-        names += [u for u, in self.conn.execute("SELECT username FROM handles WHERE person_id = ANY(%s)", (people,))]
-        names += [n for pid, n in people_merge.other_names(self.conn) if pid in (self._only or ())] + [t for _c, t in unlinked_titles(self.conn)]
-        return {_plain_words(n) for n in names if n}
+        def names_one(text: str) -> bool:
+            there = bare(text)
+            if not any(w in there for w in words):
+                return False
+            read = composed(text)
+            return any(True for _ in one._known_matches(read)) or has_loose_accents(text) and any(True for _ in one._known_matches(apart(read), True))
+        return lambda payload: any(map(names_one, _strings(payload, frozenset())))
 
     def _why_not_swept(self, always: bool, of_text: bool = False) -> str:
         """always: the text may not go without the extra check, so switching it off wouldn't help. of_text: it is asked for only as

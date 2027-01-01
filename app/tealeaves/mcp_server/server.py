@@ -860,8 +860,8 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
 
 @server.tool(description="Topics a model found in conversations: each with its person, how "
                          "many conversations it came up in and when it last did, most frequent first. person: a token "
-                         "or all. 20 come a page; pass next_cursor as cursor for the next. Answers only while the "
-                         "privacy checks in tealeaves pass.")
+                         "or all. 20 come a page; pass next_cursor as cursor for the next. Answers only while "
+                         "tealeaves' privacy checks let text out.")
 def topics(person: str = "all", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)

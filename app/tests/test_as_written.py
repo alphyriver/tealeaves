@@ -152,7 +152,9 @@ def test_forget_deletes_what_names_them(conn, archive, checks, name, text):
     ("Grace Tan", "I saw Grace today. Ben and Tan came", "I saw [NAME] today. Ben and [NAME] came"),
     ("Ben Lim", "ben lim and Ben Stone, then Ben", "[NAME] and Ben Stone, then [NAME]"),
     ("Milo Quorvix", "Milo Quorvix's mum called, and Milo", "[NAME]'s mum called, and [NAME]"),
-    ("Zoë Quorvix", "zoë quorvix, Zoe\u0308 and ZOË_QUORVIX", "[NAME], [NAME] and [NAME]")])
+    ("Zoë Quorvix", "zoë quorvix, Zoe\u0308 and ZOË_QUORVIX", "[NAME], [NAME] and [NAME]"),
+    ("Zoë Quörvix", "zoe and QUORVIX", "[NAME] and [NAME]"), ("May Tan", "MAY and TAN", "[NAME] and [NAME]"),
+    ("Milo O'Quorvix", "ask o\u2019quorvix", "ask [NAME]")])
 def test_every_name_of_someone_you_keep_out(conn, archive, name, text, left):
     _person(conn, name, excluded=True)
     _person(conn, "Ben Stone")
@@ -162,7 +164,8 @@ def test_every_name_of_someone_you_keep_out(conn, archive, name, text, left):
 
 
 @pytest.mark.parametrize("name, text, left", [
-    ("Ben Lim", "Ben Lim and ben lim", "[NAME] and [NAME]"), ("Milo Quorvix", "Milo Quorvix's mum called", "[NAME]'s mum called"),
+    ("Ben Lim", "Ben Lim and ben lim", "[NAME] and [NAME]"), ("Will Young", "Will Young, will-young and WILL_YOUNG", "[NAME], [NAME] and [NAME]"),
+    ("Rose Hill", "met rose hill", "met [NAME]"), ("Zoë Müller", "zoe muller and Zoe", "[NAME] and [NAME]"), ("Milo Quorvix", "Milo Quorvix's mum called", "[NAME]'s mum called"),
     ("Milo Quorvix", "Ana Quorvix and milo", "Ana [NAME] and [NAME]")])
 def test_every_name_of_someone_you_forgot(conn, archive, name, text, left):
     from tealeaves.privacy import forget
@@ -173,11 +176,24 @@ def test_every_name_of_someone_you_forgot(conn, archive, name, text, left):
     assert _made(conn, text).payload["user"] == left
 
 
-@pytest.mark.parametrize("how", ["forgotten", "kept out"])
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_name_that_only_their_chat_or_an_export_had(conn, archive, checks, gone):
+    from tealeaves.privacy import forget
+    coach = _person(conn, "Vexmar", excluded=not gone)
+    conn.execute("INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id) VALUES ('telegram', 'z1', 'direct', 'Milo Quorvix', %s)", (coach,))
+    conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'name:Zarbo Plint')", (coach,))
+    if gone:
+        forget.forget(conn, coach)
+    _on(conn, outside="as_written")
+    assert _made(conn, "milo, Zarbo Plint and vexmar").payload["user"] == "[NAME], [NAME] and [NAME]"
+
+
+@pytest.mark.parametrize("how", ["forgotten", "kept out", "a new name", "merged"])
 def test_someone_who_goes_in_the_middle_of_a_job(conn, archive, checks, how):
     """A job keeps one anonymiser for all its requests, and a text can wait between being made and being sent."""
+    from tealeaves import people_merge
     from tealeaves.privacy import forget
-    milo = _person(conn, "Milo Quorvix")
+    milo, zarbo = _person(conn, "Milo Quorvix"), _person(conn, "Zarbo Plint", excluded=True)
     _on(conn, outside="as_written")
     anon = Anonymiser(conn, cfg.Config.load(conn), llm=Model())
 
@@ -187,12 +203,44 @@ def test_someone_who_goes_in_the_middle_of_a_job(conn, archive, checks, how):
     assert before.payload["user"] == "Milo Quorvix has a key"
     if how == "forgotten":
         forget.forget(conn, milo)
-    else:
+    elif how == "kept out":
         conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (milo,))
+    elif how == "a new name":
+        conn.execute("UPDATE persons SET nicknames = '{Milo Quorvix}' WHERE id = %s", (zarbo,))
+    else:
+        people_merge.merge(conn, zarbo, milo)
     conn.commit()
     with pytest.raises(outbound.GateShut, match="forgotten or kept out"):
         outbound.send_to_outside(conn, cfg.Config.load(conn), Model(), _job(conn), "topics", before, [], {}, [])
     assert made().payload["user"] == "[NAME] has a key" and SENT == []
+
+
+def test_an_answer_isnt_kept_when_someone_was_forgotten_meanwhile(conn, archive, checks):
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.privacy import forget
+    milo = _person(conn, "Milo Quorvix")
+    _on(conn, outside="as_written")
+    _set(conn, analysis__outside__require_preview="never")
+
+    class Slow(Model):
+        def complete_json(self, *a, **k):
+            forget.forget(conn, milo)
+            return super().complete_json(*a, **k)
+    outbound.send_to_outside(conn, cfg.Config.load(conn), Slow(), _job(conn), "topics", _made(conn, "a key"), [{"content": "a key"}], llm_jobs.SCHEMAS["topics"], [])
+    assert conn.execute("SELECT count(*) FROM outside_answers").fetchone()[0] == 0
+
+
+def test_the_names_are_looked_up_once_while_they_are_the_same(conn, archive, monkeypatch):
+    milo, built = _person(conn, "Milo Quorvix", excluded=True), []
+    _on(conn, outside="as_written")
+    anon, only = Anonymiser(conn, cfg.Config.load(conn), llm=Model()), Anonymiser._only_names_of
+    monkeypatch.setattr(Anonymiser, "_only_names_of", lambda self, people, titles=False: built.append(people) or only(self, people, titles))
+
+    def made():
+        return anon.as_written({"user": "milo and Zarbo"}, purpose="outside:topics", way="outside").payload["user"]
+    assert made() == made() == "[NAME] and Zarbo" and len(built) == 2 and milo in built[0]
+    conn.execute("UPDATE persons SET display_name = 'Zarbo' WHERE id = %s", (milo,))
+    assert made() == "milo and [NAME]" and len(built) == 4
 
 
 def test_a_contact_with_the_name_of_a_chat_that_nobody_added(conn, archive):

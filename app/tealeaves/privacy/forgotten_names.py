@@ -37,13 +37,21 @@ def _keep(form: str) -> bool:
 
 def _keep_forgotten(form: str) -> bool:
     """_keep for a forgotten person's names: also those of two letters in Hangul, kana, Thai and the like (#537), and a name of two
-    words or more that are each a name and an ordinary word, as "Ben Lim" (#595). Alone, such a word is left out."""
-    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form))) or _common_whole(form)
+    words or more that are all ordinary words, as "Will Young" (#595). Alone, such a word is left out."""
+    return _keep_part(form) or _of_words(form)
 
 
-def _common_whole(form: str) -> bool:
+def _keep_part(form: str) -> bool:
+    """_keep_forgotten for a part of a name: of ordinary words alone, only those that are names too, as "Ben Lim"."""
+    return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form))) or (_of_words(form) and an.COMMON_WORDS.issuperset(form.lower().split()))
+
+
+def _of_words(form: str) -> bool:
     words = form.lower().split()
-    return len(words) > 1 and all(w in an.COMMON_WORDS for w in words)
+    return sum(len(w) > 1 and w.isalpha() for w in words) > 1 and not _SMALL_WORDS.issuperset(words)
+
+
+_SMALL_WORDS = an.STOPWORDS - (an.COMMON_WORDS - {"the", "and", "can"})
 
 
 def person_forms(display: str | None, nicknames, usernames, forgotten: bool = False) -> set[str]:
@@ -66,7 +74,8 @@ def person_forms(display: str | None, nicknames, usernames, forgotten: bool = Fa
         cands -= {"".join(words)} if an.only_roles(words) else set()
         cands -= {"우리"} if words[:1] == ["우리"] and len(words) > 1 else set()
         cands = {c for c in cands if not an.only_roles(c.split())}  # "엄마" in "민준 엄마" is an ordinary word
-    return {f.lower() for f in map(an.composed, cands) if f and (_keep_forgotten if forgotten else _keep)(f)}
+    whole = {an.composed(n) for n in (display, *(" ".join(n.split()) for n in nicknames or [] if n))} if forgotten else set()
+    return {f.lower() for f in map(an.composed, cands) if f and (_keep_forgotten if f in whole else _keep_part if forgotten else _keep)(f)}
 
 
 FORGOTTEN_LABEL = b"tealeaves forgotten names\0"
@@ -99,10 +108,10 @@ _READ_TOO = an._LIKE_ASCII | {0x2019: "'"}
 
 def _also(form: str) -> set[str]:
     """form, and the other ways that a contact's name is found in: with a space for a low line or a dot between its words, and
-    without the signs around it."""
+    without the signs around it, each also without its accents."""
     plain = _plain(form)
-    spaced = " ".join(_LINES_AND_DOTS.sub(" ", plain).split())
-    return {form, *(f for w in (plain, spaced) for f in (w, _trimmed(w)) if _keep_forgotten(f))}
+    spaced, keep = " ".join(_LINES_AND_DOTS.sub(" ", plain).split()), _keep_forgotten if " " in form else _keep_part
+    return {form, *(f for w in (plain, spaced) for t in (w, _trimmed(w)) for f in (t, an.without_accents(t)) if keep(f))}
 
 
 _LINES_AND_DOTS = re.compile(f"_|{an._DOT}")
@@ -230,6 +239,7 @@ class Forgotten:
 
     def __init__(self, key: bytes | None, hashes: set[bytes], waiting: int = 0):
         self.key, self.hashes, self.waiting = key, hashes, waiting
+        self.any_case = False  # whether a name of ordinary words, as "Will Young", counts in small letters too
         self._looked: dict[str, bool] = {}
         self._read: dict[str, list[tuple[int, int]]] = {}
 
@@ -305,8 +315,11 @@ class Forgotten:
                     others[sign] += (sign if _SIGNS.fullmatch(shown) else shown) + word
                 nothing_but = nothing_but and ordinary[j]
                 forms = {written, *others.values(), text[s:end].lower()}
-                if nothing_but:  # a name such as "sunny_day" is only found as it is written, and of words with spaces only "Ben Lim"
-                    found = (" " not in written or _common_whole(written)) and self._kept(written)
+                if nothing_but:  # a name such as "sunny_day" is only found as it is written
+                    spaced = others[" "]
+                    found = (" " not in written and self._kept(written)) or (_of_words(spaced) and self._kept(spaced) and (
+                        self.any_case or any(w in an.COMMON_WORDS and w not in an.ORDINARY_ENGLISH for w in spaced.split())
+                        or an._capital_fits(read, s, end)))
                 else:
                     found = self._is_name(read, s, end, forms)
                 if found:
