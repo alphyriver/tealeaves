@@ -2,7 +2,6 @@
 import json
 import sys
 from collections import Counter
-from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
@@ -163,37 +162,14 @@ def test_what_it_doesnt_go_with(conn, secrets, chats, args):
         _run("anonymiser-eval", "--by-language", str(chats), *args)
 
 
-@pytest.mark.parametrize("args", [["--name-model", "gliner2"], ["--archive", "--name-model", "gliner2"], ["--model", "x"],
-                                  ["--archive", "--missed"]])
+@pytest.mark.parametrize("args", [["--model", "x"], ["--archive", "--missed"]])
 def test_what_is_only_for_this_measurement(conn, secrets, args):
     with pytest.raises(SystemExit, match="go with --by-language"):
         _run("anonymiser-eval", *args)
 
 
-def test_gliner_2_isnt_in_any_image(conn, secrets, chats, monkeypatch):
+def test_gliner_2_needs_the_gpu_image(conn, secrets, chats, monkeypatch):
     monkeypatch.setitem(sys.modules, "gliner2", None)
-    with pytest.raises(SystemExit, match="gliner2 can't be loaded here"):
-        _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2")
-
-
-def test_gliner_2_reads_chinese_by_the_letter_and_the_rest_by_words(monkeypatch):
-    asked = []
-
-    class Model:
-        def eval(self):
-            pass
-
-        def set_word_splitter(self, splitter):
-            self.splitter = splitter
-
-        def batch_extract_entities(self, texts, labels, **how):
-            asked.append((self.splitter, texts, labels, how["threshold"]))
-            return [{"entities": {"person": [{"text": "x", "confidence": 0.8, "start": s, "end": s + 2}
-                                             for w in ("mei", "文斌") if (s := t.find(w)) >= 0]}} for t in texts]
-
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
-    monkeypatch.setitem(sys.modules, "gliner2", SimpleNamespace(AutoExtractor=SimpleNamespace(
-        from_pretrained=lambda name, map_location: Model())))
-    found = by.Gliner2Detector("invented", 0.4).find(["ask mei", "告诉文斌", " "])
-    assert found == [[(4, 7, 0.8)], [(2, 4, 0.8)], []]  # to the end of the word
-    assert asked == [("whitespace", ["ask mei"], ["person"], 0.4), ("char", ["告诉文斌"], ["person"], 0.4)]
+    for args, said in ([], "needs the GPU image"), (["--model", "x/y"], "gliner2 can't be loaded here"):
+        with pytest.raises(SystemExit, match=said):
+            _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2", *args)

@@ -160,7 +160,7 @@ services:
 
   # One-off jobs for the name model, with a memory limit of their own instead of the worker's (#67):
   #   docker compose --profile train run --rm names-job                     train once, write the weights
-  #   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner
+  #   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner2
   # Each waits for the GPU queue to be empty before it uses the GPU.
   names-job:
     <<: *app

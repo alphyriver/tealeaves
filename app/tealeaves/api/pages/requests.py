@@ -129,7 +129,7 @@ def _budget_wait(conn, c, tz) -> dict | None:
 
 
 NAMES_UP = "run docker compose --profile names up -d"   # which reads .env again: a restart keeps the settings it had
-USE_GLINER = f"set {cfg.env_name('anonymiser.name_model.kind')}=gliner in .env and {NAMES_UP}"
+USE_GLINER = f"set {cfg.env_name('anonymiser.name_model.kind')}=gliner2 in .env and {NAMES_UP}"
 
 
 def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:

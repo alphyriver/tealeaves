@@ -1,10 +1,12 @@
 """The name-detection model (#67): finds people's names in text where the word lists and Presidio miss them, above
 all names written in lower case, as most chats are typed.
 
-Two kinds of model, both run on this server only:
+Three kinds of model, all run on this server only:
 - trained: a token-classification model fine-tuned on your own archive by `tealeaves names-train` (names_train.py),
   loaded read-only from anonymiser.name_model.path.
-- gliner: GLiNER, an off-the-shelf model that finds names without training: the baseline to measure first.
+- gliner2: GLiNER 2, an off-the-shelf model that finds names without training (#8): one revision of one model, whose
+  weights are checked each time they are loaded.
+- gliner: GLiNER, the one before it.
 
 The anonymiser asks the names service (`tealeaves names`, a container of its own) over HTTP, because the MCP and
 web containers have no PyTorch and too little memory for a model. The service, the training job and
@@ -31,6 +33,15 @@ from .. import logs
 log = logging.getLogger(__name__)
 
 LABEL = "person"  # GLiNER's label for the names it is asked to find
+# GLiNER 2's model: this revision of it and no other, whose weights have this SHA-256. Its download holds data only: settings,
+# words and weights (safetensors), and no code.
+GLINER_2 = "fastino/gliner2-multi-v1"
+GLINER_2_REVISION = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
+GLINER_2_SHA256 = "7d982cda9e478d98933854a976f777e75732bce6d9fa54c3ee243562b804b627"
+GLINER_2_FILES = ("config.json", "encoder_config/config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
+                  "added_tokens.json", "spm.model", "model.safetensors")
+GLINER_2_NEEDS = ("config.json", "encoder_config/config.json", "tokenizer_config.json", "model.safetensors")
+READY_MADE = ("gliner", "gliner2")  # the kinds that learned from nobody's chats
 META_FILE = "tealeaves.json"  # written next to the trained weights: how they were trained, counts only
 WINDOW_CHARS = 600  # GLiNER reads at most 384 words, so a long text is read in overlapping windows
 OVERLAP_CHARS = 150
@@ -254,6 +265,72 @@ class GlinerDetector:
         return [to_words(text, _merge(s)) for text, s in zip(texts, spans)]
 
 
+def gliner_2_folder() -> str:
+    """The folder with GLiNER 2's model, in the models volume. names-job downloads it at the first use; the names service has
+    no way to (HF_HUB_OFFLINE), and then says so."""
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(GLINER_2, revision=GLINER_2_REVISION, allow_patterns=list(GLINER_2_FILES))
+
+
+def checked(folder: str, sha256: str = "") -> str:
+    """The SHA-256 of the weights in a folder of GLiNER 2, read from the file itself: the download's own name for it can be
+    another kind of hash. ValueError when it isn't sha256, when a file is missing, as after a download that stopped, or when one
+    names code to run."""
+    at = Path(folder)
+    if missing := [name for name in GLINER_2_NEEDS if not (at / name).is_file()]:
+        raise ValueError(f"GLiNER 2 isn't whole in {folder}: {', '.join(missing)} missing. Run names-job anonymiser-eval "
+                         "--archive --name-model gliner2, which downloads it")
+    for file in at.rglob("*.json"):
+        if b'"auto_map"' in file.read_bytes():
+            raise ValueError(f"{file.name} of this GLiNER 2 model names code to run, so it isn't loaded")
+    with open(at / "model.safetensors", "rb") as f:
+        got = hashlib.file_digest(f, "sha256").hexdigest()
+    if sha256 and got != sha256:
+        raise ValueError(f"the weights of GLiNER 2 in {folder} aren't the ones that tealeaves knows, so they aren't loaded. Delete "
+                         "that folder and the file that its model.safetensors points to, and download the model again")
+    return got
+
+
+class Gliner2Detector:
+    """GLiNER 2, asked for people's names as GlinerDetector asks the first one. It reads words that stand between spaces, so a
+    text in a script without spaces is given to it letter by letter. model: another one than GLINER_2, by its folder or its name on
+    Hugging Face, for the comparison of names_by_language.py alone."""
+
+    kind = "gliner2"
+
+    def __init__(self, threshold: float = 0.5, device: str = "cpu", batch_size: int = 16, model: str = ""):
+        import torch
+        from gliner2 import AutoExtractor
+
+        self.name, self.threshold, self.batch_size = model or GLINER_2, threshold, batch_size
+        self.library = _library("gliner2")
+        folder = model or gliner_2_folder()
+        self.weights = (checked(folder, "" if model else GLINER_2_SHA256)[:12] if Path(folder).is_dir() else _weights_of(model))
+        self.device = _device(torch, device)
+        _threads(torch, self.device)
+        self.model = AutoExtractor.from_pretrained(folder, map_location=self.device)
+        self.model.eval()
+        log.info("name model: GLiNER 2 %s on %s, %d threads", self.name, self.device, torch.get_num_threads())
+
+    def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
+        from .anonymiser import UNSPACED  # which imports this module
+
+        spans: list[list] = [[] for _ in texts]
+        pieces = [(i, off, piece) for i, text in enumerate(texts) for off, piece in windows(text) if piece.strip()]
+        for splitter in ("whitespace", "char"):
+            part = [p for p in pieces if bool(UNSPACED.search(p[2])) == (splitter == "char")]
+            if not part:
+                continue
+            self.model.set_word_splitter(splitter)
+            found = self.model.batch_extract_entities(
+                [piece for _i, _off, piece in part], [LABEL], batch_size=self.batch_size, threshold=self.threshold,
+                include_confidence=True, include_spans=True)
+            for (i, off, _piece), got in zip(part, found):
+                spans[i] += [(off + int(e["start"]), off + int(e["end"]), float(e["confidence"])) for e in got["entities"].get(LABEL, [])]
+        return [to_words(text, _merge(s)) for text, s in zip(texts, spans)]
+
+
 class TrainedDetector:
     """The model `tealeaves names-train` fine-tuned on your archive, loaded read-only from its folder. A long text is
     read in overlapping pieces of max_length tokens, batch_size pieces at a time."""
@@ -399,9 +476,11 @@ def load(c, kind: str | None = None, device: str | None = None):
     device = device or str(c.get("anonymiser.name_model.device") or "cpu")
     if kind == "gliner":
         return GlinerDetector(c.get("anonymiser.name_model.gliner_model"), threshold, device)
+    if kind == "gliner2":
+        return Gliner2Detector(threshold, device)
     if kind == "trained":
         return TrainedDetector(c.get("anonymiser.name_model.path"), threshold, device)
-    raise ValueError(f"unknown name model kind {kind!r}: trained or gliner")
+    raise ValueError(f"unknown name model kind {kind!r}: trained, gliner2 or gliner")
 
 
 def for_anonymiser(c):

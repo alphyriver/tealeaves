@@ -38,7 +38,7 @@ docker compose exec worker python -m tealeaves anonymiser-eval --by-language
 
 - **Names caught:** the share of the names that are replaced whole. **In small letters** is the same for names without a capital.
 - **Other words replaced:** ordinary words that went too. Where this is high, little is left to read, however many names were caught.
-- **With another check:** add `--no-sweep` to leave out your own model, or `--name-model gliner` to read with GLiNER,
+- **With another check:** add `--no-sweep` to leave out your own model, or `--name-model gliner2` to read with GLiNER 2,
     in the `names-job` container as [below](#train-it).
 - `--missed` prints the messages with a name that stayed. So use it with the invented chats, not with a file of your own.
 
@@ -47,9 +47,10 @@ decides nothing about what may be sent.
 
 ## Train it
 
-1. **Measure a baseline.** GLiNER is an off-the-shelf model, downloaded once into the models volume:
+1. **Measure a baseline.** GLiNER 2 is an off-the-shelf model for many languages. This downloads it once into the models volume,
+    1.2 GB, and measures it:
     ```bash
-    docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner
+    docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner2
     ```
     It prints how many of your contacts' names it finds when they are treated as unknown names: on its own, with the other
     passes, and written in lower case. It also counts the ordinary English words it replaces by mistake.
@@ -64,7 +65,7 @@ decides nothing about what may be sent.
     ```bash
     docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
     ```
-4. **Turn it on.** Add `names` to `COMPOSE_PROFILES` in `.env`, and these lines, with `gliner` in place of `trained` if the baseline did better:
+4. **Turn it on.** Add `names` to `COMPOSE_PROFILES` in `.env`, and these lines, with `gliner2` in place of `trained` if the baseline did better:
     ```bash
     TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true
     TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained
@@ -73,6 +74,7 @@ decides nothing about what may be sent.
     docker compose up -d
     ```
     If you set them in `config.yaml`, also run `docker compose restart worker api mcp`.
+    `gliner` is the model that tealeaves offered before 0.14.0. It goes on working as it did, and catches fewer names in small letters.
 
     The service runs on the processor and reads the models volume read-only. While it is on and doesn't answer, nothing
     that would leave the server is sent.

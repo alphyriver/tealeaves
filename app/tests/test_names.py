@@ -205,6 +205,84 @@ def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatc
     assert det.find([]) == [] and det.find(["   "]) == [[]] and len(det.model.calls) == 1  # nothing to ask about
 
 
+def _fake_gliner_2(monkeypatch, tmp_path, content=b"weights", files=names.GLINER_2_NEEDS):
+    """GLiNER 2 and a download of it, as the cache keeps one: its large file under a name that isn't the file's SHA-256. What was
+    asked of each is given back."""
+    import hashlib
+    asked = types.SimpleNamespace(loaded=[], downloads=[], texts=[], folder=tmp_path / "snapshot")
+    blob = tmp_path / ("4021a4743dff" + "0" * 52)
+    blob.write_bytes(content)
+    (asked.folder / "encoder_config").mkdir(parents=True)
+    for name in files:
+        if name == "model.safetensors":
+            (asked.folder / name).symlink_to(blob)
+        else:
+            (asked.folder / name).write_text('{"model_name": "microsoft/mdeberta-v3-base"}')
+
+    class Model(FakeModule):
+        def set_word_splitter(self, splitter):
+            self.splitter = splitter
+
+        def batch_extract_entities(self, texts, labels, **how):
+            asked.texts.append((self.splitter, texts, labels, how["threshold"]))
+            return [{"entities": {"person": [{"text": "x", "confidence": 0.8, "start": s, "end": s + 2}
+                                             for w in ("mei", "文斌") if (s := t.find(w)) >= 0]}} for t in texts]
+
+    def download(repo, **how):
+        asked.downloads.append((repo, how))
+        return str(asked.folder)
+    _fake_torch(monkeypatch)
+    monkeypatch.setitem(sys.modules, "gliner2", types.SimpleNamespace(AutoExtractor=types.SimpleNamespace(
+        from_pretrained=lambda where, map_location: asked.loaded.append(where) or Model())))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=download))
+    monkeypatch.setattr(names, "GLINER_2_SHA256", hashlib.sha256(b"weights").hexdigest())
+    return asked
+
+
+def test_gliner_2_reads_chinese_by_the_letter_and_the_rest_by_words(monkeypatch, tmp_path):
+    asked = _fake_gliner_2(monkeypatch, tmp_path)
+    found = names.Gliner2Detector(0.4).find(["ask mei", "告诉文斌", " "])
+    assert found == [[(4, 7, 0.8)], [(2, 4, 0.8)], []]  # to the end of the word
+    assert asked.texts == [("whitespace", ["ask mei"], ["person"], 0.4), ("char", ["告诉文斌"], ["person"], 0.4)]
+
+
+def test_gliner_2_is_one_revision_and_no_code(monkeypatch, tmp_path):
+    asked = _fake_gliner_2(monkeypatch, tmp_path)
+    names.load(_cfg(kind="gliner2"))
+    [(repo, how)] = asked.downloads
+    assert repo == "fastino/gliner2-multi-v1" and len(how["revision"]) == 40 and asked.loaded == [str(asked.folder)]
+    assert {f.rsplit(".")[-1] for f in how["allow_patterns"]} == {"json", "model", "safetensors"} and "*" not in "".join(how["allow_patterns"])
+
+
+def test_the_service_and_the_measurement_say_the_same_of_gliner_2(monkeypatch, tmp_path):
+    """Or a measurement would never count for the model that is served. The download names its file by another hash (#8)."""
+    import hashlib
+
+    from fastapi.testclient import TestClient
+    _fake_gliner_2(monkeypatch, tmp_path)
+    monkeypatch.setattr(names, "version", lambda package: {"gliner2": "2.2.2"}.get(package))
+    c = _cfg(kind="gliner2", enabled=True)
+    measured = names.identity(names.load(c, "gliner2"))
+    served = TestClient(names.build_app(names.load(c))).get("/health").json()
+    assert {k: served[k] for k in measured} == measured == {
+        "kind": "gliner2", "model": "fastino/gliner2-multi-v1", "threshold": 0.5,
+        "weights": hashlib.sha256(b"weights").hexdigest()[:12], "library": "gliner2 2.2.2"}
+
+
+@pytest.mark.parametrize("wrong, said", [
+    ({"content": b"other weights"}, "aren't the ones that tealeaves knows"),
+    ({"files": [f for f in names.GLINER_2_NEEDS if f != "model.safetensors"]}, "model.safetensors missing"),
+    ({"files": [f for f in names.GLINER_2_NEEDS if f != "tokenizer_config.json"]}, "tokenizer_config.json missing"),
+    ("code", "names code to run")])
+def test_a_wrong_download_of_gliner_2_isnt_loaded(monkeypatch, tmp_path, wrong, said):
+    asked = _fake_gliner_2(monkeypatch, tmp_path, **(wrong if isinstance(wrong, dict) else {}))
+    if wrong == "code":
+        (asked.folder / "encoder_config" / "config.json").write_text('{"auto_map": {"AutoModel": "x.Y"}}')
+    with pytest.raises(ValueError, match=said):
+        names.load(_cfg(kind="gliner2"))
+    assert not asked.loaded
+
+
 def test_gliner_says_which_weights_and_library_it_runs(monkeypatch, tmp_path):
     """#457: weights downloaded again under the same name, or another version of the library, are another model."""
     import hashlib
@@ -483,6 +561,8 @@ def test_load_and_for_anonymiser_follow_the_settings(monkeypatch, tmp_path):
     assert made[-1][2:] == (0.5, "cpu")
     names.load(c, "gliner", "cuda:1")  # the caller's device wins over the setting's
     assert made[-1][3] == "cuda:1"
+    monkeypatch.setattr(names, "Gliner2Detector", lambda t, d: made.append(("gliner2", t, d)) or "g2")
+    assert names.load(c, "gliner2") == "g2" and made[-1] == ("gliner2", 0.4, "cuda")
     with pytest.raises(ValueError, match="unknown name model kind"):
         names.load(c, "spacy")
     assert names.for_anonymiser(_cfg()) is None

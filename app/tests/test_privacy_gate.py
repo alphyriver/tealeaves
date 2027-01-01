@@ -320,7 +320,7 @@ def test_weights_of_another_archive_keep_the_gate_shut(conn, monkeypatch, traine
     assert [r.split(",")[0] for r in gate.reasons(st)] == [reason]
     assert _by_key(st)["name_model"]["ok"]  # it still answers, and still replaces the names it finds
     detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
-    assert "%" not in detail and "names-train --replace" in detail and "NAME_MODEL__KIND=gliner in .env" in detail
+    assert "%" not in detail and "names-train --replace" in detail and "NAME_MODEL__KIND=gliner2 in .env" in detail
     assert "restart the names service" in detail and "anonymiser-eval --archive" in detail
     # the same before anything is measured, and from the last measurement while the service doesn't answer
     cfg.clear_state(conn, "anonymiser_archive_recall")
@@ -340,7 +340,7 @@ def test_a_database_without_an_archive_id_matches_no_trained_weights(conn, monke
 
 def test_only_gliner_needs_no_archive(conn):
     cfg.set_state(conn, "archive_id", "archive-a")
-    assert gate.archive_problem(conn, GLINER) is None and gate.archive_problem(conn, TRAINED) is None
+    assert gate.archive_problem(conn, GLINER) is None and gate.archive_problem(conn, GLINER | {"kind": "gliner2"}) is None and gate.archive_problem(conn, TRAINED) is None
     assert gate.archive_problem(conn, {"model": "v1"}) == "unknown_archive"  # a service that doesn't say its kind
 
 
@@ -644,7 +644,7 @@ def test_gate_rows_say_each_state():
     # what is to be set is a line in .env: a new install has no config.yaml (#587)
     assert details[8].endswith("Set TEALEAVES__ANONYMISER__NAME_MODEL__URL in .env to one on your network and run docker compose up -d.")
     for detail in details[9:]:
-        assert "or set TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner in .env and run docker compose --profile names up -d." in detail
+        assert "or set TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner2 in .env and run docker compose --profile names up -d." in detail
         assert "config.yaml" not in detail   # nor a restart alone, which keeps the settings the service had
 
 

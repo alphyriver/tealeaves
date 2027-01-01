@@ -140,9 +140,9 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `anonymiser.gate.min_mentions` | `100` | The fewest names a measurement must have read. |  |
 | `anonymiser.gate.max_age_days` | `30` | How many days a measurement counts. |  |
 | `anonymiser.name_model.enabled` | `false` | Ask the [name model](../guides/name-model.md) too. While it doesn't answer, nothing is sent. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
-| `anonymiser.name_model.kind` | `trained` | trained for the one you train, gliner for a ready-made one. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
+| `anonymiser.name_model.kind` | `trained` | trained for the one you train, gliner2 for a ready-made one, gliner for the one before it. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `anonymiser.name_model.path` | `/models/names/v1` | Where training writes the model. |  |
-| `anonymiser.name_model.gliner_model` | `urchade/gliner_multi-v2.1` | The ready-made model. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
+| `anonymiser.name_model.gliner_model` | `urchade/gliner_multi-v2.1` | The model for the kind gliner. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `anonymiser.name_model.threshold` | `0.5` | Lower finds more names, and replaces more ordinary words. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `anonymiser.name_model.device` | `cpu` | Where it runs: cpu, cuda or auto. |  |
 | `anonymiser.name_model.url` | `http://names:8082` | Its address. |  |
