@@ -74,7 +74,7 @@ services:
     # keeping 7 nightly and 4 weekly copies unless .env says otherwise. Uses the Postgres image above, so pg_dump
     # matches the server. Until secrets/backup_age_recipient holds a public key, each night is recorded as failed and
     # Status says so.
-    # docs/guides/backups.md has the key, the schedule and the restore drill.
+    # docs/guides/backups.md has the schedule, docs/install/older-installs.md the key for this file.
     build: { context: ./postgres }
     image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.13.0}  # x-release-please-version
     restart: unless-stopped

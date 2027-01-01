@@ -231,7 +231,7 @@ def names_in_read_exports(conn, inbox: Path) -> None:
         if not (isinstance(e, FileNotFoundError) and inbox.is_dir()):   # a new inbox has no done/ yet, and nothing in it
             log.warning("the exports in done/ can't be looked at for your name: %s", logs.what(e))
         return
-    all_opened = True
+    all_opened, infos = True, []
     for path in paths:
         try:
             if path.is_dir():
@@ -248,6 +248,8 @@ def names_in_read_exports(conn, inbox: Path) -> None:
             log.warning("an export in done/ can't be looked at for your name: %s", logs.what(e))
             all_opened = all_opened and not isinstance(e, OSError)
             continue
+        infos.append(info)
+    for info in infos:  # after the last file, as nobody can be forgotten from the first name on
         own_names.keep_from_export(conn, info)
     if all_opened:
         cfg.set_state(conn, OWN_NAMES_READ, True)

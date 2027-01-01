@@ -53,10 +53,16 @@ def full_name(first, last) -> str:
     return " ".join(str(x).strip() for x in (first, last) if x and str(x).strip())
 
 
-def keep(conn, user_id, name: str | None, usernames=(), sure: bool = False) -> bool:
+def keep(conn, user_id, name: str | None, usernames=(), sure: bool = False, wait_s: int | None = None) -> bool:
     """Keep what the Telegram account user_id, which is yours, is called. Whether any of it wasn't kept before. sure: you gave
-    its id yourself, so it is yours also when you forgot it as a person."""
-    if not str(user_id or "").isdecimal() or not sure and _forgotten(conn, user_id):
+    its id yourself, so it is yours also when you forgot it as a person. Nobody can be forgotten from here until the
+    transaction ends, so a Forget that came first is seen, and a later one finds these names. wait_s: as chats.hold_people has it."""
+    from .. import chats  # here: it reads this module
+
+    if not str(user_id or "").isdecimal():
+        return False
+    chats.hold_people(conn, wait_s=wait_s)
+    if not sure and _forgotten(conn, user_id):
         return False
     found = {("name", (name or "").strip())} | {("username", str(u or "").strip().lstrip("@")) for u in usernames}
     return _store(conn, [(int(user_id), kind, value) for kind, value in sorted(found)])
@@ -81,18 +87,18 @@ def keep_of_person(conn, platform_user_ids, name: str | None) -> None:
         _store(conn, [(ids[0], "name", (name or "").strip())])
 
 
-def keep_from_export(conn, info, sure: bool = False) -> bool:
+def keep_from_export(conn, info, sure: bool = False, wait_s: int | None = None) -> bool:
     """keep, for the account information (personal_information) of a Telegram Desktop export."""
     return isinstance(info, dict) and keep(
-        conn, info.get("user_id"), full_name(info.get("first_name"), info.get("last_name")), [info.get("username")], sure)
+        conn, info.get("user_id"), full_name(info.get("first_name"), info.get("last_name")), [info.get("username")], sure, wait_s)
 
 
-def keep_from_known_export(conn, info) -> bool:
+def keep_from_known_export(conn, info, wait_s: int | None = None) -> bool:
     """keep_from_export, for an export that was imported before (#588): only when its account is stored as yours, so that
     nobody becomes you by it."""
     return isinstance(info, dict) and conn.execute(
         "SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s AND person_id = %s)",
-        (f"user{info.get('user_id')}", db.me_person_id(conn))).fetchone()[0] and keep_from_export(conn, info)
+        (f"user{info.get('user_id')}", db.me_person_id(conn))).fetchone()[0] and keep_from_export(conn, info, wait_s=wait_s)
 
 
 def _connected(conn) -> tuple | None:
@@ -101,10 +107,10 @@ def _connected(conn) -> tuple | None:
                         ).fetchone()
 
 
-def keep_connected(conn) -> None:
+def keep_connected(conn, wait_s: int | None = None) -> None:
     """keep, for the connected Telegram account, before it is disconnected or another one takes its place."""
     if account := _connected(conn):
-        keep(conn, account[0], account[1], [account[2]])
+        keep(conn, account[0], account[1], [account[2]], wait_s=wait_s)
 
 
 _THEIRS = f"""FROM handles h WHERE h.platform = 'telegram' AND h.platform_user_id = {HANDLE}

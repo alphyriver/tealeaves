@@ -19,6 +19,7 @@ REASONS = {
     "jobs": "Switched off in the demo: no worker runs.",
     "rewrite": "Switched off in the demo: no worker runs to write the summaries again.",
     "reminder": "Switched off in the demo: no importer runs, so no message would be sent.",
+    "searches": "Switched off in the demo: it is one account for everyone, so it keeps no searches.",
     "apps": "Switched off in the demo: the server that apps connect to doesn't run.",
 }
 # Every form post that can't work, by its address. A choice of what to pull shares its address with Keep out, which
@@ -32,6 +33,7 @@ POSTS = [(re.compile(pattern), key) for pattern, key in (
     (r"/settings/models/again", "rewrite"),
     (r"/model-server/check", "model"),
     (r"/follow-ups/reminder(/\w+)?", "reminder"),
+    (r"/search/recent/\w+", "searches"),
     (r"/jobs/\d+/retry", "jobs"),
     (r"/apps/(tokens|tokens/\d+/rotate|server-token)", "apps"),
 )]

@@ -1,5 +1,8 @@
 # Postgres
 
+What to do when the database comes from tealeaves 0.6.0 or older, when Postgres warns about a collation version, or when you use a
+Postgres of your own. Other installs need nothing from this page.
+
 tealeaves keeps everything in one Postgres 19 database. The postgres service runs the tealeaves Postgres image (`app/postgres`, released as `ghcr.io/kissahq/tealeaves/app-postgres`): Postgres 19 with pgvector, the roles a restore needs, and the tools the [nightly backup](../guides/backups.md) uses. Its data is in a Docker volume mounted at `/var/lib/postgresql`, and Postgres keeps its files in `19/docker` under that folder.
 
 ## Coming from 0.6.0 or older
@@ -44,6 +47,4 @@ CREATE EXTENSION pg_trgm;
 
 Run it in the tealeaves database as its owner or a superuser, then start tealeaves again. Nothing is changed until then.
 
-## Checking the image
-
-`app/tools/check_postgres_image.sh` starts the image with the container flags of a hardened deploy: as a new install, on its own data, and on Postgres 16 data, which must stop it. CI runs it on every pull request, before the backup and restore drill. Run it from `app/` with docker and the app installed.
+**Next:** [updating](updating.md), or [backups](../guides/backups.md), which copy this database every night.

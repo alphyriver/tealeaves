@@ -7,6 +7,7 @@ What goes:
   conversations' summaries and embeddings (they read those messages); the group's conversations are
   rebuilt from what is left;
 - questions asked about them, and questions whose answers read a conversation they were in;
+- the recent searches of every account, as their name can stand there in any spelling (#295);
 - their profile picture, findings, the follow-ups you saved with them, rollups, pseudonyms, annotations, graph edges, chat memberships and
   waiting jobs about them;
 - the error text that runs and jobs kept from model servers before 0.13.0, whoever they were about, which the page has
@@ -39,7 +40,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from .. import ask, chats, db, jobs, photos
+from .. import ask, chats, db, jobs, photos, search_history
 from ..model_errors import ERRORS
 from . import outbound, own_names
 
@@ -239,7 +240,7 @@ def forget(conn, pid: int) -> dict:
     Raises chats.Busy when an import stores one chat for longer than a page waits. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
-    from .. import config as cfg, own_accounts  # here: it reads this module while it loads
+    from .. import config as cfg, own_accounts, people_merge  # here: it reads this module while it loads
 
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
@@ -250,8 +251,10 @@ def forget(conn, pid: int) -> dict:
     for platform, cid in sorted(_own_chats(conn, pid)[1]):
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
+    search_history.clear_all(conn)  # also where they had no chat of their own: a name can stand there in any spelling (#295)
     own, own_ids = _own_chats(conn, pid)
     names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
+    merged = [name for p, name in people_merge.other_names(conn) if p == pid]  # what they were called before they were merged
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)
     direct = [chat_id for chat_id, _, _, deleted in own if not deleted]
     # The conversations they were in, for the questions whose answers read them (#68), deleted below.
@@ -315,7 +318,7 @@ def forget(conn, pid: int) -> dict:
     usernames = [r[0] for r in conn.execute(
         "SELECT username FROM handles WHERE person_id = %s AND username IS NOT NULL", (pid,))]
     names_kept = 0 if gone else forget_names(conn, display, nicks, usernames + [v for k, v in exported if k == "username"],
-                                             also=[v for k, v in exported if k == "name"])
+                                             also=merged + [v for k, v in exported if k == "name"])
 
     # Handles become hashes: enough to recognise them in a later import, not enough to name them.
     for hid, platform, uid in conn.execute(
