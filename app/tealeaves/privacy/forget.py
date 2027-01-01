@@ -13,7 +13,8 @@ What goes:
   cleared before it calls forget() (model_errors.clear_stored);
 - check items that show them or a group conversation they wrote in, and the requests on the Requests page made from
   their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
-  log keeps only a hash, counts and size of what was sent.
+  log keeps only a hash, counts and size of what was sent;
+- the names that a check found and saved, where one is exactly theirs and nobody else's here (forgotten_names.remove_finds, #598).
 
 What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
 rewritten to suppression_key() hashes, which are under a key made from pseudonym.key (id_key.py). An import that meets one
@@ -325,7 +326,7 @@ def forget(conn, pid: int) -> dict:
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as
     # ordinary words (#255).
-    from .forgotten_names import forget_names
+    from .forgotten_names import forget_names, remove_finds
     display, nicks, gone = conn.execute(
         "SELECT display_name, nicknames, forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
     usernames = [r[0] for r in conn.execute(
@@ -354,6 +355,7 @@ def forget(conn, pid: int) -> dict:
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
+    remove_finds(conn)  # now that nobody here has those names but for someone else with the same one
     # An import's report lists the ids of people with one name (#404): beside a namesake's, theirs would say who they were.
     # After the row's update, which waits for an import that is writing one (common.same_name).
     for iid, same in conn.execute("SELECT id, report->'same_name' FROM imports WHERE report->'same_name' @> %s",

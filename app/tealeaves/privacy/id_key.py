@@ -320,6 +320,8 @@ def _mark_names(conn) -> None:
     are looked for with it all the same, and not found, as before."""
     if (k := key()) and trouble(conn) is None and not some_unknown(conn) and _reads_the_names(conn):
         conn.execute("UPDATE forgotten_name_hashes SET key_mark = %s WHERE key_mark IS NULL", (mark(k),))
+        from . import forgotten_names
+        forgotten_names.remove_finds_once(conn)
 
 
 def note_paused(conn, every_s: int = 60) -> Trouble | None:

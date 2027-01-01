@@ -127,6 +127,58 @@ def forget_names(conn, display: str | None, nicknames, usernames, also=()) -> in
     return len(forms)
 
 
+FINDS_REMOVED = "forgotten_finds_removed"  # in app state: the finds from before 0.14.0 were looked through
+
+
+def _someones_names(conn) -> set[str]:
+    """Every name of the people who are here, and yours."""
+    from . import names_train
+
+    forms = set(names_train.name_forms(conn))
+    for display, nicks in conn.execute("SELECT display_name, nicknames FROM persons WHERE forgotten_at IS NULL"):
+        forms |= person_forms(display, nicks, None, forgotten=True)
+    for name in cfg.Config.load(conn).get("me.names") or []:
+        forms |= person_forms(name or "", [name or ""], None, forgotten=True)
+    return {f for form in forms for f in _whole(form)}
+
+
+def _whole(name: str) -> set[str]:
+    """Every way that a whole name can have been kept in."""
+    name = name.lower().lstrip("@")
+    return {*_also(name), " ".join(_SIGNS.sub(" ", _plain(name)).split())}
+
+
+def remove_finds(conn) -> int:
+    """Delete the saved finds that are exactly the name of someone you forgot and nobody else's here, and say how many (#598).
+    They had no link to a person, so Forget couldn't tell. From then on the name is replaced by its hash, so one that is found
+    that way only with a capital, as it is an everyday word too, stays."""
+    there = Forgotten.load(conn)
+    if not there or there.waiting:
+        return 0
+    keys, others, gone = an.Keyring.load(), None, []
+    for rid, enc in conn.execute("SELECT id, real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', 'name_model')").fetchall():
+        try:
+            name = an.composed(keys.dec(enc)).strip()
+        except Exception:  # noqa: S112 - saved with another key: nobody can read it
+            continue
+        if there.spans(name) != [(0, len(name))] or not any(map(there.is_kept, forms := _whole(name))):
+            continue
+        others = _someones_names(conn) if others is None else others
+        if not forms & others:
+            gone.append(rid)
+    conn.execute("DELETE FROM pseudonyms WHERE id = ANY(%s)", (gone,))
+    return len(gone)
+
+
+def remove_finds_once(conn) -> None:
+    """remove_finds for people forgotten before 0.14.0, at the first start with the right key. For later ones, Forget does it."""
+    if cfg.get_state(conn, FINDS_REMOVED):
+        return
+    if n := remove_finds(conn):
+        log.info("%d saved finds that were the name of someone you forgot are deleted", n)
+    cfg.set_state(conn, FINDS_REMOVED, True)
+
+
 # ---------------------------------------------------------------- finding them
 
 # Of the longest name looked for inside a run of Chinese characters, of Hangul, or of others too
@@ -174,6 +226,10 @@ class Forgotten:
             known = self._looked[form] = _hash(self.key, an.composed(form)) in self.hashes \
                 or (apart != form and _hash(self.key, apart) in self.hashes)
         return known
+
+    def is_kept(self, form: str) -> bool:
+        """Whether a name in this form, whole, is one of them."""
+        return _keep_forgotten(form) and self._kept(form)
 
     def in_a_find(self, name: str) -> bool:
         """Whether name, as a check found it, is or has one of them, whatever its capitals."""
