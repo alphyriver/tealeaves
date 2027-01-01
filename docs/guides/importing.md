@@ -68,12 +68,21 @@ that only someone else's export has brought is "Not yours" until an export or a 
     The copy of a small group that counts keeps every copy of yours out. The one that doesn't count keeps only itself out.
 
 An export of one chat doesn't always say whose it is. Then the times decide: where the messages that both have were sent at
-the same moments, it is the same chat. Where they have none in common, the messages go into the chat that is there, and the
-import's page says so, as they can't be taken apart later.
+the same moments, it is the same chat. Where other messages have the same numbers, it is stored as "Not yours". Where they have none in
+common, the messages go into the chat that is there, and the import's page says so. What a later export or pull of yours shows to be
+another account's moves out of it. Of a small group, only what isn't here yet is stored, in a chat of its own.
 
-Before 0.14.0, both accounts' messages went into one chat, and where they had the same number, only one was kept. Such a chat stays
-as it is, as nothing stored says which message was whose. When your own export or pull brings your chat whole, the mixed one
-stops counting. Until then it goes on, and a message of yours whose number another account's message has there is left out. To put it right for good, delete the mixed chat, without "Keep it out of future imports", and upload a newer export from each account.
+Before 0.14.0, both accounts' messages went into one chat, and where they had the same number, only one was kept. After the update:
+
+- **Your next export or pull** makes your own chat whole, whatever the old one has. Where the old one shows only your messages, it
+    becomes your chat as it is. Else yours is a new one beside it.
+- **What an account's own chat has too** leaves the old one, with your follow-ups about it. Everything else stays there and goes on
+    counting. Its page says how many messages are left from before the update, and the old chat goes when none is.
+- **Some can count twice:** messages of an export from before 2022, which has the times of where it was made, and in a small group an
+    edited message, or one that could be another one of the same second, as in an album. They stay in the old chat, as nothing says for sure that they are the same.
+
+You don't have to delete anything first. Once the exports of your accounts are in, you can delete the old chat if you don't want what is
+left in it, without "Keep it out of future imports".
 
 ### If someone else was taken as you
 

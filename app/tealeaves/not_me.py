@@ -186,9 +186,9 @@ def _look(conn, handles: list[tuple[int, str]], me: int) -> dict:
     # which you didn't write. Nothing tells it of a group, which you can be in without writing, so that goes on counting
     mine |= {r[0]: False for r in conn.execute(
         f"""SELECT ch.id FROM chats ch WHERE ch.platform = 'telegram' AND ch.account IS NULL AND ch.kind IN ('direct', 'bot') AND ch.deleted_at IS NULL
-              AND NOT ch.mixed AND NOT ch.excluded AND ch.id = ANY(%(wrote)s) AND (split_part(ch.platform_chat_id, '@', 1) = ANY(%(rest)s)
+              AND NOT ch.excluded AND ch.id = ANY(%(wrote)s) AND (split_part(ch.platform_chat_id, '@', 1) = ANY(%(rest)s)
                 OR ch.counterpart_person_id IS DISTINCT FROM %(me)s AND NOT split_part(ch.platform_chat_id, '@', 1) = ANY(%(ids)s) AND NOT {not_theirs})
-            ORDER BY ch.id""", p)}
+            ORDER BY ch.id""", p) if not chat_accounts.looks_mixed(conn, r[0], me)}
     own = p["own"] = [i for i, m in mine.items() if not m]
     # A chat with yourself, as they were you: theirs by its id, or one that isn't yours by it and that they wrote in. Yours
     # with them can have gone into the row of their Saved Messages, which has the same id
@@ -230,9 +230,18 @@ def _stood_back(conn, at: dict, handles: list[tuple[int, str]], me: int) -> tupl
     return back, [r[0] for r in rows if r[1]]
 
 
-def _left_out(conn, stop: list[int], back: list[int]) -> tuple[list[str], list[int]]:
+def _left_out(conn, stop: list[int], back: list[int], handles: list[tuple[int, str]], me: int) -> tuple[list[str], list[int]]:
     """Small groups of theirs that counted, and have no other copy here to count now: an import that came after may have left
-    yours out (chat_accounts.SECOND), and stored nothing of it. (Their names, those imports)."""
+    yours out (chat_accounts.SECOND), and stored nothing of it. Or you wrote in it too, and your copy from before 0.14.0 went as
+    theirs had the same messages (chat_accounts.take_out). (Their names, the imports that can bring yours)."""
+    went = [r[0] for r in conn.execute(
+        """SELECT ch.title FROM chats ch WHERE ch.id = ANY(%(stop)s) AND ch.kind = 'group' AND NOT ch.shared_numbers
+             AND EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id AND sender_person_id = %(me)s AND sent_as IS NOT NULL AND NOT sent_as = ANY(%(h)s))
+             AND NOT EXISTS (SELECT 1 FROM chats o LEFT JOIN handles h ON h.id = o.account WHERE o.platform = ch.platform AND o.id <> ch.id
+               AND split_part(o.platform_chat_id, '@', 1) = split_part(ch.platform_chat_id, '@', 1)
+               AND EXISTS (SELECT 1 FROM messages WHERE chat_id = o.id)
+               AND (o.id = ANY(%(back)s) OR o.skipped_reason IS NULL OR h.person_id = %(me)s AND NOT h.id = ANY(%(h)s)))""",
+        {"stop": stop, "back": back, "me": me, "h": [h for h, _ in handles]})]
     rows = conn.execute(
         """SELECT coalesce(ch.title, 'a chat without a name'), array_agg(i.id) FROM chats ch
              JOIN imports i ON i.status = 'done' AND i.report->'skipped' ? %s
@@ -241,7 +250,9 @@ def _left_out(conn, stop: list[int], back: list[int]) -> tuple[list[str], list[i
              SELECT 1 FROM chats o WHERE o.id = ANY(%s) AND o.platform = ch.platform
                AND split_part(o.platform_chat_id, '@', 1) = split_part(ch.platform_chat_id, '@', 1))
            GROUP BY ch.id ORDER BY 1, ch.id""", (chat_accounts.SECOND, stop, back)).fetchall()
-    return [title for title, _ in rows], sorted({i for _, ids in rows for i in ids})
+    again = [r[0] for r in conn.execute("SELECT id FROM imports WHERE file_hash IS NOT NULL")] if went else []
+    return (sorted({title or "a chat without a name" for title in (*went, *(title for title, _ in rows))}),
+            sorted({*again, *(i for _, ids in rows for i in ids)}))
 
 
 def _direct_ids(uid: str) -> list[str]:
@@ -300,7 +311,7 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
             "maybe": maybe, "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
             "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
-            "left_out": _left_out(conn, stop, back)[0], "again": bool(counting),
+            "left_out": _left_out(conn, stop, back, handles, me)[0], "again": bool(counting),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
             "profile": any(kind == "self_profile" for kind in readings.values()), "you_stay": count("handles WHERE person_id = %(me)s AND NOT id = ANY(%(h)s)") > 0,
             "questions": count("questions WHERE read_session_ids && %(s)s::bigint[]"),
@@ -385,7 +396,7 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     conn.execute("DELETE FROM follow_up_read_to WHERE chat_id = ANY(%(chats)s)", p)
     back, stay_out = _stood_back(conn, at, handles, me)
     # The same file can be uploaded again, for your copy of a group that it was left out for
-    conn.execute("UPDATE imports SET file_hash = NULL WHERE id = ANY(%s)", (_left_out(conn, at["own"], back)[1],))
+    conn.execute("UPDATE imports SET file_hash = NULL WHERE id = ANY(%s)", (_left_out(conn, at["own"], back, handles, me)[1],))
     conn.execute("UPDATE handles SET person_id = %(them)s, yours = 'no', came_with = NULL WHERE id = ANY(%(h)s)", p)
     conn.execute("UPDATE chats SET counterpart_person_id = %s, kind = 'direct' WHERE id = ANY(%s)", (them, at["with"]))
     conn.execute("""UPDATE chats ch SET account = (SELECT m.sent_as FROM messages m WHERE m.chat_id = ch.id AND m.is_me GROUP BY 1

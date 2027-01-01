@@ -13,6 +13,7 @@ import logging
 from datetime import datetime, timezone
 
 from . import chat_accounts, chats as chat_store, config as cfg, db, logs
+from .importers.common import said
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ class Reading:
 
     def read(self, chat) -> None:
         """One chat of an export (importers.common.ParsedChat). In a transaction of its own."""
-        conn, sent = self.conn, {m.platform_message_id: m.sent_at if m.timed else None for m in chat.messages}
+        conn = self.conn
         base = chat_accounts.telegram_id(chat.platform_chat_id)
         chat_store.hold_people(conn)
         chat_store.hold(conn, self.platform, base)
@@ -74,8 +75,10 @@ class Reading:
             """SELECT platform_user_id, id FROM handles WHERE platform = %s AND platform_user_id = ANY(%s) AND (person_id = %s OR yours = 'no')""",
             (self.platform, list({m.sender_platform_id for m in chat.messages if m.sender_platform_id}), me)).fetchall()) if rows else {}
         theirs = [m for m in chat.messages if m.timed and m.sender_platform_id in handles]
+        known = dict(conn.execute("SELECT platform_user_id, person_id FROM handles WHERE platform = %s AND platform_user_id = ANY(%s)",
+                                  (self.platform, list({m.sender_platform_id for m in chat.messages if m.sender_platform_id}))).fetchall()) if theirs else {}
         for (cid,) in rows if theirs else ():
-            shifts = chat_accounts.compare(conn, cid, sent)[2]
+            shifts = chat_accounts.same_times(conn, cid, said(chat.messages, known.get))
             self.found += conn.execute(
                 f"""UPDATE messages m SET sent_as = x.handle FROM unnest(%(n)s::text[], %(at)s::timestamptz[], %(h)s::bigint[], %(b)s::text[]) x(n, at, handle, body)
                     WHERE m.chat_id = %(c)s AND m.platform_message_id = x.n AND {_OLD}
@@ -103,8 +106,10 @@ def after_an_import(conn, chats) -> None:
         log.warning("an export couldn't be read for who sent your older messages: %s", logs.what(e))
 
 
-def missing(conn, chat_id: int) -> list[int]:
-    """The numbers of the messages of yours in this chat that nothing says the account of, for a pull to ask Telegram about."""
+def missing(conn, platform_chat_id: str) -> list[int]:
+    """The numbers of the messages of yours in this chat, or in what is left of it from before, that nothing says the account of, for a
+    pull to ask Telegram about."""
     return [r[0] for r in conn.execute(
-        f"""SELECT m.platform_message_id::bigint FROM messages m WHERE m.chat_id = %(c)s AND {_OLD} AND m.platform_message_id ~ '^[0-9]{{1,18}}$'
-            ORDER BY 1""", {"c": chat_id, "me": db.me_person_id(conn)})]
+        f"""SELECT DISTINCT m.platform_message_id::bigint FROM messages m JOIN chats ch ON ch.id = m.chat_id AND ch.platform = 'telegram'
+              AND split_part(ch.platform_chat_id, '@', 1) = %(c)s WHERE {_OLD} AND m.platform_message_id ~ '^[0-9]{{1,18}}$'
+            ORDER BY 1""", {"c": platform_chat_id, "me": db.me_person_id(conn)})]

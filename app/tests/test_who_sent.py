@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 def _older(conn):
     """As if all that is here came with a version before 0.14.0, which noted neither."""
     conn.execute("UPDATE messages SET sent_as = NULL")
-    conn.execute("UPDATE chats SET account = NULL")
+    conn.execute("UPDATE chats SET account = NULL, mixed = NOT shared_numbers, pulled_to = NULL")
     conn.execute("""UPDATE handles SET came_with = NULL, yours = CASE WHEN platform_user_id LIKE 'name:%%' AND person_id = %s THEN 'guess' END""",
                  (db.me_person_id(conn),))
     conn.commit()
@@ -174,11 +174,14 @@ def test_a_chat_that_was_deleted_or_forgotten_stays_gone(conn, load, done):  # n
 
 def test_an_export_with_local_times_is_matched_by_its_words(conn, load, done):  # noqa: F811
     """An older export gives the time of a place, without its zone."""
-    load(YOURS)
+    yours = _full(SAM, _chat(KAI, [SAM, KAI, SAM, KAI]))
+    for m in yours["chats"]["list"][0]["messages"]:
+        m["text"] = f"hello {m['id']}"
+    load(yours)
     _older(conn)
     conn.execute("UPDATE messages SET sent_at = sent_at - interval '8 hours'")
     conn.commit()
-    done(YOURS)
+    done(yours)
     assert who_sent.unknown(conn) == 0
 
 
@@ -243,11 +246,11 @@ def test_a_group_isnt_counted_twice_before_the_rest_is_given_back(conn, load, do
     _join(conn, "user11")
     _older(conn)
     _back(conn, "user33")
-    was = conn.execute("SELECT platform_chat_id, skipped_reason FROM chats ORDER BY id").fetchall()
     done(theirs)
     load(_full(SAM, _chat(700, [SAM, KAI, SAM], "private_group", "Book club", 30)))
-    counting = "SELECT count(*) FROM chats WHERE split_part(platform_chat_id, '@', 1) = '700' AND skipped_reason IS NULL"
-    assert sum(reason is None for _, reason in was) == _one(conn, counting)
+    each = conn.execute("""SELECT count(*), count(DISTINCT sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+                           WHERE split_part(platform_chat_id, '@', 1) = '700' AND skipped_reason IS NULL""").fetchone()
+    assert each[0] == each[1] >= 3
 
 
 def test_forgetting_them_takes_what_is_left_too(conn, load, done):  # noqa: F811
