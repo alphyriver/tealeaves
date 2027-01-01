@@ -26,10 +26,13 @@ def _drop(*connections):
             other.execute("SELECT pg_terminate_backend(%s)", (c.info.backend_pid,))
 
 
+HERE = "database = (SELECT oid FROM pg_database WHERE datname = current_database())"   # the other shards' are in pg_locks too
+
+
 def _pid(conn):
     """Who has the worker's lock."""
     conn.commit()
-    row = conn.execute("SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND objid = %s", (jobs.WORKER_LOCK,)).fetchone()
+    row = conn.execute(f"SELECT pid FROM pg_locks WHERE {HERE} AND locktype = 'advisory' AND objsubid = 1 AND objid = %s", (jobs.WORKER_LOCK,)).fetchone()
     return row and row[0]
 
 
@@ -166,7 +169,8 @@ def test_a_lock_that_is_free_again_takes_back_the_jobs_of_the_worker_that_had_it
 
 def _held(conn):
     conn.commit()
-    return conn.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND classid = %s", (jobs.JOB_LOCK,)).fetchone()[0]
+    return conn.execute(f"SELECT count(*) FROM pg_locks WHERE {HERE} AND locktype = 'advisory' AND objsubid = 2 AND classid = %s",
+                        (jobs.JOB_LOCK,)).fetchone()[0]
 
 
 def test_a_job_that_ended_is_let_go(conn, monkeypatch):
