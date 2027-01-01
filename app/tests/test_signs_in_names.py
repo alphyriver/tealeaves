@@ -674,6 +674,19 @@ def test_a_name_written_as_one_of_two_people_have_it(conn, nobody):
             f"{spaced}, {joined}, {user}, {user}, {spaced}, é"
 
 
+def test_the_stand_in_stays_when_the_people_are_stored_in_another_order(conn, nobody):
+    """Postgres gives rows back in the order that they are stored, which a change to one of them can turn round."""
+    ids = [_person(conn, "Ana Hill"), _person(conn, "Ana-Hill")]
+    a, text = nobody(), "ana - hill"
+    spaced = a.person_token(ids[0])
+    a.person_token(ids[1])
+    assert nobody().clean_text(text, False)[0] == spaced
+    for _ in range(3):
+        for pid in ids:
+            conn.execute("UPDATE persons SET tracked = NOT tracked WHERE id = %s", (pid,))
+            assert nobody().clean_text(text, False)[0] == spaced
+
+
 @pytest.mark.parametrize("names", [("Orvex_Quill", "Orvex Quill"), ("Orvex Quill", "Orvex_Quill")])
 def test_two_people_in_either_order(conn, nobody, names):
     ids = {n: _person(conn, n) for n in names}

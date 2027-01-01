@@ -223,6 +223,9 @@ def test_the_update_is_quick_with_many_records_and_metrics(conn):
     from importlib import resources
     conn.execute("""INSERT INTO metric_rollups (scope, period, period_start, metric, value)
                     SELECT 'all', 'day', date '1900-01-01' + g, 'messages.received', 1 FROM generate_series(1, 30000) g""")
+    conn.execute("INSERT INTO mcp_calls (tool, args, status) SELECT 'people', '{}', 'ok' FROM generate_series(1, 60)")
+    conn.execute("DELETE FROM mcp_calls")
+    conn.execute("ANALYZE mcp_calls")  # Postgres looked when there were none, and hasn't since
     conn.execute("""INSERT INTO mcp_calls (tool, args, status)
                     SELECT 'get_metrics', jsonb_build_object('metrics', jsonb_build_array('messages', 'nothing' || g)), 'ok'
                       FROM generate_series(1, 10000) g""")

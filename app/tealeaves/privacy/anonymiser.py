@@ -1707,7 +1707,7 @@ class Anonymiser:
 
         # Before the people and after them: whoever becomes you or stops being you meanwhile (#547) is yours or a person in one of the two
         earlier = whose()
-        rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
+        rows = self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons ORDER BY id").fetchall()
         tokens = self._person_tokens([pid for pid, *_ in rows])
         names, own_usernames, of_others, handles, merged = (list(dict.fromkeys(now + was)) for now, was in zip(whose(), earlier, strict=True))
 

@@ -16,6 +16,8 @@ SELECT DISTINCT n FROM (SELECT DISTINCT metric FROM metric_rollups) m, unnest(AR
 CREATE UNIQUE INDEX ON metric_names (n);
 ANALYZE metric_names;
 
+ANALYZE mcp_calls;  -- Postgres may have looked at it last when it was empty, and would then compare every record with every other
+
 CREATE TEMP TABLE kept_args ON COMMIT DROP AS
 WITH given AS (  -- every argument; one that no tool has counts as "other"
     SELECT c.id, e.value, CASE WHEN e.key IN ('person', 'compare_with', 'owner', 'status', 'period', 'window_days', 'limit', 'batch',
