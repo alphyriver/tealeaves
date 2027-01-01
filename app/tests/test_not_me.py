@@ -197,7 +197,8 @@ def test_what_was_read_with_them_as_you_goes_and_is_made_again(conn, load):  # n
     conn.execute("DELETE FROM jobs")
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    for says in ("Summaries of your shared chats and the figures are made again.", "Your own profile is written again.", "The topics, suggested follow-ups and readings of Ari Stone.", "1 question on Ask",
+    for says in ("The figures are counted again.", "Your own profile is written again.", "The topics, suggested follow-ups and readings of Ari Stone.", "1 question on Ask",
+                 "3 summaries. For people you track, chats that count get new ones.",
                  "The picture kept as yours"):
         assert says in page, says
     _back(conn, "user33")
@@ -220,6 +221,16 @@ def test_their_name_stays_replaced_and_isnt_yours_any_more(conn, load, cleaned):
     again = cleaned()
     assert re.fullmatch(r"(Person_\d+) and \1 came, says \1 to Self\.", again) and re.fullmatch(r"(Person_\d+) and \1 came, says \1 to Self\.", asked)
     assert _one(conn, "SELECT nicknames FROM persons WHERE id = %s", db.me_person_id(conn)) == []
+
+
+def test_every_name_that_an_export_gave_them_goes_back(conn, load, cleaned):  # noqa: F811
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("test_whose_export.NAMES", {**NAMES, ROBIN: "Bobby Tarn"})
+        load(_chat(ARI, [ROBIN, ARI]))
+    load(THEIRS)
+    _back(conn, "user33")
+    assert conn.execute("SELECT p.display_name, p.nicknames FROM persons p JOIN handles h ON h.person_id = p.id WHERE h.platform_user_id = 'user33'").fetchone() == ("Robin Vale", ["Bobby Tarn"])
+    assert re.fullmatch(r"(Person_\d+) came with \1\.", cleaned("Bobby Tarn came with Robin Vale."))
 
 
 def test_a_name_that_you_have_too_stays_yours(conn, load):  # noqa: F811
@@ -679,8 +690,14 @@ def test_their_name_is_replaced_at_every_moment(conn, load, cleaned, wrong, uid,
             load(data)
         if len(wrong) > 1:
             _join(conn, uid)
-        if not back:
-            _back(conn, uid)
+        if not back:  # someone with a second name from a merge, who has a stand-in already
+            them = _back(conn, uid)["person"]
+            other = conn.execute("INSERT INTO persons (display_name) VALUES ('Bobby Tarn') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'name:Bobby Tarn')", (other,))
+            people_merge.merge_all(conn, [them, other], them, "Robin Vale")
+            conn.commit()
+            Anonymiser(conn, c)._known_names()
+            conn.commit()
         handle = _handle(conn, uid)[0]
 
         def happens():
@@ -694,7 +711,7 @@ def test_their_name_is_replaced_at_every_moment(conn, load, cleaned, wrong, uid,
         anonymiser = Anonymiser(_InBetween(conn, number, happens), c)
         try:
             anonymiser._known_names()
-        except ForeignKeyViolation:  # they were a person, who is gone before they have a stand-in: nothing is sent, and the job runs again
+        except ForeignKeyViolation:  # a yes between two of them takes the person whose stand-in is saved: nothing is sent, and the job runs again
             conn.rollback()
             assert not back
             continue
@@ -702,6 +719,7 @@ def test_their_name_is_replaced_at_every_moment(conn, load, cleaned, wrong, uid,
         out = anonymiser.clean_text("Robin Vale and Vale came" + (", says @robin_33." if THEIRS in wrong else "."), False)[0]
         conn.rollback()
         assert re.fullmatch(r"(Self|Person_\d+) and (Self|Person_\d+) came(, says (Self|Person_\d+))?\.", out), (number, out)
+        assert back or "Tarn" not in anonymiser.clean_text("Bobby Tarn and Tarn came.", False)[0], number
     assert number > 8
 
 

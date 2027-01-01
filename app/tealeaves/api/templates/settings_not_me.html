@@ -19,12 +19,13 @@
 {% if q.left_out %}<li>In {{ both(q.left_out) }} too? Upload your newest export again afterwards.</li>{% endif %}
 {% if q.kept_out %}<li>{{ q.name }} is kept out again.</li>{% elif q.kept_out is none %}<li>Kept out before? Keep them out again on their page.</li>{% endif %}
 {% if q.follow_ups %}<li>{{ n(q.follow_ups, 'follow-up') }} that you kept from {{ q.name }}'s chats {{ "isn't" if q.follow_ups == 1 else "aren't" }} listed any more.</li>{% endif %}
-<li>{{ 'Summaries of your shared chats and the figures are made again.' if q.again else 'The figures are counted again.' }}</li>
-{% if q.people %}<li>So are topics, suggested follow-ups and readings of {{ both(q.people) }}.</li>{% endif %}
+<li>The figures are counted again.</li>
+{% if q.people %}<li>Topics, suggested follow-ups and readings of {{ both(q.people) }} are made again.</li>{% endif %}
 {% if q.profile and q.you_stay %}<li>Your own profile is written again.</li>{% endif %}
 </ul>
-{% if q.people_gone or q.profile and not q.you_stay or q.questions or q.checks or q.requests[0] or q.requests[1] or q.picture %}<h2>What is deleted</h2>
+{% if q.summaries or q.people_gone or q.profile and not q.you_stay or q.questions or q.checks or q.requests[0] or q.requests[1] or q.picture %}<h2>What is deleted</h2>
 <ul class="prose" data-key="goes">
+{% if q.summaries %}<li>{{ '{:,}'.format(q.summaries) }} {{ 'summary' if q.summaries == 1 else 'summaries' }}. For people you track, chats that count get new ones.</li>{% endif %}
 {% if q.people_gone %}<li>The topics, suggested follow-ups and readings of {{ both(q.people_gone) }}.</li>{% endif %}
 {% if q.profile and not q.you_stay %}<li>Your own profile, until tealeaves knows you.</li>{% endif %}
 {% if q.questions %}<li>{{ n(q.questions, 'question') }} on Ask, with {{ 'its answer, which' if q.questions == 1 else 'their answers, which' }} read these conversations.</li>{% endif %}

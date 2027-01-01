@@ -97,7 +97,8 @@ before anything does:
 - The chats of that account stay on the Chats page as "Not yours", and nothing counts or reads them.
 - If you are in a group of theirs too, your own copy may not be here whole, as theirs counted instead. The page names such groups.
     Upload your newest export again afterwards, or pull from Telegram, and yours is.
-- Summaries and figures that were made with them as you are made again. Answers on Ask that read those conversations are deleted,
+- Figures that were made with them as you are counted again. Summaries of those conversations are deleted, and the chats that count
+    with people you track get new ones. Answers on Ask that read those conversations are deleted,
     and so are requests made from them, also those you decided already.
 - If you had kept them out before they became you, they are kept out again. Where nothing was noted, as in an older version, the page
     tells you to keep them out again on their page.

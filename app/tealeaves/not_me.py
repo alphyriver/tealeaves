@@ -54,7 +54,7 @@ def _strength(how: str | None) -> int:
 
 
 def _called(conn, uid: str) -> str:
-    name = own_names.of_account(conn, uid) or _guessed(conn, uid) or _signed_in_as(conn, uid)
+    name = next(iter(_named(conn, uid)), None) or _signed_in_as(conn, uid)
     number = uid.removeprefix("user") if uid.startswith("user") else None
     return f"{name} (Telegram id {number})" if name and number else name or f"Telegram id {number}"
 
@@ -70,11 +70,15 @@ def _all_called(conn, uids: list[str]) -> list[str]:
     return [n for n in out if not any(o.startswith(f"{n} (Telegram id ") for o in out)]
 
 
-def _guessed(conn, uid: str) -> str | None:
-    """What the import that took this sender as you called them."""
-    row = conn.execute("""SELECT report->'owner_guess'->>'name' FROM imports WHERE report->'owner_guess'->>'id' = %s
-                            AND report->'owner_guess'->>'name' IS NOT NULL ORDER BY id DESC LIMIT 1""", (uid,)).fetchone()
-    return row and row[0]
+def _guesses(conn, uid: str) -> list[str]:
+    """What the imports that took this sender as you called them, the newest first."""
+    return [r[0] for r in conn.execute("""SELECT report->'owner_guess'->>'name' FROM imports WHERE report->'owner_guess'->>'id' = %s
+                                            AND report->'owner_guess'->>'name' IS NOT NULL ORDER BY id DESC""", (uid,))]
+
+
+def _named(conn, uid: str) -> list[str]:
+    """Every name that an export gives this account or name of yours, the one it is called by first."""
+    return [n for n in (own_names.of_account(conn, uid), *_guesses(conn, uid)) if n]
 
 
 def _known_from(conn, c: cfg.Config, uid: str) -> str | None:
@@ -114,7 +118,7 @@ def in_doubt(conn, c: cfg.Config) -> list[dict]:
 def _all_names(conn, handles: list[tuple[int, str]]) -> set[str]:
     """What these are called, in small letters."""
     ids = [uid for _, uid in handles]
-    return {own_accounts.folded(n) for n in (*(x for uid in ids for x in (own_names.of_account(conn, uid), _guessed(conn, uid))), *(r[0] for r in conn.execute(
+    return {own_accounts.folded(n) for n in (*(x for uid in ids for x in _named(conn, uid)), *(r[0] for r in conn.execute(
         """SELECT value FROM own_names WHERE kind = 'name' AND 'user' || abs(user_id) = ANY(%(i)s)
            UNION SELECT display_name FROM telegram_account WHERE id = 1 AND 'user' || user_id = ANY(%(i)s)""", {"i": ids}))) if n}
 
@@ -214,7 +218,8 @@ def _direct_ids(uid: str) -> list[str]:
 
 def _names(conn, c: cfg.Config, handles: list[tuple[int, str]]) -> tuple[str, list[str]]:
     """(what they are called here from now on, their other names)."""
-    found = [n for _, uid in handles if (n := own_names.of_account(conn, uid) or _guessed(conn, uid))]
+    named = [_named(conn, uid) for _, uid in handles]
+    found = [n[0] for n in named if n] + [x for n in named for x in n[1:]]
     found += [r[0] for r in conn.execute(
         "SELECT value FROM own_names WHERE kind = 'name' AND 'user' || user_id = ANY(%s) ORDER BY kept_at DESC, value", ([u for _, u in handles],))]
     found += [r[0] for r in conn.execute(  # what you call them, where nothing else has a name
@@ -244,7 +249,6 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
     stop, back = [i for i in at["own"] if i in titles and titles[i][2]], _stood_back(conn, at, handles, me)[0]
     joined, kept_out = conn.execute("SELECT bool_or(came_with IS NOT NULL), CASE WHEN bool_or(kept_out) THEN true WHEN bool_or(kept_out IS NULL) THEN NULL ELSE false END "
                                     "FROM handles WHERE id = ANY(%s)", ([h for h, _ in handles],)).fetchone()
-    counting = [i for i in at["chats"] if i in titles and i not in at["own"] and (titles[i][2] or i in back) and not (kept_out and i in at["with"])]
     again = {r[0] for r in conn.execute("""SELECT p.display_name FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id
                                            WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.id = ANY(%s)""", (stop,))}
     stays = [n for n in conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
@@ -258,9 +262,10 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
             "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in titles and (titles[i][2] or i in back) for i in at["with"]),
             "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
-            "left_out": _left_out(conn, stop, handles, me), "again": bool(counting),
+            "left_out": _left_out(conn, stop, handles, me),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
             "profile": any(kind == "self_profile" for kind in readings.values()), "you_stay": count("handles WHERE person_id = %(me)s AND NOT id = ANY(%(h)s)") > 0,
+            "summaries": count("findings WHERE kind = 'summary' AND superseded_by IS NULL AND session_id = ANY(%(s)s)"),
             "questions": count("questions WHERE read_session_ids && %(s)s::bigint[]"),
             "checks": count("check_items WHERE session_id = ANY(%(s)s) OR finding_id = ANY(%(f)s)"),
             "requests": outbound.made_from(conn, [], at["sessions"]),
@@ -283,7 +288,7 @@ def _leaves(conn, c: cfg.Config, handles, me: int) -> set[str]:
     name, others = _names(conn, c, handles)
     rest = {own_accounts.folded(n) for (uid,) in conn.execute(
         "SELECT platform_user_id FROM handles WHERE person_id = %s AND platform = 'telegram' AND NOT id = ANY(%s)",
-        (me, [h for h, _ in handles])) for n in (own_names.of_account(conn, uid), _guessed(conn, uid)) if n}
+        (me, [h for h, _ in handles])) for n in _named(conn, uid)}
     rest |= {own_accounts.folded(n) for n in (*(c.get("me.names") or []), c.get("me.display_name")) if n}
     return {n for n in (name, *others) if own_accounts.folded(n) not in rest}
 
