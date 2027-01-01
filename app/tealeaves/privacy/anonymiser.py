@@ -202,6 +202,13 @@ def _short_name_fits(text: str, s: int, e: int) -> bool:
     return not beside or (e - s > 1 and not text[s:e].islower())
 
 
+def _number_fits(text: str, s: int, e: int) -> bool:
+    """Whether a name with a number after or before a low line ("Team_2") is one there. Where the text has another sign between
+    them, the number is a word of its own, which a digit beside it makes longer: in "Team_20", but not in "team 20" (#656)."""
+    return not (re.match(r"\d", text[e:e + 1]) and re.search(r"(?<!\w)\d+$", text[s:e])
+                or s and re.match(r"\d", text[s - 1]) and re.match(r"\d+(?!\w)", text[s:e]))
+
+
 # What can be written between the words of a name: the one list of signs, for every place that reads names or texts (#651). Each
 # is read as the first of its row, and every character stays where it is.
 _SIGNS = {
@@ -329,6 +336,8 @@ def name_finder(name: str, any_case: bool = True, spaces: bool = True, as_writte
     fits = _short_name_fits if short and not has_digit and _LATIN_CHAR.search(name) else None
     first = has_digit and (short or re.match(r"\d+(?!\w)", name) is not None)  # a digit makes it longer
     last = has_digit and (short or re.search(r"(?<!\w)\d+$", name) is not None)
+    if has_digit and not short and re.search(r"^\d+_|_\d+$", name):
+        fits = _number_fits
     # After an @, one word is a username, and "Tan Åsa" is still the name
     two = re.search(r"\s", name) or (spaces and signs) or (as_written and _BETWEEN_WORDS.search(signs_read(name)))
     not_at = "" if two else "(?<!@)"

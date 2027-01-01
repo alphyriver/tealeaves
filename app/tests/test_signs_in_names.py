@@ -86,6 +86,26 @@ def test_words_that_say_nothing_about_who_stay(conn, nobody, name, text):
     assert a.clean_text(f"ok {name}", False)[0] == f"ok {a.person_token(pid)}"
 
 
+@pytest.mark.parametrize("name,text,out", [
+    ("Team_2", "team 20 people", "{} 20 people"), ("Team_2", "Team 2024", "{} 2024"), ("Team_2", "Team-20", "{}-20"), ("Team_2", "a team\n20 in all", "a {}\n20 in all"),
+    ("2_Teams", "12 teams", "12 {}"), ("2_Teams", "in 2012-Teams", "in 2012-{}"),
+    ("Team_2", "Team_2, team 2 and TEAM-2", "{0}, {0} and {0}"), ("Team_2", "team\u200b2", "{}"), ("Team_2", "Team_20", "{} 0"), ("Team_2", "team_2024", "{} 024"),
+    ("2_Teams", "2 teams, 12_teams", "{0}, 1 {0}"), ("Team_2_Vex", "team 2 vex3", "{} 3"),
+    ("Team 2", "team 20, team 2", "{0} 20, {0}"),
+])
+def test_a_number_after_a_low_line(conn, nobody, name, text, out):
+    """With another sign before it, a longer number is another one, and isn't taken apart (#656). The word alone is the
+    contact's all the same."""
+    pid = _person(conn, name)
+    a = nobody()
+    assert a.clean_text(text, False)[0] == out.format(a.person_token(pid))
+
+
+def test_the_last_check_reads_a_number_after_a_low_line_so_too():
+    assert not any(name_left(text, ["Team_2", "3_Teams"]) for text in ("team 20 people", "Team-2024", "team\n20", "13 teams", "2013-teams"))
+    assert all(name_left(text, ["Team_2"]) for text in ("team 2 people", "Team_20", "ask TEAM-2", "team_2024", "team\u200b2"))
+
+
 def test_a_contact_written_like_the_placeholder_holds_nothing_back():
     assert not name_left("an unknown user", ["unknown_user"]) and not name_left("Unknown User", ["unknown_user "])
     assert all(name_left(f"ask {form}", ["unknown_user"]) for form in ("unknown_user", "UNKNOWN-USER", "@unknown_user"))
