@@ -175,11 +175,17 @@ def vectors(conn, llm, texts: list[str], for_index: bool = True) -> tuple[int, l
         before = after
     else:
         raise ModelChanged("the embedding model kept changing while it was asked")
-    if for_index and any(len(v) != DIMENSIONS for v in made):
-        raise LLMError(f"The embedding model {name(conn, after)} gives {len(made[0]):,} numbers for each text, and the "
+    if for_index:
+        fits(conn, after, made)
+    return after, made
+
+
+def fits(conn, model: int, made: list[list[float]]) -> None:
+    """Refuse a model whose vectors don't fit the index."""
+    if any(len(v) != DIMENSIONS for v in made):
+        raise LLMError(f"The embedding model {name(conn, model)} gives {len(made[0]):,} numbers for each text, and the "
                        f"search index needs {DIMENSIONS:,}. Choose a model with {DIMENSIONS:,} dimensions, such as "
                        "bge-m3.")
-    return after, made
 
 
 def unindexed(conn, alias: str) -> bool:
