@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}A reminder in your calendar{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/you/follow-ups?show=kept">Your follow-ups</a> / <a href="/follow-ups/next">What comes next</a> / A reminder in your calendar</p>{% endblock %}
+{% block body %}
+{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">It opens your next three follow-ups on the days you choose.</p>
+<form class="eventform" method="get" action="/follow-ups/calendar/follow-ups.ics">
+<fieldset class="field whenline"><legend>On these days</legend><span class="choice days">
+{% for key, name in names.items() %}<label><input type="checkbox" name="day" value="{{ key }}"{% if key in days %} checked{% endif %}> {{ name }}</label>
+{% endfor %}</span></fieldset>
+<label class="field">At<input type="time" name="at" value="{{ at }}" required></label>
+<label class="field span2">The address you open tealeaves with<input type="url" name="address" value="{{ address }}" maxlength="{{ most }}" required aria-describedby="address-note"></label>
+<p class="key whenline" id="address-note">The link opens only where your device can reach this address.</p>
+<button class="primary">Download the entry</button>
+</form>
+<p class="key">It holds no names or numbers. A calendar provider can see the times and this address.</p>
+<p class="key">After adding it, check that the entry has a reminder.</p>
+{% endblock %}
