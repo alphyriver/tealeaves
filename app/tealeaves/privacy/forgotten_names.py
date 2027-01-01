@@ -288,7 +288,7 @@ class Forgotten:
             for j in range(i + 1, min(i + PIECES, len(pieces))):
                 start, end, word = pieces[j]
                 gap = read[pieces[j - 1][1]:start]
-                if len(gap) > 4 or "\n" in gap or ":" in gap:
+                if "\n" in gap or ":" in gap or len(gap) > 4 and gap.strip(" _-\xad"):
                     break  # another line, or what a speaker says
                 shown = gap.replace(an.HIDDEN, "")
                 words += " " in shown
