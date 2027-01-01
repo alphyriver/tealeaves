@@ -128,6 +128,7 @@ def test_a_name_that_someone_here_has_stays(conn, keys, monkeypatch, name, whose
         kept, other = _person(conn, "Kai Quill"), _person(conn, name)
         conn.commit()
         people_merge.merge_all(conn, [kept, other], kept)
+        conn.execute("UPDATE persons SET nicknames = '{}' WHERE id = %s", (kept,))  # taken off by hand since
     elif whose == "typed":
         monkeypatch.setenv("TEALEAVES__ME__NAMES", f'["{name}"]')
     elif whose == "kept out":
