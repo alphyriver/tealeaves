@@ -85,6 +85,28 @@ python -m tealeaves keys --dir "$SECRETS_DIR" && python -m tealeaves demo
 python -m tealeaves api        # http://127.0.0.1:8080, with the password in $SECRETS_DIR/admin_password
 ```
 
+## The backup and restore drill
+
+`app/tools/check_backup.sh` runs a whole backup and restore on synthetic data, in throwaway containers. CI runs it on every pull request. It:
+
+1. starts the Postgres image, applies the migrations, and imports a synthetic export with embeddings;
+2. runs the backup service's `once` as uid 999 with only its two secrets and a key it has just made, and checks the daily and weekly files, that only uid 999 can read them, and the `done` row;
+3. decrypts the file, restores it into a new database, and checks the row counts and the vector index against the original. The index of words has to come back empty, and to be the same as before once it is made again;
+4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
+5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
+6. leaves a half-written `.part` file and backs up again, and checks that it is gone;
+7. starts the service itself, lets it make a nightly backup, and runs `once` beside it, as you would before an update;
+8. checks that a night whose file can't be put in place, or whose folder can't be written, is recorded as failed with its reason, and that the copies stay as they were;
+9. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
+
+Run it from `app/` with docker and the app installed: `bash tools/check_backup.sh`.
+
+## The Postgres image
+
+`app/tools/check_postgres_image.sh` starts the image with the container flags of a hardened deploy: as a new install, on its own
+data, and on Postgres 16 data, which must stop it. CI runs it on every pull request, before the backup and restore drill. Run it
+from `app/` with docker and the app installed.
+
 ## Without a model server
 
 `tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack

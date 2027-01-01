@@ -4,16 +4,19 @@ import asyncio
 import io
 import json
 import re
+import time
 import zipfile
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from cryptography.fernet import Fernet
 
 from tealeaves import chats, check_jobs, db, importer_service, people_merge, telegram_account as tg
 from tealeaves import config as cfg
 from tealeaves.analysis import llm_jobs
+from tealeaves.api.pages import imports
 from tealeaves.importers import telegram_desktop, telegram_html
 from tealeaves.privacy import forget, gate, names_train, own_names
 from tealeaves.privacy.anonymiser import Anonymiser, Keyring
@@ -159,6 +162,95 @@ def test_the_connected_account_counts_at_once_and_after_it_is_disconnected(conn)
     assert store.load()["display_name"] is None and _clean(conn) == CLEAN
     store.save(user_id=12, display_name="Zephyrine Marl", username=None)
     assert _clean(conn, "marl and quillfeather") == "Self and Self"
+
+
+def _beats_during(work) -> tuple:
+    """(what work() gave, the longest time in seconds in which the event loop did nothing else)."""
+    async def both():
+        gaps, last, loop = [0.0], time.monotonic(), asyncio.get_running_loop()
+        going = loop.create_task(work())
+        while not going.done():
+            await asyncio.sleep(0.02)
+            gaps.append(time.monotonic() - last)
+            last = time.monotonic()
+        return await going, max(gaps)
+    return asyncio.run(both())
+
+
+class _Telegram:
+    """Telethon's client, as far as ending a session and making one need it."""
+    def __init__(self, ends=lambda: None):
+        self.ends, self.asked, self.session = ends, [], SimpleNamespace(save=lambda: "new session")
+
+    async def connect(self):
+        self.asked.append("connect")
+
+    async def log_out(self):
+        self.asked.append("log_out")
+        self.ends()
+
+    async def sign_in(self, **kw):
+        self.asked.append("sign_in")
+        self.ends()
+
+    async def get_me(self):
+        return SimpleNamespace(id=12, first_name="Zephyrine", last_name="Marl", username=None)
+
+    async def disconnect(self):
+        pass
+
+
+@pytest.fixture
+def login_key(monkeypatch):
+    key = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(tg, "fernet", lambda: key)
+
+
+@pytest.fixture
+def importer():
+    """Another connection, that can hold what a page needs."""
+    with db.connect() as other:
+        yield other
+        other.rollback()
+
+
+def _connected(conn, **more):
+    tg.DbStore(conn).save(**{"session_enc": tg.encrypt("old"), "user_id": 11, "display_name": "Zephyrine Quillfeather", "username": "zquill", **more})
+    conn.commit()
+
+
+def test_disconnecting_waits_in_a_thread_and_ends_nothing_while_the_names_are_held(conn, monkeypatch, importer, login_key):
+    _me(conn)
+    _connected(conn)
+    client = _Telegram()
+    monkeypatch.setattr(tg, "telethon_client", lambda session: client)
+    monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    chats.hold_people(importer, alone=True)
+    answer, longest = _beats_during(imports.telegram_logout)
+    assert longest < 0.7 and "An+import+is+storing+a+long+chat" in answer.headers["location"]
+    assert client.asked == [] and tg.state(tg.DbStore(conn)) == "logged_in"
+    importer.rollback()
+    conn.rollback()
+    assert "Disconnected" in asyncio.run(imports.telegram_logout()).headers["location"]
+    assert client.asked == ["connect", "log_out"] and tg.state(tg.DbStore(conn)) == "logged_out" and _clean(conn) == CLEAN
+
+
+def test_what_telegram_ended_or_made_is_stored_while_the_names_are_held(conn, monkeypatch, importer, login_key):
+    """Nothing waits any more once Telegram has answered."""
+    _me(conn)
+    _connected(conn)
+    monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    client = _Telegram(ends=lambda: chats.hold_people(importer, alone=True))
+    monkeypatch.setattr(tg, "telethon_client", lambda session: client)
+    assert "Disconnected" in asyncio.run(imports.telegram_logout()).headers["location"]
+    assert tg.DbStore(conn).load()["user_id"] is None and _clean(conn) == CLEAN
+    importer.rollback()
+    _connected(conn, session_enc=None, pending_step="password", pending_at=datetime.now(timezone.utc),
+               pending_phone_enc=tg.encrypt("+6500000000"), pending_session_enc=tg.encrypt("half"))
+    assert "Connected" in asyncio.run(imports.telegram_password("x")).headers["location"]
+    conn.rollback()
+    account = tg.DbStore(conn).load()
+    assert (account["user_id"], account["pending_step"]) == (12, None) and tg.decrypt(account["session_enc"]) == "new session"
 
 
 def test_the_dashboards_role_cant_read_them(conn):
@@ -358,6 +450,23 @@ def test_a_known_export_uploaded_on_the_page_gives_your_name(conn, tmp_path, upl
     assert to.endswith("&own_name=1#upload") and "quill" not in to.lower() and "your name was learned from it" in page
     to, page = upload(path, zipped)  # nothing new this time
     assert "own_name" not in to and "Nothing new was found in it." in page and "was learned" not in page
+
+
+def test_an_upload_waits_in_a_thread_while_the_names_are_held(conn, tmp_path, upload, monkeypatch, importer):
+    path = _export(tmp_path)
+    _import(conn, path)
+    _before(conn)
+    monkeypatch.setattr(chats, "PAGE_WAITS_S", 1)
+    chats.hold_people(importer, alone=True)
+
+    async def post():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_client().app), base_url="http://testserver") as c:
+            return await c.post("/import", files={"file": ("result.json", path.read_bytes())})
+    answer, longest = _beats_during(post)
+    assert longest < 0.7 and answer.headers["location"] == "/import?upload_error=busy#upload"
+    assert "An import is storing a long chat right now." in _flat(_client().get("/import?upload_error=busy").text) and _clean(conn) == TEXT
+    importer.rollback()
+    assert upload(path)[0].endswith("&own_name=1#upload")
 
 
 @pytest.mark.parametrize("zipped", [False, True])

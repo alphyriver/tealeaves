@@ -330,9 +330,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         _progress_end(conn, iid, max(done - 1, 0))
         if signed_out_error(e):
             from ..telegram_account import mark_signed_out
+            mark_signed_out(conn, type(e).__name__)
             finish_import(conn, iid, total, "failed", SIGNED_OUT)
             queue_post_import(conn, iid, total)
-            mark_signed_out(conn, type(e).__name__)
             conn.commit()
             log.warning("Telegram signed tealeaves out (%s); pulls pause until you log in again", type(e).__name__)
             return {"import_id": iid, "status": "signed_out", "messages_new": total.messages_new}
