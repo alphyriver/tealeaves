@@ -102,6 +102,10 @@
 {%- elif r.id == 'time_zone' -%}
 <p><b>{{ tz }}</b>, where it is {{ at.now }} now</p>
 <p class="note{{ ' warn' if at.unknown }}">{% if at.unknown %}{{ at.unknown }}, set in {{ at.zone_from }}, isn't a time zone that tealeaves knows, so it uses UTC.{% elif at.zone_from %}Set in {{ at.zone_from }}.{% else %}The default, as none is set.{% endif %} To change it, set <code>TEALEAVES__TIMEZONE</code> in <code>.env</code> and run <code>docker compose up -d</code>.</p>
+{%- elif r.id == 'reminder' -%}
+<p>{{ at.reminder.text }}</p>
+{% if at.reminder.wrong %}<p class="note warn">The last one didn't arrive: {{ at.reminder.wrong }}.</p>{% endif %}
+<p class="note"><a href="/follow-ups/reminder">{{ 'Change the reminder' if at.reminder.on else 'Set up a reminder' }}</a></p>
 {%- elif r.id == 'backups' -%}
 {% if at.backup and at.backup.problem %}<p>Not running</p>
 <p class="note warn">The backup service stopped: {{ at.backup.problem }}. Correct it in <code>.env</code> and run <code>docker compose up -d</code>.</p>
