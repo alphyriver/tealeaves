@@ -169,6 +169,11 @@ def test_what_is_only_for_this_measurement(conn, secrets, args):
         _run("anonymiser-eval", *args)
 
 
+def test_a_name_model_needs_something_to_read(conn, secrets):
+    with pytest.raises(SystemExit, match="goes with --archive or --by-language"):
+        _run("anonymiser-eval", "--name-model", "gliner2")
+
+
 def test_gliner_2_needs_the_gpu_image(conn, secrets, chats, monkeypatch):
     monkeypatch.setitem(sys.modules, "gliner2", None)
     for args, said in ([], "needs the GPU image"), (["--model", "x/y"], "gliner2 can't be loaded here"):

@@ -322,6 +322,8 @@ def cmd_anonymiser_eval(a):
         return _eval_by_language(a)
     if a.model or a.missed:
         sys.exit("anonymiser-eval: --model and --missed go with --by-language")
+    if a.name_model and not a.archive:
+        sys.exit("anonymiser-eval: --name-model goes with --archive or --by-language")
     if a.archive:
         with _stopping_cleanly(), db.connect() as conn:
             c = cfg.Config.load(conn)

@@ -128,6 +128,7 @@ holds what it learned from their name.
     killed, for example when it runs out of memory, the hold runs out by itself three hours after its last epoch, and the
     next run clears what was left. `--no-wait` stops instead of waiting.
 - Words that Presidio or the capitalised-word pass read as a name, but that aren't your contacts', are left out of training,
-    so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.
+    so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what the first
+    GLiNER finds to those.
 
 **Next:** [send a job to an outside model, or connect an app](outside-models-and-mcp.md).

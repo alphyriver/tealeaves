@@ -638,6 +638,19 @@ def _shown(word: str) -> str:
     return re.sub(f"[{_NOT_SHOWN}]", "", word)
 
 
+def _named_like_a_word(text: str, s: int, e: int) -> tuple[int, int] | None:
+    """Where the one word of a find is that NAMED_LIKE_WORDS has, without an 's or a sign beside it. None for any other find, and
+    where a sign that doesn't show joins it to more letters, as "Hope" in "Hope\u200bwell": the whole word is read by its capital."""
+    m = _ONE_WORD.fullmatch(text, s, e)
+    if not m or _shown(m.group(1)).lower() not in NAMED_LIKE_WORDS:
+        return None
+    b, end = m.span(1)
+    return None if _REST_AFTER.match(text, end) or _REST_BEFORE.search(text[:b]) else (b, end)
+
+
+_ONE_WORD = re.compile(rf"[\W_]*([^\W\d_](?:[^\W\d_]|[{_NOT_SHOWN}])*)(?:['’]s)?[\W_]*", re.IGNORECASE)
+
+
 def _rest_of_words(text: str, spans: list[tuple], loc: Locale) -> list[tuple]:
     """[NAME] for what a sign that doesn't show joins to a name of spans: the whole of it can be a longer name. Not where that, or
     what is left of it, is an ordinary word."""
@@ -2300,9 +2313,9 @@ class Anonymiser:
             if _one_syllable(surface, view):
                 spans.append((s, e, "person", "[NAME]", "name_model"))
                 continue
-            if _shown(surface).lower() in NAMED_LIKE_WORDS:
-                if not guarded.around(s, e) and not _mid_word(text, s, e, view):
-                    spans.append((s, e, "name", "[NAME]", "name_model"))
+            if word := _named_like_a_word(text, s, e):
+                if free(*word) and not guarded.around(*word) and not _mid_word(text, *word, view):
+                    spans.append((*word, "name", "[NAME]", "name_model"))
                 continue
             if (parts := self._in_parts(text, s, e, "name_model", stand_ins, headers, guarded, view)) is not None:
                 spans += parts

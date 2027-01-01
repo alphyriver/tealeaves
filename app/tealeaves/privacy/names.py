@@ -41,6 +41,7 @@ GLINER_2_SHA256 = "7d982cda9e478d98933854a976f777e75732bce6d9fa54c3ee243562b804b
 GLINER_2_FILES = ("config.json", "encoder_config/config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
                   "added_tokens.json", "spm.model", "model.safetensors")
 GLINER_2_NEEDS = ("config.json", "encoder_config/config.json", "tokenizer_config.json", "model.safetensors")
+GLINER_2_WORDS = ("tokenizer.json", "spm.model")  # and one of these
 READY_MADE = ("gliner", "gliner2")  # the kinds that learned from nobody's chats
 META_FILE = "tealeaves.json"  # written next to the trained weights: how they were trained, counts only
 WINDOW_CHARS = 600  # GLiNER reads at most 384 words, so a long text is read in overlapping windows
@@ -273,16 +274,26 @@ def gliner_2_folder() -> str:
     return snapshot_download(GLINER_2, revision=GLINER_2_REVISION, allow_patterns=list(GLINER_2_FILES))
 
 
+def _keys(said) -> set[str]:
+    """Every key in what a JSON file has."""
+    if isinstance(said, dict):
+        return set(said).union(*map(_keys, said.values()))
+    return set().union(*map(_keys, said)) if isinstance(said, list) else set()
+
+
 def checked(folder: str, sha256: str = "") -> str:
     """The SHA-256 of the weights in a folder of GLiNER 2, read from the file itself: the download's own name for it can be
     another kind of hash. ValueError when it isn't sha256, when a file is missing, as after a download that stopped, or when one
     names code to run."""
     at = Path(folder)
-    if missing := [name for name in GLINER_2_NEEDS if not (at / name).is_file()]:
+    missing = [name for name in GLINER_2_NEEDS if not (at / name).is_file()]
+    if not any((at / name).is_file() for name in GLINER_2_WORDS):
+        missing.append(" or ".join(GLINER_2_WORDS))
+    if missing:
         raise ValueError(f"GLiNER 2 isn't whole in {folder}: {', '.join(missing)} missing. Run names-job anonymiser-eval "
                          "--archive --name-model gliner2, which downloads it")
     for file in at.rglob("*.json"):
-        if b'"auto_map"' in file.read_bytes():
+        if "auto_map" in _keys(json.loads(file.read_text(encoding="utf-8"))):
             raise ValueError(f"{file.name} of this GLiNER 2 model names code to run, so it isn't loaded")
     with open(at / "model.safetensors", "rb") as f:
         got = hashlib.file_digest(f, "sha256").hexdigest()

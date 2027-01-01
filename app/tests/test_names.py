@@ -205,7 +205,7 @@ def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatc
     assert det.find([]) == [] and det.find(["   "]) == [[]] and len(det.model.calls) == 1  # nothing to ask about
 
 
-def _fake_gliner_2(monkeypatch, tmp_path, content=b"weights", files=names.GLINER_2_NEEDS):
+def _fake_gliner_2(monkeypatch, tmp_path, content=b"weights", files=(*names.GLINER_2_NEEDS, "tokenizer.json")):
     """GLiNER 2 and a download of it, as the cache keeps one: its large file under a name that isn't the file's SHA-256. What was
     asked of each is given back."""
     import hashlib
@@ -271,13 +271,13 @@ def test_the_service_and_the_measurement_say_the_same_of_gliner_2(monkeypatch, t
 
 @pytest.mark.parametrize("wrong, said", [
     ({"content": b"other weights"}, "aren't the ones that tealeaves knows"),
-    ({"files": [f for f in names.GLINER_2_NEEDS if f != "model.safetensors"]}, "model.safetensors missing"),
-    ({"files": [f for f in names.GLINER_2_NEEDS if f != "tokenizer_config.json"]}, "tokenizer_config.json missing"),
+    ({"files": [f for f in names.GLINER_2_NEEDS if f != "model.safetensors"] + ["spm.model"]}, "model.safetensors missing"),
+    ({"files": [f for f in names.GLINER_2_NEEDS if f != "tokenizer_config.json"]}, "tokenizer_config.json, tokenizer.json or spm.model missing"),
     ("code", "names code to run")])
 def test_a_wrong_download_of_gliner_2_isnt_loaded(monkeypatch, tmp_path, wrong, said):
     asked = _fake_gliner_2(monkeypatch, tmp_path, **(wrong if isinstance(wrong, dict) else {}))
     if wrong == "code":
-        (asked.folder / "encoder_config" / "config.json").write_text('{"auto_map": {"AutoModel": "x.Y"}}')
+        (asked.folder / "encoder_config" / "config.json").write_text('{"x": [{"auto\\u005fmap": {"AutoModel": "x.Y"}}]}')
     with pytest.raises(ValueError, match=said):
         names.load(_cfg(kind="gliner2"))
     assert not asked.loaded

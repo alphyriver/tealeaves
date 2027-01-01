@@ -113,11 +113,14 @@ speaker, or the task is left out, since a stand-in that ate part of the layout c
 It is a small model trained on your own archive (`tealeaves names-train`), or GLiNER 2, an off-the-shelf model, as the baseline to
 compare it with. It runs on your server in a container of its own (`names`), on the CPU unless you choose the GPU, and the
 anonymiser sends it the text and gets back only where the names are. Every name it finds is replaced and saved like a Presidio find,
-unless it is one of the words that [are never saved](#what-is-never-taken-for-a-name). Training reads your contacts' names in your
+unless it is one of the words that [are never saved](#what-is-never-taken-for-a-name) or a name that is also a word (below). Training reads your contacts' names in your
 messages as examples, leaves out of the lesson any word the other detectors read as a name (so other people's names aren't taught as
 ordinary words, while the messages it tests on are kept whole), holds some people out to test on, prints counts only and writes the
 weights once to the models volume. The weights are learned from your chats, so they stay on the server like the database and are
 never published.
+
+Some names are also words: grace, mark, will, or a surname such as Lim. The model reads the sentence, so where it takes one for a name,
+that place becomes `[NAME]`. The word isn't saved, and stays everywhere else.
 
 GLiNER 2 is one fixed version of one model, `fastino/gliner2-multi-v1`. tealeaves downloads only its settings, words and weights, and
 no code. Each time it loads the weights it checks that they are the ones it knows, and it loads them without a network.

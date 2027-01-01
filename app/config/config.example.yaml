@@ -68,7 +68,7 @@ anonymiser:
   # is sent.
   # name_model:
   #   enabled: true
-  #   kind: trained                 # trained (weights from `tealeaves names-train`) or gliner (off-the-shelf baseline)
+  #   kind: trained                 # trained (weights from `tealeaves names-train`), gliner2 (off-the-shelf) or gliner (the one before it)
   #   path: /models/names/v1        # where names-train writes the weights, once
   #   threshold: 0.5                # lower finds more names and replaces more ordinary words
   #   device: cpu                   # cpu leaves the GPU to the local language model; cuda to use the GPU

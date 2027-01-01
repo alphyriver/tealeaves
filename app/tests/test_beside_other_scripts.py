@@ -402,7 +402,8 @@ def test_a_name_that_is_a_word_goes_only_where_the_name_model_finds_it(conn):
             return [[(m.start(1), m.end(1), 0.9) for m in re.finditer(r"ask (\w+)", t)] for t in texts]
     a = _anon(conn, detector=ByTheSentence())
     for text, out in {"ask grace, by the grace of god": "ask [NAME], by the grace of god", "ask will if it will rain": "ask [NAME] if it will rain",
-                      "ask Mark's wife": "ask [NAME]'s wife", "ask the man": "ask the man", "ask can": "ask can",
+                      "ask Mark's wife": "ask [NAME]'s wife", "ask the man": "ask the man", "ask can": "ask can", "ask SKY": "ask [NAME]",
+                      "go ask Hope Town": "go ask [NAME] Town",
                       "the grace period": "the grace period"}.items():
         assert a.clean_text(text, False)[0] == out, text
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'known'").fetchone()[0] == 0
@@ -411,6 +412,23 @@ def test_a_name_that_is_a_word_goes_only_where_the_name_model_finds_it(conn):
     tok = a.person_token(_person(conn, "Grace Ottoline"))
     a._names = None
     assert a.clean_text("ask grace ottoline", False)[0] == f"ask {tok}"
+
+
+@needs_db
+def test_a_name_that_is_a_word_is_found_with_what_hangs_on_it(conn):
+    a = _anon(conn, detector=Finds("grace's", "(mark)", "joy,", "Sun", "hope"))
+    for text, out in {"grace's cat": "[NAME]'s cat", "he (mark) left": "he ([NAME]) left", "joy, come": "[NAME], come", "hopeless": "hopeless",
+                      "hope u": "[NAME] u"}.items():
+        assert a.clean_text(text, False)[0] == out, text
+    said = "[Day 3 Sun 18:00] Zorbina: hi Sun\n[2027-01-03 Sun 18:05] Zorbina: ok"
+    clean = a.pseudonymise({"transcript": said}, "mcp:check_next", sweep=False, caps=True, transcripts=frozenset({"transcript"})).payload["transcript"]
+    assert clean == "[Day 3 Sun 18:00] [NAME]: hi [NAME]\n[2027-01-03 Sun 18:05] [NAME]: ok"
+    assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'known'").fetchone()[0] == 0
+    a = _anon(conn, detector=Finds("Hope", "Ben", "Lim"))
+    for text, out in {"ask Hope\u200bwell now": "ask [NAME] now", "ask Ben\u200bjamin_2 now": "ask [NAME]_2 now"}.items():
+        assert a.clean_text(text, False, caps=True)[0] == out  # the whole word goes by its capital
+    town = "the bus to Lim Chu Kang"  # a town is one, with a name in it or not
+    assert re.fullmatch(r"the bus to Place_\d{3}", a.clean_text(town, False)[0])
 
 
 @needs_db
