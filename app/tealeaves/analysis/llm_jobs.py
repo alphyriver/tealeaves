@@ -274,10 +274,16 @@ class Ctx:
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
             outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
+            prompt = {"system": instructions, "user": user, **({"saved": saved} if saved else {})}
+            on = level.now(self.conn, "outside")
             try:
-                clean = self.anon.pseudonymise({"system": instructions, "user": user, **({"saved": saved} if saved else {})}, purpose=f"outside:{job_type}",
-                                               every_check=True, own={"system": _prompt_words()}, numbered=True,
-                                               transcripts=headed, own_decision="outside" if level.now(self.conn, "outside") >= level.OWN_DECISION else None)
+                if on >= level.AS_WRITTEN:
+                    clean = self.anon.as_written(prompt, purpose=f"outside:{job_type}", way="outside", own=frozenset({"system"}), transcripts=headed)
+                else:
+                    clean = self.anon.pseudonymise(prompt, purpose=f"outside:{job_type}", every_check=True, own={"system": _prompt_words()},
+                                                   numbered=True, transcripts=headed, own_decision="outside" if on >= level.OWN_DECISION else None)
+            except level.Changed as e:
+                raise outbound.GateShut(f"waits for a moment: {e}") from e
             except PresidioUnavailable as e:  # the gate is shut by now, and it isn't a failed try
                 raise outbound.GateShut(f"waits until the privacy checks pass: {e}") from e
             except PresidioFailed as e:  # this text alone: it fails as one the model can't answer does

@@ -25,6 +25,7 @@ from .. import words as vocab
 from ..llm import LLMError
 from . import gate, level
 from .anonymiser import Anonymiser, CleanPayload
+from .as_written import NAMED, AsWritten, replaced
 
 log = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ def check_gate(conn, c: cfg.Config) -> int:
     return st["level"]
 
 
-def _may_leave(conn, clean: CleanPayload, opened: int) -> int:
+def _may_leave(conn, clean: CleanPayload | AsWritten, opened: int) -> int:
     """level.fits for the outside model, as a wait: the text is made again, and then waits if the gate is shut on the level of now."""
     try:
         return level.fits(conn, clean, "outside", opened)
@@ -255,39 +256,44 @@ def release_gate_waits(conn, c: cfg.Config) -> int:
 FINDERS = ("presidio", "name_model", "llm_sweep")
 
 
-def caught(clean: CleanPayload) -> int:
+def caught(clean: CleanPayload | AsWritten) -> int:
     """How many different names and other details in a payload only the privacy checks found (#226)."""
     return len({r["token"] for r in clean.replacements if r.get("source") in FINDERS})
 
 
-def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, preview_shown, tokens=None,
+def _log(conn, destination: str, clean: CleanPayload | AsWritten, job_id, approved_by, preview_shown, tokens=None,
          token_id=None, holds=None, on: int | None = None) -> int:
     """on: the privacy level it left on. None for what has no text from your conversations."""
     return conn.execute(
         """INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, token_count, replacements,
                                      approved_by, preview_shown, what, size_bytes, token_id, caught, level)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (destination, clean.purpose, job_id, clean.hash(), tokens, len(clean.replacements), approved_by,
+        (destination, clean.purpose, job_id, clean.hash(), tokens, replaced(clean.replacements), approved_by,
          preview_shown, describe(clean.purpose, clean.payload, holds), len(clean.json().encode()), token_id,
          caught(clean), on),
     ).fetchone()[0]
 
 
-def _made_for_leaving(clean) -> bool:
-    """Whether a payload got the checks for text that leaves at all. level.fits says whether those are enough now."""
-    return clean.every_check or clean.left_on is not None
+def _made_for_leaving(clean, way: str) -> bool:
+    """Whether a payload got the checks for text that leaves at all, or was made to go as written by this way. level.fits says
+    whether that is enough now."""
+    return clean.way == way if isinstance(clean, AsWritten) else clean.every_check or clean.left_on is not None
 
 
-def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
+def _minted(clean) -> bool:
+    return isinstance(clean, CleanPayload | AsWritten) and clean._minted
+
+
+def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload | AsWritten,
                    messages: list[dict], schema: dict, person_ids: list[int], session_ids=(), optional: bool = False,
                    holds: dict[str, int] | None = None) -> dict:
     """Send a pseudonymised payload to the outside model, or hold it: while the privacy gate is shut (GateShut), or
     for your approval. session_ids names the conversations it was made from: if one of them is gone by now, nothing
     is held or sent (SourceGone). One you declined raises Declined; optional says on the held row that its job goes on
     without it, so that declining it doesn't end the job. holds says how much it holds, as counts alone: {"messages": 42}."""
-    if not isinstance(clean, CleanPayload) or not clean._minted:
-        raise NotAllowed("only a pseudonymised payload can be sent to the outside model")
-    if not _made_for_leaving(clean):
+    if not _minted(clean):
+        raise NotAllowed("only a payload that the anonymiser made can be sent to the outside model")
+    if not _made_for_leaving(clean, "outside"):
         raise NotAllowed("this payload didn't get every check that the measurement counts")
     opened = check_gate(conn, c)  # before any lock: it asks the names service
     _may_leave(conn, clean, opened)
@@ -363,8 +369,16 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         conn.commit()  # what the answers cost counts towards the month's budget, also when the job fails on them
         raise
     if key:
-        _keep_answer(conn, job_id, key, answer, person_ids, session_ids)
+        # One to a text as written has names where a stand-in would say who is in it, so Forget finds it by these people
+        _keep_answer(conn, job_id, key, answer, [*(person_ids or ()), *_named(conn, clean)], session_ids)
     return answer
+
+
+def _named(conn, clean) -> list[int]:
+    """The people whom the app knows in a payload that goes as written."""
+    tokens = [r["token"] for r in clean.replacements if r["source"] == NAMED]
+    return [r[0] for r in conn.execute("SELECT DISTINCT person_id FROM pseudonyms WHERE token = ANY(%s) AND person_id IS NOT NULL",
+                                       (tokens,)).fetchall()] if tokens else []
 
 
 def _kept_out(conn, person_ids) -> bool:
@@ -375,7 +389,7 @@ def _kept_out(conn, person_ids) -> bool:
         (list(person_ids),)).fetchall())
 
 
-def _answer_key(conn, c: cfg.Config, clean: CleanPayload, schema: dict) -> str:
+def _answer_key(conn, c: cfg.Config, clean: CleanPayload | AsWritten, schema: dict) -> str:
     """What an answer is kept under: any other text, form of answer or model behind the gateway's name is another request."""
     from .. import models
 
@@ -385,7 +399,7 @@ def _answer_key(conn, c: cfg.Config, clean: CleanPayload, schema: dict) -> str:
 
 
 def _keep_answer(conn, job_id: int, key: str, answer: dict, person_ids, session_ids) -> None:
-    """Keep an answer until its job ends (#477), as it came: with stand-ins. Not when what it was made from went while the
+    """Keep an answer until its job ends (#477), as it came. Not when what it was made from went while the
     model read it, nor when the job did."""
     if not _kept_out(conn, person_ids) and lock_sources(conn, session_ids):
         conn.execute("""INSERT INTO outside_answers (job_id, key, answer, person_ids, session_ids)
@@ -431,7 +445,7 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise NotAllowed("only a pseudonymised payload can be served over MCP")
-    if not _made_for_leaving(clean):
+    if not _made_for_leaving(clean, "apps"):
         raise NotAllowed("this item didn't get every check that the measurement counts")
     on = level.fits(conn, clean, "apps")
     row = conn.execute(
@@ -518,15 +532,17 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     return len(gone)
 
 
-def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None, text: bool = True, parts=(),
+def log_mcp(conn, clean: CleanPayload | AsWritten, tool: str, token_id: int | None = None, text: bool = True, parts=(),
             opened: int | None = None) -> int:
     """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id. text:
     whether it has words from your conversations in it, or written from them: False only for figures and dates, and for
     an answer whose parts with such words were made ready one by one, which are then the parts. opened: the level that the gate was open on. level.Changed when what was
     made ready may not leave on the level that holds now."""
-    if not isinstance(clean, CleanPayload) or not clean._minted:
-        raise NotAllowed("MCP results must be pseudonymised")
-    if text and not _made_for_leaving(clean):
+    if not _minted(clean):
+        raise NotAllowed("MCP results must come from the anonymiser")
+    if isinstance(clean, AsWritten) and not text:
+        raise NotAllowed("an answer with real names in it counts as one with text")
+    if text and not _made_for_leaving(clean, "apps"):
         raise NotAllowed("this answer didn't get every check that the measurement counts")
     return _log(conn, "mcp", clean, None, "mcp_token", False, len(clean.json()) // 4, token_id,
                 on=max((level.fits(conn, x, "apps", opened) for x in ([clean] if text else parts)), default=None))

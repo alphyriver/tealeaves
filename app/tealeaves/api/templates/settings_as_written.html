@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% from "_privacy_level.html" import prove %}{% block title %}Text as written for {{ to }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/settings/sharing#level">Sharing</a></p>{% endblock %}
+{% block body %}
+{% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">{{ on }} is on now.</p>
+<h2>As written</h2>
+<ul class="prose" data-key="changes">
+<li>Real names, numbers and messages go to {{ to }}, and no check reads them first.</li>
+<li>That includes what other people wrote to you.</li>
+<li>What has left can't be taken back.</li>
+<li>Names of people you forgot or keep out still become <mark class="tok">[NAME]</mark>.</li>
+{% if way == 'apps' %}<li>It holds for every app you connect. <a href="/settings/sharing#reviewer-checks">Checks by the reviewing model</a> keep the stand-ins.</li>{% endif %}
+</ul>
+<h2>An invented example</h2>
+<dl class="prose"><dt>In the chat</dt><dd>Mia: lunch at Café Lindenhof? ask joy if she's in</dd>
+<dt>What leaves</dt><dd>Mia: lunch at Café Lindenhof? ask joy if she's in</dd></dl>
+{{ prove(way, 'as_written', 'As written', on, password, confirmed) }}
+{% endblock %}

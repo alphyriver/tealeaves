@@ -66,12 +66,12 @@ def _log_rows(conn):
 def test_only_a_pseudonymised_payload_can_go(conn):
     model = Model()
     job = _job(conn)
-    with pytest.raises(PermissionError, match="pseudonymised"):
+    with pytest.raises(PermissionError, match="that the anonymiser made"):
         outbound.send_to_outside(conn, _cfg(), model, job, "t", {"messages": ["Ana"]}, MESSAGES, SCHEMA, [])
     forged = CleanPayload({"messages": ["Ana"]}, [], "t")  # made by hand, not by pseudonymise()
     with pytest.raises(PermissionError):
         _send(conn, _cfg(), model, job, forged)
-    with pytest.raises(PermissionError, match="MCP results must be pseudonymised"):
+    with pytest.raises(PermissionError, match="MCP results must come from the anonymiser"):
         outbound.log_mcp(conn, forged, "person_profile")
     assert model.calls == [] and _log_rows(conn) == []
 

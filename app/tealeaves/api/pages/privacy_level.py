@@ -23,8 +23,9 @@ FROM = {"requests": "/requests", "status": "/status", "settings": "/settings/sha
 SWITCHES = {"presidio": "Presidio, the name finder", "name_model": "the name model", "extra_check": "the extra check"}
 
 
-def _page(way: str) -> str:
-    return f"/settings/privacy-level/{way}"
+def _page(way: str, to: str = "") -> str:
+    """The page for a way out. to: the one that asks before this level."""
+    return f"/settings/privacy-level/{way}" + ("/as-written" if to == "as_written" else "")
 
 
 def _to(path: str, **said) -> RedirectResponse:
@@ -52,7 +53,7 @@ def see(request: Request, way: str):
         c = cfg.Config.load(conn)
         on = level.of(c, way)
         return render(request, "settings_privacy_level.html", sec=settings_page.BY_ID["sharing"], way=way, to=level.TITLES[way],
-                      on=level.NAMES[on], careful=on == level.CAREFUL, line=c.env.get(level.WAYS[way]),
+                      on=level.NAMES[on], careful=on == level.CAREFUL, as_written=on >= level.AS_WRITTEN, line=c.env.get(level.WAYS[way]),
                       off=[words for key, words in SWITCHES.items() if key not in gate.left_on(c, way)],
                       caught=_caught(conn, c) if on == level.CAREFUL else None,
                       # Presidio can have been off then too: a figure with another setting of it doesn't count
@@ -60,9 +61,23 @@ def see(request: Request, way: str):
                       confirmed=auth.confirmed(conn, me.get("session_id")))
 
 
+@router.get("/settings/privacy-level/{way}/as-written", response_class=HTMLResponse)
+def see_as_written(request: Request, way: str):
+    if way not in level.WAYS:
+        return _to("/settings/sharing")
+    me = request.state.account
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        on = level.of(c, way)
+        if on >= level.AS_WRITTEN or c.env.get(level.WAYS[way]):
+            return _to(_page(way))
+        return render(request, "settings_as_written.html", sec=settings_page.BY_ID["sharing"], way=way, to=level.TITLES[way],
+                      on=level.NAMES[on], password=me["provider"] == "builtin", confirmed=auth.confirmed(conn, me.get("session_id")))
+
+
 @router.get("/settings/privacy-level/{way}/sign-in")
-def sign_in_again(request: Request, way: str):
-    return signin.sign_in_again(request, _page(way) if way in level.WAYS else "/settings/sharing")
+def sign_in_again(request: Request, way: str, to: str = ""):
+    return signin.sign_in_again(request, _page(way, to) if way in level.WAYS else "/settings/sharing")
 
 
 def _is_them(request: Request, conn, password: str) -> str:
@@ -87,7 +102,7 @@ def raise_it(request: Request, way: str, to: str = Form(""), password: str = For
         if level.WAYS[way] in cfg.from_env().values:
             return _to(_page(way))  # which says what the line in .env does
         if wrong := _is_them(request, conn, password):
-            return _to(_page(way), error=wrong)
+            return _to(_page(way, to), error=wrong)
         level.choose(conn, way, to, request.state.account["id"])
     return _to("/settings/sharing", msg=f"{level.NAMES[level.LEVELS[to]]} is on for {level.TITLES[way]}.")
 

@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import check_jobs, config as cfg, db
 from ...mcp_server import tokens
+from ...privacy import level
 from .shared import _paged, render
 
 router = APIRouter()
@@ -139,7 +140,7 @@ def _apps(request: Request, created: dict | None = None, error: str | None = Non
     address, guessed = _mcp_address(request, c)
     response = render(request, "apps.html", tokens=rows, calls_total=total, calls_bad=bad,
                       last_call=_since_words(last.astimezone(tz), now).lower() if last else None,
-                      address=address, guessed=guessed, mcp_on=c.get("mcp.enabled", True),
+                      address=address, guessed=guessed, as_written=level.of(c, "apps") >= level.AS_WRITTEN, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
                       server_token_on=bool(c.get("mcp.server_token", True)), server_token_env=c.env.get("mcp.server_token"),
                       server_used=_since_words(server_used.astimezone(tz) if server_used else None, now),

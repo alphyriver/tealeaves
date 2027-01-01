@@ -48,7 +48,8 @@ from . import tokens
 log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
-the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence, not
+the owner is Self. Tokens are stable across conversations. An answer with names says whose tokens are in it, and tools
+still ask for the token. Ratings are model guesses from text with evidence, not
 measurements, and a confidence is the number the model gave itself, held lower where little backs the rating, not a
 measured chance of being right; compare a person with their own past rather than with others. With the check tools,
 check the local model's work: check_list, then check_next for tasks and check_submit for each answer, following
@@ -214,25 +215,36 @@ def _still_there(conn, read: Read) -> bool:
 
 
 def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None,
-             transcripts: frozenset[str] = frozenset(), asked: frozenset[str] = frozenset()) -> dict:
+             transcripts: frozenset[str] = frozenset(), asked: frozenset[str] = frozenset(),
+             stand_ins: bool = False) -> dict:
     """keep: fields of the app's own fixed text that go out unchanged, transcripts: those with a transcript, and asked: those with the
     client's own words (all three Anonymiser.pseudonymise). text: whether the
     answer has any words from your conversations, or written from them. It then gets every check that the measurement
     behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words. read: what it
     was made from, which an answer with text must say: your own model can take minutes over it, and by then the gate may
-    have shut or someone in it may have been forgotten."""
+    have shut or someone in it may have been forgotten. On the privacy level As written (level.py, #595) the answer goes with
+    the real names, and says whom each Person_017 in it stands for. stand_ins: for one that never does, as the label tasks."""
     if text and read is None:
         raise PermissionError("an answer with text must say what it was made from")
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        llm = _sweep_llm(c, conn, text)
+        as_written = not stand_ins and level.of(c, "apps") >= level.AS_WRITTEN
+        llm = None if as_written else _sweep_llm(c, conn, text)
         anon = Anonymiser(conn, c, llm=llm)
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
         payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
-            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts, asked=asked,
+            if as_written:
+                text, read = True, read or Read()  # with names in it, figures are no longer only figures
+                payload, people = _with_names(conn, anon, payload)
+                read.people |= people
+                clean = anon.as_written(payload, purpose=f"mcp:{tool}", way="apps", keep=keep, transcripts=transcripts, asked=asked)
+            else:
+                clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts, asked=asked,
                                       own_decision="apps" if level.of(c, "apps") >= level.OWN_DECISION else None)
+        except level.Changed as e:
+            raise Refused(f"{str(e)[0].upper()}{str(e)[1:]}. Ask again.") from None
         except (ExtraCheckNotRun, ForgottenUnknown) as e:  # so that the app and its calls on the Apps page say why (#464)
             raise Refused(str(e)) from None
         finally:
@@ -256,6 +268,17 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
     if state is not None:
         state.update(outbound_id=oid, size=size)
     return clean.payload
+
+
+def _with_names(conn, anon, payload: dict) -> tuple[dict, set[int]]:
+    """payload with the name of everyone whose stand-in is in it, as names: {"Person_017": "Ana Lim"}, and who they are. The
+    stand-ins stay what an app asks with. Nobody you keep out or forgot is among them."""
+    tokens = sorted(set(re.findall(r"\bPerson_\d{3,}\b", json.dumps(payload, ensure_ascii=False, default=str))))
+    people = {t: pid for t in tokens if (pid := anon.person_for_token(t)) is not None}
+    names = dict(conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND NOT excluded AND forgotten_at IS NULL",
+                              ([*people.values()],)).fetchall())
+    called = {t: names[pid] for t, pid in people.items() if names.get(pid)}
+    return ({**payload, "names": called} if called else payload), {people[t] for t in called}
 
 
 # The parts of an answer that a model wrote, which may call you Me
@@ -954,7 +977,7 @@ def check_list(kind: str = "") -> dict:
             batches = check_jobs.listing(conn, cfg.Config.load(conn), check_jobs.kind_for(kind))
         except check_jobs.TaskError as e:
             raise Refused(str(e)) from None
-    return _respond("check_list", {"batches": batches}, text=False)
+    return _respond("check_list", {"batches": batches}, text=False, stand_ins=True)
 
 
 @server.tool(description="Up to limit (1 to 5) tasks from the reviewing model's open checks; kind or batch (from check_list) "
@@ -978,7 +1001,7 @@ def check_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict
             llm.http.close()
     # Each task got every check on its own (check_jobs.next_tasks), and the notes are the app's words.
     return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"], made=made),
-                    transcripts=check_jobs.TRANSCRIPTS)
+                    transcripts=check_jobs.TRANSCRIPTS, stand_ins=True)
 
 
 @server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "
@@ -997,7 +1020,7 @@ def check_submit(task: str, answer: dict, model: str = "") -> dict:
     if refused is not None:
         raise Refused(refused)
     # It is saved by now, so this answer has no words that a check could refuse: "saved" is the task's own id.
-    return _respond("check_submit", out, keep=frozenset({"saved"}), text=False)
+    return _respond("check_submit", out, keep=frozenset({"saved"}), text=False, stand_ins=True)
 
 
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)

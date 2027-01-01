@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ... import config as cfg, db, eligible, jobs, models
 from ...privacy import gate, level, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
+from ...privacy.as_written import replaced
 from .. import overview
 from .shared import _int_or_none, _paged, _rows_of, render, RowsOf
 
@@ -72,7 +73,7 @@ def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) 
         out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
-                    "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
+                    "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": replaced(reps), "as_written": (on or 1) >= level.AS_WRITTEN, "body": body,
                     "texts": _texts(body)})
     return out
 
@@ -271,7 +272,8 @@ def _held_back(all_checks: dict, st: dict) -> str:
     apps = "conversations and summaries don't go to the reviewing model or a connected app"
     shut = [words for way, words in (("outside", outside), ("apps", apps)) if not st[way]["open"]]
     return (f" Not every check passes yet, so {', and '.join(shut)}." if shut else
-            f" Not every check passes, and on {level.NAMES[level.OWN_DECISION]} text leaves all the same.")
+            f" Not every check passes, and on {' and '.join(level.NAMES[x] for x in sorted({s['level'] for s in st.values()}))} text leaves "
+            "all the same.")
 
 
 @router.get("/requests", response_class=HTMLResponse)

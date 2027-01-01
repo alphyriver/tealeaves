@@ -45,8 +45,8 @@ before anything goes, tealeaves looks again whether someone in it was forgotten 
 
 ### My own decision
 
-Settings, Sharing has a second privacy level, one for the outside model and one for all connected apps together. On **My own
-decision**:
+Settings, Sharing has three privacy levels, and a choice for the outside model and another for all connected apps together. On
+**My own decision**:
 
 - Names and numbers still become stand-ins, by the same checks.
 - Text also goes while too few names were caught on your chats, while that figure is old, or while there is none.
@@ -54,7 +54,21 @@ decision**:
 - What holds on every level stays: nobody you forgot or kept out is sent, the first request of each kind asks, and the monthly budget
     and the list of what was sent go on.
 
-A missed name that has left can't be taken back, so raising a level asks for your password. With single sign-on you sign in there
+### As written
+
+On this level nothing is replaced and nothing is checked. Real names, numbers and messages go to the outside model or to your
+connected apps, and that includes what other people wrote to you. Raise it only for a provider you would hand the chats themselves.
+
+- **People you forgot or keep out** still aren't sent, and their names in other people's messages become `[NAME]`. So such a gap can
+    say that somebody was left out.
+- **The first request of each kind** still asks, and shows the text with its names.
+- **Connected apps** still ask with stand-ins such as `Person_017`, and each answer says whose they are.
+- **The reviewing model's label tasks** keep the stand-ins and their checks.
+- **Forget and delete** say that text left as written, as they can't take it back.
+
+### Raising a level, and going back
+
+What has left can't be taken back, so raising a level asks for your password. With single sign-on you sign in there
 again, which counts for 10 minutes from then. A provider that doesn't say when you signed in can't be used for it: take the built-in
 admin, or the line below. While a level is raised, Settings, Requests and Status say so at the top, with a button back to
 Careful. That holds from the next request on, also for a job that is running. A text that was made ready before is made again.

@@ -46,6 +46,7 @@ from ..db import NO_NAME
 from ..llm import PlaceUnsaid
 from . import names as name_model
 from . import own_names
+from .as_written import NAMED, AsWritten
 
 log = logging.getLogger(__name__)
 
@@ -1355,6 +1356,37 @@ def unlinked_titles(conn) -> list[tuple[int, str]]:
                              AND deleted_at IS NULL AND title IS NOT NULL ORDER BY id""").fetchall()
 
 
+def _without_headers(v, headed: frozenset[str], keep: frozenset[str]):
+    """v with no line that looks like a transcript's header, but under the keys of headed, where the app made it (#638)."""
+    if isinstance(v, str):
+        return no_headers(v)
+    if isinstance(v, dict):
+        return {k: x if k in keep or (k in headed and isinstance(x, str)) else _without_headers(x, headed, keep) for k, x in v.items()}
+    return [_without_headers(x, headed, keep) for x in v] if isinstance(v, (list, tuple)) else v
+
+
+def _strings(v, keep: frozenset[str]):
+    """Every text in v, at any depth, but those under the keys of keep."""
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            if k not in keep:
+                yield from _strings(x, keep)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            yield from _strings(x, keep)
+
+
+def _map_strings(v, change, keep: frozenset[str]):
+    """v with change() of every text that _strings gives."""
+    if isinstance(v, str):
+        return change(v)
+    if isinstance(v, dict):
+        return {k: x if k in keep else _map_strings(x, change, keep) for k, x in v.items()}
+    return [_map_strings(x, change, keep) for x in v] if isinstance(v, (list, tuple)) else v
+
+
 class Anonymiser:
     def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None, name_detector=_FROM_CONFIG,
                  saves: bool = True):
@@ -2413,25 +2445,10 @@ class Anonymiser:
                                     else "anonymiser.llm_sweep"))
         reps: list[Replacement] = []
 
-        def without_headers(v):
-            if isinstance(v, str):
-                return no_headers(v)
-            if isinstance(v, dict):
-                return {k: x if k in keep or (k in transcripts and isinstance(x, str)) else without_headers(x) for k, x in v.items()}
-            return [without_headers(x) for x in v] if isinstance(v, (list, tuple)) else v
-
-        payload = without_headers(payload)
+        payload = _without_headers(payload, keep | transcripts, keep)
 
         def strings(v):
-            if isinstance(v, str):
-                yield v
-            elif isinstance(v, dict):
-                for k, x in v.items():
-                    if k not in keep:
-                        yield from strings(x)
-            elif isinstance(v, (list, tuple)):
-                for x in v:
-                    yield from strings(x)
+            return _strings(v, keep)
 
         def walk(v):
             if isinstance(v, str):
@@ -2478,6 +2495,50 @@ class Anonymiser:
             raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check, left_on=wanted,
                             names=words, _minted=True)
+
+    def as_written(self, payload, purpose: str, way: str, keep: frozenset[str] = frozenset(), own: frozenset[str] = frozenset(),
+                   transcripts: frozenset[str] = frozenset(), asked: frozenset[str] = frozenset()) -> AsWritten:
+        """payload for this way out (level.WAYS) with the real names in it, which only the privacy level As written lets go
+        (level.py, #595): level.Changed when it isn't on. The names of people you forgot or keep out become [NAME] all the same,
+        and a name of someone you forgot that can't be looked for stops it (ForgottenUnknown). own: dict keys whose values are the
+        app's own text. keep, transcripts and asked as in pseudonymise."""
+        from . import level
+
+        if level.now(self.conn, way) < level.AS_WRITTEN:
+            raise level.Changed("the privacy level was changed while this was made ready")
+        payload = _without_headers(payload, keep | transcripts, keep)
+        fixed = keep | own
+        self._known_names()
+        if self.gone is not None and self.gone.waiting:
+            raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
+        kept_out, reps, known = self._kept_out_tokens(), [], set()
+        # As in pseudonymise: in their own words, a name that goes missing would say who was forgotten
+        as_asked = {payload[k] for k in asked} - set(_strings({k: v for k, v in payload.items() if k not in asked}, fixed)) if asked else set()
+
+        def text(t: str) -> str:
+            t, apart = composed(t), ApartView(t) if has_loose_accents(t) else None
+            spans, others = [], []
+            for s, e, kind, tok, src in self._known_spans(t, apart, gone=t not in as_asked):
+                if src == GONE or (tok in kept_out and t not in as_asked):
+                    spans.append((s, e, "name", "[NAME]", GONE))
+                elif src == "known" and _STAND_IN.match(tok):
+                    known.add(tok)
+                    others.append((s, e))
+            # A part of their name in the longer name of someone else is that one's. Alone it can be either's, and goes
+            spans = [x for x in spans if not any(s <= x[0] and x[1] <= e and (s, e) != x[:2] for s, e in others)]
+            out, found = self._apply(t, spans)
+            reps.extend(found)
+            return out
+
+        cleaned = _map_strings(payload, text, fixed)
+        return AsWritten(cleaned, [*(r.as_dict() for r in reps), *({"kind": "person", "token": tok, "source": NAMED} for tok in sorted(known))],
+                         purpose, way, _minted=True)
+
+    def _kept_out_tokens(self) -> set[str]:
+        """The stand-ins of everyone you keep out or forgot, and of a chat you keep out whose person nobody added (#583)."""
+        people = [r[0] for r in self.conn.execute("SELECT id FROM persons WHERE excluded OR forgotten_at IS NOT NULL").fetchall()]
+        return {*self._person_tokens(people).values(), *(self.token_for("person", f"{CHAT_TITLE}{chat}", "known")
+                                                         for chat, _title in unlinked_titles(self.conn))} - {SELF_TOKEN}
 
     def _why_not_swept(self, always: bool, of_text: bool = False) -> str:
         """always: the text may not go without the extra check, so switching it off wouldn't help. of_text: it is asked for only as

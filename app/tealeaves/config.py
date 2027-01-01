@@ -103,7 +103,7 @@ DEFAULTS: dict[str, Any] = {
         },
         # enabled: whether any job may use the outside model. None (unset) means "yes if any route is outside",
         # so a config.yaml written before this key keeps working; the settings page stores true or false.
-        # privacy_level: careful or own_decision (privacy/level.py, #595), and mcp.privacy_level for connected apps.
+        # privacy_level: careful, own_decision or as_written (privacy/level.py, #595), and mcp.privacy_level for connected apps.
         "outside": {"enabled": None, "privacy_level": "careful", "require_preview": "per_job_type",
                     "monthly_token_budget": 2_000_000},
     },
@@ -908,7 +908,7 @@ KEEPS_OUT = {
 SWITCH = (True, False)
 BUDGET = range(10 ** 18)  # 0 is no limit
 LIMIT, OLD_LIMIT = "analysis.outside.monthly_token_budget", "analysis.claude.monthly_token_budget"
-PRIVACY_LEVELS = ("careful", "own_decision")
+PRIVACY_LEVELS = ("careful", "own_decision", "as_written")
 CAREFUL = {
     "analysis.outside.enabled": (SWITCH, False),
     "analysis.outside.privacy_level": (PRIVACY_LEVELS, "careful"),
