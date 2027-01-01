@@ -60,7 +60,9 @@ class Reading:
         self.conn, self.platform, self.found = conn, platform, 0
 
     def read(self, chat) -> None:
-        """One chat of an export (importers.common.ParsedChat). In a transaction of its own."""
+        """One chat of an export (importers.common.ParsedChat). In a transaction of its own. Another account of yours numbers its
+        messages on its own, so a chat that is noted as that one's isn't looked at, but for a large group, which has one number for
+        everyone."""
         conn = self.conn
         base = chat_accounts.telegram_id(chat.platform_chat_id)
         chat_store.hold_people(conn)
@@ -68,8 +70,10 @@ class Reading:
         me = db.me_person_id(conn)
         rows = conn.execute(
             f"""SELECT ch.id FROM chats ch WHERE ch.platform = %(p)s AND split_part(ch.platform_chat_id, '@', 1) = %(c)s AND ch.deleted_at IS NULL
+                  AND (ch.account IS NULL OR %(a)s::text IS NULL OR ch.shared_numbers
+                       OR ch.account IN (SELECT id FROM handles WHERE platform = %(p)s AND platform_user_id = %(a)s))
                   AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND {_OLD}) ORDER BY ch.id""",
-            {"p": self.platform, "c": base, "me": me}).fetchall()
+            {"p": self.platform, "c": base, "me": me, "a": chat.account}).fetchall()
         # Those that are you, or that you said aren't you, as their older messages can still be here as yours
         handles = dict(conn.execute(
             """SELECT platform_user_id, id FROM handles WHERE platform = %s AND platform_user_id = ANY(%s) AND (person_id = %s OR yours = 'no')""",

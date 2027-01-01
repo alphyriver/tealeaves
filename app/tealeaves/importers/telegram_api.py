@@ -103,11 +103,21 @@ async def interactive_login(out_dir: Path | None = None) -> None:
     from telethon.sessions import StringSession
 
     from .. import db
+    from ..privacy import own_names
     from ..telegram_account import DbStore, encrypt, mask_phone
 
     api_id = int(cfg.read_secret("telegram_api_id"))
     api_hash = cfg.read_secret("telegram_api_hash")
-    async with TelegramClient(StringSession(), api_id, api_hash) as client:
+    client = TelegramClient(StringSession(), api_id, api_hash)
+
+    def connected(conn) -> tuple:
+        account = DbStore(conn).load()
+        return account["user_id"], account["display_name"], account["username"]
+
+    with db.connect() as conn:
+        DbStore(conn).keep_name()
+        before = connected(conn)
+    async with client:
         await client.start()  # prompts for phone, code and 2FA password in your terminal
         me = await client.get_me()
         session = client.session.save()
@@ -115,6 +125,8 @@ async def interactive_login(out_dir: Path | None = None) -> None:
             path = save_session(session, out_dir)
             print(f"Encrypted session written to {path}.")
         with db.tx() as conn:
+            if connected(conn) != before:  # another account, or a new name, came from the page meanwhile
+                own_names.keep_connected(conn)
             DbStore(conn).save(session_enc=encrypt(session), user_id=me.id,
                                display_name=" ".join(x for x in (me.first_name, me.last_name) if x) or None,
                                username=me.username, phone_hint=mask_phone(me.phone or ""),

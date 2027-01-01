@@ -596,8 +596,8 @@ def _import(a, chat_ids, edits=True, account=None, later=0, again=False, **who):
     iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
     a.conn.commit()
     stats = common.write_chats(a.conn, "telegram", "desktop_json", parsed, who.pop("me", None), iid, c, **who)
+    common.finish_import(a.conn, iid, stats, "done")  # in this order, as every import has it
     common.queue_post_import(a.conn, iid, stats)
-    common.finish_import(a.conn, iid, stats, "done")
 
 
 def _all_chats(a):
@@ -882,6 +882,7 @@ AT_ONCE = {
     "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
     "delete": lambda a: chats.delete(a.conn, a.group), "keep people out": lambda a: people_actions.act(a.conn, "exclude", [a.ben, a.ada]), "include": lambda a: people_actions.act(a.conn, "include", [a.ada, a.ben]),
+    "track": lambda a: people_actions.act(a.conn, "track", [a.ben, a.ada]),
     "keep chats out": _picked("out"), "let chats in": _picked("in"), "merge": _merge, "yes": _yes, "no": _no, "not me": _not_me,
     "ids under a key": _under_a_key,
     "exports read again": lambda a: _import(a, _all_chats(a)[::-1], account=f"user{a.me}", again=True)}
@@ -941,6 +942,39 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
     for (chat,) in conn.execute("SELECT id FROM chats ORDER BY id").fetchall():
         build_sessions(conn, chat, 3)
     as_from_nothing(conn)
+
+
+@needs_db
+@pytest.mark.parametrize("does", ["exclude", "include", "track"])
+def test_what_is_done_to_a_person_doesnt_wait_for_an_import_that_ends(archive, conn, does):
+    """The import brought edits, someone new who is called Ada too, and a group that is too large to count now. It ends with that
+    name in its report and takes the index of words last, which Keep out and Include have by the time they wait for a row (#709)."""
+    a = archive
+    if does == "include":
+        conn.execute("UPDATE persons SET excluded = true WHERE id = ANY(%s)", ([a.ada, a.ben],))
+        conn.commit()
+    complete(conn)
+    iid, c = common.start_import(conn, "telegram", "desktop_json", None, None), cfg.Config.load(conn)
+    ada = conn.execute("SELECT display_name FROM persons WHERE id = %s", (a.ada,)).fetchone()[0]
+
+    def group(number, members, *said):
+        return common.ParsedChat(platform_chat_id=number, kind="group", title="Book club", counterpart_platform_id=None, member_count=members, member_count_source="api",
+                                 messages=[common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=ada, sent_at=START, body=body,
+                                                                edited_at=body == "edited" and START or None) for i, who, body in said])
+    common.write_chats(conn, "telegram", "desktop_json", [group("777", 3, ("1", f"user{a.ada}", "hello")), group("778", 3, ("1", f"user{a.ada}", "hello"))], "user999998", iid, c)
+    stats = common.write_chats(conn, "telegram", "desktop_json", [
+        group("777", 5000), group("778", 4, ("1", f"user{a.ada}", "edited"), ("2", "user999997", "hi"))], "user999998", iid, c)
+    assert stats.recounted and stats.messages_updated == 1 and len(stats.new_people) == 1
+
+    common.finish_import(conn, iid, stats, "done")
+    ends = _in_thread(lambda own: people_actions.act(own, does, [a.ada, a.ben]))
+    ends[0].join(3)
+    assert not ends[0].is_alive(), "it waits for the import"
+    common.queue_post_import(conn, iid, stats)
+    conn.commit()
+    assert _ended(*ends)["changed"] == sorted([a.ada, a.ben])
+    assert len(conn.execute("SELECT report->'same_name'->0 FROM imports WHERE id = %s", (iid,)).fetchone()[0]) == 2
+    nothing_that_may_not(conn)
 
 
 # ---------------------------------------------------------------- the job itself

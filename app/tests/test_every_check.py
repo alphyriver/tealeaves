@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 from test_check_jobs import _archive, _as, _caller, keys  # noqa: E402, F401 - fixtures
 from test_check_jobs import _cfg as _checks_cfg  # noqa: E402
-from test_cov_mcp_server import _call, _finding, _token, archive, secrets  # noqa: E402, F401 - fixtures
+from test_cov_mcp_server import _call, _finding, _prepared, _token, archive, secrets  # noqa: E402, F401 - fixtures
 
 from tealeaves import config as cfg, embedding  # noqa: E402
 from tealeaves.privacy import anonymiser as an  # noqa: E402
@@ -131,7 +131,7 @@ def test_the_answers_to_connected_apps(conn, everywhere, also_figures):
     from tealeaves.mcp_server import server
     conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.llm_sweep_mcp', %s, 'ui')",
                  (json.dumps(also_figures),))
-    conn.commit()
+    _prepared(conn)
     for tool, args in ((server.person_profile, (everywhere,)), (server.self_profile, ()), (server.open_loops, ()),
                        (server.summaries, ()), (server.topics, ()), (server.life_events, ()), (server.search, ("tea",))):
         out = tool(*args)
@@ -383,6 +383,8 @@ def test_what_changed_while_your_own_model_read_stops_the_answer(conn, archive, 
         "gate": lambda c: monkeypatch.setattr(gate, "status", lambda conn, c: {"open": False, "checks": [
             {"key": "extra_check", "ok": False, "state": "down"}]})}
     args = {"person_profile": (everywhere,), "search": ("tea",)}.get(tool, ())
+    if tool == "search":
+        _prepared(conn)
     before = _logged(conn)
     getattr(server, tool)(*args)   # it does answer
     assert _logged(conn) == before + 1

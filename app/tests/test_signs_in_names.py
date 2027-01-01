@@ -1,6 +1,8 @@
 """Between the words of a name any signs are read as any others, on every way out, and what comes with that (#651, #652).
 Made-up names only, each known to one check alone. Needs DATABASE_URL (see conftest.py)."""
+import itertools
 import os
+import random
 import re
 import sys
 import time
@@ -19,6 +21,7 @@ from tealeaves import config as cfg  # noqa: E402
 from tealeaves.analysis.llm_jobs import _norm  # noqa: E402
 from tealeaves.check_jobs import name_left  # noqa: E402
 from tealeaves.privacy import anonymiser as an  # noqa: E402
+from tealeaves.privacy import own_names  # noqa: E402
 
 SIGNS = ["-", " ", "_", "--", "__", " - ", "_ ", "  "]
 EVERY_SIGN = [sign for first, others in an._SIGNS.items() for sign in first + others]
@@ -97,6 +100,32 @@ def test_a_surname_beside_a_longer_number_than_its_own(conn, nobody, name, text,
     a = nobody()
     assert a.known_left(text) and a.clean_text(text, False)[0] == out.format(tok)
     assert not a.known_left(out.format(tok)) and an.composed(text).count("\n") == out.count("\n")
+
+
+@pytest.mark.parametrize("name,text,out", [
+    ("Jo-2", "jo 20", "[NAME] 20"), ("Jo-2", "ask jo-20, Jo 204", "ask [NAME]-20, [NAME] 204"), ("Jo \u2013 2", "jo_20", "[NAME]_20"), ("Tan-2", "TAN\n24", "[NAME]\n24"),
+    ("2-Jo", "12 jo", "12 [NAME]"), ("Quorl-2", "quorl 20", "[NAME] 20"), ("Mira-Jo-2", "mira jo 20", "[NAME] 20"), ("Vexmar Jo-2", "jo-20", "[NAME]-20"),
+    ("Нель-2", "нель 20", "[NAME] 20"), ("Jo--2", "jo 20", "[NAME] 20"),
+    ("Jo \u2013- 2", "jo-20", "[NAME]-20"), ("2--Jo", "12 jo", "12 [NAME]"), ("राजे-2", "राजे 20", "[NAME] 20"), ("राजू-2", "राजू-20", "[NAME]-20"), ("Jo-2", "jo 2, jo-2, jo 20", "{0}, {0}, [NAME] 20"),
+])
+def test_a_longer_number_than_the_one_after_a_dash_in_a_name(conn, nobody, name, text, out):
+    tok = nobody().person_token(_person(conn, name))
+    a = nobody()
+    assert a.known_left(text) and a.clean_text(text, False)[0] == out.format(tok)
+    assert not a.known_left(out.format(tok))
+
+
+def test_a_longer_number_than_the_one_after_a_dash_in_your_own_name(conn, nobody):
+    own_names.keep(conn, 11, "Jo-2")
+    assert nobody().clean_text("jo-2, jo 20 and jo-20", False)[0] == "Self, [NAME] 20 and [NAME]-20"
+
+
+@pytest.mark.parametrize("name", ["Team-2", "Rose-2", "In-2", "Ok-2", "Mr-2", "K-2", "2-May", "Jo-2", "Covid-19", "Pick-Up-2"])
+@pytest.mark.parametrize("text", ["team 20", "rose-20", "in 20 minutes", "ok 20", "mr 20", "k-20", "12 may", "jo, jo 3, jo 12, banjo 20, 20 jo", "covid", "pick-up 20", "@jo_20"])
+def test_other_words_and_numbers_stay_beside_a_name_with_a_dash_and_a_number(conn, nobody, name, text):
+    _person(conn, name)
+    a = nobody()
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
 
 
 @pytest.mark.parametrize("name", ["Will 2", "An 2", "May 2", "Tan 2", "2 Rose", "Chan Quorlen"])
@@ -825,6 +854,99 @@ def test_many_names_in_a_text_take_no_longer(conn, keys, monkeypatch, gate_open,
     start = time.perf_counter()
     cleaned = a.clean_text(text * 6000, False)[0]
     assert time.perf_counter() - start < 10 and cleaned != text * 6000  # half a second or less, but for CI
+
+
+@pytest.mark.parametrize("text", ["Yishun Vorpexa ", "Moon. ", "Moon ", "S3 (Moon: ", "Person_001 Vorpexa ", "Vor\u200bpex ", "Zorbina Vorpex ", "Vorpe\u0301x "])
+def test_many_capitalised_words_in_a_text_take_no_longer(conn, keys, monkeypatch, gate_open, text):  # noqa: F811
+    a = _anon(conn, monkeypatch, presidio=(), model=("Zorbina",), sweep=())
+    a.loc = an.locale(("sg",))
+    start = time.perf_counter()
+    a.clean_text(text * 9000, False, caps=True)
+    assert time.perf_counter() - start < 15  # a second or so, but for CI
+
+
+SAME_START = " ".join("A" + "a" * n for n in range(2, 87))
+
+
+@pytest.mark.parametrize("payload", [SAME_START + " " + "a" * 200_000, [SAME_START, *["b" + "a" * (3_900 + n) for n in range(50)]]])
+def test_many_words_that_start_the_same_take_no_longer(nobody, payload):
+    a = nobody()
+    start = time.perf_counter()
+    assert "a" * 3_000 in str(a.pseudonymise(payload, "mcp:test", every_check=True).payload)
+    assert time.perf_counter() - start < 6  # half a second or less, but for CI
+
+
+@pytest.mark.parametrize("words,text", [
+    (["a" * n for n in range(3, 440)], "b" + "a" * 100_000), (["a" * n for n in range(3, 440)], "aaa aaab " * 11_000),
+    (["ก" * n + "ข" for n in range(2, 440)], "ก" * 100_000), (["ก" * n + "a" for n in range(2, 440)], "ก" * 100_000)])
+def test_words_that_start_the_same_are_found_again_as_fast(words, text):
+    start = time.perf_counter()
+    assert len(an.WordsAgain(words).find(text)) == text.count("aaa ")
+    assert time.perf_counter() - start < 5  # half a second or less, but for CI
+
+
+def test_many_different_words_take_no_longer():
+    letters = "bcdfghklmnprstvw"
+    words = ["vor" + "".join(x) for x in itertools.product(letters, repeat=4)]
+    start = time.perf_counter()
+    assert len(an.WordsAgain(words).find(" ".join(words))) == len(words) == 65_536
+    assert time.perf_counter() - start < 10
+
+
+# ---------- what makes it fast finds the same ----------
+
+def test_words_are_found_again_as_the_pattern_finds_them():
+    rnd = random.Random(7)
+    letters, unspaced, others = "abAéÉяЯюİiıIſsSßẞKkσςΣµμﬁªιΙᾳȺⱥ\u0345", "和กคุ민가さー", "_3 @#/-\u0301.\u200b'"
+    found = longer = 0
+    for _ in range(150):
+        words = {"".join(rnd.choices(kind, k=rnd.randint(3, 5))).lower() for kind in rnd.choices((letters, letters, unspaced), k=rnd.randint(1, 5))}
+        words = {w for x in words for w in re.findall(f"(?:{an._LETTER}|\u0345)+|[{an._UNSPACED}]+", x) if len(w) > 2}
+        if rnd.random() < 0.3:
+            words = {*map(nfd, words)}
+        words = sorted(words)
+        pattern = re.compile(an.whole_words(words, not_after="@#/", digits=False), re.IGNORECASE)
+        again = an.WordsAgain(words)
+        for _ in range(40):
+            text = "".join(rnd.choice([str, str.upper, str.title])(rnd.choice([*words, *letters, *unspaced, *others])) + rnd.choice(["", *others])
+                           for _ in range(6))
+            got, want = again.find(text), [m.span() for m in pattern.finditer(text)]
+            if got != want:  # only where the pattern takes a shorter word
+                assert {i for s, e in want for i in range(s, e)} < {i for s, e in got for i in range(s, e)}, (words, text)
+                longer += 1
+            found += len(got)
+    assert found > 1000 and longer < 10
+
+
+def test_the_longest_word_is_found_where_their_first_letters_are_of_two_kinds():
+    assert an.WordsAgain(["\u03b9\u0399\u03b9a", "\u0345\u0345\u03b9a\u0345\u0345"]).find("\u0345\u0345\u03b9a\u0345\u0345_") == [(0, 6)]
+
+
+def test_a_word_is_found_again_beside_a_sign_that_stands_for_its_first_letter(nobody):
+    assert nobody().clean_text("\u0399vorpex ok\u0345vorpex", False, caps=True)[0] == "[NAME] ok[NAME]"
+
+
+def test_places_are_told_as_by_looking_at_each():
+    rnd = random.Random(7)
+    for _ in range(1500):
+        spans = [(s, s + rnd.randint(1, 5)) for s in rnd.choices(range(9), k=rnd.randint(0, 5))]
+        places = an.Places(spans)
+        for s, e in itertools.combinations(range(14), 2):
+            over = [x for x in spans if s < x[1] and e > x[0]]
+            around = [x for x in over if x[0] <= s and e <= x[1]]
+            assert places.over(s, e) == bool(over) and places.around(s, e) == bool(around)
+            assert places.another_over(s, e) == any(x != (s, e) for x in over)
+            assert (s, e) not in spans or places.another_around(s, e) == any(x != (s, e) for x in around)
+            assert places.part_of(s, e) == any(x not in around for x in over)
+            assert places.within(s, e) == sorted({x for x in over if s <= x[0] and x[1] <= e})
+
+
+@pytest.mark.parametrize("text,first", [
+    ("^Moon", True), ("ok. ^Moon", True), ("ok ^Moon", False), ("Dr. ^Moon", False), ("ok\n- ^Moon", True), ("S3 (with Self): ^Moon", True), ("S3 ^Moon", True),
+    ("S3 ok ^Moon", False), ("S3 (with ^Moon", False), ("ok S3 ^Moon", False), ("[Day 3 Sun 18:00] KIPP: ^Moon", True), ("[Day 3 Sun 18:00] KIPP: ok: ^Moon", False),
+    ("ok\n[Day 3 Sun 18:00] KIPP: ^Moon\nok", True), ("ok: ^Moon", False), ("ok_ ^Moon", False)])
+def test_what_is_first_in_a_sentence(text, first):
+    assert an.starts_sentence(text.replace("^", ""), text.index("^")) is first
 
 
 # ---------- a name that nobody knows, with a sign in it that doesn't show ----------

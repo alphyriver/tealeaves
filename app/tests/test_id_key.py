@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
@@ -20,6 +22,7 @@ from tealeaves.privacy import forget, id_key
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
+LONGER = (*GROUP[:3], [*GROUP[3], (ANA, "Ana Vell"), (BEN, "Ben Orlo")])   # the group, exported later
 KEYED = re.compile(r"forgotten:[0-9a-f]{12}:[0-9a-f]{64}")
 
 
@@ -112,6 +115,15 @@ def test_what_an_earlier_version_left_is_put_under_the_key(conn, tmp_path, keys,
     assert _everywhere(conn) == now
     _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
     _nobody_is_back(conn)
+
+
+def test_a_runs_fingerprint_is_that_of_its_settings_after_forget(conn, tmp_path, keys):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    conf = {"filters": {"exclude": {"chats": [str(ANA), "77"]}}}
+    conn.execute("INSERT INTO analysis_runs (kind, code_version, config_hash, config) VALUES ('rollups', 'x', %s, %s)", (runs.config_hash(conf), json.dumps(conf)))
+    _forget(conn)
+    stored, now = conn.execute("SELECT config_hash, config FROM analysis_runs").fetchone()
+    assert KEYED.search(json.dumps(now)) and stored == runs.config_hash(now) != runs.config_hash(conf)
 
 
 @pytest.mark.parametrize("stops_at", ["chats", "settings", "analysis_runs", "imports"])
@@ -343,6 +355,28 @@ def test_an_older_version_can_add_nothing_once_an_id_is_under_the_key(conn, tmp_
         older.execute(TABLES[table])
     conn.execute(TABLES[table])
     conn.rollback()
+
+
+def test_an_update_waits_for_the_chat_that_an_import_is_storing(conn, tmp_path, keys):
+    """The import that still runs has the chat's row and adds a person's id after it. The migration locks those tables the other way round."""
+    for table in TABLES:
+        conn.execute(f"DROP TRIGGER {table}_forgotten_ids ON {table}")
+    conn.execute("DROP FUNCTION forgotten_ids_are_known")
+    conn.execute("DELETE FROM schema_migrations WHERE name LIKE '071%'")
+    ana = conn.execute("INSERT INTO persons (display_name) VALUES ('Ana Vell') RETURNING id").fetchone()[0]
+    conn.commit()
+    chat_store.hold_people(conn)
+    conn.execute("INSERT INTO chats (platform, platform_chat_id, kind) VALUES ('telegram', '900', 'group')")
+    with ThreadPoolExecutor(1) as pool:
+        update = pool.submit(db.migrate)
+        with db.connect(autocommit=True) as look:
+            for _ in range(100):
+                if look.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+                    break
+                time.sleep(0.05)
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'user900')", (ana,))
+        conn.commit()
+        assert update.result(30) == ["071_forgotten_ids_key.sql"]
 
 
 @pytest.mark.parametrize("how", ["address", "environment"])
@@ -884,6 +918,38 @@ def test_who_came_back_can_be_forgotten_again_with_the_earlier_key(conn, tmp_pat
     _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
     _nobody_is_back(conn, times=2)
     assert _one(conn, "SELECT count(*) FROM handles WHERE platform_user_id LIKE 'forgotten:%%'") == 1
+
+
+def test_who_came_back_gets_no_new_messages_once_the_earlier_key_is_back(conn, tmp_path, keys, monkeypatch, capsys):
+    """Their group messages too: what the docs say of people you forgot holds again. Everyone else's are added."""
+    right = keys()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    keys()
+    _gone(monkeypatch, capsys, "the key is gone")
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    keys(right)
+    db.migrate()
+
+    def by(name):
+        return _one(conn, "SELECT count(*) FROM messages m JOIN persons p ON p.id = m.sender_person_id WHERE p.display_name = %s", name)
+    ana, ben = by("Ana Vell"), by("Ben Orlo")
+    assert ana and ben
+    _import(conn, _export(tmp_path, ONE_TO_ONE, LONGER))
+    assert by("Ana Vell") == ana and by("Ben Orlo") == ben + 1
+
+
+@pytest.mark.parametrize("why, says", [(id_key.NO_KEY, "take the new one"), (id_key.OTHER_KEY, "restart importer")])
+def test_the_command_says_what_the_importer_waits_for(conn, tmp_path, keys, monkeypatch, capsys, why, says):
+    """With an older compose file the importer has no key, and this command does."""
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    right = (keys.folder / "pseudonym.key").read_text()
+    keys(None if why == id_key.NO_KEY else "")
+    assert id_key.note_paused(conn).why == why
+    conn.commit()
+    keys(right)
+    assert says in _gone(monkeypatch, capsys, "the key is gone") and cfg.get_state(conn, id_key.GIVEN_UP) is None
 
 
 def test_an_id_in_config_yaml_isnt_written_back_by_it(conn, tmp_path, keys, monkeypatch, capsys):
