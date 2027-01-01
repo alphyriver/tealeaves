@@ -38,6 +38,9 @@ class MemoryStore:
     def save(self, **fields):
         self.row.update(fields)
 
+    def keep_name(self):
+        pass
+
 
 def _error(name, **attrs):
     """An exception named like Telethon's: the flow matches them by class name."""

@@ -10,16 +10,25 @@
 --     long as anything is left in it.
 --   pulled_to: of an account's own chat, or a large group, the number of the last message that a pull has read, as the last one stored can be another
 --     account's, with a higher number. NULL: the next pull looks up what of it Telegram has.
+--   compared: of a small group's own chat, that what a mixed one has was compared with it. One that stayed there then can have been alone
+--     only since.
 --   zones: by how many seconds the times in it can be off, as an old export has the local times of where it was made.
 -- A second chat with the same Telegram id has "@" and a number behind it in platform_chat_id. The number says nothing.
 ALTER TABLE chats ADD COLUMN account bigint REFERENCES handles(id) ON DELETE SET NULL,
                   ADD COLUMN shared_numbers boolean NOT NULL DEFAULT false,
                   ADD COLUMN mixed boolean NOT NULL DEFAULT true,
                   ADD COLUMN pulled_to bigint,
+                  ADD COLUMN compared boolean NOT NULL DEFAULT false,
                   ADD COLUMN zones integer[] NOT NULL DEFAULT '{}';
 ALTER TABLE chats ALTER COLUMN mixed SET DEFAULT false;
 CREATE INDEX chats_telegram_id ON chats (split_part(platform_chat_id, '@', 1));
 CREATE INDEX chats_account ON chats (account) WHERE account IS NOT NULL;
+
+-- Whose the last pull was (chat_accounts.pulls_as): of the account you are signed in with, if it pulled since you signed in.
+INSERT INTO settings (key, value, source)
+SELECT 'state.telegram_pulled_as', to_jsonb(h.id), 'state' FROM telegram_account t JOIN handles h ON h.platform = 'telegram'
+   AND h.platform_user_id = 'user' || t.user_id WHERE t.id = 1
+   AND t.logged_in_at < (SELECT max(started_at) FROM imports WHERE platform = 'telegram' AND source = 'api') ON CONFLICT (key) DO NOTHING;
 
 -- The stored chat that Telegram's own list, which is of the account you signed in with, means by an id. NULL when none is.
 CREATE FUNCTION telegram_listed_chat(listed text) RETURNS bigint LANGUAGE sql STABLE AS $$

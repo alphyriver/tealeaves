@@ -41,10 +41,26 @@ You can give a follow-up you keep a date, under **Snooze or set a date**. The ne
 have settled it, the follow-up says "Possibly done", for example, and quotes that message. It stays open until you close it.
 Press **Still open** if it isn't settled.
 
+## Deal with a few at a time
+
+**See what comes next**, on the Overview, opens a page with at most three follow-ups, however long the list is. They come in this order:
+
+1. Yours and overdue.
+2. Yours and due within seven days.
+3. Yours that come back from a snooze.
+4. What you wait for from someone else, once its date has passed or its snooze has ended.
+5. Yours without a date, the oldest first.
+
+For each, choose **Done**, **Drop it**, which is the same as Dismiss, or **Not now**, which snoozes it until tomorrow, for a week or until
+another day. After three in one day, here or on any other page, it says that that's all for today, and you can ask for more.
+
+It shows only what you keep. Suggestions are counted under the list and never in it. So is what you keep with a date further off,
+and what you wait for from someone else that isn't late or has no date.
+
 ## What it needs
 
 Suggestions need a [language model](../install/setups.md) and people you track. By default, they come from the last 90 days of
-your one-to-one chats with them. Follow-ups you save yourself need no model.
+your one-to-one chats with them. Follow-ups you save yourself, and the page with the next ones, need no model.
 
 ## How far to trust it
 

@@ -121,6 +121,12 @@ def merges(conn, pid: int) -> list[dict]:
         "SELECT merged_at, entries FROM person_merges WHERE person_id = %s ORDER BY merged_at DESC, id DESC", (pid,))]
 
 
+def other_names(conn) -> list[tuple[int, str]]:
+    """(person, name) of everyone who was merged, for each name that an entry had and they aren't called by now."""
+    return conn.execute("""SELECT DISTINCT m.person_id, e->>'name' FROM person_merges m JOIN persons p ON p.id = m.person_id,
+                             jsonb_array_elements(m.entries) e WHERE p.forgotten_at IS NULL AND e->>'name' <> p.display_name ORDER BY 1, 2""").fetchall()
+
+
 def merge_all(conn, pids, keep: int, name: str | None = None) -> dict:
     """Merge two or more people into keep, all of them or none: the caller's transaction is rolled back on any error.
     Raises LookupError when someone is missing or forgotten, or when keep is no longer the one who stays (an import
@@ -295,9 +301,11 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
     mine = conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
     names = [n for n in (g[1], *(g[2] or [])) if n and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.I)]
     conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (list(dict.fromkeys([*mine, *names])), me))
-    # Their name here, so its parts count too, whichever of their handles it was; a nickname is matched whole (#548)
+    # Their name here, and those they had before they were merged, so that their parts count too, whichever of their handles it
+    # was; a nickname is matched whole (#548)
     if platform == "telegram":
-        own_names.keep_of_person(conn, [platform_user_id] if platform_user_id.startswith("user") else known_by, g[1])
+        for name in dict.fromkeys([g[1], *(n for pid, n in other_names(conn) if pid == gone)]):
+            own_names.keep_of_person(conn, [platform_user_id] if platform_user_id.startswith("user") else known_by, name)
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
     chat_ids = sorted({*chat_ids, *chat_accounts.now_yours(conn, me, moved_handles)})  # that account's chats count from now on (#668)
