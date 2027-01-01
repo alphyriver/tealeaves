@@ -25,9 +25,9 @@ and the id is taken out of the settings, imports, runs and jobs that have it, wi
 has it and it can't be anyone else's (#584). Migration 061 did the same for people forgotten before 0.13.0.
 
 Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
-anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
-mentions in other people's messages out of what it learns instead of teaching their names as ordinary words
-(#255). Without pseudonym.key nobody can be forgotten (#596).
+anyone, keyed with a key derived from pseudonym.key. By it their name is replaced in other people's messages when text leaves
+(#598), and the name model's training leaves their mentions out of what it learns instead of teaching their names as ordinary
+words (#255). Without pseudonym.key nobody can be forgotten (#596).
 
 A trained name model still holds what it learned from their names until it is trained again; the privacy gate's
 name model check counts the people forgotten since it was trained (gate.forgotten_since, #255).
