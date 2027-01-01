@@ -350,7 +350,7 @@ def test_merge_asks_first_and_says_who_goes_and_what_stays(conn, people):
     flat = " ".join(re.sub(r"<[^>]+>", " ", page).split())
     assert "Merge 3 people into Ann Example?" in flat and "The 3 become one person." in flat and "This can't be undone: the way back is a backup from before." in flat
     assert "Kept: Ann Example :" in flat and flat.count("Merged in and then deleted:") == 2
-    assert "messages, chats, group memberships, conversation summaries and life events move to the kept person" in flat
+    assert "messages, chats, group memberships, conversation summaries, life events, and questions on Ask with the answers move to the" in flat
     form, data = _merge_form(page)
     assert '<button class="danger">Merge into one person</button> <a href="/people?q=example">Cancel</a>' in form
     assert data == {"id": [str(p) for p in three], "keep": [str(three[0])], "back": ["q=example"]}
