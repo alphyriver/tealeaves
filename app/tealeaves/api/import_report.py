@@ -23,8 +23,8 @@ SKIPPED = {
                 "/chats?show=out", "See the chats deleted"),
     "second_copy": ("group that is here from another account of yours", "groups that are here from another account of yours",
                     "Both accounts have the same messages, so a second copy would count them twice.", None, None),
-    "forgotten": ("chat with someone you asked to forget", "chats with people you asked to forget",
-                  "Nothing is stored about someone you asked to forget.", None, None),
+    "forgotten": ("chat with or from someone you asked to forget", "chats with or from people you asked to forget",
+                  "Nothing is stored about someone you asked to forget, or from an export of their account.", None, None),
 }
 
 # A pull never reads these kinds, whatever the setting for exports says.

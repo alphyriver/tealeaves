@@ -12,7 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from tealeaves import chat_accounts, chats, config as cfg, own_accounts, people_actions, people_merge, worker
-from tealeaves.importers import telegram_desktop, telegram_html
+from tealeaves.importers import common, telegram_desktop, telegram_html
 from tealeaves.privacy import forget
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -186,12 +186,13 @@ def test_an_edit_reaches_its_own_chat_and_no_other(conn, load):
 
 
 def test_an_edit_never_changes_a_message_sent_at_another_moment(conn, load):
-    """Also where a chat was taken for another: only the contact wrote, and the numbers don't meet."""
+    """Also where a chat was taken for another: only the contact wrote, and the numbers don't meet. Yours then starts again
+    in a chat of its own, and the one with both stays as it was, without counting."""
     load(_full(ME, mine))
     load(_chat(ARI, _msgs((ARI,), ["only Ari"], first=50, day=3)))
     assert _stored(conn) == {(ME, None): [*MINE, "only Ari"]}
     load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ARI,), ["something else"], first=50, day=4, edited=[0])])))
-    assert _stored(conn) == {(ME, None): [*MINE, "only Ari"]}
+    assert _stored(conn) == {("?", OTHER): [*MINE, "only Ari"], (ME, None): [*MINE, "something else"]}
 
 
 # ---------------------------------------------------------------- an export that doesn't say whose it is
@@ -224,8 +225,24 @@ def test_with_no_number_in_common_it_goes_into_the_known_chat_and_the_page_says_
 
 def _as_before(conn):
     """As an update leaves them: no chat has its account, and each id is Telegram's."""
-    conn.execute("UPDATE chats SET account = NULL")
+    conn.execute("UPDATE chats SET account = NULL, mixed = true")
     conn.commit()
+
+
+@pytest.fixture()
+def before_accounts(conn, monkeypatch):
+    """Store as tealeaves did before: by Telegram's id alone, whose number comes first."""
+    def run(step):
+        def place(conn, platform, chat_id, *_a, **_k):
+            row = conn.execute("SELECT id, skipped_reason FROM chats WHERE platform = %s AND platform_chat_id = %s", (platform, chat_id)).fetchone()
+            return chat_accounts.Place(row and row[0], chat_id, row and row[1])
+        with monkeypatch.context() as m:
+            m.setattr(common.chat_accounts, "place", place)
+            m.setattr(common.chat_accounts, "counted_already", lambda *a: ())
+            step()
+        conn.execute("UPDATE chats SET account = NULL, skipped_reason = NULL, shared_numbers = false, mixed = true")
+        conn.commit()
+    return run
 
 
 def test_your_export_goes_on_in_a_chat_from_before(conn, load):
@@ -259,16 +276,67 @@ def test_someone_elses_chat_from_before_is_known_again(conn, load):
 
 
 def test_a_chat_that_two_accounts_were_mixed_in_is_left_and_yours_counts_once(conn, load):
-    load(_full(ME, mine))
-    cid = _chat_id(conn, ME)
+    load(_full(ME, mine, _club(ME, 10)))
+    cid, robin = _chat_id(conn, ME), _person(conn, ROBIN)
     conn.execute("DELETE FROM messages WHERE platform_message_id = '3'")
     conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
                     SELECT %s, n, %s, %s, 'Robin in the middle' FROM unnest('{3,40}'::text[]) n""",
-                 (cid, _person(conn, ARI), START + timedelta(days=1, seconds=7)))
+                 (cid, robin, START + timedelta(days=1, seconds=7)))
     _as_before(conn)
     load(_full(ME, mine) | {"again": 1})
     mixed = ["my first", "to me", "Robin in the middle", "to me again", "Robin in the middle"]
     assert _stored(conn) == {("?", OTHER): mixed, (ME, None): MINE}  # nothing is lost, and nothing counts twice
+
+
+@pytest.mark.parametrize("by", ["an export", "a pull after you cleared the chat"])
+def test_what_only_the_mixed_chat_from_before_has_goes_on_to_count(conn, load, pull, by):
+    """Yours up to 40, and Robin's from 41 on. Your next export starts at 38. Robin's five keep their numbers there, as before,
+    until an export has all of yours."""
+    texts = [f"mine {i}" for i in range(1, 61)]
+    yours, robins_later = _msgs((ME, ARI), texts), _msgs((ROBIN, ARI), [f"Robin's {i}" for i in range(41, 46)], first=41, day=1)
+    load(_full(ME, _chat(ARI, [*yours[:40], *robins_later])))
+    _as_before(conn)
+    load(_full(ME, _chat(ARI, yours[37:]))) if by == "an export" else pull(ME, {ARI: yours[37:]})
+    counts = [t for (_, why), ts in _stored(conn).items() if why is None for t in ts]
+    assert [t for t in counts if t.startswith("mine")] == texts[:40] + texts[45:]
+    load(_full(ME, _chat(ARI, yours)))
+    assert {k: v for k, v in _stored(conn).items() if k[1] is None} == {(ME, None): texts}
+
+
+def test_an_old_export_and_the_pulls_after_it_are_one_chat_of_yours(conn, load, pull):
+    """The export has the times of a place eight hours away, what was pulled later the right ones. A newer export has only these."""
+    texts = [f"mine {i}" for i in range(12)]
+    yours = _msgs((ME, ARI), texts)
+    for m in yours[:6]:
+        m["date"] = (datetime.fromisoformat(m["date"]) + timedelta(hours=8)).isoformat()
+    load(_full(ME, _chat(ARI, [{k: v for k, v in m.items() if k != "date_unixtime"} for m in yours[:6]])))
+    pull(ME, {ARI: yours})
+    _as_before(conn)
+    load(_full(ME, _chat(ARI, yours)))
+    assert _stored(conn) == {(ME, None): texts}
+
+
+def test_an_old_export_from_where_the_clocks_change_on_other_days_is_the_same_chat(conn, load):
+    """Three differences: one for winter, one for summer, and one for the weeks in which only one of the two places has changed."""
+    texts = [f"mine {i}" for i in range(12)]
+    yours = _msgs((ME, ARI), texts)
+    old = [{k: v for k, v in m.items() if k != "date_unixtime"} | {"date": (datetime.fromisoformat(m["date"]) + timedelta(hours=5 + i // 4)).isoformat()}
+           for i, m in enumerate(yours)]
+    load(_full(ME, _chat(ARI, old)))
+    _as_before(conn)
+    load(_full(ME, _chat(ARI, yours)))
+    assert _stored(conn) == {(ME, None): texts}
+
+
+def test_a_second_account_of_yours_doesnt_take_the_first_ones_chat_from_before(conn, load):
+    """All its numbers are higher and later than the first one's, and it is here first after the update."""
+    load(_full(ME, mine))
+    _as_before(conn)
+    load(_full(WORK, _chat(KIM, _msgs((WORK, KIM), ["hi Kim"]))))
+    _yes(conn, WORK)
+    load(_full(WORK, _chat(ARI, _msgs((WORK, ARI), WORKS, first=100, day=9))))
+    load(_full(ME, _chat(ARI, _msgs((ME, ARI), [*MINE, "my fifth"]))))
+    assert _stored(conn) == {(ME, None): [*MINE, "my fifth"], (WORK, None): WORKS}
 
 
 def test_an_old_export_with_the_times_of_another_place_is_the_same_chat(conn, load):
@@ -312,6 +380,45 @@ def test_a_small_group_from_before_gives_way_to_your_own_copy(conn, load):
     assert _stored(conn, CLUB) == {("?", OTHER): ["one", "two", "three"], (ME, None): ["one", "two", "three"]}
 
 
+def test_your_group_from_before_and_your_second_accounts_copy_count_once(conn, load, pull):
+    load(_full(ME, mine, _club(ME, 10)))
+    _as_before(conn)
+    load(_full(WORK, _club(WORK, 500)))
+    _yes(conn, WORK)
+    pull(ME, {ARI: mine["messages"]})
+    counting = [t for (_, why), ts in _stored(conn, CLUB).items() if why is None for t in ts]
+    assert counting == ["one", "two", "three"]
+    pull(ME, {CLUB: _club(ME, 10)["messages"]})
+    assert _stored(conn, CLUB) == {(ME, None): ["one", "two", "three"], (WORK, SECOND): ["one", "two", "three"]}
+
+
+@pytest.mark.parametrize("how", ["an export", "a pull", "a yes"])
+def test_a_large_group_of_someone_else_counts_once_you_have_it_too(conn, load, pull, how):
+    """It has one numbering for everyone, so it is one chat, which is theirs only as long as nobody else brought it."""
+    group = _chat(LARGE, _msgs((KIM, WORK), ["one", "two", "three"]), "private_supergroup")
+    load(_full(ME, mine))
+    load(_full(WORK, group))
+    assert _stored(conn, LARGE) == {(WORK, OTHER): ["one", "two", "three"]}
+    assert _one(conn, "SELECT platform_chat_id FROM chats WHERE skipped_reason = %s", OTHER) == str(LARGE)
+    if how == "a yes":
+        _yes(conn, WORK)
+    elif how == "a pull":
+        pull(ME, {LARGE: group["messages"]})
+    else:
+        load(_full(ME, group))
+    assert _stored(conn, LARGE) == {(WORK if how == "a yes" else ME, None): ["one", "two", "three"]}
+
+
+def test_a_deleted_large_group_of_someone_else_doesnt_keep_yours_out(conn, load):
+    group = _chat(LARGE, _msgs((KIM, WORK), ["one", "two", "three"]), "private_supergroup")
+    load(_full(ME, mine))
+    load(_full(WORK, group))
+    chats.delete(conn, _chat_id(conn, WORK, LARGE))
+    conn.commit()
+    load(_full(ME, group))
+    assert _stored(conn, LARGE) == {(ME, None): ["one", "two", "three"]}
+
+
 def test_a_second_account_of_yours_adds_no_second_copy_and_the_page_says_why(conn, load, client):
     load(_full(ME, _club(ME, 10)))
     load(_full(WORK, works))
@@ -347,7 +454,7 @@ def test_a_copy_that_was_here_before_your_yes_counts_only_without_the_other(conn
 def test_a_large_group_stays_one_chat(conn, load):
     load(_full(ME, _club(ME, 10, "private_supergroup")))
     load(_full(ROBIN, _club(ROBIN, 10, "private_supergroup", words=("one", "two", "three", "four"))))
-    assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three", "four"]}
+    assert _stored(conn, CLUB) == {(ME, None): ["one", "two", "three", "four"]}
 
 
 # ---------------------------------------------------------------- HTML exports, which have names in place of ids
@@ -384,6 +491,26 @@ def test_html_chats_stay_apart_too(conn, load_html, order):
     base = telegram_html.title_hash("Ari Lind")
     assert {k[1]: v for k, v in _stored(conn, base).items()} == {None: MINE, OTHER: ROBINS}
     assert load_html(robins, _chat(KIM, _msgs((ROBIN, KIM), ["hi Kim", "hi Robin"], day=3)))["messages_new"] == 2
+
+
+def test_your_html_export_stays_yours_where_a_line_has_no_time(conn, tmp_path):
+    """Service lines have none there, and get that of the message before them, which can be another one after a delete."""
+    yours = _msgs((ME, ARI), [*MINE, "pinned", "my last"])
+    gone = [m for m in yours if m["id"] != 4]
+    for n, msgs in enumerate((yours, gone)):
+        _html(tmp_path / str(n), "Ari Lind", msgs)
+        page = tmp_path / str(n) / "chats" / "chat_001" / "messages.html"
+        text = page.read_text()
+        a = text.index('<div class="message default clearfix" id="message5">')
+        b = text.index('<div class="message default clearfix" id="message6">')
+        page.write_text(text[:a] + '<div class="message service" id="message5"><div class="body details">pinned</div></div>' + text[b:])
+        c = cfg.Config.load(conn)
+        c.data["me"]["names"] = ["Sam Orlo"]
+        assert telegram_html.import_dir(conn, tmp_path / str(n), c)["status"] == "done"
+        conn.commit()
+        if not n:
+            _as_before(conn)
+    assert list(_stored(conn, telegram_html.title_hash("Ari Lind")).items()) == [(("name:Sam Orlo", None), [*MINE, "pinned", "my last"])]
 
 
 def test_your_html_export_goes_on_after_you_changed_your_name(conn, load_html):
@@ -510,7 +637,7 @@ def test_a_pull_goes_on_in_a_large_group(conn, pull):
     large = _msgs((ME, ROBIN, KIM), ["one", "two", "three"])
     assert pull(ME, {LARGE: large})[1] == {LARGE: 0}
     assert pull(ME, {LARGE: large})[1] == {LARGE: 3}  # not from its first message again, each night
-    assert _stored(conn, LARGE) == {("?", None): ["one", "two", "three"]}
+    assert _stored(conn, LARGE) == {(ME, None): ["one", "two", "three"]}
 
 
 def _strangers(conn, load, first):
@@ -540,7 +667,9 @@ def test_a_pull_goes_on_in_your_chat_after_you_cleared_it_in_telegram(conn, load
     load(_full(ME, mine))
     _as_before(conn)
     looked, read, _ = pull(ME, {ARI: _msgs((ME, ARI), ["a new start"], first=90, day=8)})
-    assert looked == [1, 2, 3, 4] and read == {ARI: 4} and _stored(conn) == {(ME, None): [*MINE, "a new start"]}
+    assert looked == [1, 2, 3, 4] and read == {ARI: 0} and _stored(conn) == {(ME, None): [*MINE, "a new start"]}
+    looked, read, _ = pull(ME, {ARI: _msgs((ME, ARI), ["a new start"], first=90, day=8)})
+    assert looked == [] and read == {ARI: 90}  # it goes on where the first one ended
 
 
 # ---------------------------------------------------------------- what a chat counts as stays right
@@ -604,7 +733,7 @@ def test_a_group_that_two_copies_were_mixed_in_stays_as_it_is(conn, load):
     load(_club(ROBIN, 500))  # nothing says whose either is
     assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"] * 2}
     load(_full(ROBIN, _club(ROBIN, 500)))
-    assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"] * 2}
+    assert _stored(conn, CLUB) == {("?", None): ["one", "two", "three"] * 2, (ROBIN, OTHER): ["one", "two", "three"]}
 
 
 def test_an_export_that_only_isnt_someone_elses_counts(conn, load):
@@ -672,7 +801,7 @@ def test_someone_elses_html_export_never_takes_your_large_group(conn, load_html,
         load_html(hello)
         load_html(group)
     load_html(_chat(LARGE, _msgs((ME, ROBIN, WORK), large), name="Large club"), _chat(ARI, _msgs((ROBIN, ARI), ROBINS, day=1)))
-    assert _stored(conn, telegram_html.title_hash("Large club")) == {("?", None): large}
+    assert _stored(conn, telegram_html.title_hash("Large club")) == {("?", None): large[:3], ("name:Robin Vale", OTHER): large}
 
 
 def test_a_newer_export_of_someone_else_adds_nothing_that_counts(conn, load):
@@ -752,6 +881,18 @@ def test_forgetting_the_contact_takes_both_chats(conn, load):
     assert _one(conn, "SELECT count(*) FROM chats") == 1  # one stub, with a hash
     for data in (_full(ME, mine), _full(ROBIN, robins)):
         assert load(data | {"again": 1})["report"]["skipped"] == {"forgotten": 1}
+
+
+def test_forgetting_the_contact_of_someone_elses_chat_alone_keeps_it_out(conn, load_html):
+    load_html(_chat(KIM, _msgs((ME, KIM), ["hi Kim", "hi Sam"])))
+    load_html(robins)  # there is no chat of yours with Ari
+    forget.forget(conn, _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'name:Ari Lind'"))
+    conn.commit()
+    assert "Ari" not in _everything(conn)
+    # Only the owner wrote in the next one, so nothing but its title says whose chat it is
+    res = load_html(_chat(ARI, _msgs((ROBIN,), ["are you there?"], first=30, day=5)), _chat(KIM, _msgs((ROBIN, KIM), ["hi Kim", "hi Robin"], day=3)))
+    assert res["report"]["skipped"] == {"forgotten": 1}
+    assert _one(conn, "SELECT count(*) FROM messages WHERE body = 'are you there?'") == 0
 
 
 def test_forgetting_whose_account_it_was_takes_its_chats_and_nothing_of_them_stays(conn, load, tmp_path):
@@ -927,3 +1068,321 @@ def test_the_imports_page_says_that_nothing_counts_them(conn, load, client):
     res = load(_chat(ARI, _msgs((ARI,), ["not this"], first=2, day=6)))  # a stranger's, and nothing to ask about
     page = " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
     assert "nothing counts or reads it. Is it your own? Then connect Telegram and pull" in page
+
+
+# ---------------------------------------------------------------- chats from before, and what can go wrong with them
+
+def _large(words=("one", "two", "three"), who=(KIM, WORK)):
+    return _chat(LARGE, _msgs(who, words), "private_supergroup")
+
+
+def _counting(conn, base=ARI):
+    return sorted(t for (_, why), ts in _stored(conn, base).items() if why is None for t in ts)
+
+
+def _signed_in(conn, who):
+    conn.execute("INSERT INTO telegram_account (id, user_id) VALUES (1, %s) ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id", (who,))
+    conn.commit()
+
+
+@pytest.mark.parametrize("by", ["a pull", "an export"])
+def test_the_same_word_a_quarter_of_an_hour_later_is_another_message(conn, load, pull, by):
+    """Also in a group from before, where the copies of two accounts can be in one."""
+    first = _msgs((ME, ROBIN), ["who comes?", "ok"], first=10)
+    later = [dict(first[1], id=20, date_unixtime=str(int(first[1]["date_unixtime"]) + 900), **{"from": NAMES[WORK], "from_id": f"user{WORK}"})]
+    load(_full(ME, _chat(CLUB, first, "private_group")))
+    _as_before(conn)
+    pull(ME, {CLUB: first + later}) if by == "a pull" else load(_full(ME, _chat(CLUB, later, "private_group")))
+    assert _counting(conn, CLUB) == ["ok", "ok", "who comes?"]
+
+
+def test_a_bot_that_says_the_same_each_hour_loses_nothing(conn, load):
+    def hours(a, b):
+        at = int(START.timestamp())
+        return [{"id": i, "type": "message", "from": "Robin Vale", "from_id": f"user{ROBIN}", "text": "all is well",
+                 "date": "2026-03-01T00:00:00", "date_unixtime": str(at + 3600 * i)} for i in range(a, b)]
+    load(_full(ME, _chat(CLUB, hours(1, 40), "private_group")))
+    _as_before(conn)
+    load(_full(ME, _chat(CLUB, hours(40, 80), "private_group")))
+    assert len(_counting(conn, CLUB)) == 79
+
+
+def test_a_yes_takes_nothing_from_chats_that_were_never_mixed(conn, load):
+    """Both accounts have an "ok" as number 5, a quarter of an hour apart."""
+    theirs = [dict(m, date_unixtime=str(int(m["date_unixtime"]) + 900)) for m in _msgs((WORK, ARI), ["from work", "ok"], first=4)]
+    load(_full(ME, _chat(ARI, _msgs((ME, ARI), ["from me", "ok"], first=4))))
+    load(_full(WORK, _chat(ARI, theirs)))
+    _yes(conn, WORK)
+    assert _stored(conn) == {(ME, None): ["from me", "ok"], (WORK, None): ["from work", "ok"]}
+
+
+def _mixed(load, before_accounts):
+    """A chat from before with three messages of Work's and then two of yours, 13 and 14. Returns yours from 5 on."""
+    yours = _msgs((ME, ARI), [f"m{i}" for i in range(5, 15)], first=5, day=3)
+    load(_full(ME, _chat(KIM, [])))
+    before_accounts(lambda: load(_full(WORK, _works(10, 13))))
+    before_accounts(lambda: load(_full(ME, _chat(ARI, yours[-2:]))))
+    return yours
+
+
+def _works(a, b, **given):
+    return _chat(ARI, _msgs((WORK, ARI), [f"w{i}" for i in range(a, b)], first=a, **given))
+
+
+def test_what_another_account_of_yours_has_only_in_the_mixed_chat_goes_on_to_count(conn, load, before_accounts):
+    yours, had = _mixed(load, before_accounts), _counting(conn)
+    load(_full(WORK, _works(10, 16)))
+    _yes(conn, WORK)
+    load(_full(ME, _chat(ARI, yours)))
+    now = _counting(conn)
+    assert had == ["m13", "m14", "w10", "w11", "w12"] and {*had, "w13", "w14", "w15"} <= set(now) and len(now) == len(set(now))
+
+
+def test_a_second_copy_is_whole_when_the_first_goes(conn, load):
+    load(_full(ME, mine, _club(ME, 10)))
+    _as_before(conn)
+    load(_full(WORK, _club(WORK, 500)))
+    _yes(conn, WORK)
+    chats.delete(conn, _one(conn, "SELECT id FROM chats WHERE platform_chat_id = %s", str(CLUB)), keep_out=False)
+    conn.commit()
+    assert _counting(conn, CLUB) == ["one", "three", "two"]
+
+
+@pytest.mark.parametrize("whose", [ME, WORK])
+def test_the_next_part_of_a_group_goes_on_where_its_first_part_is_from_before(conn, load, pull, whose):
+    """Two accounts are yours, and nothing says which of them the first part is from."""
+    load(_full(whose, _club(whose, 10), works), me_setting=whose)
+    _as_before(conn)
+    load(_full(WORK if whose == ME else ME, mine, works))
+    _yes(conn, WORK) if whose == ME else pull(ME, {ARI: mine["messages"]})
+    if whose == WORK:
+        _signed_in(conn, ME)
+    load(_full(whose, _chat(CLUB, _msgs((whose, ROBIN), ["four", "five"], first=20, day=30), "private_group")), me_setting=whose)
+    assert _counting(conn, CLUB) == ["five", "four", "one", "three", "two"]
+
+
+def test_your_whole_copy_of_a_group_counts_in_place_of_a_part_from_before(conn, load):
+    load(_full(ME, mine, _chat(CLUB, _msgs((ROBIN,), ["one"], first=500), "private_group")))
+    _as_before(conn)
+    load(_full(WORK, works))
+    _yes(conn, WORK)
+    load(_full(ME, _chat(CLUB, _msgs((ROBIN, ME, KIM), ["one", "two", "three"], first=10), "private_group")))
+    assert _counting(conn, CLUB) == ["one", "three", "two"]
+
+
+@pytest.mark.parametrize("first", ["an export", "the pull"])
+def test_a_pull_misses_nothing_below_the_numbers_of_another_account(conn, load, pull, first):
+    """Robin's in the chat from before have higher numbers than yours, and the pull goes on after the last that is yours."""
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 8)])
+    load(_full(ME, _chat(ARI, [*yours[:3], *_msgs((ROBIN, ARI), ["Robin's 50", "Robin's 51"], first=50, day=2)])))
+    _as_before(conn)
+    if first == "an export":
+        load(_full(ME, _chat(ARI, yours[:3])))
+    assert pull(ME, {ARI: yours[:5]})[1] == {ARI: 3}
+    assert pull(ME, {ARI: yours})[1] == {ARI: 5}  # and so does the next one
+    assert {m["text"] for m in yours} <= set(_counting(conn))
+
+
+def test_an_edit_reaches_the_message_where_it_counts(conn, load, before_accounts):
+    _mixed(load, before_accounts)
+    load(_full(WORK, _works(10, 13)) | {"again": 1})
+    _yes(conn, WORK)
+    edited = _works(10, 13, edited=[0])
+    edited["messages"][0]["text"] = "w10, corrected"
+    load(_full(WORK, edited))
+    assert _counting(conn) == ["m13", "m14", "w10, corrected", "w11", "w12"]
+
+
+def test_forgetting_whose_account_it_is_takes_their_large_group_too(conn, load):
+    load(_full(ME, mine))
+    load(_full(ROBIN, _large(who=(KIM, ROBIN, WORK))))
+    forget.forget(conn, _person(conn, ROBIN))
+    conn.commit()
+    assert _stored(conn, LARGE) == {}
+    load(_full(WORK, _large(who=(KIM, ROBIN, WORK))))
+    assert _counting(conn, LARGE) == []
+
+
+def test_a_large_group_that_was_deleted_and_allowed_again_comes_back_as_one(conn, load, client):
+    load(_full(ME, mine))
+    load(_full(WORK, _large(), works))
+    chats.delete(conn, cid := _chat_id(conn, WORK, LARGE))
+    conn.commit()
+    client.post(f"/chats/{cid}/include-again")
+    load(_full(WORK, _large(), works) | {"again": 1})
+    _yes(conn, WORK)
+    assert _stored(conn, LARGE) == {(WORK, None): ["one", "two", "three"]}
+
+
+def test_someone_elses_large_group_that_you_kept_out_and_deleted_doesnt_stop_yours(conn, load):
+    load(_full(ME, mine))
+    load(_full(WORK, _large()))
+    chats.keep_out(conn, cid := _chat_id(conn, WORK, LARGE))
+    chats.delete(conn, cid)
+    conn.commit()
+    load(_full(ME, _large()))
+    assert _stored(conn, LARGE) == {(ME, None): ["one", "two", "three"]}
+
+
+def test_your_html_chat_from_before_goes_on_to_count_under_your_new_name(conn, load_html):
+    load_html(mine)
+    _as_before(conn)
+    renamed = [dict(m, **({"from": "Sam O."} if m["from"] == "Sam Orlo" else {})) for m in _msgs((ME, ARI), [*MINE, "my fifth"])]
+    load_html(_chat(ARI, renamed))
+    assert _counting(conn, telegram_html.title_hash("Ari Lind")) == sorted([*MINE, "my fifth"])
+
+
+def test_the_chats_page_has_a_large_group_once(conn, load, pull):
+    from tealeaves.api import chats_page
+    load(_full(ME, mine))
+    load(_full(WORK, _large(), works))
+    _yes(conn, WORK)
+    _signed_in(conn, ME)
+    pull(ME, {LARGE: _large()["messages"], ARI: mine["messages"]})
+    rows = [r for r in chats_page.rows(conn, cfg.Config.load(conn), timezone.utc) if r["pid"] == str(LARGE)]
+    assert [(r["messages"], r["switch"]) for r in rows] == [(3, True)]
+
+
+def test_no_page_has_someone_elses_large_group_among_yours(conn, load):
+    from tealeaves import eligible
+    load(_full(ME, mine))
+    load(_full(ROBIN, _large(who=(KIM, ROBIN))))
+    assert _one(conn, f"SELECT count(*) FROM chats ch WHERE {eligible.YOURS} AND skipped_reason = %s", OTHER) == 0
+
+
+def _in_group(conn):
+    return _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL")
+
+
+@pytest.mark.parametrize("text", ["", "ok"])
+def test_messages_of_the_same_second_are_not_copies(conn, load, pull, text):
+    """An album, or the same word, where the pull stores one part of it after the other (100 messages at a time)."""
+    full = _msgs((ME, ROBIN), [f"m{i}" for i in range(1, 401)])
+    for m in full[247:253]:
+        m |= {"text": text, "date_unixtime": full[247]["date_unixtime"], "from": NAMES[ROBIN], "from_id": f"user{ROBIN}"}
+    load(_full(ME, _chat(CLUB, full[:150], "private_group")))
+    _as_before(conn)
+    pull(ME, {CLUB: full})
+    assert _in_group(conn) == 400
+
+
+@pytest.mark.parametrize("by", ["a pull", "an export"])
+def test_what_a_bot_says_each_day_at_the_same_time_is_new_each_day(conn, load, pull, by):
+    def said(days):
+        out = []
+        for d in days:
+            for i, text in enumerate(("stand up", "lunch", "time sheets")):
+                at = START + timedelta(days=d, hours=3 * i)
+                out.append({"id": 1 + d * 3 + i, "type": "message", "date": at.strftime("%Y-%m-%dT%H:%M:%S"),
+                            "date_unixtime": str(int(at.timestamp())), "from": NAMES[KIM], "from_id": f"user{KIM}", "text": text})
+        return out
+    load(_full(ME, mine, _chat(CLUB, said(range(30)), "private_group")))
+    _as_before(conn)
+    for day in (30, 31, 32):
+        pull(ME, {CLUB: said(range(day + 1))}) if by == "a pull" else load(_full(ME, _chat(CLUB, said([day]), "private_group")))
+    assert _in_group(conn) == 99
+
+
+def test_an_edited_message_of_the_other_copy_counts_once(conn, load):
+    words = ["one", "two", "three", "four", "five"]
+    load(_full(ME, mine, _club(ME, 10, words=words)))
+    _as_before(conn)
+    load(_full(WORK, works))
+    _yes(conn, WORK)
+    load(_full(WORK, _chat(CLUB, _msgs((ME, ROBIN, WORK), ["one", "two, corrected", "three", "four"], first=500, edited=[1]), "private_group")))
+    assert _counting(conn, CLUB) == sorted(["one", "two, corrected", "three", "four", "five"])
+
+
+@pytest.mark.parametrize("out", ["the mixed chat, before the export", "the mixed chat, after it", "the other, before the yes"])
+def test_a_chat_that_you_allow_again_adds_nothing_twice(conn, load, before_accounts, out):
+    _mixed(load, before_accounts)
+    mixed = _one(conn, "SELECT chat_id FROM messages WHERE body = 'm13'")
+    if out == "the mixed chat, before the export":
+        chats.keep_out(conn, mixed)
+        conn.commit()
+    load(_full(WORK, _works(10, 16)))
+    cid = mixed if out.startswith("the mixed") else _chat_id(conn, WORK)
+    if out != "the mixed chat, before the export":
+        chats.keep_out(conn, cid)
+        conn.commit()
+    _yes(conn, WORK)
+    load(_full(WORK, _works(10, 16)) | {"again": 1})
+    chats.let_in(conn, cid)
+    conn.commit()
+    assert _counting(conn) == ["m13", "m14", *(f"w{i}" for i in range(10, 16))]
+
+
+def test_what_you_wrote_and_deleted_in_telegram_goes_on_to_count(conn, load, pull):
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 21)])
+    load(_full(ME, _chat(ARI, [*yours[:10], *_msgs((ROBIN, ARI), ["Robin's 11"], first=11, day=2)])))
+    _as_before(conn)
+    pull(ME, {ARI: [m for m in yours if m["id"] != 5]})
+    assert "mine 5" in _counting(conn)
+
+
+@pytest.mark.parametrize("signed", [True, False])
+def test_your_part_of_a_group_doesnt_stop_the_longer_copy_of_your_other_account(conn, load, pull, signed):
+    words = [f"g{i}" for i in range(1, 9)]
+    load(_full(WORK, _club(WORK, 500, words=words), works), me_setting=WORK)
+    _as_before(conn)
+    load(_full(WORK, _chat(KIM, [])), me_setting=WORK)
+    if signed:
+        _signed_in(conn, ME)
+    yours = _club(ME, 10, words=[*words, "g9"])["messages"][4:]
+    assert pull(ME, {CLUB: yours})[1] == {CLUB: 0}
+    assert _counting(conn, CLUB) == [*words, "g9"]
+    assert pull(ME, {CLUB: yours})[1] == {CLUB: 18}  # and not from the start again each night
+
+
+def test_an_edit_is_found_where_an_old_export_had_local_times(conn, load, before_accounts):
+    def local(msgs):
+        return [{k: v for k, v in m.items() if k != "date_unixtime"} | {"date": (datetime.fromisoformat(m["date"]) + timedelta(hours=8)).isoformat()} for m in msgs]
+    load(_full(ME, _chat(KIM, [])))
+    before_accounts(lambda: load(_full(WORK, _chat(ARI, local(_works(10, 16)["messages"])))))
+    before_accounts(lambda: load(_full(ME, _chat(ARI, _msgs((ME, ARI), ["m21", "m22"], first=21, day=3)))))
+    load(_full(WORK, _chat(ARI, _works(10, 16)["messages"][:1])))
+    _yes(conn, WORK)
+    now = _works(10, 16, edited=[2])
+    now["messages"][2]["text"] = "w12, corrected"
+    load(_full(WORK, now))
+    assert _counting(conn) == ["m21", "m22", "w10", "w11", "w12, corrected", "w13", "w14", "w15"]
+
+
+def test_a_yes_keeps_the_newer_text(conn, load, before_accounts):
+    _mixed(load, before_accounts)
+    edited = _works(10, 13, edited=[0])
+    edited["messages"][0]["text"] = "w10, corrected"
+    load(_full(WORK, edited))
+    _yes(conn, WORK)
+    assert _counting(conn) == ["m13", "m14", "w10, corrected", "w11", "w12"]
+
+
+def test_after_you_delete_the_mixed_chat_a_pull_brings_back_what_was_only_there(conn, load, pull, before_accounts):
+    _mixed(load, before_accounts)
+    load(_full(WORK, _works(10, 16)))
+    _yes(conn, WORK)
+    chats.delete(conn, _one(conn, "SELECT chat_id FROM messages WHERE body = 'm13'"), keep_out=False)
+    conn.commit()
+    _signed_in(conn, WORK)
+    assert pull(WORK, {ARI: _works(10, 16)["messages"]})[1] == {ARI: 0}
+    assert _counting(conn) == [f"w{i}" for i in range(10, 16)]
+    assert pull(WORK, {ARI: _works(10, 16)["messages"]})[1] == {ARI: 15}
+
+
+def test_what_is_from_before_the_history_starts_goes_on_to_count(conn, load):
+    """The setting leaves it out of new imports, and your whole copy, with other numbers, doesn't have it then."""
+    words = ["a1", "a2", "a3", "a4"]
+    load(_full(ME, mine, _chat(CLUB, _msgs((ROBIN, ME), words, first=500), "private_group")))
+    _as_before(conn)
+    cfg.set_ui_setting(conn, "filters.history_from", "2026-11-03")
+    conn.commit()
+    load(_full(ME, _chat(CLUB, [*_msgs((ROBIN, ME), words, first=10), *_msgs((ROBIN, ME), ["b1"], first=14, day=5)], "private_group")))
+    assert _counting(conn, CLUB) == [*words, "b1"]
+
+
+def test_a_pull_looks_for_edits_also_where_another_account_has_higher_numbers(conn, load, pull):
+    recent = (datetime.now(timezone.utc) - START).days - 2
+    yours = [*_msgs((ME, ARI), ["old 1", "old 2"]), *_msgs((ME, ARI), ["new 3", "new 4"], first=3, day=recent)]
+    load(_full(ME, _chat(ARI, [*yours, *_msgs((ROBIN, ARI), ["Robin's 50"], first=50, day=2)])))
+    _as_before(conn)
+    assert [pull(ME, {ARI: yours})[1] for _ in range(2)] == [{ARI: 2}, {ARI: 2}]

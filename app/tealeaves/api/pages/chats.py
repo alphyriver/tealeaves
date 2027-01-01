@@ -316,6 +316,7 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
         c = cfg.Config.load(conn)
         limit = int(c.get("filters.group_size_limit") or 50)
         chat_store.hold_people(conn)
+        chat_store.hold_rows(conn, chat_accounts.every_copy(conn, [chat_id]))
         conn.execute(
             """UPDATE chats SET member_count = %s, member_count_source = 'confirmed', size_confirm_needed = false,
                       skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s

@@ -30,8 +30,8 @@ data before that, run the [demo](demo.md).
     docker compose up -d
     ```
 
-    The first start downloads the images. `docker compose ps` should then list every service as `Up`. No graphics card is
-    needed.
+    The first start downloads the images. `docker compose ps` should then list [seven services](../index.md#step-3-start-tealeaves)
+    as `Up`, and one more with the bundled Ollama. `keys` isn't among them: it makes the keys and ends. No graphics card is needed.
 
 4. **Sign in.** Open <http://127.0.0.1:8080> and sign in as `admin` with your `ADMIN_PASSWORD`. You should see the Overview,
     saying that nothing has been read yet.
