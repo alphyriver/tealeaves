@@ -22,6 +22,7 @@ import re
 import unicodedata
 
 from .. import db
+from . import id_key
 
 _UNKNOWN = re.compile(r"unknown(?:\s+\S+)?", re.IGNORECASE)
 _CJK = re.compile(r"[\u3400-\u9fff]")
@@ -56,7 +57,7 @@ def full_name(first, last) -> str:
 def keep(conn, user_id, name: str | None, usernames=(), sure: bool = False) -> bool:
     """Keep what the Telegram account user_id, which is yours, is called. Whether any of it wasn't kept before. sure: you gave
     its id yourself, so it is yours also when you forgot it as a person."""
-    if not str(user_id or "").isdecimal() or not sure and _forgotten(conn, user_id):
+    if not str(user_id or "").isdecimal() or not sure and (id_key.trouble(conn) is not None or _forgotten(conn, user_id)):
         return False
     found = {("name", (name or "").strip())} | {("username", str(u or "").strip().lstrip("@")) for u in usernames}
     return _store(conn, [(int(user_id), kind, value) for kind, value in sorted(found)])

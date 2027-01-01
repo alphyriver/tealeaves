@@ -323,6 +323,7 @@ def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids
     return row[0], row[1]
 
 
+@id_key.one_key()
 def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_platform_id: str | None,
                 import_id: int, c: cfg.Config, total: ImportStats | None = None, how: str | None = own_accounts.SURE,
                 ask: str | None = None) -> ImportStats:
@@ -333,7 +334,6 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     total = ImportStats() if total is None else total
     chat_store.hold_people(conn)  # first: what follows can change rows that a Forget changes too
     id_key.check(conn)  # or it would bring them back (#596)
-    had = forgotten_ids(conn)
     claim = bool(me_platform_id) and people_merge.to_claim(conn, platform, me_platform_id, db.me_person_id(conn))
     if claim:  # once at most for an account. Not beside another import, which is waited for
         conn.commit()
@@ -355,9 +355,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     for pc in chats:
         stats = ImportStats()
         chat_store.hold_people(conn)  # each chat is a transaction: someone can be forgotten between two of them
-        if (forgotten := forgotten_ids(conn)) != had:  # someone was, since: perhaps the first, and with another key
-            id_key.check(conn)
-            had = forgotten
+        id_key.check(conn)  # perhaps the first one, and the key can change too
+        forgotten = forgotten_ids(conn)
         resolver.cache.clear()  # or deleted, or merged into someone else, or you said they are you
         chat_store.hold(conn, platform, pc.platform_chat_id)
         other = pc.counterpart_platform_id if pc.kind == "direct" else None
@@ -583,13 +582,15 @@ def start_import(conn, platform: str, source: str, file_name: str | None, file_h
     ).fetchone()[0]
 
 
-def _guess_now(conn, import_id: int, guess: dict) -> dict:
+def _guess_now(conn, import_id: int, guess: dict) -> dict | None:
     """owner_guess as it may be stored now. What is stored with the import already goes first, as a Forget or a chat's delete
     has taken out of that what may not stay. The name goes when its chat was deleted or a person of it was forgotten, as
-    nothing of that chat is kept, and a forgotten person's id is hashed."""
+    nothing of that chat is kept, and a forgotten person's id is hashed. None while it can't be told who was forgotten."""
     cid, kind = guess["chat"], guess["kind"]
     chat_store.hold_people(conn)  # before the import's row, which both change too
     chat_store.hold(conn, "telegram", cid)
+    if id_key.trouble(conn) is not None:
+        return None
     guess = conn.execute("SELECT report->'owner_guess' FROM imports WHERE id = %s", (import_id,)).fetchone()[0] or guess
     chat = ParsedChat(cid, kind, None, None, "distinct_senders", f"user{cid}" if kind == "direct" else None)
     why, theirs = gone(conn, "telegram", chat), is_forgotten(conn, "telegram", guess["id"])
@@ -606,8 +607,8 @@ def keep_guess(conn, import_id: int, guess: dict) -> None:
     """Store owner_guess before anything of the import, so that one that is killed still says that it was a guess (#586).
     In a transaction of its own: a Forget changes the same row, and write_chats waits for a Forget."""
     conn.commit()
-    guess = _guess_now(conn, import_id, guess)
-    conn.execute("UPDATE imports SET report = %s WHERE id = %s", (Jsonb({"owner_guess": guess}), import_id))
+    if guess := _guess_now(conn, import_id, guess):
+        conn.execute("UPDATE imports SET report = %s WHERE id = %s", (Jsonb({"owner_guess": guess}), import_id))
     conn.commit()
 
 

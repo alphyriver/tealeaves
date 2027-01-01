@@ -191,7 +191,8 @@ def _move_on(path: Path, inbox: Path, w: _Waiting) -> None:
 
 
 def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
-    """Import one entry and move it on. Returns the import's result, or None where there is none."""
+    """Import one entry and move it on. Returns the import's result, or None where there is none. Raises id_key.CantTell, and
+    leaves the entry where it is, when it can't be told who was forgotten."""
     if (w := _stuck.get(path)) is not None and w.seen == _signature(path):
         if not w.copied:
             _move_on(path, inbox, w)
@@ -208,6 +209,8 @@ def _take(path: Path, inbox: Path, c: cfg.Config) -> dict | None:
     try:
         res = import_path(path, c, inbox / ".extract")
         log.info("import result: %s", res)
+    except id_key.CantTell:
+        raise
     except Exception as e:
         log.error("import of %s failed: %s\n%s", _called(path), logs.what(e), logs.where(e))
         if isinstance(e, export_archive.ExportArchiveError):
@@ -222,7 +225,7 @@ def names_in_read_exports(conn, inbox: Path) -> None:
     """Once: your name from the exports that were read before it was kept (#548), as far as they are still in done/. Only
     the start of each is read. When the folder or a file couldn't be opened, all are looked at again at the next start; one
     that is no export, or is damaged, won't get better."""
-    if cfg.get_state(conn, OWN_NAMES_READ):
+    if cfg.get_state(conn, OWN_NAMES_READ) or id_key.trouble(conn) is not None:  # or one could be of someone you forgot
         return
     try:
         paths = sorted((inbox / "done").iterdir())
@@ -264,6 +267,9 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
         try:
             if (res := _take(path, inbox, c)) is not None:
                 results.append(res)
+        except id_key.CantTell as e:  # it waits with the ones after it, and is read from its start then
+            log.warning("%s waits in the inbox: %s", _called(path), e)
+            break
         except Exception as e:  # one entry never stops the ones after it
             log.error("%s in the inbox couldn't be handled: %s\n%s", _called(path), logs.what(e), logs.where(e))
     return results
@@ -337,11 +343,11 @@ def main() -> None:
         if schedules.pull_schedule(c) != schedule:  # changed on the settings page
             schedule, next_pull = schedules.pull_schedule(c), _next_pull(c, tz)
             log.info("pull schedule is now %s (next %s)", schedule, next_pull)
-        if c.unread:  # exports, a pull that was asked for and the nightly one wait until it is corrected (#639, #640)
+        if _forgotten_cant_be_told(c):  # exports, a pull that was asked for and the nightly one wait until their key is back (#596)
             _housekeep_photos(c)
             _idle(int(c.get("import.inbox_poll_seconds") or 60))
             continue
-        if _forgotten_cant_be_told():  # the same, until their key is back (#596)
+        if c.unread:  # exports, a pull that was asked for and the nightly one wait until it is corrected (#639, #640)
             _housekeep_photos(c)
             _idle(int(c.get("import.inbox_poll_seconds") or 60))
             continue
@@ -359,11 +365,11 @@ def main() -> None:
         _idle(int(c.get("import.inbox_poll_seconds") or 60))
 
 
-def _forgotten_cant_be_told() -> bool:
+def _forgotten_cant_be_told(c: cfg.Config) -> bool:
     """Whether nothing may be imported, as tealeaves can't tell who you forgot (privacy/id_key.py). Looked at each round, so
     that what waits goes on by itself once it can."""
     with db.tx() as conn:
-        return id_key.note_paused(conn) is not None
+        return id_key.note_paused(conn, int(c.get("import.inbox_poll_seconds") or 60)) is not None
 
 
 def _next_pull(c: cfg.Config, tz) -> datetime | None:

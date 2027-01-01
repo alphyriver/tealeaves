@@ -9,12 +9,12 @@ import psycopg
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from test_cov_api_import import FakeTelegram, secrets, telegram  # noqa: F401  (fixtures)
+from test_cov_api_import import _msg, FakeTelegram, secrets, telegram  # noqa: F401  (fixtures)
 from test_cov_html_import import _msg as _html, _page
 from test_cov_importer_service import _zip
-from test_gone_stays_gone import ANA, BEN, CLUB, GROUP, ONE_TO_ONE, _entity, _export, _import, _one, _pull
+from test_gone_stays_gone import ANA, BEN, CLUB, GROUP, ONE_TO_ONE, _entity, _export, _import, _json_chat, _one, _pull
 
-from tealeaves import config as cfg, db, importer_service as svc, runs, telegram_account as tg
+from tealeaves import chats as chat_store, config as cfg, db, importer_service as svc, runs, telegram_account as tg
 from tealeaves.importers import telegram_api as ta, telegram_desktop, telegram_html
 from tealeaves.privacy import forget, id_key
 
@@ -193,7 +193,7 @@ def test_with_another_key_or_none_nothing_is_imported_until_it_is_back(conn, tmp
     keys(value)
     _round(monkeypatch)
     assert [p.name for p in inbox.iterdir()] == ["result.json"]  # it waits, and isn't a failed one
-    assert cfg.get_state(conn, id_key.PAUSED) == {"why": why, "people": 1}
+    assert cfg.get_state(conn, id_key.PAUSED) .items() >= {"why": why, "people": 1}.items()
     conn.execute("DELETE FROM settings WHERE key = %s", ("state." + id_key.PAUSED,))
     conn.commit()
     assert _everywhere(conn) == before
@@ -254,17 +254,19 @@ def test_where_nobody_was_forgotten_nothing_asks_for_the_key(conn, tmp_path, key
 def test_someone_forgotten_during_an_import_with_another_key_stops_it(conn, tmp_path, keys, monkeypatch):
     """The first person ever forgotten: as the import began, nothing was under any key."""
     _import(conn, _export(tmp_path, ONE_TO_ONE))
-    real, n = telegram_desktop.write_chats.__globals__["forgotten_ids"], []
+    real, n = chat_store.hold_people, []
 
-    def forgotten_ids(c):
+    def hold_people(c, **k):
         n.append(1)
-        if len(n) == 2:  # before its first chat
-            _forget(c)
+        if len(n) == 3:  # before its first chat
+            with db.connect() as web:
+                _forget(web)
             keys()
-        return real(c)
-    monkeypatch.setitem(telegram_desktop.write_chats.__globals__, "forgotten_ids", forgotten_ids)
+        return real(c, **k)
+    monkeypatch.setattr(chat_store, "hold_people", hold_people)
     with pytest.raises(id_key.CantTell):
         _import(conn, _export(tmp_path, ONE_TO_ONE))
+    assert len(n) >= 3
     conn.rollback()
     _nobody_is_back(conn)
 
@@ -397,3 +399,227 @@ def test_ben_is_still_here(conn, tmp_path, keys):
     _forget(conn)
     _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP, (BEN, "Ben Orlo")))
     assert _one(conn, "SELECT count(*) FROM messages m JOIN persons p ON p.id = m.sender_person_id WHERE p.display_name = 'Ben Orlo'") == 2
+
+
+def _keep_a_name(conn):
+    """A name found in a message, saved with the key that is there now."""
+    f = Fernet((cfg.read_secret("pseudonym.key")).encode())
+    conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) VALUES ('person', %s, 'x', 'Person_9', 'presidio')", (f.encrypt(b"Odalys Brem"),))
+    conn.commit()
+
+
+@pytest.mark.parametrize("forgotten", ["before", "never"])
+def test_a_key_that_isnt_this_databases_takes_no_ids(conn, tmp_path, keys, as_0_13, forgotten):
+    """As after a restore without your copy of the key: a new one was made. With the ids under it, none would fit once yours is back."""
+    right = (keys.folder / "pseudonym.key").read_text()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _keep_a_name(conn)
+    if forgotten == "before":
+        as_0_13(lambda: _forget(conn))
+    keys()
+    db.migrate()
+    if forgotten == "before":
+        assert id_key.trouble(conn) == id_key.Trouble(id_key.OTHER_KEY, 1)
+        assert "Put the earlier key back" in _text("/import")
+        assert id_key.PLAIN.search(_everywhere(conn))
+    else:
+        assert id_key.trouble(conn) is None
+        before = _everywhere(conn)
+        with pytest.raises(id_key.CantTell, match="names"):
+            _forget(conn)
+        conn.rollback()
+        assert _everywhere(conn) == before
+    keys(right)
+    db.migrate()
+    if forgotten == "never":
+        _forget(conn)
+    assert id_key.trouble(conn) is None
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _nobody_is_back(conn)
+
+
+def test_once_you_retired_the_names_of_a_lost_key_the_new_one_takes_the_ids(conn, tmp_path, keys, as_0_13):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _keep_a_name(conn)
+    as_0_13(lambda: _forget(conn))
+    keys()
+    db.migrate()
+    conn.execute("UPDATE pseudonyms SET retired_at = now()")
+    conn.commit()
+    db.migrate()
+    assert id_key.trouble(conn) is None
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _nobody_is_back(conn)
+
+
+@pytest.mark.parametrize("why, where", [(None, "Requests, Names found"), ("names", "Requests, Names found"), ("other", "Import says")])
+def test_a_forget_that_cant_be_done_says_where_the_steps_are(conn, tmp_path, keys, why, where):
+    from urllib.parse import unquote_plus
+
+    from tealeaves.api.app import app
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP, (BEN, "Ben Orlo")))
+    if why == "names":
+        _keep_a_name(conn)
+    if why == "other":
+        _forget(conn, "Ben Orlo")
+    keys(None if why is None else "")
+    r = TestClient(app).post(f"/people/{_person(conn)}/forget", data={"confirm": "forget"}, follow_redirects=False)
+    assert where in unquote_plus(r.headers["location"]) and "nothing was deleted" in unquote_plus(r.headers["location"])
+    page = _text("/import" if why == "other" else "/requests/names")
+    assert "docker compose restart api mcp worker importer" in page
+    assert _person(conn)
+
+
+@pytest.mark.parametrize("to", ["", None])
+@pytest.mark.parametrize("at", [1, 2, 3])
+def test_a_key_that_changes_during_an_import_brings_nobody_back(conn, tmp_path, keys, monkeypatch, to, at):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    real, n = chat_store.hold, []
+
+    def hold(*a, **k):
+        n.append(1)
+        if len(n) == at:
+            keys(to)
+        return real(*a, **k)
+    monkeypatch.setattr(chat_store, "hold", hold)
+    try:
+        _import(conn, _export(tmp_path, (BEN, "Ben Orlo"), ONE_TO_ONE, GROUP))
+    except id_key.CantTell:
+        conn.rollback()
+    assert len(n) >= at
+    assert _person(conn) is None and str(ANA) not in _everywhere(conn)
+
+
+@pytest.mark.parametrize("pulls", [True, False])
+def test_someone_forgotten_during_a_pull_isnt_listed_by_an_importer_without_the_key(conn, tmp_path, secrets, telegram, monkeypatch, pulls):  # noqa: F811
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    key = secrets / "pseudonym.key"
+    was = key.read_text()
+    key.unlink()
+    fake = FakeTelegram([_entity(BEN, "Ben"), _entity(ANA, "Ana Vell")], {BEN: [_msg(1, sid=BEN)]})
+    telegram(fake)
+    cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "ask")
+    conn.commit()
+    real = tg.record_dialog
+
+    def record(c, pid, *a):
+        if pid == str(ANA):  # meanwhile, in the web app
+            key.write_text(was)
+            with db.connect() as web:
+                _forget(web)
+            key.unlink()
+        return real(c, pid, *a)
+    monkeypatch.setattr(tg, "record_dialog", record)
+    monkeypatch.setattr(tg, "logged_in_session", lambda conn: "s")
+    with pytest.raises(id_key.CantTell if pulls else tg.LoginError):
+        asyncio.run(ta.pull(conn, cfg.Config.load(conn)) if pulls else tg.refresh_dialogs(conn, lambda session: _Listing(fake)))
+    conn.rollback()
+    assert [r[0] for r in conn.execute("SELECT platform_chat_id FROM telegram_dialogs")] == [str(BEN)]
+
+
+class _Listing:
+    """What refresh_dialogs asks of Telegram."""
+    def __init__(self, fake):
+        self.fake = fake
+
+    async def connect(self):
+        pass
+
+    disconnect = connect
+
+    async def iter_dialogs(self):
+        for ent in self.fake.dialogs:
+            yield type("Dialog", (), {"entity": ent, "date": None})()
+
+
+def _annas_own(path, named=True):
+    """An export that the one you forgot made of their own account."""
+    who = {"personal_information": {"user_id": ANA, "first_name": "Ana", "last_name": "Vell", "username": "anavell"}} if named else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**who, "chats": {"list": [_json_chat(BEN, "Ben Orlo", senders=[(BEN, "Ben Orlo"), (ANA, "Ana Vell")])]}}))
+    return path
+
+
+def _nothing_kept_of_her(conn):
+    now = _everywhere(conn)
+    assert not any(x in now for x in ("Ana", "anavell", str(ANA)))
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("when", ["before", "while it is read"])
+def test_an_upload_waits_in_the_inbox_when_the_key_goes_after_the_rounds_look(conn, tmp_path, keys, monkeypatch, named, when):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    conn.execute("DELETE FROM handles WHERE platform_user_id = 'user1'")  # or her export could be told to be another's
+    conn.commit()
+    right = (keys.folder / "pseudonym.key").read_text()
+    inbox = tmp_path / "inbox"
+    monkeypatch.setenv("TEALEAVES__IMPORT__INBOX_DIR", str(inbox))
+    monkeypatch.setattr(svc.time, "sleep", lambda s: None)
+    files = [_annas_own(inbox / "one" / "result.json", named).parent, _annas_own(inbox / "two" / "result.json").parent]
+    if when == "before":
+        keys(None)
+    else:
+        real = telegram_desktop.parse_export
+        monkeypatch.setattr(telegram_desktop, "parse_export", lambda *a, **k: (keys(None), real(*a, **k))[1])
+    c = cfg.Config.load(conn)
+    assert svc.scan_inbox(c) == []
+    assert all(f.exists() for f in files) and not list((inbox / "failed").iterdir()) and not list((inbox / "done").iterdir())
+    if named:
+        conn.execute("DELETE FROM own_names WHERE user_id <> %s", (ANA,))
+    _nothing_kept_of_her(conn)
+    monkeypatch.undo()
+    keys(right)
+    monkeypatch.setenv("SECRETS_DIR", str(keys.folder))
+    monkeypatch.setenv("TEALEAVES__IMPORT__INBOX_DIR", str(inbox))
+    monkeypatch.setattr(svc.time, "sleep", lambda s: None)
+    assert [r["status"] for r in svc.scan_inbox(c)][:1] == ["done"]
+    assert not any(f.exists() for f in files)
+    _nothing_kept_of_her(conn)
+
+
+def test_the_start_takes_no_name_from_done_while_it_cant_tell(conn, tmp_path, keys):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    _annas_own(tmp_path / "inbox" / "done" / "a.json")
+    right = (keys.folder / "pseudonym.key").read_text()
+    keys(None)
+    svc.names_in_read_exports(conn, tmp_path / "inbox")
+    _nothing_kept_of_her(conn)
+    assert not cfg.get_state(conn, svc.OWN_NAMES_READ)
+    keys(right)
+    svc.names_in_read_exports(conn, tmp_path / "inbox")
+    assert cfg.get_state(conn, svc.OWN_NAMES_READ)
+    _nothing_kept_of_her(conn)
+
+
+def test_what_the_importer_said_is_over_once_the_key_is_right_or_it_was_long_ago(conn, tmp_path, keys, monkeypatch):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    right = (keys.folder / "pseudonym.key").read_text()
+    other = keys()
+    id_key.note_paused(conn)
+    conn.commit()
+    keys(right)
+    assert "The import service still has an earlier pseudonym.key" in _text("/import")
+    assert "nobody else can be forgotten" not in _text("/import")
+    conn.execute("UPDATE settings SET value = jsonb_set(value, '{until}', '\"2026-01-01T00:00:00+00:00\"') WHERE key LIKE '%imports_paused'")
+    conn.commit()
+    assert "Imports are paused" not in _text("/import")  # the importer hasn't run since, or a backup brought it
+    as_it_was = cfg.get_state(conn, id_key.PAUSED)
+    assert as_it_was["mark"] == id_key.mark(id_key.hashlib.sha256(id_key.LABEL + id_key.base64.urlsafe_b64decode(other)).digest())
+
+
+def test_an_update_that_goes_on_failing_is_said_once(conn, tmp_path, keys, as_0_13, monkeypatch, caplog):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    as_0_13(lambda: _forget(conn))
+
+    def stops(conn):
+        raise OSError("the disk is full")
+    with monkeypatch.context() as m:
+        m.setattr(id_key, "update", stops)
+        for _ in range(3):
+            assert id_key.note_paused(conn).why == id_key.NOT_YET
+    assert caplog.text.count("couldn't be put under their key") == 1
+    assert id_key.note_paused(conn) is None

@@ -21,8 +21,12 @@ import hashlib
 import hmac
 import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
+from cryptography.fernet import Fernet, InvalidToken
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
@@ -32,23 +36,48 @@ log = logging.getLogger(__name__)
 PREFIX = "forgotten:"
 LABEL = b"forgotten-id|"
 PLAIN = re.compile(rf"{PREFIX}[0-9a-f]{{64}}(?![0-9a-f])")
-PAUSED = "imports_paused"  # in app state: what the importer said last, as {"why", "people"}
+PAUSED = "imports_paused"  # in app state: what the importer said last, as {"why", "people", "mark" of its key, "until"}
 
-NO_KEY, OTHER_KEY, NOT_YET = "no_key", "other_key", "not_yet"
+NO_KEY, OTHER_KEY, NOT_YET, NAMES = "no_key", "other_key", "not_yet", "names"
+_NOBODY = object()
+_one: ContextVar = ContextVar("one_key", default=_NOBODY)  # the key that the work under way goes by (one_key)
 
 
 class CantTell(RuntimeError):
     """tealeaves can't tell who was forgotten, so nothing may be imported and nobody forgotten."""
 
+    def __init__(self, trouble: Trouble):
+        super().__init__(str(trouble))
+        self.trouble = trouble
 
-def key() -> bytes | None:
-    """The key that the ids are hashed with, or None when pseudonym.key is missing, can't be read or isn't a whole one."""
+
+def _secret() -> bytes | None:
+    """What is in pseudonym.key, or None when it is missing, can't be read or isn't a whole key."""
     try:
-        secret = cfg.read_secret("pseudonym.key", required=False)
-        whole = secret and len(base64.urlsafe_b64decode(secret)) == 32  # as the keys service and the anonymiser take it
+        secret = base64.urlsafe_b64decode(cfg.read_secret("pseudonym.key", required=False) or "")
     except (OSError, UnicodeError, binascii.Error, ValueError):
         return None
-    return hashlib.sha256(LABEL + secret.encode()).digest() if whole else None
+    return secret if len(secret) == 32 else None  # as the keys service and the anonymiser take it
+
+
+def _key_now() -> bytes | None:
+    return hashlib.sha256(LABEL + secret).digest() if (secret := _secret()) else None
+
+
+def key() -> bytes | None:
+    """The key that the ids are hashed with, or None without a pseudonym.key that works."""
+    return _key_now() if (k := _one.get()) is _NOBODY else k
+
+
+@contextmanager
+def one_key():
+    """Go by one key in here, whatever happens to the file meanwhile: what check() found and what is looked for by it then
+    agree. check() takes the one that is there when it is called."""
+    before = _one.set(_key_now())
+    try:
+        yield
+    finally:
+        _one.reset(before)
 
 
 def mark(k: bytes) -> str:
@@ -73,23 +102,45 @@ def hide(platform: str, said: str) -> str:
 
 @dataclass(frozen=True)
 class Trouble:
-    """Why tealeaves can't tell who was forgotten, and how many people that is about. 0: only chats that were deleted."""
+    """Why tealeaves can't tell who was forgotten, and how many people that is about. 0: only chats that were deleted, or,
+    unless kept, nobody was forgotten yet."""
     why: str
     people: int
+    kept: bool = True
 
     def __str__(self) -> str:
         return {NO_KEY: "pseudonym.key is missing, so nobody you forgot can be recognised",
                 OTHER_KEY: "the ids of people you forgot were saved with a different pseudonym.key",
-                NOT_YET: "the ids of people you forgot aren't under their key yet"}[self.why]
+                NOT_YET: "the ids of people you forgot aren't under their key yet",
+                NAMES: "the names tealeaves found were saved with a different pseudonym.key"}[self.why]
 
 
 def ready(conn) -> None:
-    """Raise CantTell unless someone can be forgotten: with a key, and with every id from before under it."""
+    """Raise CantTell unless someone can be forgotten: with a key, this database's own, and with every id from before under
+    it. With another one they would be lost again once its own is back."""
     if (t := trouble(conn)) is not None and t.why == NOT_YET:
         update(conn)
         t = trouble(conn)
-    if t is not None or key() is None:
-        raise CantTell(str(t or Trouble(NO_KEY, 0)))
+    if t is None and key() is None:
+        t = Trouble(NO_KEY, 0, kept=False)
+    if t is None and not _reads_the_names(conn):
+        t = Trouble(NAMES, 0, kept=False)
+    if t is not None:
+        raise CantTell(t)
+
+
+def _reads_the_names(conn) -> bool:
+    """Whether the key that is here is the one that this database's names were saved with, as far as it has any: those you
+    retired on Names found, as their key is gone, don't count."""
+    if (secret := _secret()) is None:
+        return False
+    f = Fernet(base64.urlsafe_b64encode(secret))
+    try:
+        for (enc,) in conn.execute("SELECT real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', 'name_model') AND retired_at IS NULL"):
+            f.decrypt(bytes(enc))
+    except InvalidToken:
+        return False
+    return True
 
 
 # Every id of someone forgotten that an import looks for, and whose it is
@@ -105,12 +156,15 @@ def trouble(conn) -> Trouble | None:
     n, people, is_plain = conn.execute(
         f"""SELECT count(*), count(DISTINCT person_id), bool_and(said ~ '^{PREFIX}[0-9a-f]{{64}}$') FROM ({_KEPT}) kept
             WHERE NOT said LIKE %s""", (f"{PREFIX}{mark(k)}:%" if k else "",)).fetchone()
-    return Trouble(NO_KEY if k is None else NOT_YET if is_plain else OTHER_KEY, people) if n else None
+    return Trouble(NO_KEY if k is None else NOT_YET if is_plain and _reads_the_names(conn) else OTHER_KEY, people) if n else None
 
 
 def check(conn) -> None:
+    """Raise CantTell while it can't be told who was forgotten. Under hold_people it stays true until the caller commits."""
+    if _one.get() is not _NOBODY:
+        _one.set(_key_now())
     if (t := trouble(conn)) is not None:
-        raise CantTell(str(t))
+        raise CantTell(t)
 
 
 def _again(value, k: bytes):
@@ -125,7 +179,7 @@ def _again(value, k: bytes):
 def update(conn) -> int:
     """Put the plain hashes that an earlier version left under the key, in every place that has them, and say how many rows
     that was. In the caller's transaction, so all of them or none. With none left it only looks. Not while any is under
-    another key: no single key could then read them all."""
+    another key, or the names here are: no single key could then read them all."""
     from .. import chats, runs
 
     if (t := trouble(conn)) is None and not _in_reports(conn) or t is not None and t.why != NOT_YET:
@@ -159,40 +213,54 @@ def _in_reports(conn) -> bool:
                 OR EXISTS (SELECT 1 FROM imports WHERE report->>'owner_guess' ~ '{PLAIN.pattern}')""").fetchone()[0]
 
 
+_said: str | None = None  # why the last update didn't work, as the log has it
+
+
 def update_at_start(conn) -> None:
     """update(), for a start: what stops it changes nothing and doesn't keep the app from starting. Imports wait until a later
-    start, or the importer, has done it."""
+    start, or the importer, has done it. Said once in the log."""
+    global _said
+
     conn.commit()
     try:
         if done := update(conn):
             log.info("the ids of the people you forgot are under a key now: %d rows", done)
         conn.commit()
+        _said = None
     except Exception as e:
         from .. import logs
         conn.rollback()
-        log.error("the ids of the people you forgot couldn't be put under their key, so nothing is imported: %s", logs.what(e))
+        if (why := logs.what(e)) != _said:
+            log.error("the ids of the people you forgot couldn't be put under their key, so nothing is imported: %s", why)
+        _said = why
 
 
-def note_paused(conn) -> Trouble | None:
-    """For the importer, each round: why it may not import, kept for the pages. It can have another key than the web app, or
-    none where the compose file is an older one."""
+def note_paused(conn, every_s: int = 60) -> Trouble | None:
+    """For the importer, each round: why it may not import, kept for the pages until a few rounds later. It can have another
+    key than the web app, or none where the compose file is an older one."""
     t = trouble(conn)
     if t is not None and t.why == NOT_YET:
         update_at_start(conn)
         t = trouble(conn)
-    now = {"why": t.why, "people": t.people} if t else None
-    if cfg.get_state(conn, PAUSED) != now:
-        cfg.set_state(conn, PAUSED, now)
+    k = key()
+    now = {"why": t.why, "people": t.people, "mark": k and mark(k)} if t else None
+    before = cfg.get_state(conn, PAUSED)
+    if before or now:
+        until = datetime.now().astimezone() + timedelta(seconds=3 * every_s + 60)
+        cfg.set_state(conn, PAUSED, now and {**now, "until": until.isoformat()})
+    if (before and {name: v for name, v in before.items() if name != "until"}) != now:
         log.warning("nothing is imported: %s. Import says what to do", t) if t else log.info("imports go on")
     return t
 
 
 def for_pages(conn) -> dict | None:
     """What the pages say about it, or None: "why" as in Trouble, how many "people", and whether only the "importer" has the
-    problem, as with a compose file from before 0.14.0, which doesn't give it the key."""
+    problem, as with a compose file from before 0.14.0, which doesn't give it the key. What it said with the key that is here
+    now is over, and so is what it said long ago."""
     t, said = trouble(conn), cfg.get_state(conn, PAUSED)
     if t is not None and t.why != NOT_YET:
         return {"kind": "forgotten", "why": t.why, "people": t.people, "importer": False}
-    if said:
+    k = key()
+    if said and (said["why"] == NOT_YET or said["mark"] != (k and mark(k))) and datetime.fromisoformat(said["until"]) > datetime.now().astimezone():
         return {"kind": "forgotten", "why": said["why"], "people": said["people"], "importer": True}
     return None

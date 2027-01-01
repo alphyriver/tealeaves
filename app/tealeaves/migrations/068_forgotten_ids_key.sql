@@ -10,8 +10,8 @@ BEGIN
     IF current_setting('tealeaves.forgotten_ids', true) IS NOT DISTINCT FROM 'keyed' THEN
         RETURN NULL;
     END IF;
-    IF EXISTS (SELECT 1 FROM handles WHERE platform_user_id ~ '^forgotten:[0-9a-f]+:')
-       OR EXISTS (SELECT 1 FROM chats WHERE platform_chat_id ~ '^forgotten:[0-9a-f]+:') THEN
+    IF EXISTS (SELECT 1 FROM public.handles WHERE platform_user_id ~ '^forgotten:[0-9a-f]+:')
+       OR EXISTS (SELECT 1 FROM public.chats WHERE platform_chat_id ~ '^forgotten:[0-9a-f]+:') THEN
         RAISE EXCEPTION 'this database keeps who was forgotten in a way that this version of tealeaves does not know, so it may import nothing'
             USING HINT = 'Run the newest version again, or restore the backup from before the update.';
     END IF;
