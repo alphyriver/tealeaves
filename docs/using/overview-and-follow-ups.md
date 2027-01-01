@@ -59,7 +59,7 @@ and what you wait for from someone else that isn't late or has no date.
 
 ### Have your calendar remind you
 
-**Put a reminder in your calendar**, under that page, makes an entry for the calendar you use already. Choose the days and the time, and
+**To be reminded: in your calendar**, under that page, makes an entry for the calendar you use already. Choose the days and the time, and
 check the address. Then open the file that you get, and your calendar adds the entry.
 
 - **What is in it:** the word "Follow-ups", the days and the time, and a link to the page with the next ones. No number, no name and no text.
@@ -81,7 +81,6 @@ person or in another app. Read the conversation before you act on one.
 
 ## What it can't do yet
 
-tealeaves sends no reminders itself. A date or a snooze changes only what the pages show, so you see it when you open the app, for
-example from the entry in your calendar.
+A date or a snooze sends nothing by itself. To be told when something is due, set up [a reminder](../guides/reminder.md).
 
 **Next:** [read a conversation](conversations.md), or see [everything with one person](person.md).
