@@ -115,9 +115,11 @@ held out are kept as keyed hashes in the same way, a forgotten person's among th
 The id of a one-to-one chat is the person's own id, so the stub of that chat has only a hash of it, and the chat is no longer in the
 list of your Telegram chats. The id is also taken out of the settings kept in the database and the records of earlier imports, runs
 and jobs, and so is the name where an error or an upload's file name has it (#584). The name goes only where it can't be anyone
-else's: one that is part of someone else's name here stays, and one of a single word goes only from a file called just that, as such
-a word can be part of an ordinary one. If you listed a chat in `filters.exclude.chats` in `config.yaml`, its id stays in that file
-until you take it out. Where a group has the same number, an entry in that setting that could mean either stays.
+else's: one that is part of someone else's name here stays, and one of a single word goes only from a file called just that, with or
+without the time that an upload gets before its name, as such a word can be part of an ordinary one. Before you confirm, Forget's
+page says which file names it finds one in that stays, three of them and how many more there are (#594). If you listed a chat in
+`filters.exclude.chats` in `config.yaml`, its id stays in that file until you take it out. Where a group has the same number, an
+entry in that setting that could mean either stays.
 
 The upgrade to 0.13.0 does the same once for everyone you forgot earlier: their ids become hashes in these places, and the names
 left over are deleted (the title and size of a chat you kept out before anything of it was stored, the chat's row in Telegram's

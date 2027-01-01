@@ -2,15 +2,16 @@
 which page it came from and leads back there, with what happened and an Undo."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import re
+from datetime import datetime, time, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Form, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import db, eligible, follow_ups
-from .. import figures, guard
+from ... import db, eligible, follow_ups, reminder
+from .. import figures, guard, signin
 from .shared import _int_or_none, _today, _tz_name, render
 
 router = APIRouter()
@@ -75,6 +76,38 @@ def next_ones(request: Request, after: str = "", on: str = ""):
         decision = note(conn, request)
     return render(request, "follow_ups_next.html", found=found, suggested=suggested, decision=decision, after=going_on,
                   today=now.date(), tomorrow=now.date() + timedelta(days=1))
+
+
+def _calendar(request: Request, days: list[str], at: str, address: str, error: str = ""):
+    page = render(request, "follow_ups_calendar.html", names=reminder.DAYS, days=days, at=at, address=address, most=reminder.ADDRESS_MOST,
+                  error=error and error[0].upper() + error[1:] + ".")
+    page.status_code = 400 if error else 200
+    return page
+
+
+@router.get("/follow-ups/calendar", response_class=HTMLResponse)
+def calendar(request: Request):
+    """What the entry for your calendar holds, and when it reminds you (#593)."""
+    days, at = reminder.USUAL
+    return _calendar(request, list(days), f"{at:%H:%M}", signin.base_url(request))
+
+
+@router.get("/follow-ups/calendar/follow-ups.ics")
+def calendar_file(request: Request, day: list[str] = Query([]), at: str = "", address: str = ""):
+    """The entry as a file. Nothing is stored here, so it is made from the address alone."""
+    with db.tx() as conn:
+        now = datetime.now(ZoneInfo(_tz_name(conn)))
+    try:
+        when = time.fromisoformat(at) if re.fullmatch(r"[0-9]{2}:[0-9]{2}", at) else None
+    except ValueError:
+        when = None
+    if when is None:
+        return _calendar(request, day, at, address, "say at what time, such as 18:00")
+    try:
+        entry = reminder.calendar_entry(day, when, address, now)
+    except ValueError as e:
+        return _calendar(request, day, at, address, str(e))
+    return Response(entry, media_type="text/calendar", headers={"Content-Disposition": 'attachment; filename="follow-ups.ics"'})
 
 
 @router.post("/follow-ups/decide")

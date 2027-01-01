@@ -30,7 +30,7 @@ def dsn() -> str:
 
 def connect(autocommit: bool = False) -> psycopg.Connection:
     """keepalives: a statement on a connection that the network lost fails after a minute, and doesn't wait for hours (#511).
-    options: this version knows that the ids of forgotten people are under a key. One that doesn't may add no chat (069, #596)."""
+    options: this version knows that the ids of forgotten people are under a key. One that doesn't may add no chat (070, #596)."""
     url = dsn()
     options = f"{conninfo.conninfo_to_dict(url).get('options') or os.environ.get('PGOPTIONS', '')} -c tealeaves.forgotten_ids=keyed".strip()
     return psycopg.connect(url, autocommit=autocommit, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,

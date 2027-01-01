@@ -49,8 +49,8 @@ heading says how each part was made. See [how far to trust it](using/person.md#h
 
 **Can I search my messages for a word?** Yes, on the **Search** page, without a model. See [Search](using/search.md).
 
-**Does it remind me of a follow-up?** Not yet. You see follow-ups when you open the app.
-See [Overview and follow-ups](using/overview-and-follow-ups.md).
+**Does it remind me of a follow-up?** Your calendar can: tealeaves makes an entry for it that opens your next follow-ups.
+See [Have your calendar remind you](using/overview-and-follow-ups.md#have-your-calendar-remind-you).
 
 **Why is the same person there twice?** One copy probably came from an HTML export, which has no ids for people. You can
 [merge the two](using/person.md#names-merging-and-forgetting).
