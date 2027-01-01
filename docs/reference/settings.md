@@ -114,7 +114,7 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `analysis.outside.privacy_level` | `careful` | What has to hold before text goes to the outside model. careful: every [privacy check](how-names-are-replaced.md#when-text-has-to-wait) passes. own_decision: the checks that are on have to work, but how many names they caught on your chats no longer decides. as_written: real names and messages go, and nothing is checked. | Settings, Sharing |
 | `mcp.privacy_level` | `careful` | The same for connected apps. | Settings, Sharing |
 | `analysis.outside.require_preview` | `per_job_type` | Asking before a send: per_job_type approves a kind of request for 30 days, always asks about each one, never sends without asking. | Settings, Sharing |
-| `analysis.outside.monthly_token_budget` | `2000000` | The most tokens sent to the outside model in a month. Requests over it wait. 0 is no limit. | Settings, Sharing |
+| `analysis.outside.monthly_token_budget` | `2000000` | The most tokens sent to the outside model in a month. Requests over it wait. 0 is No limit. Your own model at an outside address isn't counted. | Settings, Sharing |
 | `analysis.routes.session_summary` | `local` | Where summaries are written: local or outside. A change is used with the worker's next job. Each chat's older summaries are written again after its next import. With outside, that can send those conversations, and counts towards the monthly budget. | Settings, Sharing |
 | `analysis.routes.person_labels` | `local` | The same for how someone comes across. A change is used with the worker's next job. | Settings, Sharing |
 | `analysis.routes.open_loops` | `local` | The same for follow-ups. A change is used with the worker's next job. | Settings, Sharing |

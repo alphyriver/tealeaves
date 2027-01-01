@@ -13,7 +13,7 @@ from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
 from ...privacy import gate, level, outbound, own_names
-from .. import demo_off, guard, settings_page, signin
+from .. import demo_off, guard, settings_page, signin, where_text_goes
 from . import not_me as not_me_page, privacy_level
 from .shared import _go, render
 from .status import _day_and_time
@@ -34,6 +34,7 @@ def _settings(request: Request, section: str, index: bool):
                "keep_searches": search_history.kept(conn, request.state.account["id"]) if section == "account" else False,
                "signin_now": signin.summary(conn) if section == "account" else "",
                "place": gate.reader_place(c) if section == "sharing" else "",
+               "where": where_text_goes.rows(conn, c) if section == "sharing" else [],
                "yours": not_me.yours(conn, c) if section == "account" else [],
                "refused": own_accounts.refused_ones(conn) if section == "account" else [],
                "left_over": not_me.left_over(conn) if section == "account" else {},

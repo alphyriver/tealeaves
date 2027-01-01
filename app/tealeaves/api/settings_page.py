@@ -27,7 +27,7 @@ from ..privacy import outbound
 @dataclass
 class Field:
     key: str
-    kind: str              # text_list, int, date, bool, tick, choice, radio, time, hours, telegram_id
+    kind: str              # text_list, int, limit, date, bool, tick, choice, radio, time, hours, telegram_id
     label: str             # names the control for screen readers, and in "Changed here" notes
     unit: str = ""
     choices: tuple = ()    # (value, words) pairs for choice and radio, and for tick: ticked, then not
@@ -138,6 +138,7 @@ SECTIONS = [
     Section("sharing", "Sharing", "What may be sent to an outside model or a connected app. Anything sent there uses "
             "stand-ins such as Person_001 for the names tealeaves finds, but a name can be missed. Only the privacy level As written sends the real ones.", [
         Row("level", "Privacy level", "What has to hold before text from your chats leaves."),
+        Row("where", "Where text can go", "With the settings on this page."),
         Row("outside", "Sending to an outside model",
             "With No, every job runs on your own model. With Yes, only the jobs you choose are sent to an outside "
             "one, and only while the privacy level above allows it.",
@@ -153,9 +154,8 @@ SECTIONS = [
              for j, words in ROUTE_ROWS],
             outside=True),
         Row("budget", "Monthly budget",
-            "Requests over it wait for next month; one larger than the whole budget waits until you raise it. 0 means no "
-            "limit.",
-            [Field("analysis.outside.monthly_token_budget", "int", "Monthly budget", "tokens", low=0, high=10 ** 10)],
+            "Of the outside model alone. Requests over it wait for next month; one larger than the whole budget waits until you raise it.",
+            [Field("analysis.outside.monthly_token_budget", "limit", "Monthly budget", "tokens", low=1, high=10 ** 10)],
             outside=True),
         Row("checks", "Privacy checks",
             "Anything sent to an outside model or a connected app goes through these. The extra check has your own model "
@@ -225,9 +225,15 @@ def hours(value: Any) -> tuple[str, str] | None:
     return found and (f"{found[0]:%H:%M}", f"{found[1]:%H:%M}")
 
 
+LIMIT = 2_000_000  # the tokens that the page offers first when there is no limit
+
+
 def submitted(f: Field, form: Any) -> str | None:
-    """What a form holds for a control. The hours are three of them: whenever or only between, from, and to."""
+    """What a form holds for a control. The hours are three of them: whenever or only between, from, and to. A limit is two: a
+    number or none, and the number."""
     raw = form.get(f.key)
+    if f.kind == "limit" and raw == "up_to":
+        return form.get(f.key + ".most") or ""
     if f.kind == "hours" and raw == "between":
         return f"{form.get(f.key + '.from') or ''}-{form.get(f.key + '.to') or ''}"
     return raw
@@ -251,7 +257,9 @@ def words(f: Field, value: Any) -> str:
         return next((w for v, w in f.choices if v == value), str(value))
     if f.kind == "tick":
         return next(w for v, w in f.choices if v == value)
-    if f.kind == "int":
+    if f.kind == "limit" and not value:
+        return "no limit"
+    if f.kind in ("int", "limit"):
         return f"{int(value):,} {f.unit}".strip() if value is not None else "not set"
     if f.kind == "date":
         return str(value) if value else "the whole history"
@@ -321,11 +329,13 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
             if str(v) == raw:
                 return v
         raise Invalid(f"{f.label}: pick one of the choices.")
-    if f.kind == "int":
+    if f.kind == "limit" and raw == "none":
+        return 0
+    if f.kind in ("int", "limit"):
         # "3 hours", "2,000 words": the number, then anything that isn't one
         m = re.fullmatch(r"(\d+)\D*", re.sub(r"[,\s]", "", raw)) if len(raw) <= NUMBER_MAX else None
         if not m or not f.low <= int(m[1]) <= f.high:
-            raise Invalid(f"{f.label}: enter a whole number from {f.low:,} to {f.high:,}.")
+            raise Invalid(f"{f.label}: enter a whole number from {f.low:,} to {f.high:,}{', or choose No limit' if f.kind == 'limit' else ''}.")
         return int(m[1])
     if f.kind == "date":
         if not raw:  # a date in config.yaml that can't be read leaves the control empty, which clears nothing
