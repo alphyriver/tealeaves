@@ -95,7 +95,7 @@ class Pair(NamedTuple):
     body: str
     who: int | None               # who sent the stored one
     service: bool | None          # both are service lines, or None: one of them is, so they are two
-    newer: bool = False           # the stored one has other words, from a later edit than the import knows
+    newer: datetime | None = None  # the stored one has other words, from an edit of this moment, which is later than the import's
 
 
 def _pairs(conn, chat_id: int, sent: Sent) -> list[Pair]:
@@ -110,7 +110,7 @@ def _pairs(conn, chat_id: int, sent: Sent) -> list[Pair]:
         m = timed[n]
         words = body == (m.body or "")
         out.append(Pair(n, shift, words, bool(edited or m.edited), None in (sender, m.sender) or sender == m.sender, body, sender,
-                        service if service == m.service else None, bool(not words and edited and (m.edited is None or edited > m.edited))))
+                        service if service == m.service else None, edited if not words and edited and (m.edited is None or edited > m.edited) else None))
     return out
 
 
@@ -447,14 +447,18 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
                  takes_id=takes_id)
 
 
-def move_out(conn, chat_id: int, sent: Sent) -> list[int]:
+def move_out(conn, chat_id: int, sent: Sent, live: bool = False) -> list[int]:
     """Take out of an account's own chat what its import shows to be another's, as the account has another message under that number,
-    or that has the words of a later edit, which can be another's too: what an account's own import brings stays as it is. It goes on
-    to count in a chat of its own, which is what is left from before. Only a mixed one can have such. Returns the chats that changed."""
+    or has other words in it than those of a later edit here. But an export can't know of an edit that came after it, so then the newer
+    words stay, and the chat stays mixed. live: a pull, which knows them all. What is taken out goes on to count in a chat of its own,
+    which is what is left from before. Only a mixed one can have such. Returns the chats that changed."""
     if not conn.execute("SELECT mixed FROM chats WHERE id = %s", (chat_id,)).fetchone()[0]:
         return []
     zones, changed = compare(conn, chat_id, sent)[1], []
-    if numbers := [p.number for p in _pairs(conn, chat_id, sent) if p.newer and p.service is False or not _is_same(p, zones)]:
+    pairs = _pairs(conn, chat_id, sent)
+    newest = max((x for m in sent.values() for x in (m.at, m.edited) if x), default=None)
+    after = {p.number for p in pairs if p.newer and not live and p.newer > newest}
+    if numbers := [p.number for p in pairs if p.newer and p.service is False and p.number not in after or not _is_same(p, zones)]:
         to = next((cid for cid, nobodys in _mixed_ones(conn, chat_id) if nobodys and conn.execute(
             """SELECT skipped_reason IS NULL AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id AND platform_message_id = ANY(%s))
                FROM chats ch WHERE id = %s""", (numbers, cid)).fetchone()[0]), None)
@@ -468,7 +472,7 @@ def move_out(conn, chat_id: int, sent: Sent) -> list[int]:
         changed = [chat_id, to]
     # What the import has whole is this account's alone from now on
     conn.execute("""UPDATE chats ch SET mixed = false WHERE id = %s AND NOT EXISTS (
-                      SELECT 1 FROM messages WHERE chat_id = ch.id AND NOT platform_message_id = ANY(%s))""", (chat_id, list(sent)))
+                      SELECT 1 FROM messages WHERE chat_id = ch.id AND NOT platform_message_id = ANY(%s))""", (chat_id, list(sent.keys() - after)))
     return changed
 
 

@@ -80,7 +80,7 @@ Before 0.14.0, both accounts' messages went into one chat, and where they had th
 - **What an account's own chat has too** leaves the old one, with your follow-ups about it: the same number, moment, sender and
     text. Everything else stays there and goes on counting. Its page says how many messages are left, and the old chat goes when none is.
 - **Some can count twice,** as nothing says for sure that they are the same. They stay in the old chat:
-    - an edited message, until an import brings the same text
+    - an edited message, until an import brings the same text. An older export never takes back an edit in your own chat
     - messages of an export from before 2022, which has the times of where it was made
     - in a small group, pictures and others without a text, and several that are alike in one second
 

@@ -1579,6 +1579,34 @@ def test_an_accounts_own_import_keeps_its_text(conn, load, edited):
     assert _stored(conn) == {(ROBIN, OTHER): ["the newer export's", "hi"], ("?", None): [was]}
 
 
+def test_an_older_export_takes_back_no_later_edit(conn, load, pull):
+    """Nor is the chat made two. A newer one, or a pull, goes on to say what is right."""
+    yours = _msgs((ME, ARI), [f"mine {i}" for i in range(1, 30)])
+    now = [dict(yours[0], text="the later edit", edited="2026-12-01T00:00:00", edited_unixtime="1796083200"), *yours[1:]]
+    pull(ME, {ARI: now})
+    _as_before(conn)
+    pull(ME, {ARI: now})
+    for some in (yours, yours[:3]):
+        load(_full(ME, _chat(ARI, some)))
+        assert _stored(conn) == {(ME, None): [m["text"] for m in now]}
+    later = [dict(now[0], text="the last edit", edited_unixtime="1796083300"), *now[1:]]
+    load(_full(ME, _chat(ARI, later)))
+    assert _stored(conn) == {(ME, None): [m["text"] for m in later]}
+
+
+def test_an_edit_that_your_own_account_doesnt_have_moves_out_after_a_newer_export(conn, load):
+    """An older one can't know of it, so the chat stays mixed until one can say it."""
+    yours = _msgs((ME, ARI), ["mine 1", "mine 2"])
+    was = [dict(yours[0], text="another's edit", edited="2026-12-01T00:00:00", edited_unixtime="1796083200"), yours[1]]
+    load(_full(ME, _chat(ARI, was)))
+    _as_before(conn)
+    load(_full(ME, _chat(ARI, yours)))
+    assert _counting(conn) == ["another's edit", "mine 2"]
+    newer = [*yours, dict(yours[1], id=3, text="mine 3", date="2026-12-02T00:00:00", date_unixtime="1796169600")]
+    load(_full(ME, _chat(ARI, newer)))
+    assert _stored(conn) == {(ME, None): ["mine 1", "mine 2", "mine 3"], ("?", None): ["another's edit"]}
+
+
 @pytest.mark.parametrize("since, says", [("before", "These 2 messages are from before 0.14.0. An import with the same messages can move them."),
                                          ("later", "Nothing says whose these 2 messages are. An import with the same messages can move them.")])
 def test_the_chats_page_says_how_many_are_left(conn, load, client, since, says):
@@ -2048,25 +2076,30 @@ def test_a_picture_that_you_deleted_in_telegram_stays_where_an_album_is_on_two_p
 
 @pytest.mark.parametrize("more", [0, 3])
 def test_words_of_another_account_never_take_the_place_of_yours(conn, load, before_accounts, more):
-    """Before, Robin's edited 12 took the place of the text of yours."""
+    """Before, Robin's edited 12 took the place of the text of yours. Where nothing else of Robin's is there, only an export from after that
+    edit can say that it isn't yours."""
     yours = _msgs((ME, ARI), [f"m{i}" for i in range(5, 15)], first=5, day=3)
     robins_ = _msgs((ROBIN, ARI), [f"r{i}" for i in range(10, 13 + more)], first=10, day=1, edited=[2])[2:]
     load(_full(ME, _chat(KIM, [])))
     before_accounts(lambda: load(_full(ME, _chat(ARI, yours[5:9]))))
     before_accounts(lambda: load(_full(ROBIN, _chat(ARI, robins_))))
     assert _counting(conn)[:4] == ["m10", "m11", "m13", "r12"]
+    if not more:
+        load(_full(ME, _chat(ARI, yours)))
+        assert _stored(conn) == {(ME, None): [m["text"] if m["id"] != 12 else "r12" for m in yours]}
+        yours.append(dict(yours[-1], id=99, text="later", date="2026-12-02T00:00:00", date_unixtime="1796169600"))
     for n in range(2):
         load(_full(ME, _chat(ARI, yours)) | {"n": n})
         assert _stored(conn) == {(ME, None): [m["text"] for m in yours], ("?", None): [m["text"] for m in robins_ if m["id"] != 13]}
 
 
-def test_an_edited_message_counts_twice_only_until_an_import_has_the_same_text(conn, load, before_accounts):
+def test_an_edited_message_counts_once_whatever_comes_first(conn, load, before_accounts):
     yours = _msgs((ME, ARI), MINE)
     now = [dict(yours[0], text="my first, corrected", edited="2026-12-01T00:00:00", edited_unixtime="1796083200"), *yours[1:]]
     load(_full(ME, _chat(KIM, [])))
     before_accounts(lambda: load(_full(ME, _chat(ARI, now))))
     load(_full(ME, _chat(ARI, yours)))
-    assert _counting(conn) == sorted([*MINE, "my first, corrected"])
+    assert _stored(conn) == {(ME, None): [m["text"] for m in now]}
     load(_full(ME, _chat(ARI, now)) | {"again": 1})
     assert _stored(conn) == {(ME, None): [m["text"] for m in now]}
 
