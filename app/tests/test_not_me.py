@@ -317,7 +317,7 @@ def test_a_read_only_account_sees_no_button(conn, load, monkeypatch):  # noqa: F
 
     from starlette.requests import Request
     load(YOURS)
-    monkeypatch.setattr(Request, "state", property(lambda self: SimpleNamespace(account=SimpleNamespace(access="user", name="Kim", id=2))), raising=False)
+    monkeypatch.setattr(Request, "state", property(lambda self: SimpleNamespace(account={"access": "user", "name": "Kim", "id": 2})), raising=False)
     handle = _handle(conn, "user11")[0]
     for path in (f"/settings/account/not-me/{handle}", "/settings/account"):
         assert "not-me" not in _web().get(path).text.split("<main")[-1], path

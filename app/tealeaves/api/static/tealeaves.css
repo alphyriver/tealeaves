@@ -167,12 +167,14 @@ label { cursor: pointer; }
 .fu-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0.35rem 0 0.5rem; font: 0.9rem/1.5 var(--sans); }
 .fu-acts > form { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; }
 .fu-acts button, .fu-later button { font-size: 0.85rem; padding: 0.3rem 0.7rem; min-height: 34px; }
-.fu-acts > .folded { margin: 0; }
+.fu-acts > .folded { margin: 0; min-width: 0; max-width: 100%; }
 .fu-acts > .folded[open] { flex-basis: 100%; }
 .fu-date { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; margin: 0.4rem 0; }
+.fu-date label, .fu-date input { min-width: 0; max-width: 100%; }  /* a date is wider than a small phone with large text */
 .fu-said { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; margin: 0.2rem 0; }
 .fu-later { margin: 0.4rem 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 0.9rem/1.5 var(--sans); }
 .fu-later p { margin: 0 0 0.4rem; } .fu-later form { margin: 0; }
+.loops blockquote { margin: 0.15rem 0 0.3rem; color: var(--ink-soft); font: italic 1rem/1.5 var(--serif); }
 .fu-new { display: inline-block; font-size: 0.85rem; line-height: 24px; }  /* tall enough to press (WCAG 2.2, 2.5.8) */
 .transcript li:target { background: var(--paper-deep); }
 .loops li > .muted:last-child { font: 0.85rem/1.5 var(--sans); }
@@ -427,8 +429,34 @@ p.aside { margin: 0.5rem 0 0; }
 .find .labelled select, .find .labelled input { min-width: 0; }
 .searchbox { margin: 0 0 1.5rem; max-width: var(--measure); }
 .searchbox > label { flex-basis: 100%; font-size: 0.95rem; }
-.searchbox input[type=search] { flex: 1 1 16rem; min-width: 0; }
+.searchbox .asked { position: relative; flex: 1 1 16rem; min-width: 0; }
+.searchbox input[type=search] { width: 100%; }
 .searchbox .labelled select { max-width: 16rem; }
+/* The account's last searches, under the box while it is used (#295). */
+.recent { position: absolute; z-index: 3; top: calc(100% + 2px); left: 0; right: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--paper); border: 1px solid var(--ink-soft); border-radius: 3px; }
+.recent[hidden] { display: none; }
+.recent .key { margin: 0; padding: 0.6rem 0.75rem 0.2rem; }
+@media (max-width: 760px) {  /* as wide as the form where the button is beside the box */
+  .searchbox { position: relative; }
+  .searchbox .asked { position: static; }
+  .recent { top: auto; margin-top: 2px; }
+}
+#keep-said { margin: 0; }
+.recent [role=row] { display: flex; justify-content: space-between; }
+.recent [role=gridcell] { display: flex; align-items: center; min-height: 44px; padding: 0.25rem 0.75rem; cursor: pointer; }
+.recent .typed { flex: 1; min-width: 0; }
+.recent .typed span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent .act { color: var(--sencha); text-decoration: underline; text-underline-offset: 3px; }
+.recent .acts { border-top: 1px solid var(--vein); }
+.recent [role=gridcell]:hover { background: var(--paper-deep); }
+.recent [aria-selected=true] { background: var(--paper-deep); outline: 2px solid var(--sencha); outline-offset: -2px; }
+.recently { list-style: none; margin: 0 0 1rem; padding: 0; }
+.recently li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 1rem; border-bottom: 1px solid var(--vein); overflow-wrap: anywhere; }
+.recently button { text-align: start; }
+#keep-again { margin: -1rem 0 1rem; }
+#keep-again button { font-size: 0.95rem; }
+#recent .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#recent { margin: 0 0 1.5rem; max-width: var(--measure); }
 /* What a search found (#295): conversations, each with the messages that match. */
 .found { list-style: none; margin: 0 0 1.5rem; padding: 0; max-width: 56rem; }
 .found > li { padding: 0.9rem 0; }
@@ -993,7 +1021,8 @@ body.signed-out main, body.signed-out .menu ol { filter: grayscale(0.75); }  /* 
 
 /* A user (#190) reads and changes nothing but how many rows their own lists show (#600): the server refuses every other change
    (signin.USER_POSTS), and its controls aren't shown. */
-body.read-only main form[method="post"]:not([action="/rows"]):not([action="/search"]), body.read-only main [hx-post] { display: none; }
+body.read-only main form[method="post"]:not([action="/rows"]):not([action="/search"]):not([action="/search/recent/remove"]):not([action="/search/recent/clear"]):not([action="/search/recent/keep"]), body.read-only main [hx-post],
+body.read-only main a.button-link[href^="/settings"] { display: none; }
 .set .how code { overflow-wrap: anywhere; }
 
 /* Tags: a word saying how a line was made (Overview, #222) or how far a metric is checked (Checks, #228). Outlined,

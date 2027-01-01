@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_demo.html" import example %}{% block title %}Settings{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_demo.html" import example, off, why %}{% block title %}Settings{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% set signin_page = sec.id == 'signin' %}{% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
 <div class="settings wide{{ ' index' if index }}">
@@ -98,6 +98,9 @@
 {% if y.why_not != 'signed in' and can_edit %}<a href="/settings/account/not-me/{{ y.id }}" aria-label="This isn't me: {{ y.called|join(', ') }}">This isn't me</a>{% endif %}</li>{% endfor %}</ul>
 {% else %}<p>None yet. An import finds you, or connect Telegram.</p>{% endif %}
 {% if refused %}<p class="muted">You said that you aren't {% for q in refused %}<a href="/import/whose/{{ q.id }}">{{ q.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Open one to change that.</p>{% endif %}
+{%- elif r.id == 'searches' -%}{# A form of its own below: it is this account's choice, and saves as it is pressed. #}
+<label class="switch"><input type="checkbox" role="switch" name="on" value="1" form="keep-searches" autocomplete="off"{{ ' checked' if keep_searches }}{{ off('searches', 'demo-searches') }}> Keep my searches</label>{{ why('searches', 'demo-searches') }}
+<noscript><button form="keep-searches">Save</button></noscript><p class="key" role="status" id="keep-said"></p>
 {%- elif r.id == 'signin' -%}
 <p>{{ signin_now }}. <a href="/settings/signin">Manage sign-in</a></p>
 {%- elif r.id == 'tg_chats' -%}
@@ -160,6 +163,7 @@
 <div class="savebar"><span class="unsaved" role="status" tabindex="-1"></span>
 <button type="button" class="discard" hidden>Discard</button> <button class="primary">Save<span class="on-wide"> changes</span></button></div>
 </form>{% endif %}
+{% if sec.id == 'account' %}<form id="keep-searches" method="post" action="/search/recent/keep"><input type="hidden" name="account" value="{{ request.state.account.id }}"><input type="hidden" name="page" value="settings"></form>{% endif %}
 </section>
 </div>
 </div>

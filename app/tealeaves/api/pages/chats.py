@@ -328,7 +328,7 @@ def confirm_size(chat_id: int, place: CameFrom, members: int = Form(...)):
                WHERE id = %s""", (members, members, limit, limit, chat_id))
         if yours:
             chat_accounts.left_too(conn, chat_id, f"group_size>{limit}" if members > limit else None)
-        counts = chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True)
+        counts = {*chat_accounts.settle(conn, db.me_person_id(conn), [chat_id], let_in=True), *chat_accounts.take_out(conn, chat_id)[0]}
         chat_store.hold_words(conn)
         if counts:
             chat_store.group_again(conn, counts)

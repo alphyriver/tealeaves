@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, model_switch, model_test, models, not_me, own_accounts, photos, readiness, rebuild, schedules
+from ... import config as cfg, db, jobs, model_switch, model_test, models, not_me, own_accounts, photos, readiness, rebuild, schedules, search_history
 from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
@@ -29,6 +29,7 @@ def _settings(request: Request, section: str, index: bool):
         figures_to = push.address(conn, c)
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
+               "keep_searches": search_history.kept(conn, request.state.account["id"]) if section == "account" else False,
                "signin_now": signin.summary(conn) if section == "account" else "",
                "place": gate.reader_place(c) if section == "sharing" else "",
                "yours": not_me.yours(conn, c) if section == "account" else [],
@@ -158,6 +159,18 @@ def keep_earlier():
         model_switch.keep(conn, c)
     return RedirectResponse("/status?msg=" + quote_plus("The earlier summaries stay as they are. Settings, under Models, can "
                                                         "still make them again."), status_code=303)
+
+
+@router.post("/settings/models/hide")
+def hide_switch():
+    """Put the notice about the earlier model's summaries away (#511)."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        if not (switch := model_switch.reading(conn, c)) or not switch["by_itself"]:  # a page from before that was so
+            return RedirectResponse("/status?msg=" + quote_plus("Nothing was hidden, as that notice has changed."), status_code=303)
+        model_switch.hide(conn, c)
+    return RedirectResponse("/status?msg=" + quote_plus("Hidden. Settings, under Models, still says how many summaries are by the earlier model."),
+                            status_code=303)
 
 
 @router.post("/settings/{section}")
