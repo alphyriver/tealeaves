@@ -33,8 +33,10 @@
 {% if q.requests %}<li>{{ n(q.requests, 'request') }} waiting for your approval, made from these conversations.</li>{% endif %}
 {% if q.picture %}<li>The picture kept as yours, as it can be theirs. {% if q.signed_in %}The next Telegram pull brings yours back.{% endif %}</li>{% endif %}
 </ul>{% endif %}
-{% if q.joined or q.kept or q.nicknames or q.unknown or q.maybe %}<h2>What stays as it is</h2>
+{% if q.joined or q.kept or q.nicknames or q.unknown or q.maybe or q.unsure or q.silent %}<h2>What stays as it is</h2>
 <ul class="prose" data-key="stays">
+{% if q.unsure %}<li>The chat{{ 's' if q.unsure|length != 1 }} with {{ both(q.unsure) }} {{ 'goes' if q.unsure|length == 1 else 'go' }} on counting, as nothing says which account sent some of the messages. If {{ "it isn't" if q.unsure|length == 1 else "they aren't" }} yours, delete {{ 'it' if q.unsure|length == 1 else 'them' }} on the Chats page afterwards.</li>{% endif %}
+{% if q.silent %}<li>{{ n(q.silent, 'older chat') }} in which only the other side wrote {{ 'goes' if q.silent == 1 else 'go' }} on counting, as nothing tells whose {{ 'it is' if q.silent == 1 else 'they are' }}. Delete what isn't yours on the Chats page.</li>{% endif %}
 {% if q.maybe %}<li>The group{{ 's' if q.maybe|length != 1 }} {{ both(q.maybe) }} {{ 'goes' if q.maybe|length == 1 else 'go' }} on counting, as nothing tells whether you are in {{ 'it' if q.maybe|length == 1 else 'them' }} too. If you aren't, keep {{ 'it' if q.maybe|length == 1 else 'them' }} out on the Chats page afterwards.</li>{% endif %}
 {% if q.joined %}<li>{{ q.name }} was a person of their own here before. Notes, a tag and tracking they had then don't come back, nor whether you kept them out. Life events that became yours stay yours.</li>{% endif %}
 {% if q.kept %}<li>{{ n(q.kept, 'follow-up') }} that you kept from messages of {{ q.name }}. Look whether the next step is still yours.</li>{% endif %}

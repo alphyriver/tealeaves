@@ -188,7 +188,7 @@ def _look(conn, handles: list[tuple[int, str]], me: int) -> dict:
         f"""SELECT ch.id FROM chats ch WHERE ch.platform = 'telegram' AND ch.account IS NULL AND ch.kind IN ('direct', 'bot') AND ch.deleted_at IS NULL
               AND NOT ch.excluded AND ch.id = ANY(%(wrote)s) AND (split_part(ch.platform_chat_id, '@', 1) = ANY(%(rest)s)
                 OR ch.counterpart_person_id IS DISTINCT FROM %(me)s AND NOT split_part(ch.platform_chat_id, '@', 1) = ANY(%(ids)s) AND NOT {not_theirs})
-            ORDER BY ch.id""", p) if not chat_accounts.looks_mixed(conn, r[0], me)}
+            ORDER BY ch.id""", p) if not chat_accounts.looks_mixed(conn, r[0], me, _taken_back(conn, handles, me))}
     own = p["own"] = [i for i, m in mine.items() if not m]
     # A chat with yourself, as they were you: theirs by its id, or one that isn't yours by it and that they wrote in. Yours
     # with them can have gone into the row of their Saved Messages, which has the same id
@@ -289,13 +289,20 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
         """SELECT title FROM chats ch WHERE id = ANY(%(w)s) AND kind = 'group' AND account IS NULL AND skipped_reason IS NULL AND NOT EXISTS (
               SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND m.sender_person_id = %(me)s AND NOT coalesce(m.sent_as = ANY(%(h)s), false))
             ORDER BY title, id""", {"w": list(at["wrote"]), "me": me, "h": [h for h, _ in handles]})]
+    # And chats of two that go on counting, as messages in them are from nobody knows which account
+    unsure = [titles[i][0] for i in at["mine"] if i in titles and titles[i][1] in ("direct", "bot") and not conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = %s AND sender_person_id = %s AND sent_as IS NOT NULL AND NOT sent_as = ANY(%s))",
+        (i, me, [h for h, _ in handles])).fetchone()[0]]
+    silent = conn.execute("""SELECT count(*) FROM chats ch WHERE kind = 'direct' AND mixed AND account IS NULL AND skipped_reason IS NULL AND counterpart_person_id <> %s
+                               AND EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id)
+                               AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id AND sender_person_id = %s)""", (me, me)).fetchone()[0]
     p = {"s": at["sessions"], "f": list(readings), "stop": stop, "h": [h for h, _ in handles], "me": me}
 
     def count(sql: str) -> int:
         return conn.execute(f"SELECT count(*) FROM {sql}", p).fetchone()[0]
 
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
-            "maybe": maybe, "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
+            "maybe": maybe, "unsure": unsure, "silent": silent, "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
             "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
             "left_out": _left_out(conn, stop, handles, me), "again": bool(counting),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
@@ -395,7 +402,7 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     conn.execute("DELETE FROM embeddings WHERE scope = 'session' AND ref_id = ANY(%(s)s)", p)
     ask.forget_sessions(conn, at["sessions"])
     conn.execute("DELETE FROM sessions WHERE id = ANY(%(s)s)", p)
-    conn.execute("DELETE FROM chat_members WHERE chat_id = ANY(%(chats)s) AND person_id = %(me)s", p)
+    conn.execute("DELETE FROM chat_members WHERE chat_id = ANY(%(chats)s) AND person_id IN (%(me)s, %(them)s)", p)
     conn.execute("""INSERT INTO chat_members (chat_id, person_id, first_seen, last_seen)
                     SELECT chat_id, sender_person_id, min(sent_at), max(sent_at) FROM messages
                     WHERE chat_id = ANY(%(chats)s) AND sender_person_id IN (%(me)s, %(them)s) AND media_type IS DISTINCT FROM 'service'
