@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import NamedTuple
 
+from . import config as cfg
+
 OTHER, SECOND = APART = ("other_account", "second_copy")
 
 QUARTER_S, ZONES_S = 15 * 60, 26 * 3600  # what a time zone is a multiple of, and how far two can be apart
@@ -54,7 +56,16 @@ class Place:
     copy: bool = False            # of another account of a small group, nobody knows whose: only what isn't here yet is stored (new_in)
     beside: bool = False          # a chat from before stays beside this one, as they have no number in common
     changed: list[int] = field(default_factory=list)  # stored chats that count from now on, or don't any more
+    takes_id: int | None = None   # the chat from before that leaves Telegram's own id to this new one (at_the_end)
     since: int | None = None      # a pull: the number after which it goes on, where that isn't the last one stored
+
+
+@dataclass
+class Later:
+    """What an import does at the end of a chat (at_the_end). Both take the index of words, and whoever has that may wait for nobody, as
+    for someone whom another import is adding."""
+    leave_id: list[int] = field(default_factory=list)  # chats that leave Telegram's own id to yours
+    take_out: list[int] = field(default_factory=list)  # chats that count from now on: what a mixed one has of them leaves that
 
 
 def is_known(conn, me: int | None) -> bool:
@@ -67,7 +78,7 @@ class Said(NamedTuple):
     at: datetime | None           # None where the import doesn't say when it was sent
     sender: int | None = None     # the person, where they are known
     body: str | None = None
-    edited: bool = False
+    edited: datetime | None = None
     service: bool = False         # a line such as "pinned a message"
 
 
@@ -84,6 +95,7 @@ class Pair(NamedTuple):
     body: str
     who: int | None               # who sent the stored one
     service: bool | None          # both are service lines, or None: one of them is, so they are two
+    newer: bool = False           # the stored one has other words, from a later edit than the import knows
 
 
 def _pairs(conn, chat_id: int, sent: Sent) -> list[Pair]:
@@ -91,13 +103,14 @@ def _pairs(conn, chat_id: int, sent: Sent) -> list[Pair]:
     timed = {n: m for n, m in sent.items() if m.at is not None}
     out = []
     for n, shift, body, edited, sender, service in conn.execute(
-            """SELECT x.id, extract(epoch FROM m.sent_at - x.at)::bigint, coalesce(m.body, ''), m.edited_at IS NOT NULL, m.sender_person_id,
+            """SELECT x.id, extract(epoch FROM m.sent_at - x.at)::bigint, coalesce(m.body, ''), m.edited_at, m.sender_person_id,
                       m.media_type IS NOT DISTINCT FROM 'service'
                FROM unnest(%s::text[], %s::timestamptz[]) x(id, at) JOIN messages m ON m.chat_id = %s AND m.platform_message_id = x.id
                ORDER BY 2, 1""", (list(timed), [m.at for m in timed.values()], chat_id)):
         m = timed[n]
-        out.append(Pair(n, shift, body == (m.body or ""), edited or m.edited, None in (sender, m.sender) or sender == m.sender, body, sender,
-                        service if service == m.service else None))
+        words = body == (m.body or "")
+        out.append(Pair(n, shift, words, bool(edited or m.edited), None in (sender, m.sender) or sender == m.sender, body, sender,
+                        service if service == m.service else None, bool(not words and edited and (m.edited is None or edited > m.edited))))
     return out
 
 
@@ -216,13 +229,14 @@ def _is_yours_by_another_name(conn, sent: Sent, chat_id: int, kind: str) -> bool
     return any(p.number in mine and not p.shift for p in _pairs(conn, chat_id, sent))
 
 
-def _shares_moments(conn, chat_id: int, sent: Sent) -> bool:
-    """Whether a small group has messages of these under another number, so that it is another account's copy, at least in part."""
+def _shares_moments(conn, chat_id: int, sent: Sent, asked: list[str] | None = None) -> bool:
+    """Whether a small group has messages of these under another number, so that it is another account's copy, at least in part.
+    asked: a pull asked for these numbers alone. Another picture of an album that it didn't ask for says nothing."""
     numbers: dict[datetime, set[str]] = {}
     for n, m in sent.items():
         if m.at is not None:
             numbers.setdefault(m.at, set()).add(n)
-    return bool(numbers) and any(n not in sent for n, in conn.execute(
+    return bool(numbers) and any(n not in sent and (asked is None or n in asked) for n, in conn.execute(
         """SELECT platform_message_id FROM messages WHERE chat_id = %s AND media_type IS DISTINCT FROM 'service' AND sent_at = ANY(%s)""",
         (chat_id, list(numbers))))
 
@@ -260,6 +274,12 @@ def _mixed_ones(conn, chat_id: int) -> list[tuple[int, bool]]:
 
 def has_mixed(conn, chat_id: int) -> bool:
     return bool(_mixed_ones(conn, chat_id))
+
+
+def has_left(conn, platform: str, base: str) -> bool:
+    """Whether a mixed chat that is nobody's is left of the one with this Telegram id."""
+    return conn.execute("""SELECT EXISTS (SELECT 1 FROM chats WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND mixed AND account IS NULL
+                                            AND deleted_at IS NULL)""", (platform, base)).fetchone()[0]
 
 
 def _own(conn, platform: str, base: str, account: int | None):
@@ -311,6 +331,18 @@ def read_to(conn, platform: str, base: str, account: int | None, number: int) ->
         conn.execute("UPDATE chats SET pulled_to = %s WHERE id = %s AND pulled_to IS DISTINCT FROM %s", (number, own[0], number))
 
 
+def pulls_as(conn, account: int) -> None:
+    """A pull is of this account. Where the last one was of another, it reads the large groups from the start once, as this one can
+    have more of them."""
+    from . import chats
+    if cfg.get_state(conn, "telegram_pulled_as") == account:
+        return
+    chats.hold_people(conn)
+    chats.hold_rows(conn, [r[0] for r in conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND kind = 'group'")])
+    conn.execute("UPDATE chats SET pulled_to = 0 WHERE platform = 'telegram' AND kind = 'group' AND (shared_numbers OR mixed)")
+    cfg.set_state(conn, "telegram_pulled_as", account)
+
+
 def read_again(conn, chat_id: int) -> None:
     """Before a mixed chat is deleted: the next pull reads the accounts' own chats from the start once, where none has yet."""
     conn.execute("""UPDATE chats o SET pulled_to = 0 FROM chats ch WHERE ch.id = %s AND ch.mixed AND o.platform = ch.platform AND o.id <> ch.id
@@ -323,11 +355,11 @@ def _has_any(conn, chat_id: int) -> bool:
 
 
 def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | None, whose: Whose, me: int | None,
-          sent: Sent, apart: bool = False, whole: bool = False, bare: bool = False) -> Place:
+          sent: Sent, apart: bool = False, asked: list[str] | None = None, bare: bool = False, later: Later | None = None) -> Place:
     """The chat that messages with these numbers and times belong to. chat_id: as Telegram has it. shared_numbers: whether
     this group has one numbering for everyone (None: the export doesn't say). apart: it is none of those whose account
-    isn't known, as a pull looked before (importers/telegram_api.py). whole: the account has every message that the pull looked up. bare:
-    the import has no messages of it, and only says that it is there, and how large. The caller holds the chat (chats.hold).
+    isn't known, as a pull looked before (importers/telegram_api.py). asked: the numbers that the pull looked up. bare:
+    the import has no messages of it, and only says that it is there, and how large. later: as note has it. The caller holds the chat (chats.hold).
 
     It is the chat of this account, where there is one. Else one whose account isn't known, or known by a name alone, where the
     messages that both have are the same. A chat from before becomes yours only if nothing shows that it has another account's
@@ -340,6 +372,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
                           AND counterpart_person_id IS NOT NULL""", (kind, platform, chat_id))
         conn.execute("""DELETE FROM chats ch WHERE platform = %s AND split_part(platform_chat_id, '@', 1) = %s AND kind = 'saved'
                           AND skipped_reason = 'saved_messages' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)""", (platform, chat_id))
+    whole = bool(asked) and len(asked) == len(sent)
     rows = conn.execute(
         """SELECT ch.id, ch.platform_chat_id, ch.account, h.person_id = %(me)s, ch.skipped_reason IS NOT DISTINCT FROM %(other)s,
                   h.platform_user_id LIKE 'name:%%', ch.excluded, ch.skipped_reason IS NULL
@@ -352,13 +385,13 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
             return Place(None, chat_id, OTHER if whose.other else None)
         conn.execute("UPDATE chats SET shared_numbers = true, mixed = false WHERE id = %s AND NOT shared_numbers", (same[0],))
         is_theirs = whose.yours and not same[3]
-        pid, reason, changed = note(conn, same[0], whose.handle if is_theirs else None, me)
+        pid, reason, changed = note(conn, same[0], whose.handle if is_theirs else None, me, later=later)
         return Place(same[0], pid, reason, is_theirs and whose.handle is None, changed=changed)
     if own := next((r for r in rows if whose.handle is not None and r[2] == whose.handle), None):
-        pid, reason, changed = note(conn, own[0], None, me)
+        pid, reason, changed = note(conn, own[0], None, me, later=later)
         return Place(own[0], pid, reason, changed=changed)
     refused = conn.execute("SELECT EXISTS (SELECT 1 FROM handles WHERE id = %s AND yours = 'no')", (whose.handle,)).fetchone()[0]  # you said it isn't you
-    second = whose.yours and kind == "group" and _counted(conn, platform, chat_id, me)
+    second = whose.yours and kind == "group" and _counted(conn, platform, chat_id, me, sent)
     same, unsure, beside, by_another_name, left, conflict, copies_ = None, False, False, False, [], [], []
     for r in [r for r in rows if r[2] is None or r[5] or not whose.known] if not apart else []:
         from_before = r[2] is None and not r[4]
@@ -367,8 +400,8 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
             if (r[6] or bare) and ("@" not in r[1] or kind == "saved"):  # what you kept out before stays out. What is only left of a chat is no such choice
                 return Place(r[0], r[1])
             has_any = _has_any(conn, r[0])
-            beside |= has_any and agree is None
-            fits = agree is not False and not second and not (kind == "group" and _shares_moments(conn, r[0], sent)) \
+            beside |= has_any and agree is None and asked != []
+            fits = agree is not False and not second and not (kind == "group" and _shares_moments(conn, r[0], sent, asked)) \
                 and not (has_any and _shows_two(conn, r[0], kind, whose.by_name, me))
             if fits and agree and (kind != "group" or _only_pulled(conn, r[0]) or whole or _covers(conn, sent, r[0])):
                 same = r
@@ -404,29 +437,32 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
             conn.execute("UPDATE chats SET mixed = true WHERE id = %s AND NOT mixed", (cid,))
         if is_theirs and agreed and (zones := sorted(zones - {0})):
             conn.execute("UPDATE chats SET zones = %s::int[] WHERE id = %s AND zones <> %s::int[]", (zones, cid, zones))
-        pid, reason, changed = note(conn, cid, whose.handle if is_theirs else None, me)
+        pid, reason, changed = note(conn, cid, whose.handle if is_theirs else None, me, later=later)
         return Place(cid, pid, reason, is_theirs and whose.handle is None, unsure=unsure, changed=changed,
                      copy=not whose.known and kind == "group" and account is None and not same[4] and "@" in same[1])
+    takes_id = None
     if whose.yours and not second and (plain := next((r for r in rows if r[1] == chat_id and r[2] is None and not r[4]), None)):
-        _rename(conn, plain[0], _apart_id(conn, platform, chat_id))  # yours has the plain id
+        if later is None:
+            _rename(conn, plain[0], _apart_id(conn, platform, chat_id))  # yours has the plain id
+        else:
+            takes_id = plain[0]
     reason = None
     if whose.other or not whose.known and any(not r[4] for r in conflict):  # one that is only not Robin's can be yours
         reason = OTHER
     elif second:
         reason = SECOND
-    return Place(None, _apart_id(conn, platform, chat_id) if reason == OTHER else free_id(conn, platform, chat_id), reason, beside=beside)
+    return Place(None, _apart_id(conn, platform, chat_id) if reason == OTHER else free_id(conn, platform, chat_id), reason, beside=beside,
+                 takes_id=takes_id)
 
 
 def move_out(conn, chat_id: int, sent: Sent) -> list[int]:
-    """Take out of an account's own chat what its import shows to be another's, as the account has another message under that number:
-    it goes on to count in a chat of its own, which is what is left from before. Only a mixed one can have such. Returns the chats
-    that changed."""
+    """Take out of an account's own chat what its import shows to be another's, as the account has another message under that number,
+    or that has the words of a later edit, which can be another's too: what an account's own import brings stays as it is. It goes on
+    to count in a chat of its own, which is what is left from before. Only a mixed one can have such. Returns the chats that changed."""
     if not conn.execute("SELECT mixed FROM chats WHERE id = %s", (chat_id,)).fetchone()[0]:
         return []
-    agree, zones = compare(conn, chat_id, sent)
-    changed = []
-    if agree is False:
-        numbers = [p.number for p in _pairs(conn, chat_id, sent) if not _is_same(p, zones)]
+    zones, changed = compare(conn, chat_id, sent)[1], []
+    if numbers := [p.number for p in _pairs(conn, chat_id, sent) if p.newer and p.service is False or not _is_same(p, zones)]:
         to = next((cid for cid, nobodys in _mixed_ones(conn, chat_id) if nobodys and conn.execute(
             """SELECT skipped_reason IS NULL AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id AND platform_message_id = ANY(%s))
                FROM chats ch WHERE id = %s""", (numbers, cid)).fetchone()[0]), None)
@@ -465,28 +501,29 @@ def _follow_ups_go_along(conn, chat_id: int, to: int) -> None:
 
 
 def take_out(conn, chat_id: int, numbers: list[str] | None = None) -> tuple[list[int], set[str]]:
-    """Take out of the mixed chats what this account's own chat has too, and let all that points at it point at the one here. In a
-    one-to-one chat that is the message with the same number, moment and sender: where the text differs, it was edited, and the one
-    with the later edit stays, or the one here where neither says so. In a small group it has the same text too, and in one that counts it can have
-    another account's number. numbers: only for these messages of this chat. Returns the mixed chats that changed, and the numbers
-    here of what was in them.
+    """Take out of the mixed chats what this account's own chat has too, and let all that points at it point at the one here: the
+    message with the same number, moment, sender and text. In a small group it can have another account's number (_copies). One
+    with another text stays there: nothing says whether it was edited or is someone else's. numbers: only for these messages of this
+    chat. Returns the mixed chats that changed, and the numbers here of what was in them.
 
     A chat that doesn't count takes nothing where that could stop yours from counting: a group's, and an HTML export's, where
     the account can be you under another name."""
-    kind, account, counts, by_name, shared = conn.execute(
-        """SELECT ch.kind, ch.account, ch.skipped_reason IS NULL, h.platform_user_id LIKE 'name:%%', ch.shared_numbers
+    kind, account, counts, by_name, shared, again = conn.execute(
+        """SELECT ch.kind, ch.account, ch.skipped_reason IS NULL, h.platform_user_id LIKE 'name:%%', ch.shared_numbers, ch.compared
            FROM chats ch LEFT JOIN handles h ON h.id = ch.account WHERE ch.id = %s""", (chat_id,)).fetchone()
     mixed = dict(_mixed_ones(conn, chat_id)) if account is not None and not shared and (counts or kind != "group" and not by_name) else {}
     if not mixed or numbers is not None and not numbers:
         return [], set()
+    if kind == "group" and not again:
+        conn.execute("UPDATE chats SET compared = true WHERE id = %s", (chat_id,))
     only, own = ("", {}) if numbers is None else ("AND x.platform_message_id = ANY(%(n)s)", {"n": numbers})
     found = {goes: stays for goes, stays in conn.execute(
         f"""SELECT m.id, x.id FROM messages x JOIN messages m ON m.chat_id = ANY(%(m)s) AND m.platform_message_id = x.platform_message_id
               AND m.sent_at = x.sent_at AND (m.sender_person_id IS NOT DISTINCT FROM x.sender_person_id OR m.sender_person_id IS NULL AND NOT m.is_me)
-              AND (%(d)s OR m.body IS NOT DISTINCT FROM x.body)
-            WHERE x.chat_id = %(c)s {only}""", {"m": list(mixed), "c": chat_id, "d": kind == "direct", **own})}
+              AND m.body IS NOT DISTINCT FROM x.body
+            WHERE x.chat_id = %(c)s {only}""", {"m": list(mixed), "c": chat_id, **own})}
     if kind == "group":
-        found |= _copies(conn, chat_id, [cid for cid, nobodys in mixed.items() if nobodys], only, own, found)
+        found = _copies(conn, chat_id, [cid for cid, nobodys in mixed.items() if nobodys], numbers, again and numbers is None, found) | found
     if not found:
         return [], set()
     goes, stays = list(found), list(found.values())
@@ -497,13 +534,9 @@ def take_out(conn, chat_id: int, numbers: list[str] | None = None) -> tuple[list
         _keep_read(conn, cid, [], {i: found[i] for i in ids})
     p = {"g": goes, "s": stays}
     pairs = "unnest(%(g)s::bigint[], %(s)s::bigint[]) p(goes, stays)"
-    conn.execute(f"""UPDATE messages m SET body = x.body, edited_at = x.edited_at, word_count = x.word_count
-                     FROM {pairs} JOIN messages x ON x.id = p.goes
-                     WHERE m.id = p.stays AND x.edited_at > coalesce(m.edited_at, '-infinity')""", p)
     conn.execute(f"""INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label, emotion, toxicity, language, created_at)
                      SELECT p.stays, model, model_version, sentiment, sentiment_label, emotion, toxicity, language, c.created_at
-                     FROM {pairs} JOIN messages x ON x.id = p.goes JOIN messages m ON m.id = p.stays AND m.body = x.body
-                       JOIN message_scores c ON c.message_id = p.goes ON CONFLICT DO NOTHING""", p)
+                     FROM {pairs} JOIN message_scores c ON c.message_id = p.goes ON CONFLICT DO NOTHING""", p)
     conn.execute(f"""DELETE FROM message_rescore r USING {pairs} WHERE r.message_id = p.stays
                        AND EXISTS (SELECT 1 FROM message_scores WHERE message_id = p.goes)
                        AND NOT EXISTS (SELECT 1 FROM message_rescore WHERE message_id = p.goes)
@@ -545,29 +578,36 @@ def _by(rows, column: int) -> dict:
     return dict(out)
 
 
-def _copies(conn, chat_id: int, mixed: list[int], only: str, own: dict, found: dict[int, int]) -> dict[int, int]:
+def _copies(conn, chat_id: int, mixed: list[int], numbers: list[str] | None, again: bool, found: dict[int, int]) -> dict[int, int]:
     """{message of a mixed chat: the same one here} of a small group, where it has another account's number: from the same person at
     the same moment, with the same text. found: those with the same number.
 
-    Two of the same second can be alike and both be of this account, as in an album, and one of them can be deleted in Telegram since.
-    Their numbers are close to each other then. So one with a number that is close stays where it is, unless its import shows that it
-    was another account's: by another message under a number that this chat has."""
-    here = _by(conn.execute(
+    Two of the same second can be alike, as in an album, and each account can have deleted another one of them. So only one that is
+    alone stands for the other: here, and there among those of its import and with numbers close to its own. One that is alone can
+    still be the rest of an album of this account. Then its number is close to the one here, and it stays, unless its import shows that
+    it was another account's: by another message under a number that this chat has. And one that stayed before isn't looked at again
+    later, when the others of its second are gone: numbers, or again (chats.compared), which takes only what came after the one here."""
+    here = _groups((r[:2], *r[2:]) for r in conn.execute(
         f"""SELECT id, platform_message_id, sent_at, sender_person_id, coalesce(body, ''), {_KIND} FROM messages
-            WHERE chat_id = %(c)s AND sent_at IN (SELECT x.sent_at FROM messages x WHERE x.chat_id = %(c)s {only})
-            ORDER BY length(platform_message_id), platform_message_id""", {"c": chat_id, **own}), 2)
-    there = _groups((r[:2], *r[2:]) for r in conn.execute(
+            WHERE chat_id = %s AND sent_at IN (SELECT sent_at FROM messages WHERE chat_id = %s AND (%s::text[] IS NULL OR platform_message_id = ANY(%s)))""",
+        (chat_id, chat_id, numbers, numbers)))
+    there = _groups((r[:3], *r[3:]) for r in conn.execute(
         f"""SELECT id, platform_message_id, (chat_id, import_id)::text, sent_at, sender_person_id, coalesce(body, ''), {_KIND} FROM messages
-            WHERE chat_id = ANY(%s) AND sent_at = ANY(%s) ORDER BY length(platform_message_id), platform_message_id""", (mixed, list(here))))
+            WHERE chat_id = ANY(%s) AND sent_at = ANY(%s)""", (mixed, [what[0] for what in here])))
     of_others = {r[0] for r in conn.execute(
         """SELECT DISTINCT (m.chat_id, m.import_id)::text FROM messages m JOIN messages x ON x.chat_id = %s AND x.platform_message_id = m.platform_message_id
            WHERE m.chat_id = ANY(%s) AND x.sent_at <> m.sent_at AND x.body IS DISTINCT FROM m.body""", (chat_id, mixed))} if there else set()
-    out = {}
-    for (one_import, at, *what), all_theirs in there.items():
-        theirs, taken = [r for r in all_theirs if r[0] not in found], {found.get(mid) for mid, _ in all_theirs}
-        ours = [r for r in here[at] if r[3:] == tuple(what) and r[0] not in taken]
-        if len(theirs) <= len(ours) and (one_import in of_others or not any(_is_close(n, r[1]) for _, n in theirs for r in ours)):
-            out |= {mid: r[0] for (mid, _), r in zip(theirs, ours)}
+    asked, out = None if numbers is None else set(numbers), {}
+    for what, theirs in there.items():
+        ours = here.get(what, ())
+        if len(ours) != 1 or asked is not None and ours[0][1] not in asked:
+            continue
+        stays, number = ours[0]
+        for goes, n, one_import in theirs:
+            another = one_import in of_others
+            alone = not any(i != goes and (of == one_import or _is_close(m, n) and not (another and i in found)) for i, m, of in theirs)
+            if alone and (another or not _is_close(n, number)) and (goes > stays or not again):
+                out[goes] = stays
     return out
 
 
@@ -605,26 +645,43 @@ def _groups(rows) -> dict[tuple, list]:
 
 
 def _rename(conn, chat_id: int, platform_chat_id: str) -> None:
-    """Holds the index of words first: whoever has it stores what refers to this chat, and waits for its row from now on."""
+    """Holds the index of words first: whoever has it stores what refers to this chat, and waits for its row from now on. So an
+    import does this last (Later)."""
     from . import chats
     chats.hold_words(conn)
     conn.execute("UPDATE chats SET platform_chat_id = %s WHERE id = %s", (platform_chat_id, chat_id))
 
 
+def at_the_end(conn, later: Later, chat_id: int | None, takes_id: int | None, numbers: list[str] | None = None) -> tuple[set[int], set[int], set[str]]:
+    """The end of an import's chat, chat_id. takes_id: the chat whose id it takes. numbers: what the import added to it or changed. Returns
+    the mixed chats that changed, those of them that changed because another chat counts now, and the numbers here of what was in them."""
+    counted, left, here = set(), set(), set()
+    for cid in dict.fromkeys(later.take_out):
+        mixed, numbers_here = take_out(conn, cid)
+        counted.update(mixed)
+        here |= numbers_here if cid == chat_id else set()
+    if numbers and chat_id not in later.take_out:
+        mixed, here = take_out(conn, chat_id, numbers)
+        left.update(mixed)
+    for cid in [*later.leave_id, *([takes_id] if takes_id else [])]:
+        platform, pid = conn.execute("SELECT platform, platform_chat_id FROM chats WHERE id = %s", (cid,)).fetchone()
+        _rename(conn, cid, _apart_id(conn, platform, telegram_id(pid)))
+        if cid == takes_id:
+            _rename(conn, chat_id, pid)
+    return left | counted, counted, here
+
+
 def drop_empty(conn, chat_id: int) -> bool:
     """A mixed chat goes once nothing is left in it, unless you keep it out: then it says so for every import."""
-    from . import chats
-    if (ch := conn.execute("SELECT platform, platform_chat_id FROM chats WHERE id = %s AND mixed AND account IS NULL", (chat_id,)).fetchone()) is None:
-        return False
-    chats.hold(conn, *ch)  # an import can be storing something in it
-    conn.execute("SELECT 1 FROM chats WHERE id = %s FOR UPDATE", (chat_id,))
+    conn.execute("SELECT 1 FROM chats WHERE id = %s FOR UPDATE", (chat_id,))  # an import that is storing something in it has this row
     return conn.execute("""DELETE FROM chats ch WHERE id = %s AND mixed AND account IS NULL AND NOT excluded AND deleted_at IS NULL
                              AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = ch.id) RETURNING id""", (chat_id,)).fetchone() is not None
 
 
-def note(conn, chat_id: int, handle: int | None, me: int | None, again: bool = False) -> tuple[str, str | None, list[int]]:
+def note(conn, chat_id: int, handle: int | None, me: int | None, again: bool = False, later: Later | None = None) -> tuple[str, str | None, list[int]]:
     """Note whose chat it is, where handle says it, and work out whether it counts. Its id here now, why it doesn't count
-    (APART), and [chat_id] when that changed. again: it was just let in, so a small group may have another copy that counts."""
+    (APART), and [chat_id] when that changed. again: it was just let in, so a small group may have another copy that counts.
+    later: an import's, which gives chats another id and takes out of the mixed ones at its end."""
     if handle is not None:
         conn.execute("UPDATE chats SET account = %s WHERE id = %s", (handle, chat_id))
     platform, pid, kind, was, out, has, shared, yours, said, mixed = conn.execute(
@@ -634,32 +691,51 @@ def note(conn, chat_id: int, handle: int | None, me: int | None, again: bool = F
     if "@" in pid and not mixed or shared and was == OTHER if not has else not yours and (said or is_known(conn, me)):
         now = OTHER
         if "@" not in pid and not shared:  # it leaves the plain id to yours
-            pid = _apart_id(conn, platform, pid)
-            _rename(conn, chat_id, pid)
+            if later is None:
+                pid = _apart_id(conn, platform, pid)
+                _rename(conn, chat_id, pid)
+            elif chat_id not in later.leave_id:
+                later.leave_id.append(chat_id)
     else:
-        now = SECOND if has and kind == "group" and not shared and (was or again) and _counted(conn, platform, telegram_id(pid), me, chat_id, again) else None
+        now = SECOND if has and kind == "group" and not shared and (was or again) and _counted(conn, platform, telegram_id(pid), me, None, chat_id, again) else None
     if out or was == now or was not in (None, *APART):  # any other reason stands: the import looks at it again
-        return pid, now, take_out(conn, chat_id)[0] if handle is not None and was is now is None else []
+        return pid, now, _begins(conn, chat_id, later) if handle is not None and was is now is None else []
     conn.execute("UPDATE chats SET skipped_reason = %s WHERE id = %s", (now, chat_id))
     changed = [chat_id] if None in (was, now) else []
     if now is None:  # what a mixed one has of it leaves that
-        changed += take_out(conn, chat_id)[0]
+        changed += _begins(conn, chat_id, later)
     if was is None and kind == "group":  # another copy may count in its place
-        changed += settle(conn, me, copies(conn, platform, pid))
+        changed += settle(conn, me, copies(conn, platform, pid), later=later)
     return pid, now, changed
 
 
-def _counted(conn, platform: str, chat_id: str, me: int | None, but: int = 0, now: bool = False) -> bool:
+def _begins(conn, chat_id: int, later: Later | None) -> list[int]:
+    if later is None:
+        return take_out(conn, chat_id)[0]
+    later.take_out.append(chat_id)
+    return []
+
+
+def _counted(conn, platform: str, chat_id: str, me: int | None, sent: Sent | None, but: int = 0, now: bool = False) -> bool:
     """Whether another account of yours has a copy of this small group here that counts, or that you keep out or deleted: an
     import doesn't bring the group back with the other copy. A chat from before, whose account isn't known, is none: what both have
-    leaves it (take_out).
-    now: only one that counts, as you let this one in yourself."""
+    leaves it (take_out). An HTML export knows a group by its title alone, which two groups can have: so one of these is a copy
+    only where both have a message in common.
+    sent, or but, which is this copy itself: its messages. now: only one that counts, as you let this one in yourself."""
+    if not chat_id.isdecimal():
+        mine = [(m.at, m.body) for m in sent.values() if m.at and m.body and not m.service] if sent is not None else conn.execute(
+            "SELECT sent_at, body FROM messages WHERE chat_id = %s AND body <> '' AND media_type IS DISTINCT FROM 'service'", (but,)).fetchall()
+        common = """AND EXISTS (SELECT 1 FROM messages m JOIN unnest(%s::timestamptz[], %s::text[]) x(at, body) ON m.sent_at = x.at AND m.body = x.body
+                                 WHERE m.chat_id = ch.id AND m.media_type IS DISTINCT FROM 'service')"""
+        given = ([at for at, _ in mine], [body for _, body in mine])
+    else:
+        common, given = "", ()
     return conn.execute(
-        """SELECT EXISTS (SELECT 1 FROM chats ch LEFT JOIN handles h ON h.id = ch.account WHERE ch.platform = %s AND ch.kind = 'group'
+        f"""SELECT EXISTS (SELECT 1 FROM chats ch LEFT JOIN handles h ON h.id = ch.account WHERE ch.platform = %s AND ch.kind = 'group'
              AND split_part(ch.platform_chat_id, '@', 1) = %s AND ch.id <> %s
              AND h.person_id = %s
-             AND (ch.skipped_reason IS NULL OR ch.skipped_reason IN ('excluded', 'deleted') AND NOT %s))""",
-        (platform, chat_id, but, me, now)).fetchone()[0]
+             AND (ch.skipped_reason IS NULL OR ch.skipped_reason IN ('excluded', 'deleted') AND NOT %s) {common})""",
+        (platform, chat_id, but, me, now, *given)).fetchone()[0]
 
 
 # Whether another copy of the small group ch counts. Then what you keep out or deleted is that copy, not the group.
@@ -680,13 +756,13 @@ def keep_apart(conn, chat_id: int, me: int | None) -> None:
         _rename(conn, chat_id, _apart_id(conn, *row))
 
 
-def settle(conn, me: int | None, chat_ids, let_in: bool = False) -> list[int]:
+def settle(conn, me: int | None, chat_ids, let_in: bool = False, later: Later | None = None) -> list[int]:
     """Work out again which of these chats count, by whose they are now. Returns those that do since, and the mixed ones that
     changed by it."""
     counts = []
     for cid in sorted(chat_ids):
         if conn.execute("SELECT deleted_at IS NULL FROM chats WHERE id = %s", (cid,)).fetchone()[0]:
-            _, reason, changed = note(conn, cid, None, me, let_in)
+            _, reason, changed = note(conn, cid, None, me, let_in, later)
             counts += [] if reason else changed
     return sorted(set(counts))
 
@@ -761,6 +837,6 @@ def blocked(conn, platform: str, chat_ids: list[str], kind: str, shared_numbers:
         plain = "@" not in pid
         if (plain and (account is None or not whose.known or shared_numbers) or account is not None and account == whose.handle
                 or not plain and account is None and whose.known and not whose.yours
-                or yours and whose.yours and (whose.by_name or kind == "group" and not another)):
+                or yours and whose.yours and (not another if kind == "group" else whose.by_name)):
             return why
     return None

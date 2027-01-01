@@ -39,7 +39,8 @@ Models page can still make them again later.
 
 There is one exception. When the new model runs [outside your network](../reference/privacy.md#how-pseudonymising-works), it
 reads stand-ins, and every summary written from real names is then made again without asking, the next time messages
-are imported for its chat. Status says so, and has no button to keep them. The same happens on the way back.
+are imported for its chat. Status says so. It has no button to keep them, but **Hide this** puts the notice away. The same happens on the way
+back.
 
 While the app can't tell where the new model runs, it reads stand-ins too, but the summaries already there stay. Settings,
 Models says what to check.

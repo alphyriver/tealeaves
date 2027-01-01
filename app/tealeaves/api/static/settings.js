@@ -40,3 +40,28 @@
   window.addEventListener('pageshow', update);  // Back can bring back what was typed
   update();
 })();
+
+// The switch for recent searches (#295) saves as it is pressed, apart from the rest of the page, and goes back if it wasn't saved.
+(function () {
+  var form = document.getElementById('keep-searches'), box = document.querySelector('[form=keep-searches][role=switch]');
+  if (!form || !box) return;
+  var said = document.getElementById('keep-said');
+  box.addEventListener('change', function () {
+    var on = box.checked, sent = new URLSearchParams(new FormData(form));
+    box.disabled = true;
+    said.textContent = '';
+    fetch(form.action, { method: 'POST', headers: { 'X-Tealeaves-Live': '1' }, body: sent }).then(function (answer) {
+      if (answer.status === 401 || answer.status === 409) document.dispatchEvent(new CustomEvent('tl:signed-out'));
+      if (!answer.ok) throw new Error('not saved');
+      box.defaultChecked = on;
+      said.textContent = on ? 'Saved.' : 'Saved. Your searches are deleted.';
+      box.disabled = false;
+      box.focus();
+    }).catch(function () {
+      box.checked = box.defaultChecked;
+      if (document.body.classList.contains('signed-out')) return;  // and it stays as session.js left it
+      said.textContent = "That wasn't saved. Try again.";
+      box.disabled = false;
+    });
+  });
+})();

@@ -8,6 +8,7 @@
   'snoozed': 'Nothing is snoozed.', 'closed': 'Nothing is closed yet.'} %}
 {{ decided(decision, back) }}
 <p class="key">{{ KEYS[show] if show in KEYS else how_found() }}</p>
+<p class="key"><a href="/follow-ups/next">See what comes next</a>, at most three at a time.</p>
 {{ finder('/you/follow-ups', {'show': show}, shows=lists, show=show, counts=tallies, id='follow-ups') }}
 <ul class="loops wide" aria-label="{{ lists[show] }}">
 {% for o in rows %}{{ follow_up(o, back, tomorrow) }}

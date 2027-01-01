@@ -172,6 +172,12 @@ def jobs_ahead(conn, job_id: int | None) -> int:
         (job_id,)).fetchone()[0]
 
 
+def slow_gateway(conn, job_id: int | None) -> bool:
+    """Whether a question that waits was put back because the model gateway took too long to answer, or didn't say where the model runs (jobs.wait_for_gateway)."""
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM jobs WHERE id = %s AND status = 'pending' AND progress ? 'gateway_tries')",
+                        (job_id,)).fetchone()[0]
+
+
 def delete(conn, qid: int) -> bool:
     """Delete a question with its answer and, if it hasn't run yet, its job. Returns whether it existed."""
     return bool(_delete(conn, "WHERE id = %s", (qid,)))
