@@ -731,7 +731,7 @@ def test_the_import_that_stopped_says_that_it_waits(conn, tmp_path, keys, monkey
     with pytest.raises(id_key.CantTell):
         _import(conn, _export(tmp_path, GROUP))
     iid, said = conn.execute("SELECT id, error FROM imports ORDER BY id DESC LIMIT 1").fetchone()
-    assert said.startswith("Stopped, because tealeaves can't tell who you forgot. It waits") and said in _text(f"/imports/{iid}")
+    assert said.startswith("Stopped, because tealeaves can't tell who you forgot. It waits") and said in _text(f"/import/history/{iid}")
 
 
 def test_your_own_name_is_kept_without_the_key_too(conn, tmp_path, keys):
