@@ -197,7 +197,7 @@ def test_what_was_read_with_them_as_you_goes_and_is_made_again(conn, load):  # n
     conn.execute("DELETE FROM jobs")
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    for says in ("written again, and the figures are counted again. So is your own profile.", "The topics, suggested follow-ups and readings of Ari Stone, as nothing that counts is left", "1 question on Ask",
+    for says in ("written again, and the figures counted again. So is your own profile.", "The topics, suggested follow-ups and readings of Ari Stone.", "1 question on Ask",
                  "The picture kept as yours"):
         assert says in page, says
     _back(conn, "user33")
@@ -237,7 +237,7 @@ def test_a_name_that_you_have_too_stays_yours(conn, load):  # noqa: F811
 def test_no_later_export_makes_them_you_again(conn, load):  # noqa: F811
     load(_chat(ARI, [ROBIN, ARI]))
     page = _text(f"/import/history/{_one(conn, 'SELECT max(id) FROM imports')}")
-    assert "Not you? Then this export was someone else's. Take it back" in page
+    assert "Not you? Take it back" in page
     _back(conn, "user33")
     assert "You said since that this isn't you" in _text(f"/import/history/{_one(conn, 'SELECT max(id) FROM imports')}")
     assert _one(conn, "SELECT count(*) FROM messages WHERE is_me") == 0 and own_accounts.handles(conn) == set()
@@ -295,7 +295,7 @@ def test_an_earlier_guess_is_asked_about_once_you_are_known(conn, load, sure):  
         people_merge.claim_own_handle(conn, "telegram", "user11", db.me_person_id(conn))
     conn.commit()
     handle = _handle(conn, "user33")[0]
-    assert ask in _text("/import") and "before it knew you as Sam Orlo (Telegram id 11)" in _text("/import")
+    assert ask in _text("/import") and "before tealeaves knew you as Sam Orlo (Telegram id 11)" in _text("/import")
     assert ask + " Their messages count as yours." in _text("/")
     assert f'href="/settings/account/not-me/{handle}">No, this isn\'t me' in _web().get("/import").text.replace("&#39;", "'")
     assert _web().post(f"/settings/account/me/{handle}", data={"back": "import"}, follow_redirects=False).headers["location"] == "/import"
@@ -378,7 +378,7 @@ def test_a_group_that_stood_back_for_theirs_counts_again(conn, load):  # noqa: F
     load(_full(SAM, _chat(KAI, [SAM, KAI])))
     _join(conn, "user11")
     assert [c[1:4] for c in _chats(conn) if c[0] == "700"] == [("user33", "group", None), (None, "group", "other_account")]
-    assert "Book club counts from now on. It was left out while Robin Vale was you." in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert "Book club counts from now on." in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     _back(conn, "user33")
     assert [c[1:4] for c in _chats(conn) if c[0] == "700"] == [("user33", "group", "other_account"), (None, "group", None)]
     assert _one(conn, "SELECT platform_chat_id FROM chats WHERE kind = 'group' AND skipped_reason IS NULL") == "700"
@@ -420,7 +420,7 @@ def test_your_copy_of_a_group_that_was_left_out_can_be_uploaded_again(conn, load
     assert [_one(conn, status, load(yours)) for _ in range(2)] == ["done", "duplicate"]
     assert [c[1] for c in _chats(conn) if c[0] == str(GROUP)] == ["user33"]
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    assert "If you are in Book club too, your own copy isn't here whole" in page
+    assert "In Book club too? Upload your newest export again" in page
     _back(conn, "user33")
     assert _one(conn, status, load(yours)) == "done"
     assert [c[1:4:2] for c in _chats(conn) if c[0] == str(GROUP)] == [("user11", None), ("user33", "other_account")]
@@ -436,7 +436,7 @@ def test_your_copy_of_a_group_from_before_can_be_uploaded_again(conn, load):  # 
     _join(conn, "user33")
     assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL") == 3
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    assert "If you are in Book club too, your own copy isn't here whole" in page
+    assert "In Book club too? Upload your newest export again" in page
     _back(conn, "user33")
     assert _one(conn, "SELECT status FROM imports WHERE id = %s", load(YOURS)) == "done"
     assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL") == 3
@@ -512,7 +512,7 @@ def test_a_whole_export_taken_for_yours_is_asked_about_when_you_give_your_accoun
     else:
         conn.execute("INSERT INTO telegram_account (id, user_id, display_name) VALUES (1, 77, 'Sam O') ON CONFLICT (id) DO UPDATE SET user_id = 77")
     conn.commit()
-    assert ask in _text("/import") and f"before it knew you as {'Telegram id 77' if given == 'typed' else 'Sam O (Telegram id 77)'}" in _text("/import")
+    assert ask in _text("/import") and f"before tealeaves knew you as {'Telegram id 77' if given == 'typed' else 'Sam O (Telegram id 77)'}" in _text("/import")
 
 
 def test_the_page_names_the_rest_that_goes(conn, load):  # noqa: F811
@@ -607,7 +607,7 @@ def test_the_page_says_what_counts_with_nobody_known(conn, load):  # noqa: F811
     _finding(conn, "self_profile", None, None, [_one(conn, "SELECT min(id) FROM sessions")])
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    for says in ("Robin Vale counts from now on. It was left out while Robin Vale was you.", "Your one-to-one chat with Robin Vale is with them again",
+    for says in ("Robin Vale counts from now on.", "Your one-to-one chat with Robin Vale is with them again",
                  "What is deleted Your own profile, until tealeaves knows you."):
         assert says in page, says
 
