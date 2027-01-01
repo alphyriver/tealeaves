@@ -36,6 +36,8 @@ LABEL = "person"  # GLiNER's label for the names it is asked to find
 # GLiNER 2's model: this revision of it and no other, whose weights have this SHA-256. Its download holds data only: settings,
 # words and weights (safetensors), and no code.
 GLINER_2 = "fastino/gliner2-multi-v1"
+THRESHOLD = 0.5  # how sure a finder has to be of a name, where nothing else is set
+GLINER_2_THRESHOLDS = (0.35, 0.2)  # GLiNER 2's, for text with spaces and for text without, such as Chinese (#8)
 GLINER_2_REVISION = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
 GLINER_2_SHA256 = "7d982cda9e478d98933854a976f777e75732bce6d9fa54c3ee243562b804b627"
 GLINER_2_FILES = ("config.json", "encoder_config/config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
@@ -162,7 +164,7 @@ def _threads(torch, device: str) -> None:
 
 
 # What tells one serving model from another.
-IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id", "groups", "weights", "library")
+IDENTITY_KEYS = ("kind", "model", "threshold", "threshold_unspaced", "trained_at", "archive_id", "groups", "weights", "library")
 
 
 def version(package: str) -> str | None:
@@ -204,9 +206,9 @@ def identity(detector) -> dict:
     """What a detector is, so a measurement can be tied to the model it measured: its kind, model and threshold, and
     for a trained model when it was trained, on which archive (cfg.archive_id, None when its weights don't say) and
     which people it held out (seed and test share), or in how many groups it was measured instead (#316). Also the
-    weights behind GLiNER's name, and the version of the library that runs either (#457)."""
+    weights behind GLiNER's name, the version of the library that runs either (#457), and GLiNER 2's second threshold (#8)."""
     out = {"kind": detector.kind, "model": detector.name, "threshold": getattr(detector, "threshold", None)}
-    out |= {k: v for k in ("weights", "library") if (v := getattr(detector, k, None))}
+    out |= {k: v for k in ("threshold_unspaced", "weights", "library") if (v := getattr(detector, k, None))}
     meta = getattr(detector, "meta", None)
     if meta:
         out.update(_training(meta))
@@ -306,15 +308,16 @@ def checked(folder: str, sha256: str = "") -> str:
 class Gliner2Detector:
     """GLiNER 2, asked for people's names as GlinerDetector asks the first one. It reads words that stand between spaces, so a
     text in a script without spaces is given to it letter by letter. model: another one than GLINER_2, by its folder or its name on
-    Hugging Face, for the comparison of names_by_language.py alone."""
+    Hugging Face, for the comparison of names_by_language.py alone. thresholds: for the words, and for the letters."""
 
     kind = "gliner2"
 
-    def __init__(self, threshold: float = 0.5, device: str = "cpu", batch_size: int = 16, model: str = ""):
+    def __init__(self, thresholds: tuple[float, float] = GLINER_2_THRESHOLDS, device: str = "cpu", batch_size: int = 16, model: str = ""):
         import torch
         from gliner2 import AutoExtractor
 
-        self.name, self.threshold, self.batch_size = model or GLINER_2, threshold, batch_size
+        self.name, self.batch_size = model or GLINER_2, batch_size
+        self.threshold, self.threshold_unspaced = thresholds
         self.library = _library("gliner2")
         folder = model or gliner_2_folder()
         self.weights = (checked(folder, "" if model else GLINER_2_SHA256)[:12] if Path(folder).is_dir() else _weights_of(model))
@@ -329,13 +332,13 @@ class Gliner2Detector:
 
         spans: list[list] = [[] for _ in texts]
         pieces = [(i, off, piece) for i, text in enumerate(texts) for off, piece in windows(text) if piece.strip()]
-        for splitter in ("whitespace", "char"):
+        for splitter, threshold in (("whitespace", self.threshold), ("char", self.threshold_unspaced)):
             part = [p for p in pieces if bool(UNSPACED.search(p[2])) == (splitter == "char")]
             if not part:
                 continue
             self.model.set_word_splitter(splitter)
             found = self.model.batch_extract_entities(
-                [piece for _i, _off, piece in part], [LABEL], batch_size=self.batch_size, threshold=self.threshold,
+                [piece for _i, _off, piece in part], [LABEL], batch_size=self.batch_size, threshold=threshold,
                 include_confidence=True, include_spans=True)
             for (i, off, _piece), got in zip(part, found):
                 spans[i] += [(off + int(e["start"]), off + int(e["end"]), float(e["confidence"])) for e in got["entities"].get(LABEL, [])]
@@ -480,17 +483,25 @@ class RemoteDetector:
         return out
 
 
+def thresholds(c, kind: str) -> tuple[float, float]:
+    """How sure a finder of this kind has to be of a name: in text with spaces, and in text without, such as Chinese. What
+    anonymiser.name_model.threshold says holds for both."""
+    if own := c.get("anonymiser.name_model.threshold"):
+        return float(own), float(own)
+    return GLINER_2_THRESHOLDS if kind == "gliner2" else (THRESHOLD, THRESHOLD)
+
+
 def load(c, kind: str | None = None, device: str | None = None):
     """A detector in this process, from anonymiser.name_model (kind and device override its own)."""
     kind = kind or c.get("anonymiser.name_model.kind") or "trained"
-    threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
+    sure = thresholds(c, kind)
     device = device or str(c.get("anonymiser.name_model.device") or "cpu")
     if kind == "gliner":
-        return GlinerDetector(c.get("anonymiser.name_model.gliner_model"), threshold, device)
+        return GlinerDetector(c.get("anonymiser.name_model.gliner_model"), sure[0], device)
     if kind == "gliner2":
-        return Gliner2Detector(threshold, device)
+        return Gliner2Detector(sure, device)
     if kind == "trained":
-        return TrainedDetector(c.get("anonymiser.name_model.path"), threshold, device)
+        return TrainedDetector(c.get("anonymiser.name_model.path"), sure[0], device)
     raise ValueError(f"unknown name model kind {kind!r}: trained, gliner2 or gliner")
 
 

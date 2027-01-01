@@ -76,6 +76,10 @@ decides nothing about what may be sent.
     If you set them in `config.yaml`, also run `docker compose restart worker api mcp`.
     `gliner` is the model that tealeaves offered before 0.14.0. It goes on working as it did, and catches fewer names in small letters.
 
+    Each says how sure it is that a word is a name. `anonymiser.name_model.threshold` is how sure it has to be: a lower one catches
+    more names, and takes more ordinary words for names. `gliner2` starts with 0.35, and with 0.2 in text with Chinese, Japanese,
+    Korean or Thai, where it is less sure of a name. One that you set holds for both.
+
     The service runs on the processor and reads the models volume read-only. While it is on and doesn't answer, nothing
     that would leave the server is sent.
 

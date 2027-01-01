@@ -846,7 +846,7 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
     key = forgotten_key()
     if key is None and not st.groups:  # checked now, not after hours of training
         raise SystemExit("pseudonym.key can't be read, and the names held out are kept hashed with it")
-    threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
+    threshold = names.thresholds(c, "trained")[0]
     groups: list[Group] = []
     if st.groups:  # whatever the measurement needs is checked now, not after hours of training
         from ..llm import LLM

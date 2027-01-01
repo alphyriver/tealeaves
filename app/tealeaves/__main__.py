@@ -282,7 +282,7 @@ def _eval_by_language(a):
         try:
             rows = names_by_language.read(Path(a.file) if a.file else names_by_language.CHATS)
             if kind == "gliner2" and a.model:
-                detector = names.Gliner2Detector(float(c.get("anonymiser.name_model.threshold") or 0.5), model=a.model)
+                detector = names.Gliner2Detector(names.thresholds(c, kind), model=a.model)
                 model = names.identity(detector)
             else:
                 detector, _split, model = _name_detector(conn, c, kind)
@@ -296,7 +296,7 @@ def _eval_by_language(a):
         finally:
             conn.rollback()
     ran = ["Presidio" if c.get("anonymiser.presidio", True) else "no Presidio", "the capitalised words",
-           ", ".join(f"{k} {v}" for k, v in model.items() if v) if model else "no name finder",
+           ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in model.items() if v) if model else "no name finder",
            "no model of your own" if a.no_sweep else "your own model"]
     print(f"{names_by_language.table(counts, detector is not None)}\n\nWith {'; '.join(ran)}. {len(rows)} short messages, read one "
           f"after the other. 1,000 like these take about {seconds:.0f} s.")
