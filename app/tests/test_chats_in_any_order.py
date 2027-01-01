@@ -177,8 +177,8 @@ def _page(root, n, title, messages):
 @pytest.mark.parametrize("seed", ORDERS)
 def test_yours_counts_once_in_any_order_of_html_exports(conn, tmp_path, before_accounts, seed):  # noqa: F811
     """Between two exports, messages are deleted in Telegram, also those before a service line, whose time that line has here.
-    Two of the first 940 seeds fail, 368 and 478: a message from the contact, with nothing but someone else's around it in a chat
-    from before, is taken for theirs where your export doesn't have it, as it was deleted or the export starts later."""
+    None of the first 790 seeds fails. What can: a message from the contact, with nothing but someone else's around it in a chat from
+    before, is taken for theirs where your export doesn't have it."""
     rnd = random.Random(seed)
     world, watch, n = _world(rnd, service=True), _Watch(conn, "html-"), 0
 

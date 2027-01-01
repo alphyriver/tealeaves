@@ -337,12 +337,15 @@ def _covers(conn, sent, chat_id: int) -> bool:
 def _is_all_theirs(conn, sent, chat_id: int, kind: str, shared_numbers: bool | None) -> bool:
     """Whether a chat from before, which has the same messages as someone else's export, is theirs whole. A group that has
     messages the export lacks can be two accounts' copies in one. So can a one-to-one chat, where some are yours, or are the
-    contact's and not between two of theirs. An export that doesn't say whether a group is large (an HTML one) never takes it: a
-    large one is yours as much as theirs."""
+    contact's and not between two of theirs, or are missing in the middle of what the export has. An export that doesn't say whether
+    a group is large (an HTML one) never takes it: a large one is yours as much as theirs."""
     if kind == "direct":
         rows = conn.execute(
             """SELECT m.platform_message_id, m.is_me, m.sender_person_id IS NOT DISTINCT FROM ch.counterpart_person_id FROM messages m JOIN chats ch ON ch.id = m.chat_id
                WHERE ch.id = %s AND m.platform_message_id ~ '^[0-9]{1,18}$' ORDER BY m.platform_message_id::bigint""", (chat_id,)).fetchall()
+        numbers = [int(n) for n in sent if n.isdecimal()] or [0]
+        if any(by_contact and n not in sent and min(numbers) < int(n) < max(numbers) for n, _, by_contact in rows):
+            return False
         theirs = [n in sent or by_contact is False or None for n, _, by_contact in rows]
         both = zip(theirs, _nearest(theirs), _nearest(theirs[::-1])[::-1])
         if not any(r[1] for r in rows) and all(sure or before and after for sure, before, after in both):
