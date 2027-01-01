@@ -84,6 +84,10 @@ in your chats (`anonymiser.gate.min_mentions`), and stops before training withou
 afterwards; step 5 isn't needed. After 30 days, or one of the changes above, train again with `--replace --groups`. If
 your chats name people fewer than 100 times in all, requests stay on hold.
 
+If the measuring at the end stops for good, hours of training aren't lost: the command says whether the new model is in
+place. It has no figure then, so requests stay on hold until you train again with `--replace --groups`. A model from
+before whose figure counts stays instead.
+
 ## Training again
 
 The weights are written once, so running it again stops. `--replace` trains again and keeps the weights from before
@@ -99,7 +103,8 @@ holds what it learned from their name.
 - It runs in a container of its own, with its own memory limit (`NAMES_JOB_MEMORY`, 10 GB by default).
 - It waits until no job is waiting for the GPU, then holds the GPU while it trains and measures, so questions, summaries and
     mood scoring wait. Status and Ask say so. Stopping the job (`docker stop`) lets go of the GPU and leaves no
-    half-written weights. If it is killed, for example when it runs out of memory, the hold runs out by itself three hours
-    after its last epoch, and the next run clears what was left. `--no-wait` stops instead of waiting.
+    half-written weights. While a run in groups measures, it can leave the new model without a figure (above). If it is
+    killed, for example when it runs out of memory, the hold runs out by itself three hours after its last epoch, and the
+    next run clears what was left. `--no-wait` stops instead of waiting.
 - Words that Presidio or the capitalised-word pass read as a name, but that aren't your contacts', are left out of training,
     so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.
