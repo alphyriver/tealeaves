@@ -96,3 +96,5 @@ LLM_READER=ollama_chat/qwen2.5:7b
 Ollama then downloads about 6 GB of models instead of 10. On a card with 8 GB, this model wrote about 10 summaries a minute in
 one trial. A smaller model can miss more. If you get a larger card later, take the line out and run `docker compose up -d` again:
 new summaries then come from the 14B model.
+
+**Next:** [installing with Docker Compose](install.md).

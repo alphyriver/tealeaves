@@ -1,5 +1,7 @@
 # Troubleshooting
 
+What a message or a fault means, and what to do about it. Look for the words you see on the screen or in the log.
+
 ## Where to look
 
 1. **The Status page.** It says what is paused, which jobs failed and why, how the last backup went, and which settings need a
@@ -112,7 +114,7 @@ what is left out" lists them.
 
 **"Nothing is imported, because a setting can't be read."** The setting says which chats or messages stay out, so nothing comes
 in while tealeaves can't tell what it means. Correct it as the page shows, and what waits is imported by itself
-([settings](../install/settings.md#settings)).
+([settings](../install/settings.md#what-keeps-chats-and-messages-out)).
 
 **The same person shows up twice.** One copy came from an HTML export, which has no ids for people. Merge them on the People
 page.
