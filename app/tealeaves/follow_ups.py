@@ -100,36 +100,78 @@ def kept_with(conn, today: date) -> dict[int, tuple[int, int]]:
         {"today": today, "pid": None, "mine": None})}
 
 
+_BACK = "(u.state = 'snoozed' AND u.snoozed_until <= %(today)s)"
+# The groups of the page with the next few (#593), in its order, and what puts one in each. What you wait for from someone
+# else comes only once it is late, or on the day you put it off to.
+NEXT = {"overdue": "u.owner = 'me' AND u.due < %(today)s",
+        "soon": "u.owner = 'me' AND u.due <= %(today)s + 7",
+        "back": f"u.owner = 'me' AND {_BACK}",
+        "waiting": f"u.owner = 'them' AND (u.due < %(today)s OR {_BACK})",
+        "undated": "u.owner = 'me' AND u.due IS NULL"}
+_NEXT = "CASE " + " ".join(f"WHEN {is_in} THEN {n}" for n, is_in in enumerate(NEXT.values())) + " END"
+AT_ONCE = 3
+
+
+def next_ones(conn, now: datetime, after: int = 0) -> dict:
+    """The next few to deal with, so that a long list never comes at once. At most AT_ONCE a day, less those you closed or put off
+    today; after: how many of those you had done when you asked for more. Only what you kept or wrote: a suggestion is never
+    among them, and one you decide about right away isn't counted. now: in the owner's time zone. Returns {"groups": [(a key of NEXT,
+    its follow-ups)], "shown": how many, "decided": how many today, "others": whether there are more, "kept": how many you keep}."""
+    today = now.date()
+    p = {"today": today, "pid": None, "mine": None}
+    decided = conn.execute(f"""SELECT count(*) {_FROM} AND NOT {_SHOW['kept']}
+                                 AND u.changed_at >= %(since)s AND u.changed_at > u.created_at""",
+                           p | {"since": now.replace(hour=0, minute=0, second=0, microsecond=0)}).fetchone()[0]
+    left = min(AT_ONCE, max(0, AT_ONCE + after - decided))
+    found = conn.execute(f"""SELECT u.id, {_NEXT} {_FROM} AND {_SHOW['kept']} AND {_NEXT} IS NOT NULL
+                             ORDER BY 2, u.due, {_FROM_WHEN}, u.id LIMIT %(most)s""", p | {"most": left + 1}).fetchall()
+    which = dict(found[:left])
+    rows = {o["id"]: o for o in _with_messages(conn, "(SELECT * FROM follow_ups WHERE id = ANY(%(ids)s)) u", "u.id",
+                                               {"ids": list(which)}, today)}
+    groups = [(key, its) for n, key in enumerate(NEXT) if (its := [rows[fid] for fid in which if which[fid] == n])]
+    return {"groups": groups, "shown": len(which), "decided": decided, "others": len(found) > left, "kept": counts(conn, today)["kept"]}
+
+
+def any_next(conn, today: date) -> bool:
+    return conn.execute(f"SELECT EXISTS (SELECT 1 {_FROM} AND {_SHOW['kept']} AND {_NEXT} IS NOT NULL)",
+                        {"today": today, "pid": None, "mine": None}).fetchone()[0]
+
+
 def listed(conn, show: str, today: date, pid: int | None = None, mine: bool | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
     """One list of saved follow-ups. Kept and snoozed ones come by their date, the nearest first, then the newest; closed
     ones by when they were closed. Each with whose step is next, the conversation it is from (sid, None when it is
     gone), when it last came up, and the newest later message that may have settled it."""
     order = ("u.changed_at DESC, u.id DESC" if show == "closed" else
              "coalesce(u.snoozed_until, u.due) NULLS LAST, u.id DESC" if show == "snoozed" else "u.due NULLS LAST, u.id DESC")
+    return _with_messages(conn, f"(SELECT u.* {_FROM} AND {_SHOW[show]} ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s) u", order,
+                          {"pid": pid, "mine": mine, "limit": limit, "offset": offset}, today)
+
+
+def _with_messages(conn, which: str, order: str, p: dict, today: date) -> list[dict]:
+    """These follow-ups u for a page, each with the last message it comes from and the newest one that may have settled it."""
     rows = conn.execute(
         f"""SELECT u.id, u.text, p.id, p.display_name, u.owner = 'me', u.kind, u.state, u.snoozed_until, u.due, u.due_by,
-                   u.found_by, source.at, source.sid, source.mid, later.at, later.sid, later.mid, later.says, later.body,
-                   later.is_me
-            FROM (SELECT u.* {_FROM} AND {_SHOW[show]} ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s) u
+                   u.found_by, u.named, source.at, source.sid, source.mid, source.body, source.is_me, later.at, later.sid, later.mid, later.says,
+                   later.body, later.is_me
+            FROM {which}
             JOIN persons p ON p.id = u.person_id
-            LEFT JOIN LATERAL (SELECT m.id AS mid, m.sent_at AS at, ({_SESSION}) AS sid FROM follow_up_messages l
+            LEFT JOIN LATERAL (SELECT m.id AS mid, m.sent_at AS at, ({_SESSION}) AS sid, m.body, m.is_me FROM follow_up_messages l
                                  JOIN messages m ON m.id = l.message_id JOIN chats ch ON ch.id = m.chat_id AND {eligible.CHAT}
                                WHERE l.follow_up_id = u.id AND l.role = 'source'
                                ORDER BY m.chat_id = u.chat_id DESC, m.sent_at DESC, m.id DESC
                                LIMIT 1) source ON true
             LEFT JOIN LATERAL (SELECT m.id AS mid, m.sent_at AS at, ({_SESSION}) AS sid, l.says, m.body, m.is_me
-                               FROM follow_up_messages l JOIN messages m ON m.id = l.message_id
+                               FROM follow_up_messages l JOIN messages m ON m.id = l.message_id JOIN chats ch ON ch.id = m.chat_id AND {eligible.CHAT}
                                WHERE l.follow_up_id = u.id AND l.role = 'later' ORDER BY m.sent_at DESC, m.id DESC
                                LIMIT 1) later ON true
-            ORDER BY {order}""", {"today": today, "pid": pid, "mine": mine, "limit": limit,
-                                 "offset": offset}).fetchall()
+            ORDER BY {order}""", p | {"today": today}).fetchall()
     out = []
-    for (fid, text, person, name, mine, kind, state, until, due, due_by, found_by, at, sid, mid, later_at,
+    for (fid, text, person, name, mine, kind, state, until, due, due_by, found_by, named, at, sid, mid, said, said_by_me, later_at,
          later_sid, later_mid, says, body, later_mine) in rows:
         woke = state == "snoozed" and until <= today
         out.append({"id": fid, "text": text, "pid": person, "name": name, "mine": mine, "kind": kind,
                     "state": "kept" if woke else state, "until": None if woke else until, "due": due,
-                    "due_by": due_by, "found_by": found_by, "at": at, "sid": sid, "mid": mid, "read": None,
+                    "due_by": due_by, "found_by": found_by, "at": at, "sid": sid, "mid": mid, "named": named, "said": said, "said_by_me": said_by_me, "read": None,
                     "later": {"at": later_at, "sid": later_sid, "mid": later_mid, "says": SAYS[says], "text": body,
                               "mine": later_mine} if says else None})
     return out
@@ -228,8 +270,10 @@ def undo(conn, follow_up_id: int, was: str, until: date | None, at: datetime | N
 
 
 def set_due(conn, follow_up_id: int, due: date | None) -> None:
-    """The owner's own date, or none; from then on it isn't the model's guess."""
-    conn.execute("UPDATE follow_ups SET due = %s, due_by = %s, changed_at = clock_timestamp() WHERE id = %s",
+    """The owner's own date, or none; from then on it isn't the model's guess. One that is closed or put off keeps the day it was
+    (next_ones counts those), but for the smallest step, by which an older Undo knows that something changed."""
+    conn.execute("""UPDATE follow_ups SET due = %s, due_by = %s, changed_at = CASE WHEN state = 'kept' THEN clock_timestamp()
+                      ELSE changed_at + interval '1 microsecond' END WHERE id = %s""",
                  (due, "you" if due else None, follow_up_id))
 
 

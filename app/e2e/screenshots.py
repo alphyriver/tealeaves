@@ -711,6 +711,27 @@ def _nothing_open(seeded: dict, on: bool) -> None:
         conn.execute("UPDATE follow_ups SET state = %s WHERE id = ANY(%s)", ("done" if on else "kept", seeded["follow_ups"]["kept"]))
 
 
+def _three_next(seeded: dict, on: bool, done: bool = False) -> None:
+    """Three follow-ups to deal with now (#593), one of each group with a date, or as the demo has them. done: all three are
+    closed today, and another is there to go on with."""
+    from tealeaves import db
+    first, own = seeded["follow_ups"]["kept"]
+    snoozed, theirs = first + 1, first + 2  # the demo saves them right after the first
+    with db.tx() as conn:
+        today = conn.execute("SELECT now()::date").fetchone()[0]
+        for fid, days, state, as_it_was in ((first, -5, "kept", (None, "kept")), (own, 2, "kept", (9, "kept")), (theirs, -12, "kept", (None, "done")),
+                                            (snoozed, 14, "snoozed", (None, "snoozed"))):
+            if not on:
+                days, state = as_it_was
+            elif done:
+                state = "kept" if fid == snoozed else "done"
+                days = 1 if fid == snoozed else days
+            due = None if days is None or state == "snoozed" else today + timedelta(days=days)
+            conn.execute("""UPDATE follow_ups SET due = %s, due_by = %s, state = %s, snoozed_until = %s, changed_at = now(),
+                              created_at = now() - interval '1 day' * %s WHERE id = %s""",  # with 0 it isn't one you dealt with today
+                         (due, due and "you", state, today + timedelta(days=14) if state == "snoozed" else None, int(state != "snoozed"), fid))
+
+
 def _setup_list(on: bool) -> None:
     """The setup list of a new install (#394), or an install that was set up before there was one."""
     from tealeaves import config as cfg
@@ -993,6 +1014,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("you-follow-ups-kept-dark", "/you/follow-ups?show=kept", {"dark": True}),
         ("you-follow-ups-snoozed", "/you/follow-ups?show=snoozed", {}),
         ("you-follow-ups-closed", "/you/follow-ups?show=closed", {}),
+        ("follow-ups-next", "/follow-ups/next", {"three_next": True}),
+        ("follow-ups-next-dark", "/follow-ups/next", {"three_next": True, "dark": True}),
+        ("follow-ups-next-not-now", "/follow-ups/next", {"three_next": True, "open": ".fu-acts summary"}),
+        ("follow-ups-next-done", "/follow-ups/next", {"three_done": True}),
         ("follow-up-new", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {}),
         ("follow-up-new-dark", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {"dark": True}),
         ("you-style", "/you/style", {}),
@@ -1350,6 +1375,8 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("setup_list", _setup_list)
     when("merged", lambda on: _merged(seeded, on))
     when("nothing_open", lambda on: _nothing_open(seeded, on))
+    when("three_next", lambda on: _three_next(seeded, on))
+    when("three_done", lambda on: _three_next(seeded, on, done=True))
     when("keep_out", lambda on: _keep_out(seeded["chat"], on))
     when("skip_group", _skip_group, None)
     when("held", _held, ())
