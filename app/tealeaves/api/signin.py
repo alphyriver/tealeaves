@@ -273,11 +273,28 @@ def sign_in(request: Request, username: str = Form(""), password: str = Form("")
                                          status_code=status, headers={"cache-control": "no-store"})
 
 
+def _again(next_path: str, error: str) -> RedirectResponse:
+    """Back to the page that asked to sign in again, with why that didn't work."""
+    return RedirectResponse(f"{safe_next(next_path)}?error={quote(error)}", status_code=303)
+
+
+def _not_again(kind: str) -> str:
+    words = "it took longer than 10 minutes" if kind == "expired" else TEST_WORDS[kind]
+    return f"Nothing was changed, as signing in again didn't work: {words}."
+
+
+def sign_in_again(request: Request, next_path: str):
+    """Send someone who is signed in with single sign-on to the provider once more, for what asks who they are (#595)."""
+    return _oidc_redirect(request, "confirm", next_path)
+
+
 def _oidc_redirect(request: Request, purpose: str, next_path: str):
     with db.tx() as conn:
         try:
             url, cookie = oidc.start(conn, redirect_uri(request), purpose, safe_next(next_path))
         except oidc.OidcError as e:
+            if purpose == "confirm":
+                return _again(next_path, _not_again(e.kind))
             if purpose == "test":
                 auth.record_test(conn, False, None, e.kind)
                 return RedirectResponse("/settings/signin#test", status_code=303)
@@ -297,7 +314,8 @@ TEST_WORDS = {"unreachable": "the provider isn't answering", "expired": "the tes
               "refused": "the provider refused the sign-in", "invalid": "its answer couldn't be checked",
               "needs_key": "the provider signs with the client secret (HS256) and none is set; choose a signing key "
                            "in the provider, or add the secret",
-              "not_allowed": "that account may not sign in", "off": "the issuer URL or client ID is missing"}
+              "not_allowed": "that account may not sign in", "off": "the issuer URL or client ID is missing",
+              "not_asked": "the provider didn't ask who you are", "someone_else": "that was another user than the one here"}
 
 
 @router.get("/auth/callback")
@@ -317,6 +335,8 @@ def oidc_callback(request: Request):
                 raise oidc.OidcError("not_allowed", username=who)
         except oidc.OidcError as e:
             log.warning("OIDC %s refused: %s", purpose, e.kind)
+            if purpose == "confirm":
+                return _clear(_again((p or {}).get("next", "/"), _not_again(e.kind)))
             if purpose == "test":
                 auth.record_test(conn, False, e.username, e.kind)
                 return _clear(RedirectResponse("/settings/signin#test", status_code=303))
@@ -325,6 +345,14 @@ def oidc_callback(request: Request):
         if purpose == "test":
             auth.record_test(conn, True, who, "")
             return _clear(RedirectResponse("/settings/signin#test", status_code=303))
+        if purpose == "confirm":
+            if not oidc.signed_in_again(claims):
+                return _clear(_again(p["next"], _not_again("not_asked")))
+            if role is not None:  # its groups may say something else by now
+                auth.oidc_account(conn, str(claims["sub"]), who, role)
+            if not auth.confirm_session(conn, request.cookies.get(auth.COOKIE), str(claims["sub"])):
+                return _clear(_again(p["next"], _not_again("someone_else")))
+            return _clear(RedirectResponse(safe_next(p["next"]), status_code=303))
         account = auth.oidc_account(conn, str(claims["sub"]), who, role)
     if account["access"] == "turned_away":
         return _clear(RedirectResponse("/sign-in?error=turned_away", status_code=303))

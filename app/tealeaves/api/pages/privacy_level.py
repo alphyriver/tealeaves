@@ -1,0 +1,98 @@
+"""The privacy level of a way out (#595): what raising it changes, the proof of who asks, and the way back to Careful.
+
+Raising a level lets text go that would have stayed here, so whoever does it proves who they are once more: the built-in admin
+with the password, and anyone from single sign-on by signing in there again. Going back is one press.
+"""
+from __future__ import annotations
+
+import os
+from urllib.parse import quote_plus
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ... import auth, config as cfg, db
+from ...privacy import gate, level
+from .. import guard, settings_page, signin
+from .shared import render
+
+router = APIRouter()
+# Where the button Back to Careful is, and so where it leads
+FROM = {"requests": "/requests", "status": "/status", "settings": "/settings/sharing"}
+SWITCHES = {"presidio": "Presidio, the name finder", "name_model": "the name model", "extra_check": "the extra check"}
+
+
+def _page(way: str) -> str:
+    return f"/settings/privacy-level/{way}"
+
+
+def _to(path: str, **said) -> RedirectResponse:
+    return RedirectResponse(path + "".join(f"?{k}={quote_plus(v)}" for k, v in said.items()), status_code=303)
+
+
+def _caught(conn, c) -> dict | None:
+    """What the last test on your own chats caught, in whole names, or None without one."""
+    recall = next((ch for ch in gate.status(conn, c)["checks"] if ch["key"] == "recall"), {})
+    if not recall.get("mentions"):
+        return None
+    missed = 1 - recall["recall"]
+    return {"of_100": int(recall["recall"] * 100), "one_in": round(1 / missed) if missed > 0 else 0,
+            "on": f"{recall['at'].astimezone(cfg.tz(c)):%-d %b}"}
+
+
+@router.get("/settings/privacy-level/{way}", response_class=HTMLResponse)
+def see(request: Request, way: str):
+    if way not in level.WAYS:
+        return _to("/settings/sharing")
+    me = request.state.account
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        on = level.of(c, way)
+        return render(request, "settings_privacy_level.html", sec=settings_page.BY_ID["sharing"], way=way, to=level.TITLES[way],
+                      on=level.NAMES[on], careful=on == level.CAREFUL, line=c.env.get(level.WAYS[way]),
+                      off=[words for key, words in SWITCHES.items() if key not in gate.left_on(c)],
+                      caught=_caught(conn, c) if on == level.CAREFUL else None, password=me["provider"] == "builtin",
+                      confirmed=auth.confirmed(conn, me.get("session_id")))
+
+
+@router.get("/settings/privacy-level/{way}/sign-in")
+def sign_in_again(request: Request, way: str):
+    return signin.sign_in_again(request, _page(way) if way in level.WAYS else "/settings/sharing")
+
+
+def _is_them(request: Request, conn, password: str) -> str:
+    """Why this isn't known to be the user who is signed in here, or nothing when it is."""
+    me = request.state.account
+    if me["provider"] != "builtin":
+        return "" if auth.confirmed(conn, me.get("session_id")) else "Sign in again first. That counts for 10 minutes."
+    address = guard.client_address(request.scope, guard.parse_networks(os.environ.get("API_TRUSTED_PROXIES")))
+    result, until = auth.check_password(conn, me["username"], password[:1000], address)
+    if result == "ok":
+        return ""
+    if result == "locked":
+        return f"Too many tries. You can try again at {until.astimezone(cfg.tz(cfg.Config.load(conn))):%H:%M}."
+    return "That password isn't right, so nothing was changed."
+
+
+@router.post("/settings/privacy-level/{way}")
+def raise_it(request: Request, way: str, to: str = Form(""), password: str = Form("")):
+    if way not in level.WAYS or level.LEVELS.get(to, level.CAREFUL) == level.CAREFUL:
+        return _to("/settings/sharing")
+    with db.tx() as conn:
+        if level.WAYS[way] in cfg.from_env().values:
+            return _to(_page(way))  # which says what the line in .env does
+        if wrong := _is_them(request, conn, password):
+            return _to(_page(way), error=wrong)
+        level.choose(conn, way, to)
+    return _to("/settings/sharing", msg=f"{level.NAMES[level.LEVELS[to]]} is on for {level.TITLES[way]}.")
+
+
+@router.post("/settings/privacy-level/{way}/careful")
+def back_to_careful(way: str, page: str = Form("")):
+    if way not in level.WAYS:
+        return _to("/settings/sharing")
+    with db.tx() as conn:
+        if level.WAYS[way] in cfg.from_env().values:
+            return _to(_page(way))
+        level.choose(conn, way, "careful")
+    return _to(FROM.get(page, FROM["settings"]), msg=f"Back to Careful for {level.TITLES[way]}. It holds from the next request on.")

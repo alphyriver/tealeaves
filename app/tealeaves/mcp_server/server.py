@@ -41,7 +41,7 @@ from .. import db, eligible, embedding
 from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
 from ..api import guard
-from ..privacy import outbound
+from ..privacy import level, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckNotRun, ForgottenUnknown
 from . import tokens
 
@@ -186,6 +186,7 @@ class Read:
     events: set[int] = field(default_factory=set)   # life events
     labels: list[tuple[list[int], int | None]] = field(default_factory=list)  # (conversations, person) as _left_out takes
     tasks: list[dict] = field(default_factory=list)  # check tasks
+    made: list = field(default_factory=list)         # and each of them as it was made ready (a CleanPayload)
 
 
 def _left_out(conn, sessions: list[int], pid: int | None) -> bool:
@@ -230,7 +231,8 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
         payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
-            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts, asked=asked)
+            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts, asked=asked,
+                                      own_decision=level.of(c, "apps") >= level.OWN_DECISION)
         except (ExtraCheckNotRun, ForgottenUnknown) as e:  # so that the app and its calls on the Apps page say why (#464)
             raise Refused(str(e)) from None
         finally:
@@ -245,7 +247,10 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         if read and not _still_there(conn, read):
             raise Refused("Someone or something in this answer was removed or changed in tealeaves while it was being "
                           "made. Ask again.")
-        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text)
+        try:
+            oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text, parts=read.made if read else ())
+        except level.Changed as e:
+            raise Refused(f"{str(e)[0].upper()}{str(e)[1:]}. Ask again.") from None
     state = _CALL.get()
     if state is not None:
         state.update(outbound_id=oid, size=size)
@@ -734,13 +739,18 @@ SEARCH_MATCHES = 40    # the closest summaries a search returns, in pages of PAG
 QUERY_CHARS = 300
 
 
+def _checks(st: dict) -> str:
+    return ("every privacy check before free text leaves passes" if st["level"] == level.CAREFUL else
+            "each privacy check that is switched on works")
+
+
 def _gate(conn, c) -> None:
-    """The free-text tools answer only while every check before free text leaves passes (#3)."""
+    """The free-text tools answer only while no check stops free text on the level that connected apps have (#3, #595)."""
     from .. import models
     from ..privacy import gate
-    st = gate.status(conn, c)
+    st = level.status(conn, c, "apps")
     if not st["open"]:
-        raise Refused("This tool answers only once every privacy check before free text leaves passes, and now "
+        raise Refused(f"This tool answers only once {_checks(st)}, and now "
                       + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in tealeaves shows the checks.")
 
 
@@ -752,11 +762,10 @@ def _withheld(conn, c) -> str | None:
     their answers, and why (#234). They still answer with scores, counts and dates, which carry no words."""
     from .. import models
     from ..privacy import gate
-    st = gate.status(conn, c)
+    st = level.status(conn, c, "apps")
     if st["open"]:
         return None
-    return ("Quotes, summaries, topic names and the words of open loops are left out until every privacy check "
-            "before free text leaves passes, and now " + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in "
+    return (f"Quotes, summaries, topic names and the words of open loops are left out until {_checks(st)}, and now " + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in "
             "tealeaves shows the checks.")
 
 
@@ -957,14 +966,15 @@ def check_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict
         except check_jobs.TaskError as e:
             raise Refused(str(e)) from None
         llm = _check_llm(c, conn)
+        made: list = []
         try:
-            out = check_jobs.next_tasks(llm_jobs.Ctx(conn, c, llm, job_id=None), batch, limit, want)
+            out = check_jobs.next_tasks(llm_jobs.Ctx(conn, c, llm, job_id=None), batch, limit, want, made)
         except llm_jobs.NoOwner:
             out = {"tasks": [], "notes": ["Nothing to do yet."]}
         finally:
             llm.http.close()
     # Each task got every check on its own (check_jobs.next_tasks), and the notes are the app's words.
-    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"]),
+    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"], made=made),
                     transcripts=check_jobs.TRANSCRIPTS)
 
 

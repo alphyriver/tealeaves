@@ -10,7 +10,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, eligible, jobs, models
-from ...privacy import gate, outbound
+from ...privacy import gate, level, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
 from .shared import _int_or_none, _paged, _rows_of, render, RowsOf
@@ -20,15 +20,20 @@ router = APIRouter()
 SENT_FIRST_ROWS = 8
 
 
+def _raised_name(on: int | None) -> str:
+    """The name of the privacy level something was made on, or nothing for Careful, which needs no word."""
+    return level.NAMES.get(on, "") if on and on > level.CAREFUL else ""
+
+
 def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
     """What left this server, the newest first: requests to the outside model and answers to connected apps alike."""
     rows = conn.execute(
-        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, o.caught, t.name
+        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, o.caught, t.name, o.level
            FROM outbound_log o LEFT JOIN mcp_tokens t ON t.id = o.token_id
            ORDER BY o.at DESC, o.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
     now = datetime.now(tz)
     out = []
-    for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name in rows:
+    for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name, on in rows:
         local = at.astimezone(tz)
         if what and re.match(outbound.LOGGED_FOR, what, re.I):  # named wrongly when it was logged, before #438
             what = "".join([outbound.purpose_label(purpose), *what.partition(": ")[1:]])
@@ -39,7 +44,7 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
                     "what": what or outbound.purpose_label(purpose),
                     "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days",
                            "test": "You asked for the test"}.get(approved_by or "", ""),
-                    "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
+                    "level": _raised_name(on), "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
     return out
 
 
@@ -57,17 +62,17 @@ def _texts(body) -> list[tuple[str, str]]:
 def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) -> list[dict]:
     """Some of the requests waiting for your OK, the oldest first, or just the one with this id."""
     rows = conn.execute(
-        """SELECT id, job_type, destination, payload, replacements, created_at FROM outbound_pending
+        """SELECT id, job_type, destination, payload, replacements, created_at, level FROM outbound_pending
            WHERE status = 'pending' AND (%s::bigint IS NULL OR id = %s) ORDER BY id LIMIT %s OFFSET %s""",
         (pid, pid, limit, offset)).fetchall()
     out = []
-    for pid, job_type, dest, payload, reps, created in rows:
+    for pid, job_type, dest, payload, reps, created, on in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
         holds = payload.get("holds") if isinstance(payload, dict) else None
         out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
-                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
+                    "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
                     "texts": _texts(body)})
     return out
 
@@ -258,6 +263,17 @@ def _checks_now(c, st: dict, tz) -> str:
     return f"{test} The extra check is {where}."
 
 
+def _held_back(all_checks: dict, st: dict) -> str:
+    """What stays here because of the checks, by the level of each way out."""
+    if all_checks["open"]:
+        return ""
+    outside = "requests to the outside model wait"
+    apps = "conversations and summaries don't go to the reviewing model or a connected app"
+    shut = [words for way, words in (("outside", outside), ("apps", apps)) if not st[way]["open"]]
+    return (f" Not every check passes yet, so {', and '.join(shut)}." if shut else
+            f" Not every check passes, and on {level.NAMES[level.OWN_DECISION]} text leaves all the same.")
+
+
 @router.get("/requests", response_class=HTMLResponse)
 def requests_page(request: Request):
     """Requests (#226): the requests waiting for your OK, the kinds approved for 30 days, and one list of
@@ -266,18 +282,23 @@ def requests_page(request: Request):
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
         gate_st = gate.status(conn, c)
+        on = {way: level.of(c, way) for way in level.WAYS}
+        st = {way: level.narrow(gate_st, on[way]) for way in on}
         finds = _finds(conn, tz)
         paged = _paged(request, conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0])
         ctx = {"paged": paged, "kinds": _waiting_kinds(conn), "waiting": _waiting(conn, tz, limit=paged["size"], offset=paged["offset"]),
                "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES,
-                             "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
-                            for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])],
+                             "until": (at + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz),
+                             "asks_again": level.NAMES[was] if was != on["apps" if k in cfg.CHECK_JOB_TYPES else "outside"] else ""}
+                            for k, (at, was) in sorted(outbound.approvals_by_level(conn).items(), key=lambda kv: kv[1])],
                "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
                "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
                "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
     return render(request, "requests.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
                   outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
-                  gate_reasons=gate.reasons(gate_st), checks_now=_checks_now(c, gate_st, tz),
+                  shut={way: not s["open"] for way, s in st.items()}, gate_reasons=gate.reasons(st["outside"]),
+                  until="every check passes" if on["outside"] == level.CAREFUL else "those checks work",
+                  levels=level.raised(c), checks_now=_checks_now(c, gate_st, tz) + _held_back(gate_st, st),
                   replaced=sum(f["active"] for f in finds), retired=sum(f["retired"] for f in finds), **ctx)
 
 
@@ -308,7 +329,8 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
     return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   forgotten=any(ch["key"] == "forgotten_names" for ch in gate_st["checks"]), sample=example, asked=asked, has_messages=has_messages, text=text,
-                  own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c))
+                  own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c),
+                  levels=level.raised(c))
 
 
 @router.get("/requests/names", response_class=HTMLResponse)
@@ -434,16 +456,16 @@ def _decide(pid: int, action: str) -> str:
     """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
     with db.tx() as conn:
         # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
-        row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false) FROM outbound_pending WHERE id = %s AND status = 'pending'
+        row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false), coalesce(level, 1) FROM outbound_pending WHERE id = %s AND status = 'pending'
                               FOR UPDATE""", (pid,)).fetchone()
         if not row:  # decided already, or deleted with what it was made from
             return "That request is no longer waiting."
-        job_id, job_type, optional = row
+        job_id, job_type, optional, on = row
         label, too = outbound.purpose_label(job_type), ""
         if action in ("approve", "approve_type"):
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
             if action == "approve_type":
-                outbound.approve_type(conn, job_type)
+                outbound.approve_type(conn, job_type, on)
                 # the other requests of this kind that were waiting go too
                 held = [r[0] for r in conn.execute(
                     """UPDATE outbound_pending SET status = 'approved_by_type', decided_at = now()

@@ -148,7 +148,9 @@ but leave out quotes, summaries, topic names and the words of follow-ups, with a
 ## The gate before free text goes out
 
 Conversations and summaries are where a missed name would leak, so the reviewing model's label tasks, and every job routed to an
-outside model, go out only while every check passes; the Privacy checks page lists them (`privacy/gate.py`). Each is automatic:
+outside model, go out only while every check passes; the Privacy checks page lists them (`privacy/gate.py`). On the privacy level
+[My own decision](how-names-are-replaced.md#my-own-decision), only a check that is on and doesn't work stops them
+(`privacy/level.py`, #595). Each is automatic:
 
 - names caught on your own chats: the latest `anonymiser-eval --archive`, run with the extra check and the name model on, read at
     least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure

@@ -22,7 +22,7 @@ from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
-from ..privacy import gate, outbound
+from ..privacy import gate, level, outbound
 from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, ForgottenUnknown, PresidioFailed,
                                   PresidioUnavailable, composed, no_headers)
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
@@ -277,7 +277,7 @@ class Ctx:
             try:
                 clean = self.anon.pseudonymise({"system": instructions, "user": user, **({"saved": saved} if saved else {})}, purpose=f"outside:{job_type}",
                                                every_check=True, own={"system": _prompt_words()}, numbered=True,
-                                               transcripts=headed)
+                                               transcripts=headed, own_decision=level.now(self.conn, "outside") >= level.OWN_DECISION)
             except PresidioUnavailable as e:  # the gate is shut by now, and it isn't a failed try
                 raise outbound.GateShut(f"waits until the privacy checks pass: {e}") from e
             except PresidioFailed as e:  # this text alone: it fails as one the model can't answer does
@@ -1165,7 +1165,7 @@ def _group_stored(ctx: Ctx, pid: int) -> dict:
         try:
             topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
         except (ExtraCheckUnavailable, NameModelUnavailable) as e:
-            if gate.status(ctx.conn, ctx.c)["open"]:  # one text it can't read: a try like any other, or it never ends
+            if level.status(ctx.conn, ctx.c, "outside")["open"]:  # one text it can't read: a try like any other, or it never ends
                 raise
             raise outbound.GateShut(str(e)) from e  # it waits for the privacy checks, however long
         if not_grouped:

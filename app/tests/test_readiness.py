@@ -93,7 +93,7 @@ def test_each_state_says_what_it_waits_for_or_what_to_do(conn):
     assert got["chats"][0] == got["readings"][0] == got["ask"][0] == got["backups"][0] == "Ready"
     assert got["readings"][1] == "3 summaries written." and got["outside"] == ("Turned off", "Nothing goes to an outside model.")
     _job(conn, "topics", "waiting_gate")
-    assert _parts(conn)["readings"] == ("Waiting", "For every privacy check to pass.")
+    assert _parts(conn)["readings"] == ("Waiting", "For the privacy checks.")
     _job(conn, "topics", "pending", "p")
     assert _parts(conn)["readings"] == ("Waiting", readiness.NO_WORKER)
     lock = jobs.take_worker_lock()

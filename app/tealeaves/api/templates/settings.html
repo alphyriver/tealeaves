@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_demo.html" import example, off, why %}{% block title %}Settings{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_demo.html" import example, off, why %}{% from "_privacy_level.html" import raised %}{% block title %}Settings{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% set signin_page = sec.id == 'signin' %}{% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
 <div class="settings wide{{ ' index' if index }}">
@@ -14,6 +14,7 @@
 <p class="back{{ ' always' if signin_page }}"><a href="{{ '/settings/account' if signin_page else '/settings' }}">{{ 'Account' if signin_page else 'Settings' }}</a></p>
 <h2 id="h-{{ sec.id }}">{{ sec.title }}</h2>
 <p class="key">{{ sec.intro }}</p>
+{{ raised(levels, 'settings', can_edit) }}
 {% if unread_elsewhere %}<p class="bad">Nothing is imported, because a setting has to be corrected. <a href="/status">Status</a> says which.</p>{% endif %}
 {% if is_demo() and sec.id == 'schedules' %}<p class="key">Nothing runs on these schedules in the demo: no importer, worker or backup service does.</p>{% endif %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
@@ -98,6 +99,8 @@
 {% if y.why_not != 'signed in' and can_edit %}<a href="/settings/account/not-me/{{ y.id }}" aria-label="This isn't me: {{ y.called|join(', ') }}">This isn't me</a>{% endif %}</li>{% endfor %}</ul>
 {% else %}<p>None yet. An import finds you, or connect Telegram.</p>{% endif %}
 {% if refused %}<p class="muted">You said that you aren't {% for q in refused %}<a href="/import/whose/{{ q.id }}">{{ q.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Open one to change that.</p>{% endif %}
+{%- elif r.id == 'level' -%}
+<div class="kv">{% for w in ways %}<span>{{ w.to[0]|upper }}{{ w.to[1:] }}</span><span><b>{{ w.name }}</b>{% if w.line %}, set by <code>{{ w.line }}</code>{% endif %} <a href="/settings/privacy-level/{{ w.way }}" aria-label="{{ 'See' if w.line else 'Change' }} the privacy level of {{ w.to }}">{{ 'See' if w.line else 'Change' }}</a></span>{% endfor %}</div>
 {%- elif r.id == 'searches' -%}{# A form of its own below: it is this account's choice, and saves as it is pressed. #}
 <label class="switch"><input type="checkbox" role="switch" name="on" value="1" form="keep-searches" autocomplete="off"{{ ' checked' if keep_searches }}{{ off('searches', 'demo-searches') }}> Keep my searches</label>{{ why('searches', 'demo-searches') }}
 <noscript><button form="keep-searches">Save</button></noscript><p class="key" role="status" id="keep-said"></p>

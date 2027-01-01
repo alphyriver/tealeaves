@@ -356,7 +356,7 @@ def test_jobs_waiting_for_the_privacy_checks_are_not_called_done(conn):
                     ('gpu', 'topics', 'g1', 'waiting_gate'), ('gpu', 'person_labels', 'g2', 'waiting_gate')""")
     conn.commit()
     page = _client().get("/").text
-    assert ("The worker is idle. 2 jobs for the outside model are waiting until every privacy check passes. "
+    assert ("The worker is idle. 2 jobs for the outside model are waiting for the privacy checks. "
             "See the checks See Status") in _flat(page)
     assert 'href="/requests/checks">See the checks' in page
 

@@ -663,6 +663,13 @@ def archive_problem(conn, model: dict) -> str | None:
 EVERY_CHECK = {"sweep": True, "caps": True}
 
 
+def left_on(c) -> frozenset[str]:
+    """Which of the checks that can be switched off are on: those that a text needs on the level "My own decision" (level.py)."""
+    return frozenset(key for key, on in (("presidio", c.get("anonymiser.presidio", True)),
+                                         ("name_model", c.get("anonymiser.name_model.enabled")),
+                                         ("extra_check", c.get("anonymiser.llm_sweep"))) if on)
+
+
 def passes(c) -> dict:
     """The settings of the passes beside the name model that change what they catch. Every measurement is kept with
     them, and counts only while they are the same (#316, #337)."""

@@ -18,7 +18,7 @@ STATES = {"unset": "Not set up", "off": "Turned off", "ready": "Ready", "working
 LIST = db.SETUP_LIST  # in app state: open or closed
 
 READINGS = ("session_summary", "topics", "open_loops", "person_labels", "self_profile")
-HELD = {"awaiting_approval": "your OK", "waiting_budget": "the outside model budget", "waiting_gate": "every privacy check to pass"}
+HELD = {"awaiting_approval": "your OK", "waiting_budget": "the outside model budget", "waiting_gate": "the privacy checks"}
 ZONE = "If that isn't your time zone, set TEALEAVES__TIMEZONE in .env."
 OWN_OUTSIDE = ("No job goes to the outside model. Your own model is at an address outside your network, so it gets stand-ins "
                "for the names the app finds, but a name can be missed.")

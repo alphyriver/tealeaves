@@ -111,6 +111,8 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | Setting | Default | What it does | On the page |
 | --- | --- | --- | --- |
 | `analysis.outside.enabled` | `false`, unless a job is set to the outside model | Whether any job may use the outside model. With No, every job runs on your own. A change is used with the worker's next job. If summaries are set to the outside model, each chat's older ones are written again after its next import. With Yes, that can send those conversations, and counts towards the monthly budget. | Settings, Sharing |
+| `analysis.outside.privacy_level` | `careful` | What has to hold before text goes to the outside model. careful: every [privacy check](how-names-are-replaced.md#when-text-has-to-wait) passes. own_decision: the checks that are on have to work, but how many names they caught on your chats no longer decides. | Settings, Sharing |
+| `mcp.privacy_level` | `careful` | The same for connected apps. | Settings, Sharing |
 | `analysis.outside.require_preview` | `per_job_type` | Asking before a send: per_job_type approves a kind of request for 30 days, always asks about each one, never sends without asking. | Settings, Sharing |
 | `analysis.outside.monthly_token_budget` | `2000000` | The most tokens sent to the outside model in a month. Requests over it wait. 0 is no limit. | Settings, Sharing |
 | `analysis.routes.session_summary` | `local` | Where summaries are written: local or outside. A change is used with the worker's next job. Each chat's older summaries are written again after its next import. With outside, that can send those conversations, and counts towards the monthly budget. | Settings, Sharing |
@@ -121,7 +123,7 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `analysis.routes.ask` | `local` | Your own model answers the questions you ask, whatever this says. |  |
 | `analysis.own_model_reads` | `names` | What your own model reads: names, or stand_ins such as Person_001. It reads stand-ins anyway while it runs outside your network, or while the app can't tell where it runs. A change is used with the worker's next job. Every summary is written again. | Settings, Sharing |
 | `anonymiser.presidio` | `true` | A second look for names, places and numbers in anything sent out (Presidio). The privacy checks have to be measured again before anything is sent. | Settings, Sharing |
-| `anonymiser.llm_sweep` | `true` | Your own model reads each request to the outside model again and replaces what was missed. While it is off, nothing is sent. | Settings, Sharing |
+| `anonymiser.llm_sweep` | `true` | Your own model reads each request to the outside model again and replaces what was missed. While it is off, nothing is sent on the privacy level careful. | Settings, Sharing |
 | `anonymiser.llm_sweep_mcp` | `false` | The same for answers to connected apps, which then take longer. | Settings, Sharing |
 | `anonymiser.dates` | `relative` | Dates in anything sent out: relative (3 days ago) or exact. | Settings, Sharing |
 | `analysis.routes.check_labels` | `none` | The reviewing model labels 50 conversations: mcp, or none for off. A change is used with the next import. | Settings, Sharing |

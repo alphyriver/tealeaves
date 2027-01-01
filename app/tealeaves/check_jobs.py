@@ -43,7 +43,7 @@ from . import config as cfg
 from .analysis import budget as tb
 from .analysis import llm_jobs
 from .analysis.sessions import session_messages
-from .privacy import gate, outbound
+from .privacy import gate, level, outbound
 from .privacy.anonymiser import LINE_HEADER_RE, SELF_TOKEN, PresidioFailed, names_in, structure_kept
 
 # A task's and the answer's fields that are the app's own fixed text, with no names: they go out exactly as written,
@@ -336,13 +336,14 @@ def _open_items(conn, bid: int, job: str) -> list[tuple[tuple, int | None]]:
     return out
 
 
-def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | None = None) -> dict:
+def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | None = None, made: list | None = None) -> dict:
     """Up to `limit` tasks from the reviewing model's open batches (or one batch, or one kind), each pseudonymised and checked for
     names. Stops at a task whose kind waits for your approval. ctx is an llm_jobs.Ctx; its anonymiser does the
-    stand-ins."""
+    stand-ins. made gets each task as it was made ready, for the door (outbound.log_mcp)."""
     limit = max(1, min(int(limit), MAX_TASKS))
     # A conversation is free text: it goes out only while the privacy gate is open (#3).
-    st = gate.status(ctx.conn, ctx.c)
+    # They always get stand-ins, on whichever level: the checks compare two models on the same text (#595).
+    st = level.status(ctx.conn, ctx.c, "apps")
     if not st["open"]:
         return {"tasks": [], "notes": ["Label tasks wait until the privacy checks in tealeaves pass: "
                                        + "; ".join(gate.reasons(st, models.set_up(ctx.conn, ctx.c))) + ". The Requests page in tealeaves lists them."]}
@@ -370,7 +371,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             ctx.anon.new_request()  # a task you approved must come out the same whichever came before it
             try:
                 clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next", keep=FIXED_FIELDS, every_check=True,
-                                              transcripts=TRANSCRIPTS)
+                                              transcripts=TRANSCRIPTS, own_decision=st["level"] >= level.OWN_DECISION)
             except PresidioFailed:  # on this text alone (#454): left here, or it would hold up every other task
                 gone.add(item[0])
                 if _unread(ctx.conn, bid, item[0]) < UNREAD_TRIES:  # a long text can fail for want of memory just now
@@ -406,8 +407,12 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                 tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
                 notes.append("A task was left out: a name was still in it after the stand-ins.")
                 continue
-            held = outbound.hold_for_mcp(ctx.conn, ctx.c, job, clean, check_item_id=item[0], person_ids=item[2] or (),
-                                         session_ids=sources)
+            try:
+                held = outbound.hold_for_mcp(ctx.conn, ctx.c, job, clean, check_item_id=item[0], person_ids=item[2] or (),
+                                             session_ids=sources)
+            except level.Changed:  # the ones before it were made for what holds no more either
+                return {"tasks": [], "notes": ["The privacy level or a check was changed in tealeaves while the tasks were made "
+                                               "ready. Ask again."]}
             if held in ("rejected", "gone"):  # gone: the item or a conversation in it was deleted meanwhile (#275)
                 if held == "rejected":
                     _leave_out(ctx.conn, bid, item[0], "declined")
@@ -419,6 +424,8 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                              "is approved.")
                 return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
             tasks.append(clean.payload)
+            if made is not None:
+                made.append(clean)
             caps += sum(1 for r in clean.replacements if r.get("source") == "caps")
     if caps:
         notes.append(_caps_note(caps))

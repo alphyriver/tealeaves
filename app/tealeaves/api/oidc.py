@@ -97,8 +97,10 @@ def start(conn, redirect_uri: str, purpose: str = "sign_in", next_path: str = "/
     query = {"response_type": "code", "client_id": c["client_id"], "redirect_uri": redirect_uri,
              "scope": "openid profile email", "state": state, "nonce": nonce,
              "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"}
-    if purpose == "test":
+    if purpose in ("test", "confirm"):
         query["prompt"] = "login"  # a test signs in afresh, so it shows who the provider returns
+    if purpose == "confirm":
+        query["max_age"] = "0"  # and then the provider says when its user last signed in (auth_time)
     pending = {"state": state, "nonce": nonce, "verifier": verifier, "purpose": purpose,
                "next": next_path, "redirect_uri": redirect_uri}
     cookie = _fernet().encrypt(json.dumps(pending).encode()).decode()
@@ -201,6 +203,15 @@ def finish(conn, params: dict, cookie: str | None) -> tuple[dict, dict]:
     if not hmac.compare_digest(str(claims.get("nonce", "")), p["nonce"]):
         raise OidcError("invalid", "the nonce doesn't match")
     return p, claims
+
+
+def signed_in_again(claims: dict) -> bool:
+    """Whether the provider's user signed in just now, after it was asked for that (purpose confirm). A provider that doesn't
+    say when is taken at its word, as it was asked to have them sign in."""
+    at = claims.get("auth_time")
+    if at is None:
+        return True
+    return isinstance(at, (int, float)) and not isinstance(at, bool) and at > time.time() - TTL - 60  # a minute for its clock
 
 
 def username(claims: dict) -> str:

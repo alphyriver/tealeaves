@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% from "_privacy_level.html" import back %}{% from "_demo.html" import off as demo, why %}{% block title %}Privacy level of {{ to }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/settings/sharing#level">Sharing</a></p>{% endblock %}
+{% block body %}
+{% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">{{ on }} is on now.{% if careful %} Text goes to {{ to }} only while every <a href="/requests/checks">privacy check</a> passes.{% endif %}</p>
+{% if line %}<p class="prose">It is set by <code>{{ line }}</code> in <code>.env</code>, so it can't be changed here. To change it, correct that line or take it out, and run <code>docker compose up -d</code>.</p>{% endif %}
+{% if careful and not line %}
+<h2>My own decision</h2>
+<ul class="prose" data-key="changes">
+<li>Names and numbers still become stand-ins.</li>
+<li>Text leaves also when the checks catch too few names, or weren't tested on your chats.</li>
+<li>A check that is on still has to work.{% if off %} Off now, and not asked for: {{ off|join(', ') }}.{% endif %}</li>
+{% if way == 'apps' %}<li>It holds for every app you connect, and for <a href="/settings/sharing#reviewer-checks">checks by the reviewing model</a>.</li>{% endif %}
+</ul>
+<p class="prose" data-key="caught">{% if caught %}On your own chats the checks caught {{ caught.of_100 }} of 100 names on {{ caught.on }}{% if caught.one_in %}, so about 1 in {{ '{:,}'.format(caught.one_in) }} can slip through{% endif %}.{% if off %} That was with every check on.{% endif %}
+{%- else %}Nobody knows yet how many names the checks catch on your chats. <a href="{{ docs('guides/name-model.md') }}" rel="noreferrer">Measure it first</a>.{% endif %}</p>
+<h2>An invented example</h2>
+<dl class="prose"><dt>In the chat</dt><dd>Mia: lunch at Café Lindenhof? ask joy if she's in</dd>
+<dt>What leaves</dt><dd><mark class="tok">Person_004</mark>: lunch at <mark class="tok">Place_012</mark>? ask joy if she's in</dd></dl>
+<p class="prose">Here the checks missed Joy, and what has left can't be taken back.</p>
+<form method="post" action="/settings/privacy-level/{{ way }}" data-once><input type="hidden" name="to" value="own_decision">
+{% if password %}<p><label for="password">Your password</label><br><input type="password" id="password" name="password" autocomplete="current-password" required{{ demo('level', 'demo-level') }}></p>
+{% elif confirmed %}<p class="key">You signed in again just now.</p>
+{% else %}<p class="key">You sign in again first. That counts for 10 minutes.</p>{% endif %}
+<p class="controls">{% if password or confirmed %}<button class="primary"{{ demo('level', 'demo-level') }}>Switch to My own decision</button>{% else %}<a class="button-link primary-link" href="/settings/privacy-level/{{ way }}/sign-in">Sign in again</a>{% endif %}
+<a href="/settings/sharing#level">Stay on Careful</a></p>{{ why('level', 'demo-level') }}</form>
+{% elif not line %}
+<p class="prose">Text leaves also when the checks catch too few names, or weren't tested on your chats.{% if off %} Off now, and not asked for: {{ off|join(', ') }}.{% endif %}</p>
+{{ back({'way': way, 'to': to}, 'settings', true) }}
+{% endif %}
+{% endblock %}

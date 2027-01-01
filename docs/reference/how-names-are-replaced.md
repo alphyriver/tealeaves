@@ -30,8 +30,8 @@ bring them back later.
 
 ## When text has to wait
 
-Conversations and summaries go to an outside model or a connected app only while every privacy check passes. Requests, Privacy
-checks lists them:
+On the privacy level Careful, where every install starts, conversations and summaries go to an outside model or a connected app
+only while every privacy check passes. Requests, Privacy checks lists them:
 
 - at least 95% of 100 or more names in your own chats were caught, in a measurement of the last 30 days
 - the name-detection model and the extra check are on and work, and so does Presidio, unless you switched it off
@@ -42,6 +42,32 @@ quotes, summaries or topic names. It gets nothing at all while Presidio or the n
 before anything goes, tealeaves looks again whether someone in it was forgotten or kept out.
 
 [The name-detection model](../guides/name-model.md) says how to measure, also with few chats.
+
+### My own decision
+
+Settings, Sharing has a second privacy level, one for the outside model and one for all connected apps together. On **My own
+decision**:
+
+- Names and numbers still become stand-ins, by the same checks.
+- Text also goes while too few names were caught on your chats, while that figure is old, or while there is none.
+- A check that is on still has to work. One that you switched off isn't asked for, so fewer names are found.
+- What holds on every level stays: nobody you forgot or kept out is sent, the first request of each kind asks, and the monthly budget
+    and the list of what was sent go on.
+
+A missed name that has left can't be taken back, so raising a level asks for your password. With single sign-on you sign in there
+again, which counts for 10 minutes. While a level is raised, Settings, Requests and Status say so at the top, with a button back to
+Careful. That holds from the next request on, also for a job that is running. A text that was made ready before is made again.
+
+An approval for 30 days counts on the level that you gave it on.
+
+Whoever runs the server can set a level in `.env`, which then can't be changed on the page:
+
+```
+TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL=own_decision
+TEALEAVES__MCP__PRIVACY_LEVEL=careful
+```
+
+Any other word counts as `careful`, and Status says so.
 
 ## Your own model
 

@@ -11,7 +11,7 @@ from ... import config as cfg, db, jobs, model_switch, model_test, models, not_m
 from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
-from ...privacy import gate, outbound, own_names
+from ...privacy import gate, level, outbound, own_names
 from .. import demo_off, guard, settings_page, signin
 from .shared import _go, render
 from .status import _day_and_time
@@ -59,7 +59,7 @@ def _settings(request: Request, section: str, index: bool):
                details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
                unread={key: u for key, f in fields.items() if (u := settings_page.unread(c, f))},
                unread_elsewhere=section == "importing" and settings_page.unread_elsewhere(c),
-               tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, **ctx)
+               tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, levels=level.raised(c), ways=level.ways(c), **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))

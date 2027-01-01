@@ -1,0 +1,100 @@
+"""The privacy level of each way out (#595): what has to hold before text from your conversations may leave.
+
+There are two ways out, and each has a level of its own: the outside model, and the apps that connect to tealeaves, which
+share theirs. Every install starts on Careful, and only an admin who proves who they are again can raise a level
+(api/pages/privacy_level.py). A line in the server's environment wins over the page, as for every setting.
+
+1. careful: every check of the privacy gate has to pass (gate.status).
+2. own_decision, called "My own decision": the same checks replace names, and those that are switched on have to work, but how
+   many names they caught on your own chats doesn't decide any more: a low figure, an old one or none lets text go. A check
+   that is switched off isn't asked for.
+
+The level is read from the database each time it is asked for, and never from the settings that a job has held since it
+started, so going back to Careful holds for the very next request. The gate itself knows no levels: gate.status says what
+passes, and here is which of its answers stop the sending.
+
+Nobody's level lifts what isn't one of those checks: whom you keep out or forgot is never sent, the first request of each
+kind asks, and the budget and the list of what was sent hold. Your own model has no level: outside your network it always gets
+stand-ins. Anything this can't read is Careful.
+"""
+from __future__ import annotations
+
+import logging
+
+from .. import config as cfg
+from . import gate
+
+log = logging.getLogger(__name__)
+
+CAREFUL, OWN_DECISION = 1, 2
+LEVELS = {"careful": CAREFUL, "own_decision": OWN_DECISION}  # as the setting has them
+NAMES = {CAREFUL: "Careful", OWN_DECISION: "My own decision"}
+WAYS = {"outside": "analysis.outside.privacy_level", "apps": "mcp.privacy_level"}
+TITLES = {"outside": "the outside model", "apps": "connected apps"}
+
+
+class Changed(PermissionError):
+    """The level went back, or a check was switched on, while a text was made ready: it is made again, and nothing was sent."""
+
+
+def of(c: cfg.Config, way: str) -> int:
+    """The level in these settings. Config.load has made anything it can't read careful; this does the same for a Config
+    that was made in another way."""
+    value = c.get(WAYS[way])
+    return LEVELS.get(value, CAREFUL) if isinstance(value, str) else CAREFUL
+
+
+def now(conn, way: str) -> int:
+    return of(cfg.Config.load(conn), way)
+
+
+def stops(check: dict, level: int) -> bool:
+    """Whether a check of gate.status keeps text here on this level."""
+    if check["ok"]:
+        return False
+    if level < OWN_DECISION:
+        return True
+    # The measurement is what the level is about. Where your own model runs matters only to the extra check, which says so
+    # itself while it is on. And "off" is your own choice, unlike one that is down.
+    return not (check["key"] in ("recall", "reader") or (check["key"] in ("name_model", "extra_check") and check["state"] == "off"))
+
+
+def narrow(st: dict, level: int) -> dict:
+    """What gate.status said, with only the checks that stop the sending on this level, for gate.reasons."""
+    stopping = [ch for ch in st["checks"] if stops(ch, level)] if level >= OWN_DECISION else st["checks"]
+    return {"open": st["open"] if level < OWN_DECISION else not stopping, "checks": stopping, "level": level}
+
+
+def status(conn, c: cfg.Config, way: str) -> dict:
+    """gate.status on the level that this way out has now."""
+    return narrow(gate.status(conn, c), now(conn, way))
+
+
+def fits(conn, clean, way: str) -> int:
+    """The level in force, when a text that was made ready may leave on it. It may when it got every check that the
+    measurement counts, or, on level 2, each of those that are switched on at this moment. Changed when it was made for a
+    level, or with switches, that no longer hold; outbound.NotAllowed is for one that was never made ready to leave."""
+    c = cfg.Config.load(conn)
+    level = of(c, way)
+    if clean.every_check or (level >= OWN_DECISION and clean.left_on is not None and clean.left_on >= gate.left_on(c)):
+        return level
+    raise Changed("the privacy level or a check was changed while this was made ready")
+
+
+def ways(c: cfg.Config) -> list[dict]:
+    """Each way out with its level, for the pages. line: the variable that sets it, if one does."""
+    return [{"way": way, "to": TITLES[way], "level": of(c, way), "name": NAMES[of(c, way)], "line": c.env.get(key)}
+            for way, key in WAYS.items()]
+
+
+def raised(c: cfg.Config) -> list[dict]:
+    """The ways out that aren't on Careful, which Settings, Requests and Status say at the top."""
+    return [w for w in ways(c) if w["level"] > CAREFUL]
+
+
+def choose(conn, way: str, value: str) -> None:
+    """Set a level. Who may raise one is the page's to ask."""
+    if value not in LEVELS:
+        raise ValueError("no such level")
+    cfg.set_ui_setting(conn, WAYS[way], value)
+    log.warning("the privacy level for %s is %s now", TITLES[way], NAMES[LEVELS[value]])

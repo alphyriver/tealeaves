@@ -23,7 +23,7 @@ no logins to WhatsApp or Instagram.
 |---|---|---|---|---|
 | **It is set up** | By you, or with the bundled Ollama | When you give it such an address, or the app can't tell where it runs | By you, for each job | By you, with a token |
 | **It reads** | The real names, or stand-ins if you choose them | Stand-ins | Stand-ins | Stand-ins |
-| **Text waits for** | Nothing | Presidio and the name-detection model, where they are switched on | Every privacy check | Every privacy check. Figures and dates wait only while a check that is switched on doesn't work |
+| **Text waits for** | Nothing | Presidio and the name-detection model, where they are switched on | Every privacy check, unless you [raise its level](how-names-are-replaced.md#my-own-decision) | The same. Figures and dates wait only while a check that is switched on doesn't work |
 | **You approve** | Nothing | Nothing | The first request of each kind, every one, or none, as you choose | The token. For the check tasks, also the first of each kind |
 | **Listed on Requests** | No | No | Yes | Yes |
 | **It can cost** | Nothing | What its provider asks | What its provider asks, up to your monthly budget of tokens | Nothing here. Its own provider can ask for it |
