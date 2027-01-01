@@ -240,7 +240,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
     The conversations those messages sit in had you as someone else, so their summaries are deleted and the
     chats are queued to be grouped and summarised again; the counted figures are rebuilt. how: by what the id is known to
     be yours (handles.yours, own_accounts.py). Each message that moves keeps the handle it became yours by, and so does each
-    handle of theirs, as a merged person has several: for taking all of it back later (#547). Returns what moved,
+    handle of theirs, as a merged person has several, with whether you kept them out: for taking all of it back later (#547). Returns what moved,
     or None when there was nothing to claim (no such handle, already yours, or a forgotten person's). The caller is alone
     (chats.hold_people), as an import that is storing one of those chats changes the same rows in its own order."""
     row = conn.execute("SELECT person_id, id FROM handles WHERE platform = %s AND platform_user_id = %s",
@@ -277,7 +277,8 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int, how: s
     ask.forget_person(conn, gone, [])
     moved_handles = [r[0] for r in conn.execute("SELECT id FROM handles WHERE person_id = %(g)s", p)]
     known_by = [r[0] for r in conn.execute("SELECT platform_user_id FROM handles WHERE person_id = %(g)s AND platform = 'telegram'", p)]
-    for sql in ("UPDATE handles SET person_id = %(me)s, yours = %(how)s, came_with = %(h)s WHERE person_id = %(g)s",
+    for sql in ("""UPDATE handles SET person_id = %(me)s, yours = %(how)s, came_with = %(h)s,
+                     kept_out = (SELECT excluded FROM persons WHERE id = %(g)s) WHERE person_id = %(g)s""",
                 "UPDATE chats SET counterpart_person_id = %(me)s WHERE counterpart_person_id = %(g)s",
                 "DELETE FROM chat_members WHERE person_id = %(g)s",
                 """UPDATE sessions SET initiator_person_id = %(me)s, initiator_is_me = true

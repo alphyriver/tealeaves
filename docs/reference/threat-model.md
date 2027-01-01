@@ -8,6 +8,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 |---|---|---|
 | Message text, and the summaries, topics, follow-ups and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
 | The index of the words in your messages | Postgres; not in the nightly backups | worker |
+| The index of your messages by meaning, made from real names | Postgres; not in the nightly backups | worker, and the search model on your network |
 | The last 10 searches of each account | Postgres; not in the nightly backups | api |
 | Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |

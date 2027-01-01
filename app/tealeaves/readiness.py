@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from . import config as cfg, db, health, jobs, models, search_index
+from . import config as cfg, db, health, jobs, models, passage_vectors, search_index
 from . import telegram_account as tg
 from .privacy import gate, own_names
 
@@ -140,6 +140,7 @@ def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, asks: 
 
 
 WORDS = "Index of the words in messages"
+MEANING = "Index of messages by meaning"
 
 
 def _words(conn, c, messages: bool) -> tuple[str, str]:
@@ -152,6 +153,19 @@ def _words(conn, c, messages: bool) -> tuple[str, str]:
         done, total = search_index.progress(conn)
         return state, f"{done:,} of {total:,} conversations so far."
     return state, text
+
+
+def _meaning(conn, c) -> tuple[str, ...]:
+    """Where the index by meaning of your messages stands (#295)."""
+    now = passage_vectors.state(conn, c)
+    if now["asks"]:
+        return "unset", "It takes the processor a long time, so you start it." if now["card"] is False else \
+            "Without a graphics card it takes long, so you start it.", "/settings/models#embeddings", "Start it"
+    far = f"{now['done']:,} of {now['total']:,} conversations so far{', ' + now['takes'] + ' to go' if now['takes'] else ''}."
+    whole = now["total"] and now["done"] == now["total"]
+    state, text = _work(conn, c, (passage_vectors.JOB,), "New messages are added as they come in." if whole else None,
+                        far if now["total"] else "For your first chats.", (passage_vectors.JOB,))
+    return state, far if state == "working" else text
 
 
 def parts(conn, c, backup: dict) -> list[dict]:
@@ -193,6 +207,7 @@ def parts(conn, c, backup: dict) -> list[dict]:
         left_out("mood", "Mood of each message")
         left_out("readings", "Summaries, topics, follow-ups and profiles")
         left_out("search", "Search by meaning")
+        left_out("meaning", MEANING)
         left_out("ask", "Answers to your questions")
     else:
         add("words", WORDS, *_words(conn, c, bool(messages)))
@@ -214,6 +229,7 @@ def parts(conn, c, backup: dict) -> list[dict]:
         else:
             add("search", "Search by meaning", *_work(conn, c, ("embed_sessions",), "Summaries are indexed as they are written." if indexed else None,
                                                       "For the first summaries.", ("embed_sessions",)))
+            add("meaning", MEANING, *_meaning(conn, c))
         add("ask", "Answers to your questions", *(("unset", NEEDS_MODEL, *ADD_MODEL) if not model else ("failed", REFUSED) if refused else _work(
             conn, c, ("ask",), "Ask reads the summaries that fit a question." if summaries or asked else None,
             "For the first summaries.", ("ask",), newest=True)))

@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, rebuild
+from .. import db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, passage_vectors, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, PresidioFailed,
@@ -1826,5 +1826,6 @@ HANDLERS = {
     "person_labels": job_person_labels,
     "self_profile": job_self_profile,
     "embed_sessions": job_embed_sessions,
+    passage_vectors.JOB: passage_vectors.job,
     "ask": job_ask,
 }
