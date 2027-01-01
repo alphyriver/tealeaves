@@ -170,6 +170,7 @@ label { cursor: pointer; }
 .fu-acts > .folded { margin: 0; }
 .fu-acts > .folded[open] { flex-basis: 100%; }
 .fu-date { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; margin: 0.4rem 0; }
+.fu-date label, .fu-date input { min-width: 0; max-width: 100%; }  /* a date is wider than a small phone with large text */
 .fu-said { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; margin: 0.2rem 0; }
 .fu-later { margin: 0.4rem 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 0.9rem/1.5 var(--sans); }
 .fu-later p { margin: 0 0 0.4rem; } .fu-later form { margin: 0; }
