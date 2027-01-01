@@ -165,8 +165,6 @@ class Search(Checks):
         p.locator(".recent").get_by_text("Stop keeping my searches").click()
         opened.settle(p)
         self.check("the switch under them deletes them", "Your searches aren't kept." in p.locator(".recent").inner_text())
-        p.reload()
-        opened.settle(p)
         self.go(p, "/settings/account")
         switch = p.get_by_role("switch", name="Keep my searches")
         self.check("Settings has the same switch", not switch.is_checked())

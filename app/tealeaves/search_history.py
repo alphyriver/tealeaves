@@ -6,6 +6,7 @@ The demo is one account for every visitor, so it keeps nothing and shows EXAMPLE
 """
 from __future__ import annotations
 
+import os
 import unicodedata
 
 MOST = 10  # searches of an account
@@ -14,8 +15,8 @@ _LOCK = "hashtextextended('tealeaves.recent_searches', 0)"
 
 
 def _demo() -> bool:
-    from . import readiness  # here: it reads chats.py while it loads, which reads this module
-    return readiness.demo()
+    """As readiness.demo(): that module reads chats.py, which reads this one, and it would bring the worker keys it has no use for."""
+    return os.environ.get("TEALEAVES_DEMO") == "1"
 
 
 def _plain(typed: str) -> str:
