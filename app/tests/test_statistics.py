@@ -1,14 +1,26 @@
-"""Postgres keeps samples of a column's values to plan its queries, and none of those with texts, names or ids. A new column has to
-be added to a migration like 075, or to PLAIN below when it only ever holds words of the app's own, hashes or stand-ins."""
+"""Postgres keeps samples of a column's values to plan its queries, and none of those with texts, names or the ids of accounts and
+chats. A new column has to be added to a migration like 075, or to PLAIN below when it holds none of these: only words of the app's
+own, hashes, stand-ins, emoji, or the numbers of rows and of messages within a chat."""
 import os
 
 import pytest
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL")
 
-TEXTS = ("text", "text[]", "jsonb", "json", "bytea", "tsvector", "character varying", "vector", "bit")
+# Numbers, dates and times by their type. One that isn't here, as a domain or a bigint, has to be looked at
+MEASURES = ("boolean", "timestamp with time zone", "time without time zone", "date", "smallint", "integer", "integer[]", "real",
+            "double precision", "numeric")
+# Numbers of rows here without a foreign key, of messages within a chat, and counts
+ROWS = set("""
+backups.bytes chats.pulled_to check_items.person_ids embeddings.ref_id follow_up_read_to.read_id handles.came_with
+jobs.budget_tokens messages.sent_as metric_rollups_history.replaced_by metric_status.id outbound_log.job_id
+outbound_pending.person_ids outbound_pending.session_ids outside_answers.person_ids outside_answers.session_ids
+passage_sessions.next_message_id passages.first_message_id passages.last_message_id questions.read_session_ids
+regression_reports.baseline_runs regression_reports.candidate_runs search_words.passages search_words_due.counts
+sessions.first_message_id sessions.last_message_id
+""".split())
 PLAIN = set("""
-accounts.access accounts.provider analysis_runs.code_version analysis_runs.config analysis_runs.config_hash analysis_runs.kind
+accounts.access accounts.provider analysis_runs.code_version analysis_runs.kind
 analysis_runs.models analysis_runs.reader_model analysis_runs.reader_revision analysis_runs.status analysis_runs.versions
 annotations.kind app_summaries.model auth_config.allow_kind auth_sessions.token_hash backups.file backups.status chats.kind
 chats.member_count_source chats.platform chats.skipped_reason check_batches.kind check_batches.purpose check_items.label_model
@@ -27,30 +39,42 @@ outbound_pending.job_type outbound_pending.status outside_answers.key own_names.
 pseudonyms.kind pseudonyms.real_value_hash pseudonyms.source pseudonyms.token reactions.emoji regression_reports.baseline
 regression_reports.candidate regression_reports.tolerances reminder.days schema_migrations.name sessions.content_hash settings.key
 settings.source telegram_account.pending_step telegram_dialogs.kind
-""".split())
+""".split()) | ROWS
 
 
-def _columns(conn) -> dict[str, bool]:
-    """Every column that can hold a text, and whether Postgres keeps samples of it."""
-    return dict(conn.execute("""SELECT c.relname || '.' || a.attname, a.attstattarget IS DISTINCT FROM 0
-        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+def _sampled(conn) -> set[str]:
+    """The columns that Postgres keeps samples of, without measures and the numbers of this database's own rows."""
+    return {r[0] for r in conn.execute("""SELECT c.relname || '.' || a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
         WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p', 'm') AND a.attnum > 0 AND NOT a.attisdropped
-          AND format_type(a.atttypid, NULL) = ANY(%s)""", (list(TEXTS),)).fetchall())
+          AND a.attstattarget IS DISTINCT FROM 0 AND a.attidentity = '' AND format_type(a.atttypid, NULL) <> ALL(%s)
+          AND NOT EXISTS (SELECT 1 FROM pg_constraint f WHERE f.conrelid = c.oid AND f.contype = 'f' AND a.attnum = ANY(f.conkey))""",
+                                       (list(MEASURES),))}
 
 
-def test_only_columns_of_the_apps_own_words_have_samples(conn):
-    sampled = {name for name, kept in _columns(conn).items() if kept}
+def _sampled_expressions(conn) -> set[str]:
+    """The same for what an index works out, which has samples of its own whatever its table says."""
+    return {r[0] for r in conn.execute("""SELECT c.relname || '.' || a.attname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+        JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relnamespace = current_schema()::regnamespace AND i.indkey[a.attnum - 1] = 0 AND a.attstattarget IS DISTINCT FROM 0
+          AND format_type(a.atttypid, NULL) <> ALL(%s)""", (list(MEASURES),))}
+
+
+def test_only_plain_columns_have_samples(conn):
+    sampled = _sampled(conn)
     assert sampled - PLAIN == set(), "add these to a migration like 075, or to PLAIN"
     assert PLAIN - sampled == set(), "PLAIN has columns that are gone, or have no samples"
 
 
-def test_no_index_on_an_expression_has_samples_of_a_text(conn):
-    """Such an index has samples of its own, whatever its table says."""
-    assert {r[0] for r in conn.execute("""SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-        WHERE i.indexprs IS NOT NULL AND c.relnamespace = current_schema()::regnamespace
-          AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attstattarget IS DISTINCT FROM 0
-                        AND a.attname NOT IN (SELECT attname FROM pg_attribute WHERE attrelid = i.indrelid)
-                        AND format_type(a.atttypid, NULL) = ANY(%s))""", (list(TEXTS),))} == set()
+def test_no_index_on_an_expression_has_samples_but_of_row_numbers(conn):
+    assert _sampled_expressions(conn) == {"metric_rollups_key.coalesce", "metric_rollups_key.coalesce1"}
+
+
+def test_a_new_column_or_index_is_seen(conn):
+    conn.execute("CREATE DOMAIN person_name AS text")
+    conn.execute("ALTER TABLE chats ADD other_id bigint, ADD said person_name")
+    conn.execute("CREATE INDEX chats_as_varchar ON chats ((title::varchar))")
+    assert _sampled(conn) - PLAIN == {"chats.other_id", "chats.said"}
+    assert "chats_as_varchar.title" in _sampled_expressions(conn)
 
 
 def test_what_was_kept_goes_with_the_migration(conn):

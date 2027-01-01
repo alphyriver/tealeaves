@@ -1,5 +1,6 @@
--- Postgres keeps samples of a column's values to plan its queries. The columns with texts, names and ids get none, as those of the
--- search have had none since 065: what is looked up in them has an index of its own. What was kept for them goes too.
+-- Postgres keeps samples of a column's values to plan its queries. The columns with texts, names and the ids of accounts and chats
+-- get none, as those of the search have had none since 065: what is looked up in them has an index of its own. What was kept for
+-- them goes too.
 DO $$
 DECLARE r record;
 BEGIN
@@ -7,7 +8,7 @@ BEGIN
                FROM unnest(ARRAY[
         'accounts subject,username',
         'analysis_log question,expectation,finding',
-        'analysis_runs result,notes',
+        'analysis_runs config,config_hash,result,notes',
         'annotations text',
         'app_summaries words,mark,vector',
         'auth_config issuer,client_id,client_secret_enc,allow_value,last_test',
@@ -30,9 +31,9 @@ BEGIN
         'outbound_log what',
         'outbound_pending payload,replacements',
         'outside_answers answer',
-        'own_names value',
+        'own_names user_id,value',
         'person_merges entries',
-        'person_photos bytes,object_name,data_key',
+        'person_photos telegram_photo_id,bytes,object_name,data_key',
         'persons display_name,relationship_tag,notes,nicknames',
         'photo_deletes object_name,last_error',
         'pseudonyms real_value_enc',
@@ -41,7 +42,7 @@ BEGIN
         'reminder base_url,service,address_enc',
         'reminder_messages result',
         'settings value',
-        'telegram_account session_enc,display_name,username,phone_hint,pending_session_enc,pending_phone_enc,pending_hash_enc',
+        'telegram_account user_id,session_enc,display_name,username,phone_hint,pending_session_enc,pending_phone_enc,pending_hash_enc',
         'telegram_dialogs platform_chat_id,title'
     ]) line
     LOOP
