@@ -9,7 +9,7 @@ from test_run_pins import needs_db
 pytestmark = needs_db
 NOTICE = "Demo with invented data. Imports and new analysis don't run."
 BROWSER = {"accept": "text/html,application/xhtml+xml"}
-PAGES = ("/", "/people", "/you", "/ask", "/events", "/chats", "/import", "/requests", "/requests/checks", "/apps", "/checks",
+PAGES = ("/", "/people", "/you", "/search", "/ask", "/events", "/chats", "/import", "/requests", "/requests/checks", "/apps", "/checks",
          "/findings", "/runs", "/status", "/status/recovery", "/settings/models", "/settings/analysis", "/settings/schedules")
 SWITCHED_OFF = ("/import", "/import/nightly", "/import/logout", "/import/pull", "/import/resume", "/import/dialogs/refresh",
                 "/import/login/phone", "/import/login/code", "/import/login/password", "/import/login/cancel",

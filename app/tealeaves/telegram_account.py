@@ -119,8 +119,11 @@ class DbStore:
         if "display_name" in fields:  # a login, or the end of one: your messages still have the name it had (#548)
             from .privacy import own_names
             own_names.keep_connected(self.conn)
-        if fields.get("user_id"):  # how far pulls read a chat of nobody known is by the numbers of the account before
-            self.conn.execute("UPDATE chats SET pulled_to = NULL WHERE account IS NULL AND pulled_to IS NOT NULL")
+        if fields.get("user_id") not in (None, self.load()["user_id"]):  # another account can have more of a large group than the one before
+            from . import chats
+            chats.hold_people(self.conn)
+            chats.hold_rows(self.conn, [r[0] for r in self.conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND kind = 'group'")])
+            self.conn.execute("UPDATE chats SET pulled_to = 0 WHERE platform = 'telegram' AND kind = 'group' AND (shared_numbers OR mixed)")
         cols = list(fields)
         self.conn.execute(
             f"INSERT INTO telegram_account (id, {', '.join(cols)}) VALUES (1, {', '.join(['%s'] * len(cols))}) "

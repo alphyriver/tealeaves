@@ -54,7 +54,7 @@ summary leaves out, or a conversation that wasn't among the closest. Two signs t
 
 ## What it can't do yet
 
-Ask isn't a chat: each question stands alone, and it doesn't remember the one before. It can't count messages, read group chats, or
-search the exact words of a message.
+Ask isn't a chat: each question stands alone, and it doesn't remember the one before. It can't count messages or read group
+chats. [Search](search.md) finds the exact words of a message, in groups too.
 
 **Next:** [Search](search.md) has the other ways to find something.

@@ -476,7 +476,7 @@ def _whose(seeded: dict, answer: str | None) -> None:
         if answer:
             _REPORT["handle"] = conn.execute("UPDATE handles SET yours = %s WHERE person_id = %s RETURNING id",
                                              (answer, seeded["people"]["Mei Ling Tan"])).fetchone()[0]
-            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint, 'someone_elses', 1) WHERE id = %s",
+            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint, 'someone_elses', 1, 'beside', 2) WHERE id = %s",
                          (_REPORT["handle"], _REPORT["shown"]))
 
 
@@ -528,7 +528,7 @@ def _not_yours(seeded: dict, on: bool) -> None:
     from tealeaves import db
     mei, darren = seeded["people"]["Mei Ling Tan"], seeded["people"]["Darren Koh"]
     with db.tx() as conn:
-        conn.execute("DELETE FROM chats WHERE platform_chat_id = 'demo-theirs@2'")
+        conn.execute("DELETE FROM chats WHERE platform_chat_id LIKE 'demo-theirs%'")
         if on:
             _REPORT["not_yours"] = conn.execute(
                 """INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, account, skipped_reason)
@@ -537,6 +537,10 @@ def _not_yours(seeded: dict, on: bool) -> None:
             conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
                             SELECT %s, n, CASE WHEN n %% 2 = 0 THEN %s ELSE %s END, now() - make_interval(days => 40 - n), 'Example text'
                             FROM generate_series(1, 9) n""", (_REPORT["not_yours"], darren, mei))
+            _REPORT["before"] = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, mixed)
+                                                SELECT 'telegram', 'demo-theirs', 'direct', display_name, id, true FROM persons WHERE id = %s RETURNING id""", (mei,)).fetchone()[0]
+            conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
+                            SELECT %s, n, %s, now() - make_interval(days => 400 - n), 'Example text' FROM generate_series(1, 3) n""", (_REPORT["before"], mei))
 
 
 def _taken(seeded: dict, on: bool) -> None:
@@ -589,6 +593,24 @@ def _indexing_again(on: bool) -> None:
             conn.execute("UPDATE embeddings SET embedding_model_id = %s WHERE id %% 3 = 0", (new,))
             conn.execute("""UPDATE findings SET input_ref = jsonb_set(input_ref, '{fit,not_indexed}', '3')
                             WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
+
+
+def _index_words() -> None:
+    """The words of every conversation, as the worker indexes them (#295): letting a chat in again took its words out."""
+    from tealeaves import db, search_index
+    with db.connect() as conn:
+        search_index.build(conn)
+
+
+def _half_searchable(on: bool) -> None:
+    """The words of the older half of the conversations not in the index yet (#295), as after a first import, or all there."""
+    from tealeaves import db
+    with db.tx() as conn:
+        if on:
+            conn.execute("""WITH old AS (DELETE FROM passage_sessions WHERE session_id IN (
+                                SELECT id FROM sessions WHERE started_at < (SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY started_at) FROM sessions))
+                            RETURNING session_id)
+                            DELETE FROM passages WHERE session_id IN (SELECT session_id FROM old)""")
 
 
 def _held_run(on: bool) -> None:
@@ -928,6 +950,11 @@ def _person_id(name: str) -> int:
         return conn.execute("SELECT id FROM persons WHERE display_name = %s", (name,)).fetchone()[0]
 
 
+def _searched(typed: str, person: int | None = None) -> dict:
+    """The words typed on the Search page and sent (#295), with the person to start with."""
+    return {"fill": {"#search-q": typed}, "press": ".searchbox button", **({"pick": {"#search-person": str(person)}} if person else {})}
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed. "pictures" in a setup: the widths at which the page has a
     picture, where another page's shows the same at the other one."""
@@ -1007,6 +1034,16 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("events", "/events", {}),
         ("events-edit", edit_event, {}),
         ("events-edit-dark", edit_event, {"dark": True}),
+        ("search", "/search", {}),
+        ("search-found", "/search", _searched("noodles on the floor")),
+        ("search-found-dark", "/search", {**_searched("noodles on the floor"), "dark": True}),
+        ("search-person", "/search", _searched("book the court", seeded["people"]["Darren Koh"])),
+        ("search-person-dark", "/search", {**_searched("book the court", seeded["people"]["Darren Koh"]), "dark": True}),
+        ("search-nothing", "/search", _searched("recipe for a submarine picnic")),
+        ("search-nothing-dark", "/search", {**_searched("recipe for a submarine picnic"), "dark": True}),
+        ("search-half-ready", "/search", {**_searched("noodles on the floor"), "half_searchable": True}),
+        ("search-half-ready-dark", "/search", {**_searched("noodles on the floor"), "half_searchable": True, "dark": True}),
+        ("search-read-only", "/search", {**_searched("noodles on the floor"), "session": "user", "deploy": True}),
         ("ask", "/ask", {}),
         ("ask-dark", "/ask", {"dark": True}),
         ("ask-outside", "/ask", {"reader": "outside"}),
@@ -1053,6 +1090,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-not-yours", "/chats/not-yours", {"not_yours": True}),  # someone else's chat with a contact of yours (#668)
+        ("chat-from-before", "/chats/from-before", {"not_yours": True}),  # what is left of a chat that two accounts were in
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
         ("chat-delete-maybe-search", f"/chats/{chat}/delete", {"maybe_search": True}),  # the search model alone (#572)
@@ -1233,6 +1271,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("overview-dark", "/", {"dark": True}),
             ("status", "/status", {}),
             ("import", "/import", {"telegram": "logged_out"}),
+            ("search", "/search", _searched("noodles on the floor")),
             ("ask", "/ask", {}),
             ("ask-dark", "/ask", {"dark": True}),
             ("ask-waiting", "/ask/2", {}),
@@ -1285,12 +1324,14 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     """The database and settings as this page's setup asks, and the page's path. The database is the seed's before that."""
     if not SEED:  # what a page has that asks for nothing is part of the seed that every page starts from
         _set_up(seeded, port, {}, all_of_it=True)
+        _index_words()
     seed_again()
     _set_up(seeded, port, setup)
     for n, which in enumerate(("first", "second")):
         if f"/waiting/{which}" in path:
             path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
-    path = path.replace("/chats/not-yours", f"/chats/{_REPORT.get('not_yours')}").replace("/not-me/shown", f"/not-me/{_REPORT.get('taken')}")
+    path = path.replace("/chats/not-yours", f"/chats/{_REPORT.get('not_yours')}").replace("/chats/from-before", f"/chats/{_REPORT.get('before')}")
+    path = path.replace("/not-me/shown", f"/not-me/{_REPORT.get('taken')}")
     return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
 
 
@@ -1323,6 +1364,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("unchecked", _unchecked)
     when("read_in_part", lambda on: _read_in_part(seeded, on))
     when("indexing_again", _indexing_again)
+    when("half_searchable", _half_searchable)
     when("nothing_read", _nothing_read)
     when("held_run", _held_run)
     when("outside_made", _outside_made)

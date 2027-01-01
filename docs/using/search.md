@@ -1,15 +1,37 @@
 # Search
 
-How to find a person, a chat or a conversation. There is no search page in tealeaves yet: each kind of search is where you need it.
+How to find a conversation you only half remember, a person or a chat.
 
 ## Where it is
 
 | You look for | Go to | It looks at |
 |---|---|---|
+| Something that was written | **Search** in the menu, or the box on the **Overview** and on a person's page | The words of your messages, in one-to-one chats and groups |
+| An answer from what you talked about | **Ask** | The meaning of the conversation summaries |
 | A person | **People**, "Find a person", under Everyone else | Names, and the nicknames you saved |
 | A chat | **Chats**, "Find a chat" | The chat's title |
-| Something you talked about | **Ask** | The meaning of the conversation summaries |
 | A conversation by its date | **Chats**, then the chat | The list of its conversations, newest first |
+
+## Find a conversation by its words
+
+1. Type the words you remember, such as `dentist station`. Capital letters, accents and vowel signs don't matter.
+2. If you think you know who it was, choose them under **Start with**. Their conversations and the groups you share come
+    first, and those with other people follow. A wrong guess hides nothing.
+3. Press **Search**. Each result has the messages that match, with your words marked.
+
+**Read the conversation** opens it at that message. **Follow up** saves a [follow-up](overview-and-follow-ups.md#use-a-follow-up)
+from the message, in one-to-one conversations.
+
+| You type | It also finds |
+|---|---|
+| A word in one form, such as `moved` | Its other forms, such as "moving", in about 30 languages |
+| A misspelt word, such as `dentsit` | The words you may have meant, the rarest first |
+| Several words | Conversations with most of them, when none has them all |
+| `"see you at the red boat"`, in quotes | Only these words in this order, in one message |
+| A person's name and a word | Your one-to-one conversations with them, though the name is in no message |
+| 爬山, or another script without spaces | The letters inside a longer row |
+
+When no conversation has your words, the page says so and shows the closest ones it has.
 
 ## Find a person or a chat
 
@@ -26,31 +48,43 @@ found once you choose **Kept out** above the list.
 3. Open the answer. **From these conversations** lists those it used. Under those, **Show the other conversations it read** has the
     next closest ones.
 
-The search goes by meaning, so your words don't have to be the ones in the chat.
+Ask goes by meaning, so your words don't have to be the ones in the chat.
 
 ## Search from an AI client
 
 A connected AI client has a search tool that lists the closest conversation summaries, with stand-ins for the names the app finds, but a name
 [can be missed](../reference/privacy.md#known-limits). Its token
-needs "Summaries and search", and every privacy check has to pass.
+needs "Summaries and search", and every privacy check has to pass. It can't search the words of your messages.
 [Outside models and AI clients](../guides/outside-models-and-mcp.md#connect-an-ai-client) explains how to connect one, and what
 leaves your server when you do.
 
 ## What it needs
 
-Finding people and chats needs only an [import](../guides/importing.md). Search by meaning needs a language model, a search model
-on your own network, and summaries. It finds only one-to-one conversations with people you track, unless you have everyone
-summarised. It is off while the search model is outside your network, or tealeaves can't tell where it runs. [Three ways to set
-up](../install/setups.md) has both models. The Ask page says how many conversations can be searched so far.
+Search, and finding people and chats, need only an [import](../guides/importing.md) and no language model. After a first import
+the words are made ready in the background. Until then the Search page says how many messages are ready.
+
+Ask needs a language model, a search model on your own network, and summaries. It finds only one-to-one conversations with people
+you track, unless you have everyone summarised. It is off while the search model is outside your network, or tealeaves can't
+tell where it runs. [Three ways to set up](../install/setups.md) has both models. The Ask page says how many conversations can
+be searched so far.
+
+## What happens to what you type
+
+Your words go to your own server only. They are not in the page's address, so your browser's history doesn't have them, and
+no log does, as long as you don't turn on Postgres' own log of slow queries. The tab keeps your last search until you close it, sign out or someone else signs in, so that **Back** brings the results again.
 
 ## How far to trust it
 
-Finding a name is exact. Search by meaning looks at summaries, not at messages. A detail that the summary leaves out can't be found,
-and the closest match isn't always a good one. No result doesn't mean that it was never said.
+The page says how many messages it looked at, unless counting them takes too long, and how many chats and people were left out because you keep them out or
+tealeaves doesn't read them. Nothing found means that nobody wrote these words in those messages. It doesn't mean that you never
+talked about it: they may have used other words, or a voice message or picture, which can't be searched.
+
+Ask looks at summaries, not at messages. A detail that the summary leaves out can't be found, and the closest match isn't always
+a good one.
 
 ## What it can't do yet
 
-You can't search the messages for a word or a phrase, or search inside group chats. To look for a word in one conversation, open it
-and use your browser's own search on each of its pages. For a word in any chat, use the search in Telegram itself.
+Search goes by words and not by meaning: `film` doesn't find "movie". You can't limit it to some dates. Of a text with many
+words, it uses the 12 rarest. A search that takes longer than 3 seconds is stopped.
 
 **Next:** [Ask](ask.md) in detail, or [how conversations are split](conversations.md#what-a-conversation-is).
