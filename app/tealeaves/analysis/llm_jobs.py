@@ -574,6 +574,7 @@ def _summarise(ctx: Ctx, scope: dict, current: list[str]) -> tuple[dict, set[str
     if scope.get("rest"):
         todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     before = _progress(ctx)
+    before = before if "pending_before" in before else {}  # what a job that only waited keeps isn't about conversations
     failures: dict[str, str] = before.get("failed", {})  # {conversation: what kind of error}, as kept with the job
     why = dict(failures)  # and this run's own errors in full, for its result
     todo = [t for t in todo if not (t[3] and str(t[0]) in failures)]

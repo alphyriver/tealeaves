@@ -29,7 +29,9 @@ def dsn() -> str:
 
 
 def connect(autocommit: bool = False) -> psycopg.Connection:
-    return psycopg.connect(dsn(), autocommit=autocommit)
+    """keepalives: a statement on a connection that the network lost fails after a minute, and doesn't wait for hours (#511)."""
+    return psycopg.connect(dsn(), autocommit=autocommit, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
+                           tcp_user_timeout=60_000)
 
 
 @contextmanager

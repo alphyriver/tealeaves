@@ -280,6 +280,20 @@ def test_a_server_that_doesnt_wake_is_waited_for_only_once(monkeypatch, tmp_path
     assert given[-1] == (10, 120)   # and the next time it falls asleep, it is waited for again
 
 
+@pytest.mark.usefixtures("server_here")
+@pytest.mark.parametrize("says", [{"text": "<h1>503 Service Temporarily Unavailable</h1>"}, {"json": {"message": "no server is available"}},
+                                  {"json": {"error": "upstream downloading maintenance page"}}, {"json": {"error": {"message": "error loading model: no such file"}}}])
+def test_a_proxy_without_its_model_server_isnt_waited_for(monkeypatch, tmp_path, says):
+    """Its 503 isn't the model server's own, which says that it is loading (#511)."""
+    from tealeaves import llm as llm_mod
+    llm, now, _ = _sleeping(monkeypatch, tmp_path, 0)
+    asked = []
+    monkeypatch.setattr(llm_mod.httpx, "post", lambda address, **kw: asked.append(address) or httpx.Response(
+        503, request=httpx.Request("POST", address), **says))
+    assert llm.count_tokens("a" * 30) == 10 and now[0] == 1000 and len(asked) == 1
+    assert llm_mod._NEVER_WOKE == set()   # and it gets its time to load once it is back
+
+
 # ---------------------------------------------------------------- the budget and packing
 
 class CharLLM:

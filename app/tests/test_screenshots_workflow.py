@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from PIL import Image
 
-from e2e import unchanged
+from e2e import smaller, unchanged
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "screenshots.yml"
 
@@ -107,9 +108,9 @@ def test_every_browser_check_runs_in_a_part_that_exists():
     assert part["needs"] == "what" and part["strategy"]["matrix"]["part"] == "${{ fromJSON(needs.what.outputs.parts) }}"
     names, run = set(_parts("push")), {}
     for step in part["steps"]:
-        for check in set(re.findall(r"python -m e2e\.(\w+)", str(step.get("run")))) - {"unchanged"}:  # after each part's pictures
+        for check in set(re.findall(r"python -m e2e\.(\w+)", str(step.get("run")))) - {"smaller", "unchanged"}:  # after each part's pictures
             run[check] = re.findall(r"matrix\.part(?: ==|,) '([\w-]+)'", step["if"])
-    checks = {p.stem for p in (WORKFLOW.parents[2] / "app" / "e2e").glob("*.py") if "__main__" in p.read_text()} - {"seed", "unchanged"}
+    checks = {p.stem for p in (WORKFLOW.parents[2] / "app" / "e2e").glob("*.py") if "__main__" in p.read_text()} - {"seed", "smaller", "unchanged"}
     assert set(run) == checks and all(len(p) == 1 for p in run.values())
     assert {n for n in names for [p] in run.values() if n == p or p.endswith("-") and n.startswith(p)} == names
 
@@ -144,7 +145,7 @@ class Shots:
         for check in set(lists) - set(stopped):
             (run / "screenshots" / f"{check}.md").write_text(f"{check}, the list\n")
         for name, what in pictures.items():
-            (run / "screenshots" / f"{name}.png").write_text(what)
+            (run / "screenshots" / (name if "." in name else f"{name}.png")).write_text(what)
         if main:
             (run / "screenshots" / "main-commit.txt").write_text(main + "\n")
         summary = run / "summary.md"
@@ -289,6 +290,112 @@ def test_a_picture_that_differs_by_a_shade_only_is_mains(shots, tmp_path):
     assert unchanged.put_back(out, main, alike) == ["people.png"]
     assert asked == [(b"1", b"a shade"), (b"1", b"wide")]  # not the one that is the same, nor the new one
     assert [(out / f"{n}.png").read_text() for n in ("people", "chats", "you", "events")] == ["1", "1", "wide", "new"]
+
+
+def _picture(path: Path, dots: dict | None = None, size: tuple = (60, 40)) -> bytes:
+    """A small picture with some see-through, and these pixels of another colour, as PNG or lossless WebP."""
+    picture = Image.new("RGBA", size, (240, 236, 220, 255))
+    picture.paste((90, 110, 60, 0), (0, 0, 9, 9))
+    for at, colour in (dots or {}).items():
+        picture.putpixel(at, colour)
+    picture.save(path, **({"lossless": True, "exact": True} if path.suffix == ".webp" else {}))
+    return path.read_bytes()
+
+
+def test_a_shade_is_a_few_pixels_that_hardly_differ(tmp_path):
+    was = _picture(tmp_path / "was.png")
+    shade, other = (242, 235, 220, 255), (243, 236, 220, 255)
+    at = [(x, y) for x in range(20, 60) for y in range(10, 40)]
+    assert unchanged.alike(was, _picture(tmp_path / "a.webp", dict.fromkeys(at[:100], shade)))
+    assert not unchanged.alike(was, _picture(tmp_path / "b.webp", dict.fromkeys(at[:101], shade)))
+    assert not unchanged.alike(was, _picture(tmp_path / "c.webp", {at[0]: other}))
+    assert not unchanged.alike(was, _picture(tmp_path / "d.webp", size=(60, 41)))
+
+
+def test_the_pictures_are_kept_as_webp_with_every_pixel_the_same(tmp_path):
+    dots = {(30, 20): (1, 2, 3, 255), (31, 20): (4, 5, 6, 0)}
+    files = []
+    for n in ("one", "two"):  # and the same picture gives the same file
+        (out := tmp_path / n).mkdir()
+        for name in ("people", "readme-person"):
+            _picture(out / f"{name}.png", dots)
+        before = Image.open(out / "people.png").convert("RGBA").tobytes()
+        smaller.main(["--out", str(out)])
+        assert sorted(p.name for p in out.iterdir()) == ["people.webp", "readme-person.png"]  # that one goes into docs/assets
+        assert Image.open(out / "people.webp").convert("RGBA").tobytes() == before
+        files.append((out / "people.webp").read_bytes())
+    assert files[0] == files[1]
+
+
+def test_a_picture_that_would_change_stays_as_it_was(tmp_path, monkeypatch):
+    was, save = _picture(tmp_path / "people.png", {(30, 20): (1, 2, 3, 255)}), Image.Image.save
+    monkeypatch.setattr(Image.Image, "save", lambda self, to, **kw: save(Image.new("RGBA", self.size), to, lossless=True))
+    with pytest.raises(ValueError, match="people.webp isn't the same picture"):
+        smaller.main(["--out", str(tmp_path)])
+    assert (tmp_path / "people.png").read_bytes() == was
+
+
+def test_mains_older_pngs_are_compared_and_make_way_on_main_alone(shots, tmp_path):
+    """Main's folder has PNGs until the first run after #597: until then a pull request lists only what it changed."""
+    main = tmp_path / "main"
+    shots.git("clone", "-q", str(shots.repo), str(main))
+    for on_main, left, same in ((False, ["chats.webp", "people.png"], ["people.webp"]), (True, ["chats.webp", "people.webp"], [])):
+        out = tmp_path / f"taken-{on_main}"
+        out.mkdir()
+        (out / "people.webp").write_text("1, smaller")
+        (out / "chats.webp").write_text("changed")
+        assert unchanged.put_back(out, main, lambda was, now: now == b"1, smaller", on_main) == same
+        assert sorted(p.name for p in out.iterdir()) == left
+    assert (tmp_path / "taken-False/people.png").read_text() == "1"
+
+
+def test_webp_pictures_are_saved_in_place_of_the_pngs(shots):
+    shots.save({"people.webp": "1", "chats.webp": "1", "readme-person": "1"})
+    assert shots.folder("main") == ["chats.webp", "people.webp", "readme-person.png"]
+    said = shots.save({"people.webp": "2", "chats.webp": "1", "readme-person": "1", "a b.webp": "1", "x.svg": "1"}, pr="7")
+    assert "1 changed, 0 new, 0 gone" in said and shots.folder("pr-7") == ["README.md", "people.webp"]
+    readme = shots.git("-C", str(shots.repo), "show", "main:pr-7/README.md")
+    assert '| people | <img src="../main/people.webp" width="400"> | <img src="people.webp" width="400"> |' in readme
+
+
+def test_a_change_is_one_change_also_where_main_has_the_other_kind_of_file(shots):
+    """Side by side, and not one new and one gone. Main keeps one of the two, also of a check that stopped early."""
+    said = shots.save({"people.webp": "2", "chats": "1", "you": "1"}, pr="7")
+    assert "1 changed, 0 new, 0 gone" in said and "main/people.png), [after]" in said and "pr-7/people.webp)" in said
+    readme = shots.git("-C", str(shots.repo), "show", "main:pr-7/README.md")
+    assert '| people | <img src="../main/people.png" width="400"> | <img src="people.webp" width="400"> |' in readme
+    shots.save({"motion-fold": "1", "people": "1", "chats": "1"})
+    shots.save({"motion-fold.webp": "1b", "people.webp": "1b", "chats": "1"}, stopped=("motion",))
+    assert shots.folder("main") == ["chats.png", "motion-fold.webp", "people.webp"]
+    assert "0 new, 0 gone" in shots.save({"motion-fold": "1", "people": "1", "chats": "1"}, pr="8")  # an older run, once more
+
+
+def test_a_picture_too_high_for_webp_stays_a_png(tmp_path, capsys):
+    was = _picture(tmp_path / "people.png", size=(4, smaller.LONGEST + 1))
+    _picture(tmp_path / "you.png", size=(4, smaller.LONGEST))
+    assert smaller.main(["--out", str(tmp_path)]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["people.png", "you.webp"] and (tmp_path / "people.png").read_bytes() == was
+    said = capsys.readouterr().out
+    assert "people.png is 16,384 pixels high" in said and "WebP now: 1 of 2 pictures" in said
+
+
+def test_every_part_with_pictures_makes_them_smaller_before_it_compares_them():
+    steps = [s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["parts"]["steps"] if "python -m e2e." in str(s.get("run"))]
+    last, compare = steps[-2:]
+    assert last["run"] == "python -m e2e.smaller --out screenshots" and compare["run"] == "python -m e2e.unchanged --out screenshots"
+    assert last["if"] == compare["if"] and "continue-on-error" not in last
+
+
+@pytest.mark.parametrize("ref, left", [("refs/heads/main", "people.webp"), ("refs/pull/7/merge", "people.png")])
+def test_on_main_a_png_makes_way_and_elsewhere_it_comes_back(shots, tmp_path, monkeypatch, ref, left):
+    git, out = unchanged._git, tmp_path / "taken"
+    monkeypatch.setattr(unchanged, "_git", lambda *a, **kw: git(*(str(shots.repo) if str(x).startswith("https://") else x for x in a), **kw))
+    monkeypatch.setattr(unchanged, "alike", lambda was, now: True)
+    monkeypatch.setenv("GITHUB_REF", ref)
+    out.mkdir()
+    (out / "people.webp").write_text("1, smaller")
+    unchanged.main(["--out", str(out)])
+    assert [p.name for p in out.iterdir()] == [left]
 
 
 def test_without_a_folder_main_every_picture_stays_as_it_was_taken(tmp_path):
