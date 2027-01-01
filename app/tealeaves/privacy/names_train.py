@@ -173,8 +173,8 @@ class Flagger:
             except an.PresidioFailed:  # any word could be a name, so none is taught as an ordinary one (#454)
                 out += [m.span() for m in re.finditer(r"\w+", text)]
             out += [(s, e) for s, e, _p in by_model]
-            guarded = [(m.start(), m.end()) for r in (self.loc.place_re, an.APP_RE) for m in r.finditer(text)]
-            result.append([(s, e) for s, e in out if not an.refused_find(text[s:e], self.loc) and not an._inside(s, e, guarded)])
+            guarded = an.Places(m.span() for r in (self.loc.place_re, an.APP_RE) for m in r.finditer(text))
+            result.append([(s, e) for s, e in out if not an.refused_find(text[s:e], self.loc) and not guarded.around(s, e)])
         return result
 
 

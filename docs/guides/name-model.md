@@ -28,6 +28,23 @@ The invented lines can't show how it does on your chats. For that, write a file 
 command, or measure on your own archive as below. To see what one line looks like after pseudonymising, open **Test
 the checks** on the Requests page.
 
+### In several languages
+
+This measures the checks on invented chats in English, German, Spanish, Malay, Indonesian, Chinese, Japanese and a mix of them:
+
+```bash
+docker compose exec worker python -m tealeaves anonymiser-eval --by-language
+```
+
+- **Names caught:** the share of the names that are replaced whole. **In small letters** is the same for names without a capital.
+- **Other words replaced:** ordinary words that went too. Where this is high, little is left to read, however many names were caught.
+- **With another check:** add `--no-sweep` to leave out your own model, or `--name-model gliner` to read with GLiNER,
+    in the `names-job` container as [below](#train-it).
+- `--missed` prints the messages with a name that stayed. So use it with the invented chats, not with a file of your own.
+
+The messages are short, and most have a name in them, so your own chats can give other figures. Nothing is kept, and it
+decides nothing about what may be sent.
+
 ## Train it
 
 1. **Measure a baseline.** GLiNER is an off-the-shelf model, downloaded once into the models volume:
