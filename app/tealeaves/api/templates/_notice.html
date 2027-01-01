@@ -40,6 +40,14 @@ docker compose restart api mcp worker importer</pre>
 <p>With <code>app/docker-compose.yml</code>, step 2 is different: replace the file <code>app/secrets/pseudonym.key</code>, then restart the same services in <code>app/</code>.</p></details>
 {%- endmacro %}
 
+{# For when that key is gone for good (#596). #}
+{% macro gone_key() -%}
+<details class="folded"><summary>If the earlier key is gone for good</summary>
+<p>You can go on without it. Then tealeaves no longer recognises those people, and an export or a pull that has their messages brings them back. You can forget them again then. This command says how many they are, and asks before it does anything:</p>
+<pre>docker compose exec api python -m tealeaves forgotten-key</pre>
+<p>It deletes nothing. If the key turns up later, put it back, and who didn't come back meanwhile is recognised again.</p></details>
+{%- endmacro %}
+
 {# The problems that pause work, as notices: a setting that keeps chats out but can't be read, who you forgot can't be told without the key, Telegram signed out, Telegram asking to wait, a model server down
    or without its model, models still downloading, your own model waiting for the name check, the embedding model outside your network. #}
 {% macro problems(list, here='') -%}
@@ -53,7 +61,7 @@ docker compose restart api mcp worker importer</pre>
    "not_yet": "The ids of people you forgot couldn't be put under their key. The importer's log says why, and it tries again every minute."}[p.why] if not p.importer or p.why == "not_yet"
    else "The import service can't read pseudonym.key, which the ids of people you forgot are kept under. A compose file from before 0.14.0 doesn't give it that key: take the new one, as docs/install/updating.md says (docs/install/older-installs.md with app/docker-compose.yml), and run docker compose up -d." if p.why == "no_key"
    else "The import service still has an earlier pseudonym.key. Run docker compose restart importer." %}
-{% call notice("Imports are paused, because tealeaves can't tell who you forgot.", why ~ " Files you upload and Telegram pulls wait until then" ~ ("." if p.importer else ", and nobody else can be forgotten."), 'bad', 'forgotten') %}{% if not p.importer and p.why != "not_yet" %}{% if p.why == "names" %}<a class="button-link" href="/requests/names">See Names found</a>{% endif %}{{ earlier_key("If this message is gone, you are done. If it now speaks of the import service, give that a minute. Otherwise write the key again.", here or "import") }}{% endif %}{% endcall %}
+{% call notice("Imports are paused, because tealeaves can't tell who you forgot.", why ~ " Files you upload and Telegram pulls wait until then" ~ ("." if p.importer else ", and nobody else can be forgotten."), 'bad', 'forgotten') %}{% if not p.importer and p.why != "not_yet" %}{% if p.why == "names" %}<a class="button-link" href="/requests/names">See Names found</a>{% endif %}{{ earlier_key("If this message is gone, you are done. If it now speaks of the import service, give that a minute. Otherwise write the key again.", here or "import") }}{% if p.why == "other_key" %}{{ gone_key() }}{% endif %}{% endif %}{% endcall %}
 {% elif p.kind == 'signed_out' %}{% call notice("Telegram signed tealeaves out.", "Pulls are paused. This happens when the session is ended from another device or expires. Messages already pulled stay.", 'bad', 'signed-out') %}{% if here != 'telegram' %}<a class="button-link primary-link" href="/import#telegram">Log in again</a>{% else %}<span class="muted">Log in below to carry on.</span>{% endif %}{% endcall %}
 {% elif p.kind == 'flood' %}{{ notice("Waiting " ~ p.minutes ~ " minute" ~ ('s' if p.minutes != 1 else '') ~ ", as Telegram asked.", "Telegram limits how fast chats can be read. The pull carries on by itself at " ~ p.until ~ ".", '', 'flood') }}
 {% elif p.kind == 'gpu_hold' %}{{ notice("GPU jobs are paused for " ~ p.by ~ ".", "Questions, mood scoring, summaries and other jobs on the GPU wait until it ends, then carry on by themselves. If it stops without saying so, they carry on at " ~ p.until ~ " at the latest.", '', 'gpu-hold') }}

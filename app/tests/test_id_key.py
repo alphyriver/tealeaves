@@ -762,3 +762,80 @@ def test_a_forget_whose_update_fails_says_so(conn, tmp_path, keys, as_0_13):
 def test_a_state_of_an_earlier_form_is_no_news(conn, keys):
     cfg.set_state(conn, id_key.PAUSED, {"why": id_key.NO_KEY, "people": 1})
     assert id_key.for_pages(conn) is None
+
+
+def _gone(monkeypatch, capsys, said):
+    """The command for a key that is gone for good, and what you type at its question."""
+    from tealeaves.__main__ import main
+    monkeypatch.setattr("builtins.input", lambda ask: capsys.readouterr() and "" or said)
+    try:
+        main(["forgotten-key"])
+    except SystemExit as e:
+        return str(e)
+    return capsys.readouterr().out
+
+
+def test_a_key_that_is_gone_for_good_can_be_given_up(conn, tmp_path, keys, monkeypatch, capsys):
+    """Imports go on, and can bring someone back. Nothing is deleted, so that with the earlier key everyone else is recognised again."""
+    right = keys()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    before = _rows(conn)
+    newer = keys()
+    for said in ("", "yes", "the key"):
+        assert _gone(monkeypatch, capsys, said) == "Nothing was changed."
+    assert id_key.trouble(conn).people == 1
+    assert _gone(monkeypatch, capsys, "The key is gone.").endswith("What waits is imported within a minute.\n")
+    assert id_key.trouble(conn) is None and id_key.for_pages(conn) is None and _rows(conn) == before
+    _forget(conn, "Ben Orlo")
+    keys(right)
+    assert id_key.trouble(conn).why == id_key.OTHER_KEY  # who was forgotten with the newer one
+    keys(newer)
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    assert _person(conn) is not None
+
+
+def test_who_didnt_come_back_is_recognised_with_the_earlier_key(conn, tmp_path, keys, monkeypatch, capsys):
+    right = keys()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    keys()
+    _gone(monkeypatch, capsys, "the key is gone")
+    keys(right)
+    assert id_key.trouble(conn) is None
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _nobody_is_back(conn)
+
+
+def test_the_command_does_nothing_where_it_doesnt_help(conn, tmp_path, keys, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda ask: pytest.fail("it asked"))
+    from tealeaves.__main__ import main
+    main(["forgotten-key"])
+    assert "Nothing to do" in capsys.readouterr().out
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    keys(None)
+    with pytest.raises(SystemExit, match="no pseudonym.key that works"):
+        main(["forgotten-key"])
+    assert cfg.get_state(conn, id_key.GIVEN_UP) is None
+
+
+def test_the_command_goes_on_only_with_what_it_said(conn, tmp_path, keys):
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    keys()
+    with pytest.raises(id_key.CantTell):
+        id_key.give_up(conn, 2)
+    assert cfg.get_state(conn, id_key.GIVEN_UP) is None
+
+
+def test_the_page_says_how_to_go_on_without_the_key(conn, tmp_path, keys):
+    from tealeaves.api.app import app
+    client = TestClient(app)
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    assert "forgotten-key" not in client.get("/import").text
+    keys()
+    assert "python -m tealeaves forgotten-key" in client.get("/import").text
+    keys(None)
+    assert "forgotten-key" not in client.get("/import").text
