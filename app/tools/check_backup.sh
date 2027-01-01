@@ -187,7 +187,8 @@ python3 -m tealeaves synth --later --out "$WORK/later.json" >/dev/null
 mkdir "$WORK/other"; cp "$WORK/secrets/other.key" "$WORK/other/pseudonym.key"
 people() { psql_new tealeaves "SELECT (SELECT count(*) FROM persons), (SELECT count(*) FROM messages), (SELECT count(*) FROM chats)"; }
 WAS=$(people)
-! DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/other python3 -m tealeaves import-file "$WORK/later.json" >/dev/null 2>&1 && [ "$(people)" = "$WAS" ] \
+! DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/other python3 -m tealeaves import-file "$WORK/later.json" >"$WORK/refused" 2>&1 \
+  && grep -q "saved with a different pseudonym.key" "$WORK/refused" && [ "$(people)" = "$WAS" ] \
   || { echo "an import ran on the new server with another pseudonym.key, which would bring back who was forgotten"; exit 1; }
 DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -m tealeaves import-file "$WORK/later.json" >/dev/null
 [ "$(people | cut -d'|' -f1)" = "${WAS%%|*}" ] && [ "$(people | cut -d'|' -f3)" = "${WAS##*|}" ] \

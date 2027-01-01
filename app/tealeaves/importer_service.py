@@ -355,12 +355,12 @@ def main() -> None:
             scan_inbox(c)
         except Exception as e:
             log.error("inbox scan failed: %s\n%s", logs.what(e), logs.where(e))
-        if (requested := pull_requested()) is not None:
-            _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1])
+        if (requested := pull_requested()) is not None and not _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1]):
+            with db.tx() as conn:
+                cfg.set_state(conn, "telegram_pull_started_for", None)
         if next_pull and datetime.now(tz) >= next_pull:
-            if c.get("import.platforms.telegram.api_pull"):
-                _pull(c, "nightly Telegram API pull", "schedule")
-            next_pull = _next_pull(c, tz)
+            if not c.get("import.platforms.telegram.api_pull") or _pull(c, "nightly Telegram API pull", "schedule"):
+                next_pull = _next_pull(c, tz)
         _housekeep_photos(c)
         _idle(int(c.get("import.inbox_poll_seconds") or 60))
 
@@ -390,7 +390,8 @@ def _housekeep_photos(c: cfg.Config) -> None:
         log.error("profile picture housekeeping failed: %s\n%s", logs.what(e), logs.where(e))
 
 
-def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> None:
+def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> bool:
+    """Whether the pull is over, one way or another. Not when it can't be told who was forgotten: then it is still to come."""
     global _stopping
     if _stopping:  # a SIGTERM arrived during the inbox scan: don't start anything new
         raise SystemExit(0)
@@ -402,8 +403,12 @@ def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> None:
             raise SystemExit(0)
     except SystemExit:
         raise
+    except id_key.CantTell as e:
+        log.warning("%s waits: %s", what, e)
+        return False
     except Exception as e:
         log.error("Telegram API pull failed: %s\n%s", logs.what(e), logs.where(e))
+    return True
 
 
 def _on_sigterm(signum, frame) -> None:

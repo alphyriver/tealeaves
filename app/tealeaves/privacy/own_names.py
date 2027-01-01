@@ -42,12 +42,14 @@ def _is_name(value: str) -> bool:
 
 
 def _forgotten(conn, user_id) -> bool:
-    """Whether you forgot this account as a person, and it isn't known to be yours since."""
+    """Whether you forgot this account as a person, or that can't be told, and it isn't known to be yours since."""
     from .forget import suppression_key
 
-    return conn.execute("""SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s)
-                             AND NOT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s AND person_id = %s)""",
-                        (suppression_key("telegram", f"user{user_id}"), f"user{user_id}", db.me_person_id(conn))).fetchone()[0]
+    there, yours = conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s),
+                  EXISTS (SELECT 1 FROM handles WHERE platform = 'telegram' AND platform_user_id = %s AND person_id = %s)""",
+        (suppression_key("telegram", f"user{user_id}"), f"user{user_id}", db.me_person_id(conn))).fetchone()
+    return not yours and (there or id_key.trouble(conn) is not None)
 
 
 def full_name(first, last) -> str:
@@ -57,7 +59,7 @@ def full_name(first, last) -> str:
 def keep(conn, user_id, name: str | None, usernames=(), sure: bool = False) -> bool:
     """Keep what the Telegram account user_id, which is yours, is called. Whether any of it wasn't kept before. sure: you gave
     its id yourself, so it is yours also when you forgot it as a person."""
-    if not str(user_id or "").isdecimal() or not sure and (id_key.trouble(conn) is not None or _forgotten(conn, user_id)):
+    if not str(user_id or "").isdecimal() or not sure and _forgotten(conn, user_id):
         return False
     found = {("name", (name or "").strip())} | {("username", str(u or "").strip().lstrip("@")) for u in usernames}
     return _store(conn, [(int(user_id), kind, value) for kind, value in sorted(found)])

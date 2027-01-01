@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
+from psycopg import DatabaseError
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
@@ -40,7 +41,7 @@ PAUSED = "imports_paused"  # in app state: what the importer said last, as {"why
 
 NO_KEY, OTHER_KEY, NOT_YET, NAMES = "no_key", "other_key", "not_yet", "names"
 _NOBODY = object()
-_one: ContextVar = ContextVar("one_key", default=_NOBODY)  # the key that the work under way goes by (one_key)
+_one: ContextVar = ContextVar("one_key", default=_NOBODY)  # what is in pseudonym.key, for the work under way (one_key)
 
 
 class CantTell(RuntimeError):
@@ -51,7 +52,7 @@ class CantTell(RuntimeError):
         self.trouble = trouble
 
 
-def _secret() -> bytes | None:
+def _secret_now() -> bytes | None:
     """What is in pseudonym.key, or None when it is missing, can't be read or isn't a whole key."""
     try:
         secret = base64.urlsafe_b64decode(cfg.read_secret("pseudonym.key", required=False) or "")
@@ -60,24 +61,29 @@ def _secret() -> bytes | None:
     return secret if len(secret) == 32 else None  # as the keys service and the anonymiser take it
 
 
-def _key_now() -> bytes | None:
-    return hashlib.sha256(LABEL + secret).digest() if (secret := _secret()) else None
+def _secret() -> bytes | None:
+    return _secret_now() if (secret := _one.get()) is _NOBODY else secret
 
 
 def key() -> bytes | None:
     """The key that the ids are hashed with, or None without a pseudonym.key that works."""
-    return _key_now() if (k := _one.get()) is _NOBODY else k
+    return hashlib.sha256(LABEL + secret).digest() if (secret := _secret()) else None
 
 
 @contextmanager
 def one_key():
     """Go by one key in here, whatever happens to the file meanwhile: what check() found and what is looked for by it then
-    agree. check() takes the one that is there when it is called."""
-    before = _one.set(_key_now())
+    agree. check() and ready() take the one that is there when they are called."""
+    before = _one.set(_secret_now())
     try:
         yield
     finally:
         _one.reset(before)
+
+
+def _look_again() -> None:
+    if _one.get() is not _NOBODY:
+        _one.set(_secret_now())
 
 
 def mark(k: bytes) -> str:
@@ -118,8 +124,14 @@ class Trouble:
 def ready(conn) -> None:
     """Raise CantTell unless someone can be forgotten: with a key, this database's own, and with every id from before under
     it. With another one they would be lost again once its own is back."""
+    _look_again()
     if (t := trouble(conn)) is not None and t.why == NOT_YET:
-        update(conn)
+        try:
+            with conn.transaction():
+                update(conn)
+        except DatabaseError as e:
+            _say_why_not(e)
+            raise CantTell(t) from e
         t = trouble(conn)
     if t is None and key() is None:
         t = Trouble(NO_KEY, 0, kept=False)
@@ -156,13 +168,15 @@ def trouble(conn) -> Trouble | None:
     n, people, is_plain = conn.execute(
         f"""SELECT count(*), count(DISTINCT person_id), bool_and(said ~ '^{PREFIX}[0-9a-f]{{64}}$') FROM ({_KEPT}) kept
             WHERE NOT said LIKE %s""", (f"{PREFIX}{mark(k)}:%" if k else "",)).fetchone()
-    return Trouble(NO_KEY if k is None else NOT_YET if is_plain and _reads_the_names(conn) else OTHER_KEY, people) if n else None
+    if not n:
+        return None
+    why = NO_KEY if k is None else OTHER_KEY if not is_plain else NOT_YET if _reads_the_names(conn) else NAMES
+    return Trouble(why, people)
 
 
 def check(conn) -> None:
     """Raise CantTell while it can't be told who was forgotten. Under hold_people it stays true until the caller commits."""
-    if _one.get() is not _NOBODY:
-        _one.set(_key_now())
+    _look_again()
     if (t := trouble(conn)) is not None:
         raise CantTell(t)
 
@@ -216,6 +230,15 @@ def _in_reports(conn) -> bool:
 _said: str | None = None  # why the last update didn't work, as the log has it
 
 
+def _say_why_not(e: Exception) -> None:
+    from .. import logs
+    global _said
+
+    if (why := logs.what(e)) != _said:
+        log.error("the ids of the people you forgot couldn't be put under their key, so nothing is imported: %s", why)
+    _said = why
+
+
 def update_at_start(conn) -> None:
     """update(), for a start: what stops it changes nothing and doesn't keep the app from starting. Imports wait until a later
     start, or the importer, has done it. Said once in the log."""
@@ -228,11 +251,8 @@ def update_at_start(conn) -> None:
         conn.commit()
         _said = None
     except Exception as e:
-        from .. import logs
         conn.rollback()
-        if (why := logs.what(e)) != _said:
-            log.error("the ids of the people you forgot couldn't be put under their key, so nothing is imported: %s", why)
-        _said = why
+        _say_why_not(e)
 
 
 def note_paused(conn, every_s: int = 60) -> Trouble | None:
@@ -258,9 +278,9 @@ def for_pages(conn) -> dict | None:
     problem, as with a compose file from before 0.14.0, which doesn't give it the key. What it said with the key that is here
     now is over, and so is what it said long ago."""
     t, said = trouble(conn), cfg.get_state(conn, PAUSED)
-    if t is not None and t.why != NOT_YET:
+    if t is not None:
         return {"kind": "forgotten", "why": t.why, "people": t.people, "importer": False}
     k = key()
-    if said and (said["why"] == NOT_YET or said["mark"] != (k and mark(k))) and datetime.fromisoformat(said["until"]) > datetime.now().astimezone():
+    if said and said.get("until") and said["mark"] != (k and mark(k)) and datetime.fromisoformat(said["until"]) > datetime.now().astimezone():
         return {"kind": "forgotten", "why": said["why"], "people": said["people"], "importer": True}
     return None

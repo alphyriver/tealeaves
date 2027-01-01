@@ -57,10 +57,12 @@ def _a_key(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def _forgotten_under_a_key(_a_key, monkeypatch):
+def _forgotten_under_a_key(_a_key):
     """Nobody can be forgotten without that key (#596). A test with secrets of its own sets SECRETS_DIR again."""
-    if "SECRETS_DIR" not in os.environ:
-        monkeypatch.setenv("SECRETS_DIR", str(_a_key))
+    with pytest.MonkeyPatch.context() as patch:  # its own: a test's monkeypatch has to be undone before the fixtures here
+        if "SECRETS_DIR" not in os.environ:
+            patch.setenv("SECRETS_DIR", str(_a_key))
+        yield
 
 
 def migrated(c) -> bool:

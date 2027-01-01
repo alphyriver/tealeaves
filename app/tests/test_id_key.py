@@ -423,8 +423,9 @@ def test_a_key_that_isnt_this_databases_takes_no_ids(conn, tmp_path, keys, as_0_
     keys()
     db.migrate()
     if forgotten == "before":
-        assert id_key.trouble(conn) == id_key.Trouble(id_key.OTHER_KEY, 1)
-        assert "Put the earlier key back" in _text("/import")
+        assert id_key.trouble(conn) == id_key.Trouble(id_key.NAMES, 1)
+        page = _text("/import")
+        assert "Put the earlier key back. If it is gone, retire those names on Names found" in page and "See Names found" in page
         assert id_key.PLAIN.search(_everywhere(conn))
     else:
         assert id_key.trouble(conn) is None
@@ -627,3 +628,137 @@ def test_an_update_that_goes_on_failing_is_said_once(conn, tmp_path, keys, as_0_
             assert id_key.note_paused(conn).why == id_key.NOT_YET
     assert caplog.text.count("couldn't be put under their key") == 1
     assert id_key.note_paused(conn) is None
+
+
+def test_a_name_saved_with_the_newer_key_is_retired_to_go_on_with_the_earlier_one(conn, tmp_path, keys, as_0_13):
+    """The steps to put a key back, where a check found a name meanwhile."""
+    from tealeaves.api.app import app
+    right = (keys.folder / "pseudonym.key").read_text()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    as_0_13(lambda: _forget(conn))
+    keys()
+    _keep_a_name(conn)
+    keys(right)
+    db.migrate()
+    assert "retire those names on Names found" in _text("/status")
+    TestClient(app).post("/requests/names/unreadable")
+    assert id_key.note_paused(conn) is None
+    conn.commit()
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _nobody_is_back(conn)
+
+
+def test_a_forget_goes_by_the_key_that_is_there_once_it_begins(conn, tmp_path, keys, monkeypatch):
+    """It can wait for an import first, and for each chat after that."""
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _keep_a_name(conn)
+    right = (keys.folder / "pseudonym.key").read_text()
+    keys()
+    wait, hold = chat_store.hold_people, chat_store.hold
+    monkeypatch.setattr(chat_store, "hold_people", lambda *a, **k: (keys(right), wait(*a, **k))[1])
+    monkeypatch.setattr(chat_store, "hold", lambda *a, **k: (keys(), hold(*a, **k))[1])
+    _forget(conn)
+    monkeypatch.undo()
+    monkeypatch.setenv("SECRETS_DIR", str(keys.folder))
+    keys(right)
+    assert id_key.trouble(conn) is None
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _nobody_is_back(conn)
+
+
+def test_a_dialog_is_listed_by_one_key(conn, tmp_path, keys, monkeypatch):
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    real = id_key.trouble
+    monkeypatch.setattr(id_key, "trouble", lambda c: (real(c), keys())[0])  # replaced right after the look
+    tg.record_dialog(conn, str(ANA), "direct", "Ana Vell", None, None)
+    assert _one(conn, "SELECT count(*) FROM telegram_dialogs") == 0
+
+
+@pytest.mark.parametrize("how", ["html", "json"])
+def test_no_import_begins_while_it_cant_be_told(conn, tmp_path, keys, how):
+    _import(conn, _export(tmp_path, ONE_TO_ONE))
+    _forget(conn)
+    keys()
+    before = _everywhere(conn)
+    root = tmp_path / "ChatExport"
+    root.mkdir()
+    (root / "messages.html").write_text(_page("Ana Vell", _html(1, "Ana Vell", "hi")))
+    with pytest.raises(id_key.CantTell):
+        if how == "html":
+            telegram_html.import_dir(conn, root, cfg.Config.load(conn))
+        else:
+            _import(conn, _export(tmp_path, GROUP))
+    conn.rollback()
+    assert _everywhere(conn) == before
+
+
+def test_a_pull_that_waits_runs_once_the_key_is_back(conn, tmp_path, keys, monkeypatch):
+    """The key goes while an upload is read, with a pull asked for and the nightly one due."""
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    right = (keys.folder / "pseudonym.key").read_text()
+    monkeypatch.setenv("TEALEAVES__IMPORT__INBOX_DIR", str(tmp_path / "inbox"))
+    (tmp_path / "inbox").mkdir()
+    svc.request_pull(conn)
+    conn.commit()
+    ran = []
+
+    def pulls(c, started_by=None):
+        with db.tx() as own:
+            id_key.check(own)
+        ran.append(started_by)
+        return {"status": "done"}
+    monkeypatch.setattr(svc, "run_api_pull", pulls)
+    with monkeypatch.context() as m:
+        m.setattr(svc, "scan_inbox", lambda c: keys(None))
+        _round(m)
+    assert ran == []
+    _round(monkeypatch)
+    assert ran == []
+    keys(right)
+    _round(monkeypatch)
+    assert ran == ["pull_now"]
+    _round(monkeypatch)
+    assert ran == ["pull_now"]
+
+
+def test_the_import_that_stopped_says_that_it_waits(conn, tmp_path, keys, monkeypatch):
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    real = telegram_desktop.parse_export
+    monkeypatch.setattr(telegram_desktop, "parse_export", lambda *a, **k: (keys(None), real(*a, **k))[1])
+    with pytest.raises(id_key.CantTell):
+        _import(conn, _export(tmp_path, GROUP))
+    iid, said = conn.execute("SELECT id, error FROM imports ORDER BY id DESC LIMIT 1").fetchone()
+    assert said.startswith("Stopped, because tealeaves can't tell who you forgot. It waits") and said in _text(f"/imports/{iid}")
+
+
+def test_your_own_name_is_kept_without_the_key_too(conn, tmp_path, keys):
+    from tealeaves.privacy import own_names
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    _forget(conn)
+    keys(None)
+    assert own_names.keep(conn, 1, "Mia Orlo") and not own_names.keep(conn, 77, "Ana Vell")
+
+
+def test_a_forget_whose_update_fails_says_so(conn, tmp_path, keys, as_0_13):
+    from tealeaves.api.app import app
+    _import(conn, _export(tmp_path, ONE_TO_ONE, GROUP))
+    as_0_13(lambda: _forget(conn))
+    conn.execute("""CREATE FUNCTION pg_temp_stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$;
+                    CREATE TRIGGER stop BEFORE UPDATE ON handles FOR EACH ROW EXECUTE FUNCTION pg_temp_stop()""")
+    conn.commit()
+    try:
+        r = TestClient(app).post(f"/people/{_person(conn, 'Ben Orlo')}/forget", data={"confirm": "forget"}, follow_redirects=False)
+        assert r.status_code == 303 and "its+log+says+what.+Import+says" in r.headers["location"]
+        assert "couldn't be put under their key" in _text("/import")
+    finally:
+        conn.rollback()
+        conn.execute("DROP FUNCTION pg_temp_stop() CASCADE")
+        conn.commit()
+
+
+def test_a_state_of_an_earlier_form_is_no_news(conn, keys):
+    cfg.set_state(conn, id_key.PAUSED, {"why": id_key.NO_KEY, "people": 1})
+    assert id_key.for_pages(conn) is None

@@ -529,11 +529,15 @@ def queue_post_import(conn, import_id: int, stats: ImportStats) -> None:
                  priority=10)
 
 
+WAITS = "Stopped, because tealeaves can't tell who you forgot. It waits, and is read from its start once that is possible again."
+
+
 def fail_import(conn, import_id: int, stats: ImportStats, error: Exception) -> None:
     """Close an upload that broke: the chats stored before that stay, so they count and are analysed, as after a pull
     that failed (#483). Never raises for the queueing, so that the caller's own error is the one reported."""
     conn.rollback()
-    finish_import(conn, import_id, stats if stats.chats or stats.skipped else None, "failed", repr(error)[:2000])
+    finish_import(conn, import_id, stats if stats.chats or stats.skipped else None, "failed",
+                  WAITS if isinstance(error, id_key.CantTell) else repr(error)[:2000])
     try:
         with conn.transaction():  # a savepoint: the failure stays recorded when the queueing doesn't work
             queue_post_import(conn, import_id, stats)

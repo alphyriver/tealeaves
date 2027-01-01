@@ -33,7 +33,7 @@ from cryptography.fernet import Fernet
 from .. import chat_accounts, chats as chat_store, config as cfg, db, own_accounts
 from .. import photos
 from ..privacy import id_key
-from .common import (ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
+from .common import (WAITS, ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
                      write_chats)
 from .telegram_desktop import KIND_MAP  # noqa: F401
 
@@ -355,7 +355,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             conn.commit()
             log.warning("Telegram signed tealeaves out (%s); pulls pause until you log in again", type(e).__name__)
             return {"import_id": iid, "status": "signed_out", "messages_new": total.messages_new}
-        finish_import(conn, iid, total, "failed", repr(e)[:2000])
+        finish_import(conn, iid, total, "failed", WAITS if isinstance(e, id_key.CantTell) else repr(e)[:2000])
         queue_post_import(conn, iid, total)
         conn.commit()
         raise
