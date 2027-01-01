@@ -420,7 +420,7 @@ def test_your_copy_of_a_group_that_was_left_out_can_be_uploaded_again(conn, load
     assert [_one(conn, status, load(yours)) for _ in range(2)] == ["done", "duplicate"]
     assert [c[1] for c in _chats(conn) if c[0] == str(GROUP)] == ["user33"]
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    assert "Your own copy of Book club isn't here: it was left out while Robin Vale's counted" in page
+    assert "If you are in Book club too, your own copy isn't here whole" in page
     _back(conn, "user33")
     assert _one(conn, status, load(yours)) == "done"
     assert [c[1:4:2] for c in _chats(conn) if c[0] == str(GROUP)] == [("user11", None), ("user33", "other_account")]
@@ -436,7 +436,7 @@ def test_your_copy_of_a_group_from_before_can_be_uploaded_again(conn, load):  # 
     _join(conn, "user33")
     assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL") == 3
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    assert "Your own copy of Book club isn't here" in page
+    assert "If you are in Book club too, your own copy isn't here whole" in page
     _back(conn, "user33")
     assert _one(conn, "SELECT status FROM imports WHERE id = %s", load(YOURS)) == "done"
     assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.kind = 'group' AND ch.skipped_reason IS NULL") == 3
@@ -446,7 +446,7 @@ def test_no_export_is_named_where_none_left_a_group_out(conn, load):  # noqa: F8
     load(YOURS)
     load(_full(ROBIN, _group(SAM, ROBIN, KAI, first=40)))
     _join(conn, "user33")
-    assert "own copy of" not in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    assert "your own copy" not in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     _back(conn, "user33")
     assert _one(conn, "SELECT status FROM imports WHERE id = %s", load(YOURS)) == "duplicate"
 
