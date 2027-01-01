@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
@@ -352,6 +354,28 @@ def test_an_older_version_can_add_nothing_once_an_id_is_under_the_key(conn, tmp_
         older.execute(TABLES[table])
     conn.execute(TABLES[table])
     conn.rollback()
+
+
+def test_an_update_waits_for_the_chat_that_an_import_is_storing(conn, tmp_path, keys):
+    """The import that still runs has the chat's row and adds a person's id after it. The migration locks those tables the other way round."""
+    for table in TABLES:
+        conn.execute(f"DROP TRIGGER {table}_forgotten_ids ON {table}")
+    conn.execute("DROP FUNCTION forgotten_ids_are_known")
+    conn.execute("DELETE FROM schema_migrations WHERE name LIKE '071%'")
+    ana = conn.execute("INSERT INTO persons (display_name) VALUES ('Ana Vell') RETURNING id").fetchone()[0]
+    conn.commit()
+    chat_store.hold_people(conn)
+    conn.execute("INSERT INTO chats (platform, platform_chat_id, kind) VALUES ('telegram', '900', 'group')")
+    with ThreadPoolExecutor(1) as pool:
+        update = pool.submit(db.migrate)
+        with db.connect(autocommit=True) as look:
+            for _ in range(100):
+                if look.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+                    break
+                time.sleep(0.05)
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'user900')", (ana,))
+        conn.commit()
+        assert update.result(30) == ["071_forgotten_ids_key.sql"]
 
 
 @pytest.mark.parametrize("how", ["address", "environment"])
