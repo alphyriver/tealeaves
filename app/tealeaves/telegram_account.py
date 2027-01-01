@@ -101,6 +101,7 @@ def pullable(kind: str, member_count: int | None, group_limit: int) -> bool:
 class Store(Protocol):
     def load(self) -> dict[str, Any]: ...
     def save(self, **fields: Any) -> None: ...
+    def keep_name(self) -> None: ...
 
 
 class DbStore:
@@ -115,21 +116,26 @@ class DbStore:
         return dict(zip(self.COLUMNS, row)) if row else {c: None for c in self.COLUMNS}
 
     def save(self, **fields: Any) -> None:
-        if "display_name" in fields:  # a login, or the end of one: your messages still have the name it had (#548)
-            from .privacy import own_names
-            own_names.keep_connected(self.conn)
-        if fields.get("user_id") not in (None, self.load()["user_id"]):  # another account can have more of a large group than the one before
-            from . import chats
-            chats.hold_people(self.conn)
-            chats.hold_rows(self.conn, [r[0] for r in self.conn.execute("SELECT id FROM chats WHERE platform = 'telegram' AND kind = 'group'")])
-            self.conn.execute("UPDATE chats SET pulled_to = 0 WHERE platform = 'telegram' AND kind = 'group' AND (shared_numbers OR mixed)")
         cols = list(fields)
         self.conn.execute(
             f"INSERT INTO telegram_account (id, {', '.join(cols)}) VALUES (1, {', '.join(['%s'] * len(cols))}) "
             f"ON CONFLICT (id) DO UPDATE SET {', '.join(f'{c} = EXCLUDED.{c}' for c in cols)}",
             [fields[c] for c in cols])
 
+    def keep_name(self) -> None:
+        """Store for good what the connected account is called, as your messages still have that name once it is disconnected
+        (#548). To be called before Telegram is asked to end or make a session: this can wait for an import, and raises
+        LoginError after a page's wait, and what save() stores after Telegram's answer then waits for nobody."""
+        from .privacy import own_names
+        try:
+            own_names.keep_connected(self.conn, wait_s=chats.PAGE_WAITS_S)
+        except chats.Busy as e:
+            self.conn.rollback()
+            raise LoginError(BUSY) from e
+        self.conn.commit()
 
+
+BUSY = "An import is storing a long chat right now, so nothing was changed. Try again in a few minutes."
 CLEAR_PENDING = {"pending_step": None, "pending_session_enc": None, "pending_phone_enc": None,
                  "pending_hash_enc": None, "pending_at": None}
 CLEAR_ACCOUNT = {"session_enc": None, "user_id": None, "display_name": None, "username": None,
@@ -184,23 +190,24 @@ async def start_login(store: Store, client_factory: ClientFactory, phone: str) -
     finally:
         session = client.session.save()
         await client.disconnect()
-    store.save(pending_step="code", pending_session_enc=encrypt(session), pending_phone_enc=encrypt(phone),
-               pending_hash_enc=encrypt(sent.phone_code_hash), pending_at=datetime.now(timezone.utc))
+    await asyncio.to_thread(store.save, pending_step="code", pending_session_enc=encrypt(session), pending_phone_enc=encrypt(phone),
+                            pending_hash_enc=encrypt(sent.phone_code_hash), pending_at=datetime.now(timezone.utc))
     return "code"
 
 
 async def _finish(store: Store, client, phone: str) -> str:
     me = await client.get_me()
     name = " ".join(x for x in (getattr(me, "first_name", None), getattr(me, "last_name", None)) if x)
-    store.save(session_enc=encrypt(client.session.save()), user_id=me.id, display_name=name or None,
-               username=getattr(me, "username", None), phone_hint=mask_phone(phone),
-               logged_in_at=datetime.now(timezone.utc), **CLEAR_PENDING)
+    await asyncio.to_thread(store.save, session_enc=encrypt(client.session.save()), user_id=me.id, display_name=name or None,
+                            username=getattr(me, "username", None), phone_hint=mask_phone(phone),
+                            logged_in_at=datetime.now(timezone.utc), **CLEAR_PENDING)
     return "logged_in"
 
 
 async def submit_code(store: Store, client_factory: ClientFactory, code: str) -> str:
     if state(store) != "code":
         raise LoginError("That login has lapsed. Start again with your phone number.")
+    await asyncio.to_thread(store.keep_name)
     s = store.load()
     phone = decrypt(s["pending_phone_enc"])
     client = client_factory(decrypt(s["pending_session_enc"]))
@@ -211,13 +218,13 @@ async def submit_code(store: Store, client_factory: ClientFactory, code: str) ->
                                  phone_code_hash=decrypt(s["pending_hash_enc"]))
         except Exception as e:
             if _name(e) == "SessionPasswordNeededError":
-                store.save(pending_step="password", pending_session_enc=encrypt(client.session.save()),
-                           pending_at=datetime.now(timezone.utc))
+                await asyncio.to_thread(store.save, pending_step="password", pending_session_enc=encrypt(client.session.save()),
+                                        pending_at=datetime.now(timezone.utc))
                 return "password"
             if _name(e) == "PhoneCodeInvalidError":
                 raise LoginError("That code isn't right. Check the latest message from Telegram.") from e
             if _name(e) == "PhoneCodeExpiredError":
-                store.save(**CLEAR_PENDING)
+                await asyncio.to_thread(store.save, **CLEAR_PENDING)
                 raise LoginError("That code has expired. Start again with your phone number.") from e
             raise
         return await _finish(store, client, phone)
@@ -228,6 +235,7 @@ async def submit_code(store: Store, client_factory: ClientFactory, code: str) ->
 async def submit_password(store: Store, client_factory: ClientFactory, password: str) -> str:
     if state(store) != "password":
         raise LoginError("That login has lapsed. Start again with your phone number.")
+    await asyncio.to_thread(store.keep_name)
     s = store.load()
     phone = decrypt(s["pending_phone_enc"])
     client = client_factory(decrypt(s["pending_session_enc"]))
@@ -249,7 +257,9 @@ def cancel(store: Store) -> None:
 
 
 async def logout(store: Store, client_factory: ClientFactory) -> None:
-    """Ends the session on Telegram's side too (it disappears from Settings > Devices), then forgets it."""
+    """Ends the session on Telegram's side too (it disappears from Settings > Devices), then forgets it. Nothing
+    is ended when its name can't be kept now."""
+    await asyncio.to_thread(store.keep_name)
     s = store.load()
     if s.get("session_enc"):
         client = client_factory(decrypt(s["session_enc"]))
@@ -260,13 +270,15 @@ async def logout(store: Store, client_factory: ClientFactory) -> None:
             pass
         finally:
             await client.disconnect()
-    store.save(**CLEAR_ACCOUNT, **CLEAR_PENDING)
+    await asyncio.to_thread(store.save, **CLEAR_ACCOUNT, **CLEAR_PENDING)
 
 
 def mark_signed_out(conn, why: str) -> None:
     """Telegram ended the session (from another device, or it expired): forget it, so the page offers a login,
-    and note when, so Telegram and Status can say why. Pulls pause until you log in again."""
-    from datetime import datetime, timezone
+    and note when, so Telegram and Status can say why. Pulls pause until you log in again. To be called before any row is
+    locked, as it can wait for a Forget."""
+    from .privacy import own_names
+    own_names.keep_connected(conn)
     DbStore(conn).save(**CLEAR_ACCOUNT, **CLEAR_PENDING)
     cfg.set_state(conn, "telegram_signed_out", {"at": datetime.now(timezone.utc).isoformat(), "why": why})
 

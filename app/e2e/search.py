@@ -3,8 +3,8 @@
     DATABASE_URL=... python -m e2e.search --out screenshots     # from the app folder; empties that database
 
 The server's side has its own tests (tests/test_search.py). This checks that Back and a reload bring the results again without
-the words being in an address, that signing out forgets them, the keyboard, and the page without JavaScript. Prints each check,
-writes search.md, and fails if a check does.
+the words being in an address, that signing out forgets them, the keyboard, the recent searches under
+the box, and the page without JavaScript. Prints each check, writes search.md, and fails if a check does.
 """
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 
 from e2e import opened
-from e2e.motion import Checks
-from e2e.screenshots import start
+from e2e.motion import Checks, _sql
+from e2e.screenshots import WIDTHS, start
 
 TYPED = "noodles on the floor"
 KEPT = "sessionStorage.getItem('tl-search')"
@@ -94,6 +94,221 @@ class Search(Checks):
             self.check(f"ended by {ends}, Back shows another account nothing of it", len(shown) >= 2 and not any(shown), shown)
             p.context.close()
 
+    def recent(self, width: str) -> None:
+        """The account's last searches under the box: by keyboard, pressed, narrowed, and never chosen by themselves."""
+        from tealeaves import db, search_history
+        with db.tx() as conn:
+            search_history.switch(conn, self.mine, False)
+            search_history.switch(conn, self.mine, True)
+            for typed in ("lentil curry", "the blue kettle", "bicycle shop", "noodles " * 30, "noodles on the floor"):
+                search_history.keep(conn, self.mine, typed)
+        p = self.page(width, self.person, reduced_motion="reduce")
+        asked = []
+        p.on("request", lambda r: asked.append(r.url))
+        box, rows = p.locator("#search-q"), p.locator(".recent [role=row]:not(.acts) .typed")
+        chosen = lambda: p.evaluate("document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.textContent ?? null")  # noqa: E731
+        says = lambda: p.locator(".asked [role=status]").inner_text()  # noqa: E731
+        self.check("the page has none of them, and asks for none", not p.locator(".recent [role=row]").count() and not asked
+                   and "bicycle shop" not in p.evaluate("fetch(location.href).then((r) => r.text()).then((t) => t.split('searchbox')[1].split('</form>')[0])"))
+        times = lambda: len([a for a in asked if "recent?account=" in a])  # noqa: E731
+        box.focus()
+        self.check("the focus alone opens nothing", not p.locator(".recent").is_visible() and not times())
+        p.keyboard.press("ArrowDown")
+        opened.settle(p)
+        self.check("Down opens them at the first", chosen() == "noodles on the floor" and rows.count() == 5, chosen())
+        self.check("and says how many", says() == "5 recent searches", says())
+        self.check("the focus stays in the box", p.evaluate("document.activeElement.id") == "search-q")
+        wide = p.evaluate("[document.scrollingElement.scrollWidth, innerWidth]")
+        self.check("no wider than the page", wide[0] <= wide[1], wide)
+        small = p.evaluate("[...document.querySelectorAll('.recent [role=gridcell]')].filter((c) => c.offsetHeight < 44 || c.scrollWidth > c.clientWidth + 1).length")
+        self.check("rows of 44 px, and nothing sticks out", small == 0, small)
+        for key, there in (("ArrowRight", "Remove"), ("ArrowDown", "Remove"), ("ArrowLeft", ("noodles " * 30).strip()), ("ArrowUp", "noodles on the floor"),
+                           ("ArrowUp", None), ("ArrowUp", "Clear all"), ("ArrowRight", "Stop keeping my searches"), ("ArrowDown", None)):
+            p.keyboard.press(key)
+            self.check(f"{key} goes to {(there or 'the box')[:30]}", chosen() == there, chosen())
+        p.keyboard.type("SHOP")
+        self.check("what is typed hides Remove, Clear all and the switch", not p.locator(".recent .act").count())
+        self.check("typing narrows them", rows.all_inner_texts() == ["bicycle shop"] and says() == "1 recent search", rows.all_inner_texts())
+        self.check("letters ask the server for nothing while the list is open", times() == 1, times())
+        p.keyboard.type("x")
+        self.check("with nothing like it they shut", not p.locator(".recent").is_visible() and box.get_attribute("aria-expanded") == "false")
+        p.keyboard.type("y")
+        self.check("and ask for nothing", times() == 1, times())
+        p.keyboard.press("Backspace")
+        p.keyboard.press("Backspace")
+        opened.settle(p)
+        self.check("when they open again they are asked for again", p.locator(".recent").is_visible() and times() == 2, times())
+        box.fill("bicycle  Shop")
+        self.check("nor is there anything to offer once all of one is typed", not p.locator(".recent").is_visible())
+        box.fill("SHOP")
+        opened.settle(p)
+        p.keyboard.press("Escape")
+        self.check("Escape shuts them and keeps what was typed", not p.locator(".recent").is_visible() and box.input_value() == "SHOP")
+        p.keyboard.press("ArrowDown")
+        opened.settle(p)
+        p.keyboard.press("Tab")
+        self.check("Tab leaves", not p.locator(".recent").is_visible() and p.evaluate("document.activeElement.textContent") == "Search")
+        box.fill("")
+        opened.settle(p)
+        p.keyboard.press("ArrowDown")
+        p.keyboard.press("ArrowRight")
+        p.keyboard.press("Enter")
+        opened.settle(p)
+        self.check("Enter on Remove removes that one", rows.count() == 4 and "noodles on the floor" not in rows.all_inner_texts()
+                   and says() == "Removed. 4 recent searches" and chosen() == "Remove", says())
+        for _ in range(4):
+            p.keyboard.press("Enter")
+            opened.settle(p)
+        self.check("the last Remove shuts them", chosen() is None and not p.locator(".recent").is_visible() and says() == "Removed. No recent searches.", says())
+        box.click()
+        opened.settle(p)
+        self.check("with none kept the box opens nothing", not p.locator(".recent").is_visible() and box.get_attribute("aria-expanded") == "false" and not says())
+        box.fill("bicycle")
+        p.keyboard.press("Enter")
+        opened.settle(p)
+        self.check("Enter in the box searches what was typed", p.url.endswith("/search") and box.input_value() == "bicycle", p.url)
+        self.go(p, "/")
+        box.click()
+        rows.first.wait_for()
+        rows.first.click()
+        opened.settle(p)
+        self.check("one that is pressed is searched", p.url.endswith("/search") and box.input_value() == "bicycle", box.input_value())
+        box.click()
+        opened.settle(p)
+        self.check("pressed with words in it, it opens only what fits them", not p.locator(".recent").is_visible())
+        box.fill("")
+        p.locator(".recent").get_by_text("Stop keeping my searches").click()
+        opened.settle(p)
+        self.check("the switch under them deletes them", not p.locator(".recent").is_visible() and says() == "Stopped. Your searches aren't kept.", says())
+        box.click()
+        opened.settle(p)
+        self.check("and the box opens nothing from then on", not p.locator(".recent").is_visible())
+        self.go(p, "/settings/account")
+        switch = p.get_by_role("switch", name="Keep my searches")
+        self.check("Settings has the same switch", not switch.is_checked())
+        switch.press("Space")
+        p.get_by_text("Saved.").wait_for()
+        self.check("and it saves as it is pressed", switch.is_checked() and p.locator(".unsaved").inner_text() == "No unsaved changes.")
+        self.go(p, "/search")
+        box.fill("bicycle")
+        p.keyboard.press("Enter")
+        opened.settle(p)
+        box.fill("")
+        opened.settle(p)
+        self.check("they are kept again", rows.all_inner_texts() == ["bicycle"], rows.all_inner_texts())
+        self.check("none was in an address", not [a for a in asked if "noodles" in a or "bicycle" in a], asked)
+        p.context.close()
+
+    def deleted_elsewhere(self) -> None:
+        """Two tabs of one account: what goes in one is never shown by the other again, not even for a moment."""
+        from tealeaves import db, search_history
+
+        def kept():
+            with db.tx() as conn:
+                search_history.switch(conn, self.mine, True)
+                search_history.clear(conn, self.mine)
+                for typed in ("bicycle shop", "the blue kettle"):
+                    search_history.keep(conn, self.mine, typed)
+        first, second = (self.page("desktop", "/search", reduced_motion="reduce") for _ in range(2))
+        box, popup = first.locator("#search-q"), first.locator(".recent")
+
+        def forget():  # what Forget and Delete chat call
+            with db.tx() as conn:
+                search_history.clear_all(conn)
+
+        def switch():
+            second.locator("#search-q").click()
+            second.locator(".recent").get_by_text("Stop keeping my searches").click()
+            opened.settle(second)
+        for what, goes in (("a Forget", forget), ("the switch in another tab", switch)):
+            kept()
+            box.click()
+            popup.wait_for()
+            first.keyboard.press("Escape")
+            goes()
+            first.evaluate("""() => { window.seen = []; new MutationObserver(() => {
+                window.seen.push(...[...document.querySelectorAll('.recent .typed')].map((c) => c.textContent)); })
+                .observe(document.querySelector('.recent'), { childList: true, subtree: true, attributes: true }); }""")
+            box.click()
+            first.keyboard.type("b")
+            opened.settle(first)
+            self.check(f"after {what} the open page shows none of them", not popup.is_visible() and first.evaluate("window.seen") == [], first.evaluate("window.seen"))
+            box.fill("")
+            opened.settle(first)
+        kept()
+        box.click()
+        popup.wait_for()
+        second.locator("#search-q").click()
+        second.locator(".recent").get_by_role("gridcell", name="Remove the blue kettle").click()
+        opened.settle(second)
+        first.keyboard.press("Escape")
+        box.click()
+        popup.wait_for()
+        self.check("one removed in another tab is gone here", popup.locator(".typed").all_inner_texts() == ["bicycle shop"], popup.locator(".typed").all_inner_texts())
+        first.keyboard.press("Escape")
+        held = []
+        first.route("**/search/recent?*", held.append)
+        box.click()
+        self.until(first, "true")
+        first.wait_for_timeout(200)
+        first.keyboard.press("Escape")
+        for route in held:
+            try:
+                route.continue_()
+            except Exception:  # noqa: BLE001  (the page took the question back)
+                pass
+        first.wait_for_timeout(500)
+        self.check("Escape also stops a list that is on its way", len(held) == 1 and not popup.is_visible(), len(held))
+        first.context.close()
+        second.context.close()
+
+    def read_only(self) -> None:
+        """An account that can't open Settings, whose searches aren't kept."""
+        from tealeaves import db, search_history
+        with db.tx() as conn:
+            conn.execute("INSERT INTO auth_config (id, oidc_enabled) VALUES (1, true) ON CONFLICT (id) DO UPDATE SET oidc_enabled = true")
+            search_history.switch(conn, self.other_id, True)
+            search_history.keep(conn, self.other_id, "the red boat")
+        p = self.page("phone", "/", reduced_motion="reduce")
+        p.context.add_cookies([{"name": "tl_session", "value": self.other, "url": f"http://127.0.0.1:{self.port}"}])
+        self.go(p, "/search")
+        again = p.get_by_role("button", name="Keep my searches", exact=True)
+        self.check("a read-only account sees no switch while its searches are kept", not again.is_visible())
+        p.locator("#search-q").click()
+        p.locator(".recent").get_by_text("Stop keeping my searches").click()
+        again.wait_for()
+        self.check("once it stopped them, the page has one", not p.locator(".recent").is_visible())
+        again.click()
+        opened.settle(p)
+        with db.tx() as conn:
+            self.check("which keeps them again", p.url.endswith("/search") and not again.is_visible() and search_history.kept(conn, self.other_id), p.url)
+        p.context.close()
+
+    def other_tab(self) -> None:
+        """Another account signs in, in another tab: the page of the first neither shows nor changes what that one searched for."""
+        from tealeaves import db, search_history
+        with db.tx() as conn:
+            search_history.keep(conn, self.mine, "bicycle shop")
+            search_history.keep(conn, self.other_id, "the red boat")
+        other = [{"name": "tl_session", "value": self.other, "url": f"http://127.0.0.1:{self.port}"}]
+        for already in (True, False):
+            p = self.page("desktop", "/search", reduced_motion="reduce")
+            if already:
+                p.locator("#search-q").click()
+                p.locator(".recent").wait_for()
+            p.context.add_cookies(other)
+            if already:
+                p.locator(".recent").get_by_text("Clear all").click()
+            else:
+                p.locator("#search-q").click()
+            p.locator(".signed-out-bar").wait_for()
+            opened.settle(p)
+            self.check("the page is signed out, and has no list" + (" any more" if already else ""),
+                       not p.locator(".recent").is_visible() and not p.locator(".recent [role=row]").count() and "red boat" not in p.content())
+            p.context.close()
+        with db.tx() as conn:
+            self.check("and the other one's is untouched", search_history.recent(conn, self.other_id) == ["the red boat"])
+
     def plain(self) -> None:
         p = self.page("phone", "/search", java_script_enabled=False)
         p.locator("#search-q").fill(TYPED)
@@ -102,6 +317,11 @@ class Search(Checks):
         opened.settle(p)
         self.check("without JavaScript a search works, with a person", self.found(p)
                    and p.locator("#search h2").all_inner_texts()[0] == "With Darren Koh" and p.url.endswith("/search"), p.url)
+        p.get_by_role("link", name="Recent searches").click()
+        opened.settle(p)
+        p.get_by_role("button", name=f"Remove {TYPED}").click()
+        opened.settle(p)
+        self.check("and the recent ones are ordinary forms", "None yet." in p.locator("#recent").inner_text(), p.url)
         p.context.close()
 
 
@@ -117,7 +337,11 @@ def main(argv=None) -> int:
         browser = pw.chromium.launch(ignore_default_args=["--disable-back-forward-cache"])  # as everyone has it
         c = Search(browser, seeded, port, sessions["admin"], out)
         c.other = sessions["user"]
-        for where, run in (("desktop", c.with_scripts), ("no script", c.plain), ("another account", c.someone_else)):  # the last ends the session
+        c.mine, c.other_id = (_sql("SELECT id FROM accounts WHERE access = %s", access) for access in ("admin", "user"))
+        WIDTHS["narrow"] = (320, 640)
+        for where, run in (("desktop", c.with_scripts), ("no script", c.plain), *((w, lambda w=w: c.recent(w)) for w in WIDTHS),
+                           ("two tabs", c.deleted_elsewhere), ("read-only", c.read_only),
+                           ("another tab", c.other_tab), ("another account", c.someone_else)):  # the last ends the session
             c.where = where
             run()
         browser.close()

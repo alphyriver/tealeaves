@@ -19,6 +19,7 @@ from .llm import embed_alias
 from .privacy import gate
 
 KEPT = "reader_switch_kept"  # in app state: the model for which the owner chose to keep the earlier ones' summaries
+HIDDEN = "reader_switch_hidden"  # the same, for which the owner put the notice on Status away
 # After new conversations, which have up to 90, and their indexing at 95. What is read from the summaries made again comes
 # before the next chat, and your own profile once, after the last.
 PRIORITY = 96
@@ -75,7 +76,7 @@ def _said(rows: list[tuple[str, int]], new: str) -> dict:
 def reading(conn, c) -> dict | None:
     """The switch of the reading model while summaries by an earlier one are left: {"old", "new", "left", "people" with
     topics, follow-ups or ratings by it, "running" once you asked for them, "by_itself" (how many the next summary job of their chat
-    makes again unasked), "kept" (never with those), "outside" (what then goes to the outside model) for "of" people and
+    makes again unasked), "kept" (never with those), "hidden" (only with those), "outside" (what then goes to the outside model) for "of" people and
     "profile" if yours does, "place" (gate.reader_place) and "surely_outside", "each" (seconds), "own_pace" when that is the new model's, "takes"}. None when there are none, or when your own model doesn't write the summaries."""
     now = reader(conn, c)
     if now is None or cfg.route(c, "session_summary") != "local":
@@ -102,6 +103,7 @@ def reading(conn, c) -> dict | None:
     each, out = own or rebuild.seconds_per_summary(conn), _said(rows, now[0])
     return out | {"people": people, "running": any(same(now, a) for (a,) in asked), "by_itself": by_itself,
                   "kept": not by_itself and same(now, cfg.get_state(conn, KEPT)), "of": of,
+                  "hidden": bool(by_itself) and same(now, cfg.get_state(conn, HIDDEN)),
                   "outside": [words for job, words in FOLLOWING.items() if cfg.route(c, job) == "outside"],
                   "profile": cfg.route(c, "self_profile") == "outside", "place": gate.reader_place(c),
                   "surely_outside": gate.reader_surely_outside(c),
@@ -135,6 +137,13 @@ def keep(conn, c) -> None:
     """Leave them as they are: Status stops asking until there is another model."""
     if now := reader(conn, c):
         cfg.set_state(conn, KEPT, list(now))
+
+
+def hide(conn, c) -> None:
+    """Put the notice on Status away until there is another model. Nothing else changes: a chat that gets no more messages
+    could keep it there for good (#511)."""
+    if now := reader(conn, c):
+        cfg.set_state(conn, HIDDEN, list(now))
 
 
 def with_earlier(conn, c, run_id: int | None, scope: dict, todo: list[tuple]) -> list[tuple] | None:

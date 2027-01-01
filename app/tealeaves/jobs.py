@@ -174,8 +174,11 @@ def hold(conn, job_id: int, status: str, error: str, budget_tokens: int | None =
                   budget_tokens = %s WHERE id = %s""", (status, logs.clean_addresses(error)[:4000], budget_tokens, job_id))
 
 
-def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
-    """Back to pending for a model server that isn't answering: the try doesn't count."""
+def wait_for_model(conn, job_id: int, error: str, seconds: int, gateway_tries: int = 0) -> None:
+    """Back to pending for a model server that isn't answering: the try doesn't count. gateway_tries: from wait_for_gateway,
+    which the page of a question goes by, so it goes once the job waits for anything else."""
+    conn.execute("""UPDATE jobs SET progress = nullif((coalesce(progress, '{}') - 'gateway_tries') || %s, '{}') WHERE id = %s""",
+                 (Jsonb({"gateway_tries": gateway_tries} if gateway_tries else {}), job_id))
     if _copy_queued(conn, job_id, error):
         return
     conn.execute(
@@ -192,8 +195,7 @@ def wait_for_gateway(conn, job_id: int, error: str, seconds: int, answered: bool
     and the first one again once a model answered (#511)."""
     kind, progress = conn.execute("SELECT type, progress FROM jobs WHERE id = %s", (job_id,)).fetchone()
     tries = 1 if answered else int((progress or {}).get("gateway_tries") or 0) + 1
-    conn.execute("UPDATE jobs SET progress = %s WHERE id = %s", (Jsonb({**(progress or {}), "gateway_tries": tries}), job_id))
-    wait_for_model(conn, job_id, error, min(seconds * 2 ** min(tries - 1, 10), SLOW_WAITS[kind == "ask"]))
+    wait_for_model(conn, job_id, error, min(seconds * 2 ** min(tries - 1, 10), SLOW_WAITS[kind == "ask"]), tries)
 
 
 class GaveWay(Exception):

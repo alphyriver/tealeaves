@@ -24,7 +24,7 @@
 </section>
 <section class="wide" id="restore">
 <h2>Try a restore</h2>
-<p data-key="tried">{% if not tried.on %}No try is recorded. {% elif tried.old %}<b>You last tried a restore {{ tried.months }} months ago, on {{ tried.on.strftime('%-d %B %Y') }}.</b> It is time to try again. {% else %}You last tried a restore on {{ tried.on.strftime('%-d %B %Y') }}. {% endif %}Only a restore shows that a backup and its key work. You can restore into a second database next to this one, which changes nothing here: docs/guides/backups.md has the commands under Restoring.</p>
+<p data-key="tried">{% if not tried.on %}No try is recorded. {% elif tried.old %}<b>You last tried a restore {{ tried.months }} months ago, on {{ tried.on.strftime('%-d %B %Y') }}.</b> It is time to try again. {% else %}You last tried a restore on {{ tried.on.strftime('%-d %B %Y') }}. {% endif %}Only a restore shows that a backup and its key work. You can restore into a second database next to this one, which changes nothing here: docs/guides/restoring.md has the commands.</p>
 <form method="post" action="/status/recovery/tried" class="controls recover-tried">
 <label class="field">Day you last tried<input type="date" name="on" value="{{ tried.on or '' }}" max="{{ today }}"></label>
 <button>Save the day</button>

@@ -2,8 +2,8 @@
 
 <!-- Made from app/tealeaves/settings_list.py by `python -m tealeaves config reference`. Change the list, not this page. -->
 
-What each setting does, what it is without a change, and what a change makes again. [Settings and keys](../install/settings.md)
-says how to set one, and lists the passwords and keys.
+What each setting does, what it is without a change, and what a change makes again. [Settings](../install/settings.md)
+says how to set one, and [Keys and passwords](../install/keys.md) lists the keys.
 
 - **In small letters**, such as `filters.group_size_limit`: a setting of the app. Its line in `.env` is `TEALEAVES__` and the
     name in capitals, with two underscores for each dot: `TEALEAVES__FILTERS__GROUP_SIZE_LIMIT=50`. It can be in `config.yaml`
@@ -63,7 +63,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `GPU` | empty | `nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used. |  |
 | `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1`. If the reading model is there: the privacy checks have to be measured again before anything is sent. |  |
 | `LLM_READER` | `ollama_chat/qwen2.5:14b` | The reading model: it writes summaries and ratings, and answers questions. After a change, what the old one wrote stays until you [make it again](../install/switching-models.md). The privacy checks have to be measured again before anything is sent. |  |
-| `LLM_READER_ALT` | `ollama_chat/qwen3:14b` | A second reading model, for [comparing two](../install/local-models.md#compare-two-models). |  |
+| `LLM_READER_ALT` | `ollama_chat/qwen3:14b` | A second reading model, for [comparing two](../install/tuning-models.md#compare-two-models). |  |
 | `LLM_EMBED` | `ollama/bge-m3` | The search model: an embedding model with 1024 dimensions. The search index is made again when it changes. |  |
 | `LLM_READER_API_BASE` | `LLM_API_BASE` | The reading model's own address, when it runs on [another server](../install/local-models.md#each-model-on-its-own-server). The privacy checks have to be measured again before anything is sent. |  |
 | `LLM_READER_ALT_API_BASE` | `LLM_API_BASE` | The second reading model's. |  |
@@ -79,7 +79,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `analysis.models.local` | `local-reader` | The gateway's name for the reading model. Each chat's summaries are written again after its next import. The privacy checks have to be measured again before anything is sent. |  |
 | `analysis.models.embed` | `local-embed` | The gateway's name for the search model. Every summary is indexed again. |  |
 | `analysis.models.outside` | `outside-reader` | The gateway's name for the outside model. If summaries are set to it, each chat's older ones are written again after its next import. That can send those conversations, and counts towards the monthly budget. |  |
-| `analysis.embeddings` | `true` | Index summaries, so that Ask, search and topics can go by meaning. |  |
+| `analysis.embeddings` | `true` | Index summaries by meaning, for Ask, search and topics. Without it, a long list of topics stays ungrouped. |  |
 | `analysis.model_slots` | `1` | How many model jobs run at once, 1 to 4. The model server has to answer as many. |  |
 | `analysis.context_tokens` | not set | The most tokens in one request, for a model server that doesn't say. Not set is 16,384. |  |
 | `analysis.retrieval` | `false` | Long jobs read the conversations closest to what they look for and a spread of others, instead of the newest. |  |

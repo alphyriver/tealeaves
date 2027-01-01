@@ -31,7 +31,7 @@ Telegram, or by uploading an export of one chat.</p>
 <p class="key">{{ st.done }} of {{ st.steps|length }} steps done. A step is ticked once it has happened.</p>
 <ol>
 {% for s in st.steps %}<li class="{{ 'done' if s.done else s.state }}"><p class="name">{{ s.name }} <span class="tag{{ ' failed' if s.state == 'failed' }}">{{ 'Done' if s.done else s.word }}</span></p>
-<p>{{ s.text }}{% if s.href %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}{% if s.key == 'summary' and s.done %} <a href="/people/{{ st.first }}">Read the first one</a>{% endif %}</p></li>
+<p>{{ s.text }}{% if s.href and may_open(request, s.href) %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}{% if s.key == 'summary' and s.done %} <a href="/people/{{ st.first }}">Read the first one</a>{% endif %}</p></li>
 {% endfor %}</ol>
 <form method="post" action="/setup/close" data-once><button>Close this list</button></form>
 </section>
@@ -48,6 +48,7 @@ Telegram, or by uploading an export of one chat.</p>
 {% for f in group.rows %}{{ follow_up(f, '/', o.tomorrow) }}
 {% endfor %}</ul>
 {% if group.total > group.rows|length %}<p class="key"><a href="{{ href }}">See all {{ '{:,}'.format(group.total) }}<span class="visually-hidden"> {{ all }}</span></a></p>{% endif %}</div>{% endmacro %}
+{% if o.follow_ups_next %}<p><a class="button-link" href="/follow-ups/next">See what comes next</a></p>{% endif %}
 {% if kept.rows or suggested.rows %}<div class="pair">
 {% if kept.rows %}{{ some('Kept by you', kept, '/you/follow-ups?show=kept', 'you kept') }}{% endif %}
 {% if suggested.rows %}{{ some('Suggestions', suggested, '/you/follow-ups', 'suggestions', o.checked.loops) }}{% endif %}

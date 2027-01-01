@@ -88,6 +88,38 @@ def test_words_that_say_nothing_about_who_stay(conn, nobody, name, text):
 
 
 @pytest.mark.parametrize("name,text,out", [
+    ("Chan 2", "chan 20 people", "[NAME] 20 people"), ("Tan_2", "ok tan 20, Tan 20", "ok [NAME] 20, [NAME] 20"), ("Jo_2", "jo-204", "[NAME]-204"),
+    ("Jo 2", "jo\n20", "[NAME]\n20"), ("2_Tan", "12 tan", "12 [NAME]"), ("Lim.Tan 2", "tan_24", "[NAME]_24"), ("Tan 2", "a tan 2, tan 20", "a {}, [NAME] 20"),
+])
+def test_a_surname_beside_a_longer_number_than_its_own(conn, nobody, name, text, out):
+    """In lower case too: with its own number it is the contact, and alone it has to have a capital."""
+    tok = nobody().person_token(_person(conn, name))
+    a = nobody()
+    assert a.known_left(text) and a.clean_text(text, False)[0] == out.format(tok)
+    assert not a.known_left(out.format(tok)) and an.composed(text).count("\n") == out.count("\n")
+
+
+@pytest.mark.parametrize("name", ["Will 2", "An 2", "May 2", "Tan 2", "2 Rose", "Chan Quorlen"])
+@pytest.mark.parametrize("text", ["we will 20 times", "an 20 minute walk", "a tan, tan 3, tan 300", "by may 21", "12 rose bushes", "chan 20", "call @tan_20"])
+def test_words_beside_a_number_stay(conn, nobody, name, text):
+    _person(conn, name)
+    a = nobody()
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+
+
+def test_a_find_that_is_written_like_a_stand_in(conn, nobody):
+    """A longer number is another one, and isn't taken apart."""
+    a = nobody()
+    for find in ("Person_1", "handle 2"):
+        a.token_for("person", find, "presidio")
+    a._names = None
+    text = "Person_12, person 10 and Handle_24"
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    cleaned = a.clean_text("Person_1, PERSON_1 and Person_12", False)[0]
+    assert cleaned.endswith(" and Person_12") and a.detokenise(cleaned) == "Person_1, Person_1 and Person_12"
+
+
+@pytest.mark.parametrize("name,text,out", [
     ("Team_2", "team 20 people", "{} 20 people"), ("Team_2", "Team 2024", "{} 2024"), ("Team_2", "Team-20", "{}-20"), ("Team_2", "a team\n20 in all", "a {}\n20 in all"),
     ("2_Teams", "12 teams", "12 {}"), ("2_Teams", "in 2012-Teams", "in 2012-{}"),
     ("Team_2", "Team_2, team 2 and TEAM-2", "{0}, {0} and {0}"), ("Team_2", "team\u200b2", "{}"), ("Team_2", "Team_20", "{} 0"), ("Team_2", "team_2024", "{} 024"),
@@ -506,16 +538,46 @@ def test_initials_are_found_as_before(conn, nobody):
 
 @pytest.mark.parametrize("name", ["Pellix.Quorl", "Pellix\u30fbQuorl"])
 def test_a_dot_in_a_name_is_no_end_of_a_sentence(conn, nobody, name):
-    _person(conn, name)
+    tok = nobody().person_token(_person(conn, name))
     a = nobody()
     find = a.token_for("person", "Vexmar.Rose", "presidio")
     a._names = None
-    for text in ("ask pellix. Quorl is here", "ask Vexmar. Rose is here"):
-        assert not a.known_left(text) and a.clean_text(text, False)[0] == text
+    assert a.clean_text("ask pellix. Quorl is here", False)[0] == f"ask {tok}. {tok} is here"  # each part, not the two as one
+    text = "ask Vexmar. Rose is here"
+    assert not a.known_left(text) and a.clean_text(text, False)[0] == text
     _person(conn, "Rose")
     a._names = None
     out = a.clean_text("Vexmar.Rose, vexmar rose; ask Vexmar. Rose is here", False)[0]
     assert out.startswith(f"{find}, {find}; ask Vexmar. Person_") and "Rose" not in out
+
+
+@pytest.mark.parametrize("stored,like", [
+    ("Rose.Hill", "Rose Hill"), ("Mei.Ling.Tan", "Mei Ling Tan"), ("Zor\u00b7Vexley", "Zor Vexley"), ("Vex_Quell.Zorbin", "Vex Quell Zorbin"),
+    ("Zoë.Valen", "Zoë Valen"), ("マイケル\u30fbジャクソン", "マイケル ジャクソン"), ("김.민준", "김 민준"), ("Dr.Vexley", "Dr Vexley"),
+])
+def test_the_words_of_a_name_that_is_stored_with_a_dot(conn, nobody, stored, like):
+    """Each is found alone, as of the name that has spaces there."""
+    texts = [t for w in (*like.split(), *(" ".join(like.split()[i:i + 2]) for i in range(2))) for t in (f"ok {w}, ok", f"ok {w.lower()} ok")]
+    pid = _person(conn, like)
+    a = nobody()
+    expected = [a.clean_text(t, False)[0] for t in texts]
+    assert sum(a.person_token(pid) in t for t in expected) > 1
+    conn.execute("UPDATE persons SET display_name = %s", (stored,))
+    a = nobody()
+    assert [a.clean_text(t, False)[0] for t in texts] == expected
+    assert [a.known_left(t) for t in texts] == [t != e for t, e in zip(texts, expected)]
+
+
+@pytest.mark.parametrize("name,text", [
+    ("vexorra.com", "a dot com, vexorra"), ("www.vexorra.dev", "www, dev"), ("rose@vexorra.dev", "rose dev"), ("lunch.Do", "lunch, Do it"),
+    ("P.M. Quorlen", "such an M. at 5"), ("Mei.S.Long", "mei s, the s long"), ("Unknown.Quorlen", "unknown, quorlen"),
+])
+def test_what_a_dot_doesnt_part(conn, nobody, name, text):
+    """An address, everyday words, and an initial from what is beside it."""
+    tok = nobody().person_token(_person(conn, name))
+    a = nobody()
+    assert a.clean_text(text, False)[0] == (f"{tok} s, the s {tok}" if name == "Mei.S.Long" else text)
+    assert a.clean_text(f"ok {name} ok", False)[0] == f"ok {tok} ok"
 
 
 def test_a_dot_that_ends_a_sentence_or_is_in_a_number(conn, nobody):
@@ -763,3 +825,67 @@ def test_many_names_in_a_text_take_no_longer(conn, keys, monkeypatch, gate_open,
     start = time.perf_counter()
     cleaned = a.clean_text(text * 6000, False)[0]
     assert time.perf_counter() - start < 10 and cleaned != text * 6000  # half a second or less, but for CI
+
+
+# ---------- a name that nobody knows, with a sign in it that doesn't show ----------
+
+@pytest.mark.parametrize("sign", ["\u200b", "\xad", "\u2060\u200d"])
+@pytest.mark.parametrize("name", ["Vorpex", "Zoëlark", "Юлиава", "Carmenza", "Vorpexley"])
+def test_a_word_with_a_capital_goes_whole(conn, nobody, sign, name):
+    hidden = name[:3] + sign + name[3:6] + (sign + name[6:] if name[6:] else "")
+    a = nobody()
+    for form in (hidden, nfd(hidden)):
+        text = f"ok {form}, and {form.lower()}"
+        assert a.clean_text(text, False, True)[0] == "ok [NAME], and [NAME]"
+        a.new_request()
+        out = a.pseudonymise(text, "local:test", caps=True, numbered=True)
+        assert out.payload == "ok [NAME_1], and [NAME_1]" and out.put_back(out.payload) == an.composed(f"ok {form}, and {form}")
+        a.new_request()
+    assert a.clean_text(f"{name} and {hidden.lower()}", False, True)[0] == "[NAME] and [NAME]"
+
+
+def test_a_part_that_went_before_goes_too(conn, nobody):
+    """A sign in it can also be all that parts two names."""
+    assert nobody().clean_text("met Zorbin\u200bVexley, zorbin and vexley", False, True)[0] == "met [NAME], [NAME] and [NAME]"
+    assert nobody().clean_text("the Mark\u200bet, mark", False, True)[0] == "the [NAME]\u200bet, mark"  # "market"
+
+
+@pytest.mark.parametrize("text", ["any\xadthing else", "Some\xadthing else", "foot\u200bball", "می\u200cخواهم", "क्\u200dष", "To\u200bday", "a \u200bthing"])
+def test_ordinary_words_with_such_a_sign_stay(conn, nobody, text):
+    assert nobody().clean_text(text, False, True)[0] == text
+
+
+@pytest.mark.parametrize("check", ["presidio", "model", "sweep"])
+def test_a_find_in_the_clean_spelling_is_one_with_such_a_sign_too(conn, keys, monkeypatch, gate_open, check):  # noqa: F811
+    finds = {**dict.fromkeys(("presidio", "model", "sweep"), ()), check: ("vorpex",)}
+    for text in ("ask vorpex or vor\u200bpex", "ask vor\xadpex"):
+        cleaned = _anon(conn, monkeypatch, **finds).clean_text(text, True)[0]
+        assert "pex" not in cleaned and "vor" not in cleaned and len(set(an.TOKEN_RE.findall(cleaned))) == 1, cleaned
+
+
+def test_what_is_joined_to_a_name_goes_with_it(conn, nobody):
+    pid = _person(conn, "Pellix")
+    a = nobody()
+    tok = a.person_token(pid)
+    a.token_for("person", "Vexor", "presidio")
+    a._names = None
+    assert a.clean_text("Pellix\u200bvarn, zor\xadpellix\xadvarn", False)[0] == f"{tok}\u200b[NAME], [NAME]\xad{tok}\xad[NAME]"
+    assert a.clean_text("vexor\u200bquil", False)[0].endswith("\u200b[NAME]")
+    assert a.clean_text("pellix\u200bsaid, pellix\u200bSelf, pellix\u200bPerson_001", False)[0] == f"{tok}\u200bsaid, {tok}\u200bSelf, {tok}\u200bPerson_001"
+
+
+def test_a_stand_in_beside_such_a_sign_stays_one(conn, nobody):
+    out = nobody().clean_text("Person_001\u200bvarn, Self\u200bQuil, [NAME]\u200bvarn", False, True)[0]
+    assert out == "Person_001\u200bvarn, Self\u200b[NAME], [NAME]\u200bvarn"
+
+
+def test_a_find_around_a_number_is_saved(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    """The number goes by its pattern first, and the whole is found again, also where that pattern doesn't fit."""
+    find = "30\u200b4567\u2013Quorlen"
+    a = _anon(conn, monkeypatch, presidio=(), model=(), sweep=(find,))
+    a.loc = an.locale(("sg",))
+    tok = a.clean_text(f"call {find} ok", True)[0].split()[1]
+    assert an.TOKEN_RE.fullmatch(tok) and tok.startswith("Person_")
+    a = _anon(conn, monkeypatch, presidio=(), model=(), sweep=())
+    a.loc = an.locale(("sg",))
+    assert a.clean_text(f"9\u200b{find}", False)[0] == f"9\u200b{tok}"
