@@ -251,7 +251,7 @@ def forget(conn, pid: int) -> dict:
     Raises chats.Busy when an import stores one chat for longer than a page waits. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
-    from .. import config as cfg, own_accounts  # here: it reads this module while it loads
+    from .. import config as cfg, not_me, own_accounts  # here: it reads this module while it loads
 
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
@@ -262,6 +262,7 @@ def forget(conn, pid: int) -> dict:
     for platform, cid in sorted(_own_chats(conn, pid)[1] | {(p, cid) for _, p, cid in accounts_chats(conn, pid)}):
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
+    not_me.give_back(conn, pid)
     own, own_ids = _own_chats(conn, pid)
     names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)

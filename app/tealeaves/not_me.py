@@ -137,6 +137,14 @@ def left_over(conn) -> dict[int, int]:
                              (db.me_person_id(conn),)).fetchall())
 
 
+def give_back(conn, pid: int) -> None:
+    """Before someone you took back is forgotten or deleted: what an export said since is theirs becomes theirs. The caller holds
+    the people alone, and the index of words (chats.hold_words)."""
+    if ids := [h for (h,) in conn.execute("SELECT id FROM handles WHERE person_id = %s AND yours = 'no'", (pid,))]:
+        conn.execute("UPDATE messages SET sender_person_id = %s, is_me = false, sent_as = NULL WHERE sender_person_id = %s AND sent_as = ANY(%s)",
+                     (pid, db.me_person_id(conn), ids))
+
+
 def _taken_back(conn, handles: list[tuple[int, str]], me: int | None) -> int | None:
     """The person whom these went back to, where they did."""
     row = conn.execute("SELECT person_id FROM handles WHERE id = %s AND person_id <> %s", (handles[0][0], me)).fetchone()
@@ -172,9 +180,16 @@ def _look(conn, handles: list[tuple[int, str]], me: int) -> dict:
                    ch.shared_numbers FROM chats ch WHERE ch.account = ANY(%(h)s) ORDER BY ch.id""", p):
         mine[i] = m
         large |= {i} if shared and m else set()
-    own = [i for i, m in mine.items() if not m]
-    p |= {"own": own, "wrote": list(wrote), "rest": [chat_id for (uid,) in conn.execute(
+    p |= {"wrote": list(wrote), "rest": [chat_id for (uid,) in conn.execute(
         "SELECT platform_user_id FROM handles WHERE person_id = %(me)s AND platform = 'telegram' AND NOT id = ANY(%(h)s)", p) for chat_id in _direct_ids(uid)]}
+    # One from before, whose account isn't noted. Of the chats of two, theirs are those with you, which have your id, and those in
+    # which you didn't write. Nothing tells it of a group, which you can be in without writing, so that goes on counting
+    mine |= {r[0]: False for r in conn.execute(
+        f"""SELECT ch.id FROM chats ch WHERE ch.platform = 'telegram' AND ch.account IS NULL AND ch.kind IN ('direct', 'bot') AND ch.deleted_at IS NULL
+              AND NOT ch.mixed AND NOT ch.excluded AND ch.id = ANY(%(wrote)s) AND (split_part(ch.platform_chat_id, '@', 1) = ANY(%(rest)s)
+                OR ch.counterpart_person_id IS DISTINCT FROM %(me)s AND NOT split_part(ch.platform_chat_id, '@', 1) = ANY(%(ids)s) AND NOT {not_theirs})
+            ORDER BY ch.id""", p)}
+    own = p["own"] = [i for i, m in mine.items() if not m]
     # A chat with yourself, as they were you: theirs by its id, or one that isn't yours by it and that they wrote in. Yours
     # with them can have gone into the row of their Saved Messages, which has the same id
     with_them = [r[0] for r in conn.execute(
@@ -272,13 +287,18 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
     stays = [n for n in conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
              if n not in _leaves(conn, c, handles, me)]
     elsewhere = [titles[i][0] for i in at["wrote"] if i in titles and i not in at["own"] and i not in at["with"]]
+    # Groups from before in which you wrote nothing else: nothing says whether you are in them too
+    maybe = [title or "a chat without a name" for (title,) in conn.execute(
+        """SELECT title FROM chats ch WHERE id = ANY(%(w)s) AND kind = 'group' AND account IS NULL AND skipped_reason IS NULL AND NOT EXISTS (
+              SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND m.sender_person_id = %(me)s AND NOT coalesce(m.sent_as = ANY(%(h)s), false))
+            ORDER BY title, id""", {"w": list(at["wrote"]), "me": me, "h": [h for h, _ in handles]})]
     p = {"s": at["sessions"], "f": list(readings), "stop": stop, "h": [h for h, _ in handles], "me": me}
 
     def count(sql: str) -> int:
         return conn.execute(f"SELECT count(*) FROM {sql}", p).fetchone()[0]
 
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
-            "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
+            "maybe": maybe, "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
             "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
             "left_out": _left_out(conn, stop, back)[0], "again": bool(counting),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
@@ -385,6 +405,7 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
                  "WHERE id = %s", (list(leaves), me))
 
     # The chats of their account don't count any more, and what stood back for them may, as if they had never been yours
+    conn.execute("UPDATE chats SET account = %s WHERE id = ANY(%s) AND account IS NULL", (handles[0][0], at["own"]))
     chat_accounts.settle(conn, me, at["own"])
     conn.execute("UPDATE chats SET excluded = true, skipped_reason = 'excluded' WHERE id = ANY(%s)", (stay_out,))
     chat_accounts.take_plain_id(conn, [*at["mine"], *back])

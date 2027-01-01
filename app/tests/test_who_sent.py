@@ -4,11 +4,13 @@ changes nothing else, and then an account that isn't you can be taken back with 
 import asyncio
 import json
 import os
+import re
 
 import pytest
 from test_cov_api_import import FakeTelegram, secrets, telegram  # noqa: F401  (fixtures)
-from test_not_me import HTML, THEIRS, YOURS, _back, _emptied, _here, _join
-from test_whose_export import KAI, ROBIN, SAM, _answer, _chat, _full, _handle, _one, _page, _text, _web, load  # noqa: F401
+from test_not_me import HTML, THEIRS, YOURS, _back, _emptied, _join
+from test_not_me import _here as _stored
+from test_whose_export import ARI, KAI, ROBIN, SAM, _answer, _chat, _full, _handle, _one, _page, _text, _web, load  # noqa: F401
 
 from tealeaves import config as cfg
 from tealeaves import db, importer_service as svc, not_me, who_sent
@@ -24,6 +26,11 @@ def _older(conn):
     conn.execute("""UPDATE handles SET came_with = NULL, yours = CASE WHEN platform_user_id LIKE 'name:%%' AND person_id = %s THEN 'guess' END""",
                  (db.me_person_id(conn),))
     conn.commit()
+
+
+def _here(conn) -> dict:
+    """As in test_not_me.py. Nothing notes that an older chat is your own account's, which it is where it is nobody else's."""
+    return {what: sorted(re.sub(r',(user11|"name:Sam Orlo")\)', ',"")', str(r)) for r in rows) for what, rows in _stored(conn).items()}
 
 
 def _all(conn) -> dict:
@@ -188,22 +195,149 @@ def test_a_mixed_chat_isnt_said_to_be_anyones(conn, load, done):  # noqa: F811
     assert who_sent.unknown(conn) == 0 and _one(conn, "SELECT account FROM chats") is None
 
 
-@pytest.mark.parametrize("both", [True, False])
-def test_a_large_group_is_theirs_only_where_no_export_of_yours_has_it(conn, load, done, both):  # noqa: F811
-    """It has one numbering for everyone, so both exports have the same messages."""
-    large = _chat(701, [ROBIN, KAI, ROBIN], "private_supergroup", "Quill Club")
-    yours, theirs = _full(SAM, _chat(KAI, [SAM, KAI]), *([large] if both else [])), _full(ROBIN, large)
+@pytest.mark.parametrize("kind", ["private_supergroup", "private_group", "html"])
+def test_a_group_goes_on_counting_as_nothing_tells_whether_you_are_in_it(conn, load, done, kind):  # noqa: F811
+    """Also where only their export is read, and at the imports after that. The page says so."""
+    def group(*senders):
+        return _chat(701, senders, kind, "Quill Club")
+    if kind == "html":
+        yours, theirs, newer, uid = (KAI, [SAM, KAI]), (ARI, [ROBIN, ARI]), (ARI, [ROBIN, ARI, ROBIN]), "name:Robin Vale"
+    else:
+        yours = _full(SAM, _chat(KAI, [SAM, KAI]))
+        theirs, newer, uid = _full(ROBIN, group(ROBIN, KAI)), _full(ROBIN, group(ROBIN, KAI, KAI)), "user33"
     load(yours)
     load(theirs)
-    _join(conn, "user33")
+    _join(conn, uid)
+    if kind == "html":  # an HTML export doesn't say whether a group is large
+        conn.execute("UPDATE chats SET kind = 'group', counterpart_person_id = NULL, title = 'Quill Club' WHERE title = 'Ari Stone'")
     _older(conn)
     before = _all(conn)
-    done(yours, theirs)
+    done(theirs)
     assert _all(conn) == before
-    account = _one(conn, "SELECT account FROM chats WHERE platform_chat_id = '701'")
-    assert account == (None if both else _handle(conn, "user33")[0])
+    assert "The group Quill Club goes on counting" in _text(f"/settings/account/not-me/{_handle(conn, uid)[0]}")
+    _back(conn, uid)
+    counts = "SELECT count(*) FROM chats WHERE title = 'Quill Club' AND skipped_reason IS NULL"
+    assert _one(conn, counts) == 1
+    if kind == "private_supergroup":  # a small one is theirs once a newer export has all of it
+        load(newer)
+        assert _one(conn, counts) == 1
+
+
+def test_a_chat_you_kept_out_isnt_brought_back_by_your_other_account(conn, load, done):  # noqa: F811
+    from tealeaves import chats
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
+    _join(conn, "user33")
+    _older(conn)
+    chats.keep_out_all(conn, [_one(conn, "SELECT id FROM chats WHERE platform_chat_id = '22'")])
+    conn.commit()
+    done(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _chat(KAI, [ROBIN, KAI, KAI])))
+    assert _one(conn, "SELECT count(*) FROM chats WHERE split_part(platform_chat_id, '@', 1) = '22' AND skipped_reason IS NULL") == 0
+
+
+def test_a_group_isnt_counted_twice_before_the_rest_is_given_back(conn, load, done):  # noqa: F811
+    theirs, yours = (_full(who, _chat(700, [who, KAI], "private_group", "Book club", first)) for who, first in ((ROBIN, 1), (SAM, 30)))
+    load(theirs)
+    load(yours)
+    _join(conn, "user11")
+    _older(conn)
     _back(conn, "user33")
-    assert _one(conn, "SELECT skipped_reason FROM chats WHERE split_part(platform_chat_id, '@', 1) = '701'") == (None if both else "other_account")
+    was = conn.execute("SELECT platform_chat_id, skipped_reason FROM chats ORDER BY id").fetchall()
+    done(theirs)
+    load(_full(SAM, _chat(700, [SAM, KAI, SAM], "private_group", "Book club", 30)))
+    counting = "SELECT count(*) FROM chats WHERE split_part(platform_chat_id, '@', 1) = '700' AND skipped_reason IS NULL"
+    assert sum(reason is None for _, reason in was) == _one(conn, counting)
+
+
+def test_forgetting_them_takes_what_is_left_too(conn, load, done):  # noqa: F811
+    from tealeaves.privacy import forget
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    _older(conn)
+    _back(conn, "user33")
+    done(THEIRS, YOURS)
+    left = [r[0] for r in conn.execute("SELECT id FROM messages WHERE is_me AND sent_as = ANY(%s)", (list(not_me.left_over(conn)),))]
+    assert left
+    forget.forget(conn, _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'"))
+    conn.commit()
+    assert _one(conn, "SELECT count(*) FROM messages WHERE id = ANY(%s)", left) == 0 and not_me.left_over(conn) == {}
+
+
+def test_deleting_their_chats_leaves_no_note_of_someone_who_is_gone(conn, load, done):  # noqa: F811
+    from tealeaves import chats
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(SAM, [ROBIN, SAM])))
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    _join(conn, "user11")
+    _older(conn)
+    _back(conn, "user33")
+    done(_full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(SAM, [ROBIN, SAM])))
+    assert not_me.left_over(conn)
+    for chat in [r[0] for r in conn.execute("SELECT id FROM chats WHERE split_part(platform_chat_id, '@', 1) IN ('11', '33')")]:
+        chats.delete(conn, chat, keep_out=False)
+    conn.commit()
+    assert _one(conn, "SELECT count(*) FROM messages WHERE sent_as IS NOT NULL AND sent_as NOT IN (SELECT id FROM handles)") == 0
+
+
+def test_with_nobody_known_any_more_the_exports_can_still_be_read(conn, load, done):  # noqa: F811
+    load(THEIRS)
+    _older(conn)
+    _back(conn, "user33")
+    assert "Read the exports again" in _web().get("/settings/account").text
+    done(THEIRS)
+    assert "Give them back" in _text("/settings/account")
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["json", "zip"])
+def test_the_import_page_takes_the_same_file_again_for_it(conn, load, done, wrapped, monkeypatch):  # noqa: F811
+    import io
+    import zipfile
+    load(YOURS)
+    data = json.dumps(YOURS).encode()
+    if wrapped:
+        with zipfile.ZipFile(packed := io.BytesIO(), "w") as z:
+            z.writestr("ChatExport/result.json", data)
+        data = packed.getvalue()
+    name = "export.zip" if wrapped else "result.json"
+
+    def post():
+        return _web().post("/import", files={"file": (name, data)}, follow_redirects=False).headers["location"]
+    assert "duplicate=" in post()
+    _older(conn)
+    assert "read_again=1" in (to := post())
+    assert "which account sent your messages from before" in _text(to.partition("#")[0])
+    monkeypatch.setattr(svc.time, "sleep", lambda s: None)
+    (done.folder.parent / "failed").mkdir()
+    assert [r["status"] for r in svc.scan_inbox(cfg.Config.load(conn))] == ["read again"]
+    assert who_sent.unknown(conn) == 0 and _one(conn, "SELECT count(*) FROM imports") == 1
+
+
+def test_an_error_in_it_leaves_the_import_done(conn, load, monkeypatch):  # noqa: F811
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    _older(conn)
+    monkeypatch.setattr(who_sent, "read", lambda conn, chats: 1 / 0)
+    load(_full(SAM, _chat(KAI, [SAM, KAI, SAM])))
+    assert _one(conn, "SELECT status FROM imports ORDER BY id DESC LIMIT 1") == "done"
+
+
+@pytest.mark.parametrize("hard", [False, True])
+def test_a_reading_that_was_stopped(conn, load, done, monkeypatch, hard):  # noqa: F811
+    """A restart starts it anew. One that the importer didn't survive isn't tried at each start."""
+    load(YOURS)
+    _older(conn)
+    (done.folder / "1.json").write_text(json.dumps(YOURS))
+    _web().post("/settings/account/who-sent", follow_redirects=False)
+    with monkeypatch.context() as m:
+        if hard:
+            m.setattr(svc, "import_path", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
+        else:
+            m.setattr(svc, "_stopping", True)
+        with pytest.raises(KeyboardInterrupt if hard else SystemExit):
+            svc.read_again(cfg.Config.load(conn))
+    svc.read_again(cfg.Config.load(conn))
+    assert bool(who_sent.state(conn).get("failed")) is hard and not who_sent.waits(conn)
+    assert (who_sent.unknown(conn) == 0) is not hard
 
 
 def test_the_same_file_uploaded_again_is_read_for_it_and_not_listed(conn, load):  # noqa: F811
@@ -263,7 +397,7 @@ def test_an_error_isnt_met_again_each_round(conn, load, done, monkeypatch):  # n
     monkeypatch.setattr(svc.signal, "signal", lambda *a: None)
     monkeypatch.setattr(svc, "scan_inbox", lambda c: [])
     with monkeypatch.context() as m:
-        m.setattr(who_sent.Reading, "end", lambda self: 1 / 0)
+        m.setattr(who_sent, "Reading", lambda conn: 1 / 0)
         with pytest.raises(Stop):
             svc.main()
     assert not who_sent.waits(conn) and "stopped on an error" in _text("/settings/account")

@@ -256,9 +256,13 @@ def names_in_read_exports(conn, inbox: Path) -> None:
 
 def read_again(c: cfg.Config) -> None:
     """Read the exports in done/ again, where you asked for it, to find out which account of yours sent the messages from before
-    0.14.0 (who_sent.py). One that is stopped starts anew."""
+    0.14.0 (who_sent.py). One that a restart stopped starts anew, but not one that the importer didn't survive."""
     with db.tx() as conn:
         if not who_sent.waits(conn):
+            return
+        if who_sent.state(conn).get("began"):
+            who_sent.note(conn, done=who_sent.now(), failed=True)
+            log.error("the exports in done/ weren't read again to the end, as the importer was stopped hard. Was there enough memory for the largest one?")
             return
         who_sent.note(conn, began=who_sent.now())
     inbox, files, unreadable = Path(c.get("import.inbox_dir") or "/data/inbox"), 0, 0
@@ -270,6 +274,8 @@ def read_again(c: cfg.Config) -> None:
                 reading.read(chat)
         for path in sorted((inbox / "done").iterdir()) if (inbox / "done").is_dir() else []:
             if _stopping:
+                who_sent.note(conn, began=None)
+                conn.commit()
                 raise SystemExit(0)
             if not (path.is_dir() and _find_export(path) or path.is_file() and path.suffix.lower() in (".json", ".zip")):
                 continue
@@ -280,7 +286,6 @@ def read_again(c: cfg.Config) -> None:
                 conn.rollback()
                 unreadable += 1
                 log.warning("%s in done/ can't be read again: %s", _called(path), logs.what(e))
-        reading.end()
         who_sent.note(conn, done=who_sent.now(), files=files, unreadable=unreadable, found=reading.found)
     log.info("read %d exports again: they say who sent %d older messages of yours", files, reading.found)
 

@@ -11,7 +11,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import auth, chats as chat_store, config as cfg, db, logs, not_me, own_accounts, runs, schedules, telegram_account as tg
+from ... import auth, chats as chat_store, config as cfg, db, logs, not_me, own_accounts, runs, schedules, telegram_account as tg, who_sent
 from ...metrics import push
 from .. import import_report, overview, settings_page
 from .shared import _page_of, _paged, render
@@ -188,8 +188,11 @@ async def upload(file: UploadFile):
         with db.tx() as conn:
             verdict, when = upload_check.check(conn, tmp, suffix)
             learned = verdict == "duplicate" and _own_name_learned(conn, tmp, suffix)
-        if verdict == "ok":
+            again = verdict == "duplicate" and who_sent.any_unknown(conn)  # it can say who sent your older messages (#550)
+        if verdict == "ok" or again:
             inbox_files.put(inbox, tmp, f, name)
+    if again:
+        return RedirectResponse("/import?read_again=1#upload", status_code=303)
     if verdict == "duplicate":
         day = when.astimezone(cfg.tz(c)).strftime("%-d %b %Y") if when else ""
         return RedirectResponse(f"/import?duplicate={quote_plus(day)}{'&own_name=1' if learned else ''}#upload", status_code=303)

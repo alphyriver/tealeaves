@@ -364,8 +364,7 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)
         conn.commit()
-        if who_sent.any_unknown(conn):
-            who_sent.read(conn, chats)
+        who_sent.after_an_import(conn, chats)
         return {"import_id": iid, "status": "done", "messages_new": stats.messages_new,
                 "messages_updated": stats.messages_updated, "messages_seen": stats.messages_seen,
                 "chats_skipped": stats.chats_skipped, "owner_known": me_id is not None}

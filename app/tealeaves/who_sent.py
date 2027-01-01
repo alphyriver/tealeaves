@@ -1,9 +1,8 @@
 """Finding out which account of yours sent a message from before 0.14.0 (#550), by reading the exports again.
 
-Since 0.14.0 a message of yours says by which handle it counts as yours (messages.sent_as), and a chat whose it is
-(chats.account), so that an account that isn't you can be taken back (not_me.py). For older ones an export says both. Reading it
-again writes only those two: no message is added, moved or changed, and nothing starts or stops counting by it. That happens
-when you take an account back, and its page says so first.
+Since 0.14.0 a message of yours says by which handle it counts as yours (messages.sent_as), so that an account that isn't you can
+be taken back (not_me.py). For an older one an export says it. Reading it again writes only that: no message is added, moved or
+changed, and nothing starts or stops counting by it. That happens when you take an account back, and its page says so first.
 
 A message is found by its chat, its number and the moment it was sent. One that an export has from somebody else than the
 store does is left as it is, and counts with those that no export has (unknown).
@@ -13,7 +12,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from . import chat_accounts, chats as chat_store, config as cfg, db
+from . import chat_accounts, chats as chat_store, config as cfg, db, logs
 
 log = logging.getLogger(__name__)
 
@@ -54,18 +53,10 @@ def now() -> str:
 
 
 class Reading:
-    """What one or more exports, or a pull, say about the messages that are here. read() each chat of them, then end()."""
+    """What exports, or a pull, say about the messages that are here: read() each chat of them."""
 
     def __init__(self, conn, platform: str = "telegram"):
         self.conn, self.platform, self.found = conn, platform, 0
-        self._seen: dict[tuple[int, str], set[int]] = {}  # {(a chat whose account isn't known, the export's): its messages in it}
-
-    def _handles(self, ids) -> dict[str, int]:
-        """{platform id: handle} of those that are you, or that you said aren't you, as their older messages can still be here as
-        yours."""
-        return dict(self.conn.execute(
-            """SELECT platform_user_id, id FROM handles WHERE platform = %s AND platform_user_id = ANY(%s) AND (person_id = %s OR yours = 'no')""",
-            (self.platform, list(ids), db.me_person_id(self.conn))).fetchall())
 
     def read(self, chat) -> None:
         """One chat of an export (importers.common.ParsedChat). In a transaction of its own."""
@@ -75,44 +66,23 @@ class Reading:
         chat_store.hold(conn, self.platform, base)
         me = db.me_person_id(conn)
         rows = conn.execute(
-            f"""SELECT ch.id, ch.account IS NULL AND NOT ch.mixed AND (ch.kind = 'saved') = %(saved)s FROM chats ch
-                WHERE ch.platform = %(p)s AND split_part(ch.platform_chat_id, '@', 1) = %(c)s AND ch.deleted_at IS NULL
-                  AND (ch.account IS NULL OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND {_OLD})) ORDER BY ch.id""",
-            {"saved": chat.kind == "saved", "p": self.platform, "c": base, "me": me}).fetchall()
-        handles = self._handles({m.sender_platform_id for m in chat.messages if m.sender_platform_id}) if rows else {}
+            f"""SELECT ch.id FROM chats ch WHERE ch.platform = %(p)s AND split_part(ch.platform_chat_id, '@', 1) = %(c)s AND ch.deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND {_OLD}) ORDER BY ch.id""",
+            {"p": self.platform, "c": base, "me": me}).fetchall()
+        # Those that are you, or that you said aren't you, as their older messages can still be here as yours
+        handles = dict(conn.execute(
+            """SELECT platform_user_id, id FROM handles WHERE platform = %s AND platform_user_id = ANY(%s) AND (person_id = %s OR yours = 'no')""",
+            (self.platform, list({m.sender_platform_id for m in chat.messages if m.sender_platform_id}), me)).fetchall()) if rows else {}
         theirs = [m for m in chat.messages if m.timed and m.sender_platform_id in handles]
-        for cid, no_account in rows:
-            agree, _, shifts = chat_accounts.compare(conn, cid, sent)
-            if theirs:
-                self.found += conn.execute(
-                    f"""UPDATE messages m SET sent_as = x.handle FROM unnest(%(n)s::text[], %(at)s::timestamptz[], %(h)s::bigint[], %(b)s::text[]) x(n, at, handle, body)
-                        WHERE m.chat_id = %(c)s AND m.platform_message_id = x.n AND {_OLD}
-                          AND (m.sent_at = x.at OR m.body = x.body AND extract(epoch FROM m.sent_at - x.at) = ANY(%(s)s::numeric[]))""",
-                    {"n": [m.platform_message_id for m in theirs], "at": [m.sent_at for m in theirs], "h": [handles[m.sender_platform_id] for m in theirs],
-                     "b": [m.body for m in theirs], "c": cid, "me": me, "s": list(shifts)}).rowcount
-            if no_account and agree and chat.account:
-                self._seen.setdefault((cid, chat.account), set()).update(r[0] for r in conn.execute(
-                    "SELECT id FROM messages WHERE chat_id = %s AND platform_message_id = ANY(%s)", (cid, list(sent))))
+        for (cid,) in rows if theirs else ():
+            shifts = chat_accounts.compare(conn, cid, sent)[2]
+            self.found += conn.execute(
+                f"""UPDATE messages m SET sent_as = x.handle FROM unnest(%(n)s::text[], %(at)s::timestamptz[], %(h)s::bigint[], %(b)s::text[]) x(n, at, handle, body)
+                    WHERE m.chat_id = %(c)s AND m.platform_message_id = x.n AND {_OLD}
+                      AND (m.sent_at = x.at OR m.body = x.body AND extract(epoch FROM m.sent_at - x.at) = ANY(%(s)s::numeric[]))""",
+                {"n": [m.platform_message_id for m in theirs], "at": [m.sent_at for m in theirs], "h": [handles[m.sender_platform_id] for m in theirs],
+                 "b": [m.body for m in theirs], "c": cid, "me": me, "s": list(shifts)}).rowcount
         conn.commit()
-
-    def end(self) -> None:
-        """Note whose a chat from before is, where one account's exports have all of it and no other's do. It goes on counting
-        or not as it did."""
-        conn, whole = self.conn, {}
-        for (cid, account), seen in self._seen.items():
-            chat_store.hold_people(conn)
-            if conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (cid,)).fetchone()[0] == len(seen):
-                whole.setdefault(cid, []).append(account)
-            conn.commit()
-        for cid, accounts in sorted(whole.items()):
-            chat_store.hold_people(conn)
-            if len(accounts) == 1 and (handle := self._handles(accounts).get(accounts[0])):
-                conn.execute(
-                    """UPDATE chats ch SET account = %(h)s WHERE id = %(c)s AND account IS NULL AND deleted_at IS NULL AND NOT EXISTS (
-                         SELECT 1 FROM chats o WHERE o.platform = ch.platform AND o.account = %(h)s AND (o.kind = 'saved') = (ch.kind = 'saved')
-                           AND split_part(o.platform_chat_id, '@', 1) = split_part(ch.platform_chat_id, '@', 1))""", {"h": handle, "c": cid})
-            conn.commit()
-        self._seen.clear()
 
 
 def read(conn, chats) -> int:
@@ -120,8 +90,17 @@ def read(conn, chats) -> int:
     reading = Reading(conn)
     for chat in chats:
         reading.read(chat)
-    reading.end()
     return reading.found
+
+
+def after_an_import(conn, chats) -> None:
+    """The same, for an export that was just imported. What stops it doesn't make the import a failed one."""
+    try:
+        if any_unknown(conn):
+            read(conn, chats)
+    except Exception as e:
+        conn.rollback()
+        log.warning("an export couldn't be read for who sent your older messages: %s", logs.what(e))
 
 
 def missing(conn, chat_id: int) -> list[int]:

@@ -98,7 +98,7 @@
 {% if y.why_not != 'signed in' and can_edit %}<a href="/settings/account/not-me/{{ y.id }}" aria-label="This isn't me: {{ y.called|join(', ') }}">This isn't me</a>{% endif %}</li>{% endfor %}</ul>
 {% else %}<p>None yet. An import finds you, or connect Telegram.</p>{% endif %}
 {% for q in refused if left_over.get(q.id) %}<p>You said that you aren't {{ q.name }}, but {{ '{:,}'.format(left_over[q.id]) }} older message{{ 's' if left_over[q.id] != 1 }} that an export has from them still count{{ 's' if left_over[q.id] == 1 }} as yours.{% if can_edit %} <a href="/settings/account/not-me/{{ q.id }}">Give {{ 'it' if left_over[q.id] == 1 else 'them' }} back</a>{% endif %}</p>{% endfor %}
-{% if unknown_sender and yours %}{{ who_sent(unknown_sender, who, can_edit) }}{% endif %}
+{% if unknown_sender %}{{ who_sent(unknown_sender, who, can_edit) }}{% endif %}
 {% if refused %}<p class="muted">You said that you aren't {% for q in refused %}<a href="/import/whose/{{ q.id }}">{{ q.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Open one to change that.</p>{% endif %}
 {%- elif r.id == 'signin' -%}
 <p>{{ signin_now }}. <a href="/settings/signin">Manage sign-in</a></p>

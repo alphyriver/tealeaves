@@ -433,7 +433,6 @@ async def _who_sent(client, conn, ent, base: ParsedChat, chat_id: int) -> None:
             continue
         reading.read(replace(base, messages=found))
         numbers = numbers[100:]
-    reading.end()
 
 
 def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, sent: dict, ends: tuple | None,

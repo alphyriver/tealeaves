@@ -98,11 +98,13 @@ Telegram user id after an export was read, tealeaves asks by itself about a send
 **Messages from before 0.14.0** don't say which account sent them, so at first they stay yours. The exports do say it. Press **Read
 the exports again**, on the same page or under **Settings, Account**, before you take anyone back:
 
-- It reads the exports that are still in the inbox's `done` folder. One that isn't there any more can be uploaded again. It isn't
-    listed as a new import then.
+- It reads the exports that are still in the inbox's `done` folder. One that isn't there any more can be uploaded again. Import
+    says so, and lists no new import then.
 - With Telegram connected, the next pull asks Telegram about the rest.
 - It only notes who sent what. No message is added or changed, and nothing starts or stops counting by it.
 - What no export has, or has with another time or sender, stays yours. The page says how many messages that is.
+- An older group with their messages goes on counting, as nothing tells whether you are in it too. The page names it. If you aren't
+    in it, keep it out on the Chats page.
 
 If you took someone back before that, **Settings, Account** says so once an export shows that more is theirs, and gives it back too.
 

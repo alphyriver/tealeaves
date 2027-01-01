@@ -324,6 +324,10 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
 
     if people:
         own_names.forget_accounts(conn, people, but_asked=True)  # from an export of their account (#550): no foreign key takes them
+        # Messages that still count as yours, and that an export said are theirs, say nothing again (who_sent.py, #550)
+        if conn.execute("SELECT EXISTS (SELECT 1 FROM handles WHERE person_id = ANY(%s) AND yours = 'no')", (people,)).fetchone()[0]:
+            conn.execute("UPDATE messages SET sent_as = NULL WHERE sender_person_id = %s AND sent_as IN (SELECT id FROM handles WHERE person_id = ANY(%s))",
+                         (db.me_person_id(conn), people))
         # Handles, pseudonyms, findings, rollups and annotations cascade from persons.
         conn.execute("DELETE FROM persons WHERE id = ANY(%s)", (people,))
 
