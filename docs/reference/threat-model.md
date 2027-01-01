@@ -14,6 +14,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
 | The ids of the people you forgot | Postgres, as hashes under a key made from `pseudonym.key` | importer, api, worker |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
+| The address of the reminder's notification service (often a password in itself) | Postgres, encrypted with `session.key` | importer, api |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `OIDC_CLIENT_SECRET` in `.env` | api |
 | Sign-in sessions and MCP tokens | Postgres, as SHA-256 hashes only | api, mcp |
 | Secret files: database passwords, keys, the admin password, model API keys | With `docker-compose.yml`, the `keys` volume, and the ones you set also in `.env` or your deploy tool; with `app/docker-compose.yml`, `app/secrets/`. One file each, group 10001, mode 640 | only the services that read each one |
@@ -138,7 +139,7 @@ For the ones made on the first start, a file the app reads at each use takes eff
 | `litellm_master_key`, `model_server_api_key`, `outside_model_api_key`, and a model's own key, such as `llm_reader_api_key` | Restart `litellm`, then the services that read them. |
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
-| `session.key` | The stored Telegram login and the stored single sign-on secret can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret again. |
+| `session.key` | The stored Telegram login, the stored single sign-on secret and the address of the reminder's service can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret and that address again. |
 | `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key ([when it is gone for good](#when-pseudonymkey-is-gone-for-good)). Nor can anyone else be forgotten until the names saved with the old one are retired. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
 | `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server and replace both here. They are read at each use, so no restart is needed; with `app/docker-compose.yml`, restart `api` and `importer`. Then remove the old key there. The pictures' own keys are in the database and don't change. |
