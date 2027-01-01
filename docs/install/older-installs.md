@@ -1,7 +1,7 @@
 # An older install from app/docker-compose.yml
 
-How to update an install that runs from a copy of the repository, go back to an older version, or move it to the newer
-`docker-compose.yml`.
+How to update an install that runs from a copy of the repository, go back to an older version, set its backup key and a model
+server of your own, or move it to the newer `docker-compose.yml`.
 
 Before 0.13.0, a copy of the repository ran from `app/docker-compose.yml`, with its settings in `app/config/config.yaml`
 and its secrets in `app/secrets/`. That file still works. Only an install that runs the released images has
@@ -107,7 +107,8 @@ imported and analysed since is lost.
 
 4. [Restore the backup](../guides/restoring.md#in-place-of-the-live-database) in place of the live database, and go through
     [after a restore](../guides/restoring.md#after-a-restore). Add `--profile ollama` to the last `docker compose up -d` if you use it. A
-    `tealeaves.dump` from before 0.8.0 isn't encrypted, so it skips the `age` line.
+    `tealeaves.dump` from before 0.8.0 isn't encrypted, so skip
+    [Decrypt the backup](../guides/restoring.md#decrypt-the-backup).
 
 ## With this file
 
@@ -173,5 +174,5 @@ alias led to.
 A value saved on the Settings page stays in the database. A line in `.env` for the same key wins over it, and the
 Settings page shows that key as set in the environment.
 
-**Next:** [settings](settings.md) and [keys](keys.md) say how `.env` works. From now on, the install updates by
-[these steps](updating.md).
+**Next:** after the move, [updating](updating.md) has the steps for new versions. [Settings](settings.md) and [keys](keys.md) say how
+`.env` works there.

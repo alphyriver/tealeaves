@@ -5,7 +5,7 @@ commands run from the folder with your compose file. [Local models](local-models
 
 ## Test a model
 
-Settings, under Models, has **Test this model** beside each model. The same test as a command:
+**Settings, Models** has **Test this model** beside each model. The same test as a command:
 
 ```bash
 docker compose exec worker python -m tealeaves test-model            # the reading and the search model
@@ -30,7 +30,8 @@ it is in the list of what was sent on Requests, and counts towards the monthly b
 ## Compare two models
 
 A second reading model (`LLM_READER_ALT`) is only for this: you need one only to see whether another model reads your
-chats better than yours. To compare them:
+chats better than yours. With your own model server, first set `LLM_READER_ALT` in `.env` and run `docker compose up -d`. Then
+compare them:
 
 ```bash
 docker compose exec worker python -m tealeaves model-bakeoff -n 20 --model-a local-reader --model-b local-reader-alt
@@ -67,7 +68,8 @@ docker compose exec worker python -m tealeaves rescore
 ## Two model jobs at once
 
 On llama-server, run the reader with `--parallel 2`. That splits the context between the two slots, so give it twice the
-`--ctx-size` to keep each request's window. For the bundled Ollama, set `OLLAMA_NUM_PARALLEL=2` in `.env`. Then:
+`--ctx-size` to keep each request's window. For the bundled Ollama, set `OLLAMA_NUM_PARALLEL=2` in `.env` and run
+`docker compose up -d`. Then:
 
 ```bash
 docker compose exec worker python -m tealeaves slots-check -n 20

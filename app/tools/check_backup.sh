@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The backup and restore drill (#4, docs/guides/backups.md) on synthetic data, for CI and for trying before relying on
+# The backup and restore drill (#4, docs/developer/development.md) on synthetic data, for CI and for trying before relying on
 # the backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
 # the row counts and the vector index, and that the index of words isn't in it; restores it again on a second, empty server, as on a new machine (#276), and

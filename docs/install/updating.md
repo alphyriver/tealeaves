@@ -1,12 +1,11 @@
 # Updating
 
-How to move an install to the newest version, and how to go back. You can go there straight from the version you have, with
+How to move an install to the newest version, and how to go back. You can update straight from the version you have, with
 [one exception](#from-an-older-version). [What each kind of release may change](../reference/stability.md#what-each-kind-of-release-may-change)
 says what to expect.
 
 These steps are for an install from the released compose file. If you run `app/docker-compose.yml` from a copy of the
-repository, follow [its own steps](older-installs.md#updating-it) instead, whichever version you have. From 0.12.0, read
-[what is different](#from-0120) first.
+repository, follow [its own steps](older-installs.md#updating-it) instead, whichever version you have.
 
 1. **Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/releases)** of every version since yours.
     "Before you upgrade" and "After you upgrade" at the top say when a release changes the compose file, removes data, or needs a step of its own. From 0.12.0 on, a version without them needs none. Older notes can name a step further down.
@@ -17,10 +16,12 @@ repository, follow [its own steps](older-installs.md#updating-it) instead, which
     docker compose exec backup tealeaves-backup.sh once
     ```
 
-    It should end with "backed up to" and the name of the file.
+    The last line should say "backed up to", the name of the file and its size. If it fails on 0.12.0, see
+    [From 0.12.0](#from-0120).
 
 3. **Keep your compose file and get the new one.** You need the old one if you ever [go back](#going-back). `.env` stays as it
-    is, so don't download that again:
+    is, so don't download that again. If your file is called `compose.yaml`, or you changed it, read [From 0.12.0](#from-0120)
+    first:
 
     ```bash
     cp docker-compose.yml docker-compose.old.yml
@@ -59,6 +60,15 @@ builds its own image, `git describe --tags` in the repository does.
 
 ## From 0.12.0
 
+Two things have another name from 0.13.0 on:
+
+- **The compose file.** 0.12.0 called it `compose.yaml`. If yours has that name, the first line of step 3 is
+    `mv compose.yaml compose.old.yaml`, because Docker Compose keeps using a `compose.yaml` that is still there. Nothing else
+    changes: the containers, volumes and `.env` stay the same.
+- **The images.** They come from `ghcr.io/kissahq/tealeaves`, and the new file has that address. In a compose file of your own, or
+    in `TEALEAVES_IMAGE` in an [older install](older-installs.md), change it from `ghcr.io/alphyriver/tealeaves` when you move to
+    0.13.0, and not before.
+
 Two faults in 0.12.0 can stop the backup in step 2. 0.13.0 fixes both, and neither harms your data:
 
 - **It says "another backup is running", and none is.** Run `docker compose restart backup`, then the command again.
@@ -72,15 +82,6 @@ Two faults in 0.12.0 can stop the backup in step 2. 0.13.0 fixes both, and neith
     ```
 
     Copy the newest file to another place, and go on with step 4.
-
-Two things have another name from 0.13.0 on:
-
-- **The compose file.** 0.12.0 called it `compose.yaml`. If yours has that name, the first line of step 3 is
-    `mv compose.yaml compose.old.yaml`, because Docker Compose keeps using a `compose.yaml` that is still there. Nothing else
-    changes: the containers, volumes and `.env` stay the same.
-- **The images.** They come from `ghcr.io/kissahq/tealeaves`, and the new file has that address. In a compose file of your own, or
-    in `TEALEAVES_IMAGE` in an [older install](older-installs.md), change it from `ghcr.io/alphyriver/tealeaves` when you move to
-    0.13.0, and not before.
 
 ## Going back
 

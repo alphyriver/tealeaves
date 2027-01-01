@@ -318,7 +318,7 @@ INTRO = """# Every setting
 <!-- Made from app/tealeaves/settings_list.py by `python -m tealeaves config reference`. Change the list, not this page. -->
 
 What each setting does, what it is without a change, and what a change makes again. [Settings](../install/settings.md)
-says how to set one, and lists the passwords and keys.
+says how to set one, and [Keys and passwords](../install/keys.md) lists the keys.
 
 - **In small letters**, such as `filters.group_size_limit`: a setting of the app. Its line in `.env` is `TEALEAVES__` and the
     name in capitals, with two underscores for each dot: `TEALEAVES__FILTERS__GROUP_SIZE_LIMIT=50`. It can be in `config.yaml`

@@ -57,8 +57,11 @@ sign-in and can read a restored backup.
 
 ## When a value can't be read
 
-Most settings then keep the value that they have without the line, and the log and the Status page name it. Two kinds are
-stricter, so that a typing mistake never lets in or sends out more than you meant.
+When a `TEALEAVES__` line has the wrong kind of value, such as a word where a number belongs, the line is ignored, and the log and the
+Status page name it. A wrong `BACKUP_AT`, `BACKUP_KEEP_DAILY` or `BACKUP_KEEP_WEEKLY` stops the backup service:
+**Settings, Schedules** and `docker compose logs backup` say why.
+
+Two kinds of settings are stricter, so that a typing mistake never lets in or sends out more than you meant.
 
 ### What keeps chats and messages out
 
@@ -81,20 +84,28 @@ the Status page say what to correct.
 
 ### What may leave the server
 
-These are `analysis.outside.enabled`, `analysis.outside.require_preview` and the others like them, and
-`import.platforms.telegram.api_pull`. They take only the values listed for them, and a switch only `true` or `false`, without quotes in
-`config.yaml`.
+These take only the values listed for them in [every setting](../reference/settings.md), and a switch only `true` or `false`, without
+quotes in `config.yaml`. Any other value counts as the careful choice, and the log and the Status page name the line to correct:
 
-- Any other value counts as the careful choice, such as `always` for `require_preview`. So does a setting that is in `config.yaml`
-    twice, or in a map that is there twice.
-- For `analysis.outside.monthly_token_budget`, the careful choice is the default limit, or a lower one that is set, also when it is
-    written as `500000.0`.
+| Setting | The careful choice |
+| --- | --- |
+| `analysis.outside.enabled` | `false` |
+| `analysis.outside.require_preview` | `always` |
+| `analysis.outside.monthly_token_budget` | The default limit, or a lower one that is set, also when it is written as `500000.0` |
+| `analysis.own_model_reads` | `stand_ins` |
+| `import.platforms.telegram.api_pull` | `false` |
+| `anonymiser.presidio`, `anonymiser.llm_sweep_mcp`, `anonymiser.name_model.enabled` | `true` |
+| `anonymiser.dates` | `relative` |
+| `mcp.enabled`, `mcp.server_token` | `false` |
+
+- A setting that is in `config.yaml` twice, or in a map that is there twice, counts as the careful choice too.
 - An empty variable for one of these counts as not there. One with only spaces or quotes in it can't be read, and neither can one that
     is named after a group of them.
 
 ## In config.yaml
 
-An install can also have its settings in `config.yaml`, as an [older one](older-installs.md) does.
+Only an [older install](older-installs.md) has its settings in `config.yaml`. With the released `docker-compose.yml`, nothing reads
+that file.
 
 - Each part of a name goes on a line of its own, indented under the one before. `analysis.session_gap_hours: 4` as one name sets
     nothing, and of a name that is there twice only the last is read. The log names both.

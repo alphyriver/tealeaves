@@ -73,7 +73,7 @@ LLM_EMBED=openai/bge-m3
 The three model lines, with the name the app asks the model gateway for:
 
 - `LLM_READER`: the reading model (`local-reader`).
-- `LLM_READER_ALT`: the second reading model (`local-reader-alt`), for [comparing two](#compare-two-models).
+- `LLM_READER_ALT`: the second reading model (`local-reader-alt`), for [comparing two](tuning-models.md#compare-two-models).
 - `LLM_EMBED`: the search model (`local-embed`), an embedding model.
 
 What they need:
@@ -88,9 +88,7 @@ tealeaves also asks the reader's server which models it has, and each model job 
 the settings that pick the weights and shape the output, a single-model llama-server gives size, parameter count and
 quantisation, and other servers may give only the model id.
 
-> **Keep the server on your own network,** and the model gateway too. Your chats go to it with the real names in them.
-
-When an address is outside your network, the app holds back by itself ([privacy](../reference/privacy.md#how-pseudonymising-works)):
+Keep the server on your own network, and the model gateway too. When an address is outside it, the app holds back by itself ([privacy](../reference/privacy.md#how-pseudonymising-works)):
 
 - **The reader's or the gateway's:** the app treats that model as an outside one. It reads stand-ins only, which can miss a name that
     the app doesn't know, and nothing is sent to an outside model or the reviewing model. The same holds while the app can't tell

@@ -35,10 +35,10 @@ No backup is made until the service has a public key to encrypt to.
     docker compose exec backup tealeaves-backup.sh once
     ```
 
-    It should end with "backed up to" and the name of a file in `backups/daily`, and the Status page should then show a backup
-    that finished just now.
+    The last line should say "backed up to", the name of a file in `backups/daily` and its size. The Status page should then show a
+    backup that finished just now.
 
-4. **Copy it to another place,** and [try to restore it](restoring.md#next-to-the-live-database) once before you need one. A
+4. **Copy it to another place,** and [try to restore it](restoring.md) once before you need one. A
     backup that you have never opened may not open, for example because the key you kept is the wrong one.
 
 > **Without the private key, no backup can be opened,** and nobody can make it again for you.
@@ -49,8 +49,8 @@ backup service can't use those. With such a key every backup fails, and the Stat
 ## Copying a backup off the server
 
 Copy the newest backup somewhere else now and then, as old ones are deleted after a while. The folder belongs to root, and the
-files to the service's user, so your own account gets "Permission denied". Let the service give you the file, with its name in
-place of `NAME`:
+files to the service's user, so your own account gets "Permission denied". Let the service give you the file, with its name, such as
+`tealeaves-2026-12-22-023000.dump.age`, in place of `NAME`:
 
 ```bash
 docker compose exec backup ls -l /backups/daily /backups/weekly
@@ -59,13 +59,14 @@ docker compose cp backup:/backups/daily/NAME .
 
 If the service doesn't run, use `sudo`: `sudo cp backups/daily/NAME . && sudo chown "$USER" NAME`.
 
-To keep the backups somewhere other than `backups/` from the start, such as on a disk that the host's own backups cover, set
-`BACKUP_DIR` in `.env` to that folder. The `keys` service makes it writable for the backup service if it can. With
+To keep the backups on another disk, set `BACKUP_DIR` in `.env` to a folder there and run `docker compose up -d`. Copies that are
+made already stay in the old folder. The `keys` service makes the new one writable for the backup service if it can. With
 `app/docker-compose.yml`, run `sudo chown 999:999 /path/to/backups`.
 
 ## When it runs, and what it keeps
 
-It runs at `BACKUP_AT`, 02:30 by default, in the time zone `TZ`, which is UTC unless `.env` sets it. **Settings > Schedules**
+It runs at `BACKUP_AT`, 02:30 by default, in the time zone `TZ`, which is UTC unless `.env` sets it, for
+example `TZ=America/New_York`. **Settings, Schedules**
 shows when the next one runs, and says so when its time zone isn't the one that the rest of tealeaves uses.
 
 The newest 7 nightly copies are kept in `backups/daily`, and one from each of the last 4 weeks in `backups/weekly`.
@@ -82,8 +83,8 @@ A backup holds the database and nothing else. If you lose the server, you also n
 
 - the backup file itself, and the private key that opens it
 - `pseudonym.key` and `session.key` ([keeping the keys](#keeping-the-keys))
-- your `.env`, with the keys from other services, and on an older install `config/config.yaml`, your own LiteLLM file and the
-    files in `secrets/`
+- your `.env`, and the `secrets` folder if you have one, as they hold the keys from other services
+- on an older install, also `config/config.yaml` and your own LiteLLM file
 - where you use them, the pictures in S3 and the name model
 
 **See what else a recovery needs** on Status opens a checklist of what your install needs, with what the backup has and what it
@@ -118,17 +119,8 @@ enter the client secret again in Settings.
 ## Restoring
 
 Decrypt the backup on the computer that has the private key, and restore it with `pg_restore`.
-[Restoring a backup](restoring.md) has the steps.
-
-### On a new server
-
-Put your keys in before the first start, then restore into the empty database:
-[the steps for a new server](restoring.md#on-a-new-server).
-
-### After a restore
-
-The database is back to the time of the backup, and so is what you decided since, such as a token you revoked or someone you
-forgot. [Do that again](restoring.md#after-a-restore) before you start the rest.
+[Restoring a backup](restoring.md) has the steps: next to the live database, in its place, on a
+[new server](restoring.md#on-a-new-server), and what to do again [after a restore](restoring.md#after-a-restore).
 
 ## How it works
 

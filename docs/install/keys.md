@@ -1,7 +1,8 @@
 # Keys and passwords
 
 Where the passwords, tokens and API keys of an install go, how to change one, and who can read them. Each is a line in `.env`, and
-is needed only for what it names. [Settings](settings.md) are lines there too.
+is needed only for what it names. [Settings](settings.md) are lines there too. With
+[`app/docker-compose.yml`](older-installs.md), a key is always a file in `app/secrets/` instead.
 
 | Line in `.env` | What it is |
 | --- | --- |

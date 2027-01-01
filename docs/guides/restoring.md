@@ -26,7 +26,8 @@ Every command runs from the folder with your compose file, except the one that d
 
 ## Next to the live database
 
-For a drill, or to look something up, restore into a new database. The app goes on as before:
+For a drill, or to look something up, restore into a new database. The app goes on as before. First
+[decrypt the backup](#decrypt-the-backup), so that `tealeaves.dump` is in the folder with your compose file. Then:
 
 ```bash
 docker compose exec -T postgres createdb -U tealeaves tealeaves_restore
@@ -37,7 +38,8 @@ Both should say nothing. Afterwards, `docker compose exec postgres dropdb -U tea
 
 ## In place of the live database
 
-What was imported and analysed since the backup is lost.
+The app then no longer has what was imported and analysed since the backup. First [decrypt the backup](#decrypt-the-backup), so that
+`tealeaves.dump` is in the folder with your compose file.
 
 1. **Stop the app,** and Grafana if it runs, as a database can't be renamed while something is connected to it:
 
@@ -68,6 +70,8 @@ Explore. That setting belongs to the server, not the database, so a backup doesn
 
 ## On a new server
 
+You need the backup, [decrypted](#decrypt-the-backup), and your copies of two keys ([keeping the keys](backups.md#keeping-the-keys)).
+
 1. **If the old server still runs, stop tealeaves there:** Telegram can sign out a login that is used from two places.
 
 2. **Set up the install** as [installing](../install/install.md) describes, up to but not including the first start. Bring over
@@ -76,14 +80,15 @@ Explore. That setting belongs to the server, not the database, so a backup doesn
     and volumes.
 
 3. **Put your keys in, before the first start:** set your copies of `pseudonym.key` and `session.key` as `PSEUDONYM_KEY` and
-    `SESSION_KEY` in `.env` ([keeping the keys](backups.md#keeping-the-keys)). Also set `GRAFANA_DB_PASSWORD` if your Grafana should
+    `SESSION_KEY` in `.env`. Also set `GRAFANA_DB_PASSWORD` if your Grafana should
     keep the password it has, and `MCP_TOKEN` if apps still use the server token. The other keys can be new, as the backup doesn't
     hold the database passwords.
 
     With `app/docker-compose.yml`, copy them into `app/secrets/` as files instead, and run `sudo bash tools/make_secrets.sh`; it keeps
     them.
 
-4. **Start only the database, make the roles, and restore** into the empty `tealeaves` database:
+4. **Copy `tealeaves.dump` into the new folder,** start only the database, make the roles, and restore into the empty `tealeaves`
+    database:
 
     ```bash
     docker compose up -d --wait postgres
@@ -138,4 +143,5 @@ Then start the rest with `docker compose up -d`, and:
 - **If you trained a name model,** Requests says whether the privacy checks still pass. If they don't,
     [train again](name-model.md#training-again).
 
-**Next:** record on Status, under **See what else a recovery needs**, that you tried a restore. It reminds you after six months.
+**Next:** open Status, then **See what else a recovery needs**, and save the day under **Try a restore**. After six months that page
+says that it is time to try again.
