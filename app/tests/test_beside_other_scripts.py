@@ -415,8 +415,8 @@ def test_a_name_that_is_a_word_goes_only_where_the_name_model_finds_it(conn):
 
 
 @needs_db
-def test_a_name_that_is_a_word_is_found_with_what_hangs_on_it(conn):
-    a = _anon(conn, detector=Finds("grace's", "(mark)", "joy,", "Sun", "hope"))
+def test_a_name_that_is_a_word_beside_signs_in_headers_and_in_longer_words(conn):
+    a = _anon(conn, detector=Finds("grace", "mark", "joy", "Sun", "hope"))
     for text, out in {"grace's cat": "[NAME]'s cat", "he (mark) left": "he ([NAME]) left", "joy, come": "[NAME], come", "hopeless": "hopeless",
                       "hope u": "[NAME] u"}.items():
         assert a.clean_text(text, False)[0] == out, text
@@ -424,6 +424,12 @@ def test_a_name_that_is_a_word_is_found_with_what_hangs_on_it(conn):
     clean = a.pseudonymise({"transcript": said}, "mcp:check_next", sweep=False, caps=True, transcripts=frozenset({"transcript"})).payload["transcript"]
     assert clean == "[Day 3 Sun 18:00] [NAME]: hi [NAME]\n[2027-01-03 Sun 18:05] [NAME]: ok"
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'known'").fetchone()[0] == 0
+    key, outs = an.Keyring(Fernet.generate_key().decode()), []
+    for detector in (Finds("grace's"), Finds()):  # with more than the word in it, a find is saved as any other
+        a = _anon(conn, detector=detector)
+        a.keys = key
+        outs.append(a.clean_text("grace's cat, by the grace of god", False)[0])
+    assert outs[0] == outs[1] and "by the grace of god" in outs[0] and "cat" in outs[0] and "grace's" not in outs[0]
     a = _anon(conn, detector=Finds("Hope", "Ben", "Lim"))
     for text, out in {"ask Hope\u200bwell now": "ask [NAME] now", "ask Ben\u200bjamin_2 now": "ask [NAME]_2 now"}.items():
         assert a.clean_text(text, False, caps=True)[0] == out  # the whole word goes by its capital
