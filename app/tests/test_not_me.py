@@ -284,7 +284,7 @@ def test_messages_from_before_that_say_nothing_stay_yours(conn, load):  # noqa: 
     conn.commit()
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
     mine = _one(conn, "SELECT count(*) FROM messages WHERE is_me")
-    assert "No message is known to be from Robin Vale" in page and f"{mine} messages from before 0.14.0, as nothing says which account sent them" in page
+    assert "No message is known to be from Robin Vale" in page and f"{mine} messages from before 0.14.0, as nothing says yet which account sent them" in page
     _back(conn, "user33")
     assert _one(conn, "SELECT count(*) FROM messages WHERE is_me") == mine
 
