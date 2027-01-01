@@ -125,8 +125,8 @@ Decrypt the backup on the computer that has the private key, and restore it with
 ## How it works
 
 The service runs `pg_dump` from the same Postgres image as the server, so the versions match, and encrypts the dump with age to
-your public key as it is written. The index of the words in your messages is left out and made again after a restore. A dump
-you make with `pg_dump` yourself has it, unless you leave it out too.
+your public key as it is written. The index of the words in your messages is left out and made again after a restore.
+Each account's recent searches are left out too. A dump you make with `pg_dump` yourself has both, unless you leave them out.
 
 It runs as the image's `postgres` user (uid 999), not root, and reads only two secrets: `postgres_password` and
 `backup_age_recipient`. It can't read `pseudonym.key` or `session.key`. Two backups never run at once, and a backup stopped

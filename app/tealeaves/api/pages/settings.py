@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, model_switch, model_test, models, own_accounts, photos, readiness, rebuild, schedules
+from ... import config as cfg, db, jobs, model_switch, model_test, models, own_accounts, photos, readiness, rebuild, schedules, search_history
 from ... import telegram_account as tg
 from ...analysis import tiny
 from ...metrics import push
@@ -29,6 +29,7 @@ def _settings(request: Request, section: str, index: bool):
         figures_to = push.address(conn, c)
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
+               "keep_searches": search_history.kept(conn, request.state.account["id"]) if section == "account" else False,
                "signin_now": signin.summary(conn) if section == "account" else "",
                "place": gate.reader_place(c) if section == "sharing" else "",
                "at": _times(conn, c) if section == "schedules" else {},
