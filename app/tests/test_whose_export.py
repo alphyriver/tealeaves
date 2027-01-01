@@ -760,8 +760,8 @@ def test_a_name_with_nobody_here_is_replaced_too(conn, load, cleaned):
 
 def test_forgetting_them_takes_the_names_of_their_account_too(conn, load, cleaned, tmp_path, monkeypatch):
     """You saved them under another name than their account has."""
-    from tealeaves.privacy import forget, names_train
-    monkeypatch.setattr(names_train, "forgotten_key", lambda: b"k")
+    from tealeaves.privacy import forget, forgotten_names
+    monkeypatch.setattr(forgotten_names, "forgotten_key", lambda: b"k")
     load(_full(SAM, _chat(ROBIN, [SAM, ROBIN], name="Bobby Swim")))
     conn.execute("UPDATE persons SET display_name = 'Bobby Swim' WHERE display_name = 'Robin Vale'")
     load(_full(ROBIN, _chat(ARI, [ROBIN, ARI])))
@@ -769,7 +769,7 @@ def test_forgetting_them_takes_the_names_of_their_account_too(conn, load, cleane
     forget.forget(conn, _one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'"))
     conn.commit()
     hashes = {h for h, in conn.execute("SELECT hash FROM forgotten_name_hashes")}
-    assert {names_train.form_hash(b"k", f) for f in ("robin vale", "robin", "vale", "robin_33", "bobby swim")} <= hashes
+    assert {forgotten_names.form_hash(b"k", f) for f in ("robin vale", "robin", "vale", "robin_33", "bobby swim")} <= hashes
     assert _one(conn, "SELECT count(*) FROM imports WHERE file_name ILIKE '%%robin%%'") == 0
 
 

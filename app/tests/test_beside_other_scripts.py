@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 
 from tealeaves import config as cfg
 from tealeaves.privacy import anonymiser as an
-from tealeaves.privacy import names_train
+from tealeaves.privacy import forgotten_names, names_train
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 SG = an.locale(("sg",))
@@ -379,7 +379,7 @@ def test_training_learns_a_name_beside_chinese_characters_and_leaves_a_forgotten
     assert [m.group(0) for m in pat.finditer("和Zorblax吃, @zorblax说, 陈小明mei ling, Zorbel 小华, zorblaxé")] == \
         ["Zorblax", "@zorblax", "陈小明", "mei ling", "Zorbel 小华"]
     key = b"k" * 32
-    gone = names_train.Forgotten(key, {names_train.form_hash(key, f) for f in ("zorblax", "mei ling", "zorbel 小华")})
+    gone = forgotten_names.Forgotten(key, {forgotten_names.form_hash(key, f) for f in ("zorblax", "mei ling", "zorbel 小华")})
     text = "和Zorblax吃, 找mei ling玩, zorbel 小华, zorblaxes"
     assert [text[s:e] for s, e in gone.spans(text)] == ["Zorblax", "mei ling", "zorbel 小华"]
 

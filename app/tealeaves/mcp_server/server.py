@@ -213,9 +213,9 @@ def _still_there(conn, read: Read) -> bool:
 
 
 def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None,
-             transcripts: frozenset[str] = frozenset()) -> dict:
-    """keep: fields of the app's own fixed text that go out unchanged, and transcripts: those with a transcript (both
-    Anonymiser.pseudonymise). text: whether the
+             transcripts: frozenset[str] = frozenset(), asked: frozenset[str] = frozenset()) -> dict:
+    """keep: fields of the app's own fixed text that go out unchanged, transcripts: those with a transcript, and asked: those with the
+    client's own words (all three Anonymiser.pseudonymise). text: whether the
     answer has any words from your conversations, or written from them. It then gets every check that the measurement
     behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words. read: what it
     was made from, which an answer with text must say: your own model can take minutes over it, and by then the gate may
@@ -230,7 +230,7 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
         payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
-            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts)
+            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts, asked=asked)
         except ExtraCheckNotRun as e:  # so that the app and its calls on the Apps page say why (#464)
             raise Refused(str(e)) from None
         finally:
@@ -919,7 +919,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
                                             " The embedding model changed, so conversations are being indexed again: "
                                             "those not done yet can't be found." if c.get("analysis.embeddings", True) else
                                             " The embedding model changed and indexing is off, so conversations that "
-                                            "the earlier model indexed can't be found.")}, keep=frozenset({"notes"}),
+                                            "the earlier model indexed can't be found.")}, keep=frozenset({"notes"}), asked=frozenset({"query"}),
                     read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 

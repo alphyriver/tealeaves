@@ -12,6 +12,9 @@ into it at the start (update), all in one transaction.
 Without that key nobody forgotten can be recognised, and an import would bring them back. So while an id here is under
 another key, or there is none, nothing is imported and nobody can be forgotten (trouble). Where nobody was forgotten,
 nothing asks for the key. When a key is gone for good, you can say so on the server (give_up): nothing waits for its ids then.
+
+The hashes of their names say the same way which key they need (forgotten_names.py, #598). An import doesn't ask for those, but
+a text that leaves does.
 """
 from __future__ import annotations
 
@@ -184,27 +187,36 @@ def some_unknown(conn) -> bool:
     return conn.execute(f"SELECT EXISTS (SELECT 1 FROM ({_KEPT}) kept WHERE split_part(said, ':', 2) <> %s)", (mark(k) if k else "",)).fetchone()[0]
 
 
+def names_wait_for(conn) -> list[str]:
+    """The marks of the keys that the names of people you forgot wait for."""
+    k = key()
+    return [r[0] for r in conn.execute("SELECT DISTINCT key_mark FROM forgotten_name_hashes WHERE NOT key_mark = ANY(%s) ORDER BY 1",
+                                       ([*cfg.get_state(conn, GIVEN_UP, []), *([mark(k)] if k else [])],))]
+
+
 def waits_for(conn) -> tuple[list[str], int]:
-    """The marks of the keys that ids here wait for, and how many people those are about. What an earlier version left without
-    a key isn't among them: the key that is here does for it."""
-    return conn.execute(
+    """The marks of the keys that ids and names here wait for, and how many people the ids are about. What an earlier version left
+    without a key isn't among them: the key that is here does for it."""
+    marks, people = conn.execute(
         f"""SELECT coalesce(array_agg(DISTINCT split_part(said, ':', 2)), '{{}}'), count(DISTINCT person_id) FROM ({_KEPT}) kept
             WHERE NOT said ~ '^{PREFIX}[0-9a-f]{{64}}$' AND NOT split_part(said, ':', 2) = ANY(%s)""",
         ([*cfg.get_state(conn, GIVEN_UP, []), *([mark(k)] if (k := key()) else [])],)).fetchone()
+    return sorted({*marks, *names_wait_for(conn)}), people
 
 
 def give_up(conn, told: tuple[list[str], int]) -> None:
-    """The keys that ids here wait for are gone for good: nobody waits for them any more, so an import can bring those people
-    back. The ids stay, and with the earlier key they are recognised again. told: what you were told (waits_for); raises
+    """The keys that ids and names here wait for are gone for good: nobody waits for them any more, so an import can bring those
+    people back, and their names are treated like a stranger's. The ids and the hashes stay, and with the earlier key they are recognised again. told: what you were told (waits_for); raises
     CantTell when that changed, or when there is no key now."""
     from .. import chats
 
     chats.hold_people(conn, alone=True)
     _look_again()
-    if (t := trouble(conn)) is None:
+    t, now = trouble(conn), waits_for(conn)
+    if t is None and not now[0]:
         return
-    if t.why != OTHER_KEY or waits_for(conn) != told:
-        raise CantTell(t)
+    if t is not None and t.why != OTHER_KEY or key() is None or now != told:
+        raise CantTell(t or Trouble(OTHER_KEY if key() else NO_KEY, 0))
     cfg.set_state(conn, GIVEN_UP, sorted({*cfg.get_state(conn, GIVEN_UP, []), *told[0]}))
 
 
@@ -290,11 +302,19 @@ def update_at_start(conn) -> None:
         _back_again(conn)
         if done := update(conn):
             log.info("the ids of the people you forgot are under a key now: %d rows", done)
+        _mark_names(conn)
         conn.commit()
         _said = None
     except Exception as e:
         conn.rollback()
         _say_why_not(e)
+
+
+def _mark_names(conn) -> None:
+    """Say of the names kept before 0.14.0 that they need the key that is here. Had it been replaced by then, nobody can tell: they
+    are looked for with it all the same, and not found, as before."""
+    if (k := key()) and trouble(conn) is None and _reads_the_names(conn):
+        conn.execute("UPDATE forgotten_name_hashes SET key_mark = %s WHERE key_mark IS NULL", (mark(k),))
 
 
 def note_paused(conn, every_s: int = 60) -> Trouble | None:

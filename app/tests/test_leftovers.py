@@ -277,7 +277,8 @@ def test_the_chat_page_says_both_and_the_message_says_what_is_left_to_do(conn, a
 
 def test_the_chat_page_says_that_messages_about_the_people_it_deletes_stay(conn, ana):
     _pid, chat = ana
-    about = "Other people's messages that mention the people deleted with this chat, and what was made from those messages."
+    about = "Other people's messages that mention the people deleted with this chat, and what was made from those messages. " \
+            "tealeaves no longer knows their names, so it treats them there like a stranger's."
     assert about not in _lists(_client().get(f"/chats/{chat}/delete").text)[1]   # Ana is in a group as well
     conn.execute("DELETE FROM messages WHERE chat_id <> %s", (chat,))
     conn.execute("DELETE FROM chats WHERE id <> %s", (chat,))
@@ -314,7 +315,8 @@ def test_forgetting_says_both_and_opens_again_on_a_wrong_word(conn, ana, tmp_pat
     page = client.get(f"/people/{pid}").text
     removes, stays = _lists(page)
     assert removes[:2] == ["Your chats with them, both sides", "Their messages in group chats"]
-    assert stays == ["Other people's messages that mention them, and what was made from those messages."]
+    assert stays == ["Other people's messages that mention them, and what was made from those messages. Their name is still replaced "
+                     "there when text leaves, except where it is also an everyday word."]
     assert '<details class="folded" id="forget"><summary>Forget Ana</summary>' in page
     _everything(conn, tmp_path)
     wrong = client.post(f"/people/{pid}/forget", data={"confirm": "no"}).text

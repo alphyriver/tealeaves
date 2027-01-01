@@ -325,7 +325,7 @@ def forget(conn, pid: int) -> dict:
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as
     # ordinary words (#255).
-    from .names_train import forget_names
+    from .forgotten_names import forget_names
     display, nicks, gone = conn.execute(
         "SELECT display_name, nicknames, forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
     usernames = [r[0] for r in conn.execute(

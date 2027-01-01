@@ -863,12 +863,19 @@ def _extra_check(conn, c, place: str) -> dict:
     return {"key": "extra_check", "ok": True, "state": "ok"}
 
 
+def _forgotten_names(conn) -> list[dict]:
+    """A check only while it fails: names of people you forgot can't be looked for without the key that they need (#598)."""
+    from . import id_key
+
+    return [{"key": "forgotten_names", "ok": False, "state": "other_key"}] if id_key.names_wait_for(conn) else []
+
+
 def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy checks page shows."""
     place = reader_place(c)
     model_check, serving = _name_model_check(conn, c)
     checks = [_recall_check(conn, c, serving, place), _presidio_check(conn, c), model_check, _extra_check(conn, c, place),
-              {"key": "reader", "ok": place == "lan", "state": place}]
+              {"key": "reader", "ok": place == "lan", "state": place}, *_forgotten_names(conn)]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
 
 
@@ -903,6 +910,7 @@ REASONS = {
     ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't list it or doesn't "
                            "show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
+    ("forgotten_names", "other_key"): "the names of people you forgot can't be looked for with the pseudonym.key that is here",
 }
 
 
