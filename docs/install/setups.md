@@ -5,8 +5,8 @@ where that runs before you start [installing](install.md). You can change it lat
 
 | | You need | You get |
 | --- | --- | --- |
-| [Counts only](#counts-only) | No model and no graphics card | Who you talk to, when, who starts, how fast each of you answers, and how that changes |
-| [Your own model server](#your-own-model-server) | A server with an OpenAI-compatible API, here or on another machine | All of that, and summaries, topics, follow-ups, ratings, search and Ask |
+| [Counts only](#counts-only) | No model and no graphics card | Who you talk to, when, who starts, how fast each of you answers, and how that changes. You can also save follow-ups of your own |
+| [Your own model server](#your-own-model-server) | A server with an OpenAI-compatible API, here or on another machine | All of that, and summaries, topics, suggested follow-ups, ratings, search by meaning and Ask |
 | [The bundled Ollama](#the-bundled-ollama) | An NVIDIA graphics card with 16 GB, or [8 GB](#a-card-with-8-gb) and a smaller model, or a lot of patience | The same, with nothing else to run |
 
 The first start downloads about 5 GB of images, or about 9 GB with the bundled Ollama. Not sure? Start with counts only and add a model when you want
@@ -19,7 +19,8 @@ one: whatever was imported by then is read afterwards.
 **What works:** importing, everything that is counted, the dashboards and backups. The mood of messages comes from a word
 list, which is rougher than a model.
 
-**What doesn't:** summaries, topics, follow-ups, ratings, search and Ask.
+**What doesn't:** summaries, topics, suggested follow-ups, ratings, search by meaning and Ask. You can still
+[save a follow-up](../using/overview-and-follow-ups.md#use-a-follow-up) of your own from a message, and find people and chats by name.
 
 **In `.env`:** nothing more than the [four steps](install.md) say.
 
@@ -28,8 +29,8 @@ list, which is rougher than a model.
 **Downloads:** the images, about 5 GB.
 
 **It is ready when** the Overview opens after you sign in. Status says that no language model is set up and what that leaves
-out. Nothing else waits for one. On the Overview, two steps under "Setting up" need a model and stay open: press **Close this
-list** when you have done the others.
+out. Nothing else waits for one. On the Overview, three steps under "Setting up" are for a model: choosing whom to track, seeing that the
+models answer, and reading a first summary. Press **Close this list** when you have done the others.
 
 ## Your own model server
 
