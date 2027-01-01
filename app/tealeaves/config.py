@@ -1308,34 +1308,41 @@ class Config:
 
 
 def sync_yaml_to_settings(conn) -> None:
-    """Mirror config.yaml into the settings table. Rows the web UI changed are left alone, and so are rows whose
-    value is the same already, so a start with nothing changed writes nothing (#104)."""
+    """Keep config.yaml's list of chats to leave out in the settings table, with what stands there for a forgotten person's chat.
+    Nothing else of the file is copied, as every setting is read from the file itself: what an earlier version copied goes. A
+    start with nothing changed writes nothing (#104)."""
     from .privacy import id_key
     from .privacy.forget import hide_excluded
 
-    flat = flatten(load_yaml())
-    if "filters.exclude" in flat:  # the file can still list the chat of someone forgotten
-        if id_key.some_unknown(conn):  # nothing says which of them is: what is stored stays (#596)
-            del flat["filters.exclude"]
-        else:
-            flat["filters.exclude"] = hide_excluded(conn, flat["filters.exclude"])
-    # Read first and upsert only what differs: an upsert that changes nothing still locks its row, which is a WAL
-    # record of its own.
-    have = dict(conn.execute("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(flat),)).fetchall())
-    for key, value in flat.items():
-        try:
-            new = json.dumps(value)
-            if key in have and have[key] == json.loads(new):
-                continue
-            conn.execute(
-                """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
-                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-                   WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""",
-                (key, new),
-            )
-        except (TypeError, ValueError, psycopg.DataError):  # such as !!binary, .nan or "\0", which JSON or Postgres can't hold
-            raise SettingError(f"{key} in config.yaml has a value that can't be kept. A value is text, a number other "
-                               "than .inf and .nan, true, false, a list or a map.") from None
+    flat, key = flatten(load_yaml()), "filters.exclude"
+    if not _can_be_kept(conn, flat):  # a run keeps the settings that it was made with
+        wrong = next(k for k, v in flat.items() if not _can_be_kept(conn, {k: v}))
+        raise SettingError(f"{wrong} in config.yaml has a value that can't be kept. A value is text, a number other "
+                           "than .inf and .nan, true, false, a list or a map.") from None
+    conn.execute("DELETE FROM settings WHERE source = 'yaml' AND key <> %s", (key,))
+    if key not in flat or id_key.some_unknown(conn):  # nothing says which chat is a forgotten person's: what is stored stays (#596)
+        return
+    if not _is_chat_list(flat[key]):
+        conn.execute("DELETE FROM settings WHERE source = 'yaml' AND key = %s", (key,))
+        return
+    value = json.dumps(hide_excluded(conn, flat[key]))  # the file can still list the chat of someone forgotten
+    # Read first: an upsert that changes nothing still locks its row, which is a WAL record of its own
+    if (have := conn.execute("SELECT value FROM settings WHERE key = %s", (key,)).fetchone()) and have[0] == json.loads(value):
+        return
+    conn.execute(
+        """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+           WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""", (key, value))
+
+
+def _can_be_kept(conn, value: Any) -> bool:
+    """Whether the database can hold a value: not !!binary, .nan or "\\0", which JSON or Postgres can't."""
+    try:
+        with conn.transaction():
+            conn.execute("SELECT %s::jsonb", (json.dumps(value),))
+    except (TypeError, ValueError, psycopg.DataError):
+        return False
+    return True
 
 
 def set_ui_setting(conn, key: str, value: Any) -> None:
