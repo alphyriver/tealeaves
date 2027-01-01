@@ -96,8 +96,9 @@ class Archive:
         return pid
 
     def chat(self, kind, who=None):
-        return self.conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id)
-                                    VALUES ('telegram', %s, %s, 'A chat', %s) RETURNING id""",
+        """As one from before each account had its own."""
+        return self.conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, mixed)
+                                    VALUES ('telegram', %s, %s, 'A chat', %s, true) RETURNING id""",
                                  (str(who or 777), kind, who)).fetchone()[0]
 
     def say(self, chat, who, n, day=0, text=None, media=None):
@@ -830,13 +831,18 @@ def _looks(a):
     whose = chat_accounts.Whose(own_accounts.handle(a.conn, "user999998"), True, True)
     for chat, kind in ((777, "group"), (a.ada, "direct")):
         base = common.ParsedChat(platform_chat_id=str(chat), kind=kind, title="A chat", member_count=None, member_count_source="api")
-        some = dict(a.conn.execute("SELECT platform_message_id, sent_at FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.platform_chat_id = %s "
-                                   "ORDER BY m.id LIMIT 4", (str(chat),)).fetchall())
+        found = [common.ParsedMessage(platform_message_id=i, sent_at=at + timedelta(seconds=37 * (k > 0)), sender_platform_id=None, sender_name=None, body=None)
+                 for k, (i, at) in enumerate(a.conn.execute("SELECT platform_message_id, sent_at FROM messages m JOIN chats ch ON ch.id = m.chat_id "
+                                                            "WHERE ch.platform_chat_id = %s ORDER BY m.id LIMIT 4", (str(chat),)).fetchall())]
         a.conn.commit()
-        for i in list(some)[1:]:
-            some[i] += timedelta(seconds=37)
-        telegram_api._decide(a.conn, base, whose, some, None)
+        telegram_api._decide(a.conn, base, whose, found)
         a.conn.commit()
+
+
+def _own_twice(a):
+    """Your import makes the chats from before yours, and the next one shows that their messages were another account's."""
+    _import(a, _all_chats(a), edits=False, me="user999998", account="user999998")
+    _import(a, _all_chats(a), me="user999998", account="user999998", later=37)
 
 
 STRANGER = "user999999"
@@ -845,6 +851,7 @@ AT_ONCE = {
     "import that shows whose a chat is": lambda a: _import(a, _all_chats(a), me="user999998", account=STRANGER),
     "pull that looks whose chats they are": _looks,
     "import of your own copy": lambda a: _import(a, _all_chats(a), me="user999998", account="user999998", later=37),
+    "imports that take and move out": _own_twice,
     "import that asks": lambda a: _import(a, _all_chats(a)[::-1], ask=f"user{a.ben}"),
     "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),

@@ -476,7 +476,7 @@ def _whose(seeded: dict, answer: str | None) -> None:
         if answer:
             _REPORT["handle"] = conn.execute("UPDATE handles SET yours = %s WHERE person_id = %s RETURNING id",
                                              (answer, seeded["people"]["Mei Ling Tan"])).fetchone()[0]
-            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint, 'someone_elses', 1) WHERE id = %s",
+            conn.execute("UPDATE imports SET report = report || jsonb_build_object('asked', %s::bigint, 'someone_elses', 1, 'beside', 2) WHERE id = %s",
                          (_REPORT["handle"], _REPORT["shown"]))
 
 
@@ -528,7 +528,7 @@ def _not_yours(seeded: dict, on: bool) -> None:
     from tealeaves import db
     mei, darren = seeded["people"]["Mei Ling Tan"], seeded["people"]["Darren Koh"]
     with db.tx() as conn:
-        conn.execute("DELETE FROM chats WHERE platform_chat_id = 'demo-theirs@2'")
+        conn.execute("DELETE FROM chats WHERE platform_chat_id LIKE 'demo-theirs%'")
         if on:
             _REPORT["not_yours"] = conn.execute(
                 """INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, account, skipped_reason)
@@ -537,6 +537,10 @@ def _not_yours(seeded: dict, on: bool) -> None:
             conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
                             SELECT %s, n, CASE WHEN n %% 2 = 0 THEN %s ELSE %s END, now() - make_interval(days => 40 - n), 'Example text'
                             FROM generate_series(1, 9) n""", (_REPORT["not_yours"], darren, mei))
+            _REPORT["before"] = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, mixed)
+                                                SELECT 'telegram', 'demo-theirs', 'direct', display_name, id, true FROM persons WHERE id = %s RETURNING id""", (mei,)).fetchone()[0]
+            conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, sent_at, body)
+                            SELECT %s, n, %s, now() - make_interval(days => 400 - n), 'Example text' FROM generate_series(1, 3) n""", (_REPORT["before"], mei))
 
 
 def _uploaded(on: bool) -> None:
@@ -1032,6 +1036,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-not-yours", "/chats/not-yours", {"not_yours": True}),  # someone else's chat with a contact of yours (#668)
+        ("chat-from-before", "/chats/from-before", {"not_yours": True}),  # what is left of a chat that two accounts were in
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("chat-delete-maybe-outside", f"/chats/{chat}/delete", {"reader": "unknown", "maybe_outside": True}),
         ("chat-delete-maybe-search", f"/chats/{chat}/delete", {"maybe_search": True}),  # the search model alone (#572)
@@ -1265,7 +1270,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     for n, which in enumerate(("first", "second")):
         if f"/waiting/{which}" in path:
             path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
-    path = path.replace("/chats/not-yours", f"/chats/{_REPORT.get('not_yours')}")
+    path = path.replace("/chats/not-yours", f"/chats/{_REPORT.get('not_yours')}").replace("/chats/from-before", f"/chats/{_REPORT.get('before')}")
     return path.replace("/history/shown", f"/history/{_REPORT['shown']}").replace("/whose/shown", f"/whose/{_REPORT.get('handle')}")
 
 

@@ -358,7 +358,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         reason = gone(conn, platform, pc, whose, me_pid)
         if reason is None:
             place = chat_accounts.place(conn, platform, pc.platform_chat_id, pc.kind, pc.shared_numbers, whose, me_pid,
-                                        sent := said(pc.messages, resolver.known), pc.apart)
+                                        sent := said(pc.messages, resolver.known), pc.apart, bare=not pc.messages)
             if place.chat_id is None and place.reason:  # nothing is stored that is neither read nor counted
                 reason = _skip_reason(pc, c, excluded_chat_ids) or (
                     chat_accounts.SECOND if place.reason == chat_accounts.SECOND and pc.shared_numbers is False else None)
@@ -377,6 +377,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             chat_id, reason = upsert_chat(conn, platform, replace(pc, platform_chat_id=place.platform_chat_id), c, excluded_chat_ids,
                                           counterpart, place.reason)
             skipped = None if reason in chat_accounts.APART else reason
+            if not whose.other and not pc.shared_numbers:
+                total.recounted.update(chat_accounts.left_too(conn, chat_id, _skip_reason(pc, c, excluded_chat_ids)))
         if skipped:
             total.skip(pc.platform_chat_id, skipped)
             log.info("skipping a chat (%s): %s", pc.kind, skipped)

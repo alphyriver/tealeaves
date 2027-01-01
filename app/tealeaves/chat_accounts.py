@@ -212,6 +212,16 @@ def _shares_moments(conn, chat_id: int, sent: Sent) -> bool:
         (chat_id, list(numbers))))
 
 
+def left_too(conn, chat_id: int, reason: str | None) -> list[int]:
+    """What is left from before of a chat is left out, and comes back, with it, where the settings say so: as too large a group, or as
+    one to keep out. Returns those whose figures change."""
+    ids = [cid for cid, nobodys in _mixed_ones(conn, chat_id) if nobodys]
+    return [r[0] for r in conn.execute(
+        """UPDATE chats SET skipped_reason = %(r)s::text, excluded = %(r)s::text IS NOT DISTINCT FROM 'excluded' WHERE id = ANY(%(c)s) AND NOT excluded
+             AND (skipped_reason IS NULL OR skipped_reason LIKE 'group\\_size>%%') AND skipped_reason IS DISTINCT FROM %(r)s::text RETURNING id""",
+        {"r": reason, "c": ids}).fetchall()] if ids else []
+
+
 def _only_pulled(conn, chat_id: int) -> bool:
     """Whether all that a chat has came with pulls, which are of the account you signed in with, and not with an export."""
     return conn.execute("""SELECT NOT EXISTS (SELECT 1 FROM messages m LEFT JOIN imports i ON i.id = m.import_id
@@ -293,11 +303,11 @@ def _has_any(conn, chat_id: int) -> bool:
 
 
 def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | None, whose: Whose, me: int | None,
-          sent: Sent, apart: bool = False, whole: bool = False) -> Place:
+          sent: Sent, apart: bool = False, whole: bool = False, bare: bool = False) -> Place:
     """The chat that messages with these numbers and times belong to. chat_id: as Telegram has it. shared_numbers: whether
     this group has one numbering for everyone (None: the export doesn't say). apart: it is none of those whose account
-    isn't known, as a pull looked before (importers/telegram_api.py). whole: the account has every message that the pull looked up. The
-    caller holds the chat (chats.hold).
+    isn't known, as a pull looked before (importers/telegram_api.py). whole: the account has every message that the pull looked up. bare:
+    the import has no messages of it, and only says that it is there, and how large. The caller holds the chat (chats.hold).
 
     It is the chat of this account, where there is one. Else one whose account isn't known, or known by a name alone, where the
     messages that both have are the same. A chat from before becomes yours only if nothing shows that it has another account's
@@ -326,7 +336,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
         from_before = r[2] is None and not r[4]
         agree, zones = compare(conn, r[0], sent)
         if whose.yours and from_before:
-            if r[6]:  # what you kept out before stays out
+            if r[6] or bare:  # what you kept out before stays out
                 return Place(r[0], r[1])
             has_any = _has_any(conn, r[0])
             beside |= has_any and agree is None
