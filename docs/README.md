@@ -40,8 +40,10 @@ and you can note what is still open. With a language model, it also writes summa
 | [Requirements](install/requirements.md) | What the machine needs |
 | [Three ways to set up](install/setups.md) | Counts only, your own model server, or the bundled Ollama: what each needs and does |
 | [Installing with Docker Compose](install/install.md) | Four steps from an empty folder to the sign-in page |
-| [Settings and keys](install/settings.md) | Every line in `.env`, and keeping the install in git |
-| [Local models](install/local-models.md) | The bundled Ollama, your own model server, running without a GPU, comparing models, speed |
+| [Settings](install/settings.md) | Writing a setting in `.env`, keeping the install in git, what a mistyped value does |
+| [Keys and passwords](install/keys.md) | Every key, how to change one, who can read them |
+| [Local models](install/local-models.md) | The bundled Ollama, your own model server, running without a GPU |
+| [Testing and tuning models](install/tuning-models.md) | Checking that a model works, comparing two, speed |
 | [Switching a model](install/switching-models.md) | What another reading or search model changes, how long it takes, going back |
 | [Updating](install/updating.md) | Moving to a new release, and checking where an image came from |
 | [An older install](install/older-installs.md) | Updating or moving one that uses `app/docker-compose.yml` |
@@ -53,7 +55,8 @@ and you can note what is still open. With a language model, it also writes summa
 
 | Page | What it covers |
 |---|---|
-| [Backups](guides/backups.md) | The nightly encrypted backup, restoring, a new server, keeping the keys |
+| [Backups](guides/backups.md) | The nightly encrypted backup, copying one off the server, keeping the keys |
+| [Restoring a backup](guides/restoring.md) | Next to the live database, in its place or on a new server, and what to do again afterwards |
 | [Signing in](guides/signing-in.md) | The built-in admin, single sign-on, getting back in |
 | [Behind a reverse proxy](guides/reverse-proxy.md) | HTTPS with nginx, Caddy or Traefik, for the web app and the MCP server |
 | [Dashboards](guides/dashboards.md) | Grafana and VictoriaMetrics, in the stack or your own |

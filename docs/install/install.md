@@ -47,6 +47,6 @@ data before that, run the [demo](demo.md).
 - [Chart the numbers in Grafana](../guides/dashboards.md)
 - [Keep profile pictures in S3](../reference/privacy.md#profile-pictures)
 - [Keep the install in git](settings.md#keeping-the-install-in-git) and deploy it with a tool
-- [Every setting and key](settings.md)
+- [Change a setting](settings.md), or [a key or password](keys.md)
 
 If a step shows something else, see [troubleshooting](../guides/troubleshooting.md).

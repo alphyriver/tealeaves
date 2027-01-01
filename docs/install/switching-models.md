@@ -1,7 +1,7 @@
 # Switching a model
 
 How to put another reading or search model in place, what that makes again, how long it takes, and how to go back.
-[Compare two models](local-models.md#compare-two-models) first if you aren't sure that the new one reads better.
+[Compare two models](tuning-models.md#compare-two-models) first if you aren't sure that the new one reads better.
 
 ## Put another model in place
 
@@ -9,7 +9,7 @@ How to put another reading or search model in place, what that makes again, how 
     give 1,024 dimensions.
 2. Run `docker compose up -d`. With [`app/docker-compose.yml`](older-installs.md), change the `local-reader` or
     `local-embed` entry in LiteLLM's file instead, and run `docker compose restart litellm`.
-3. Open Settings, Models. It names the new model within a few minutes, and [**Test this model**](local-models.md#test-a-model)
+3. Open Settings, Models. It names the new model within a few minutes, and [**Test this model**](tuning-models.md#test-a-model)
     says whether it works.
 
 While results of the earlier model are left, the Models page and Status name both models and say how many conversations
@@ -77,3 +77,5 @@ Put the old line back in `.env` and run `docker compose up -d`.
     again are left as they are. Those the other model had already written stay, and the Models page offers to make them
     again with the old one. The old text itself is kept only where its run was pinned.
 - **Search model:** the conversations that the other model had indexed are indexed again, and the rest is used as it is.
+
+**Next:** [testing and tuning models](tuning-models.md), to check the new one or make it faster.
