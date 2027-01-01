@@ -65,7 +65,7 @@ connected apps, and that includes what other people wrote to you. Raise it only 
     - a first name or surname that is also an ordinary word, such as Grace, Ben or Tan, where it stands alone
     - a first name of two letters, such as Bo, and after Forget the number of someone who was saved without a name
     - of people you forgot before 0.14.0, also a name typed without its accents, a whole name of ordinary words, such as Will Young,
-      and a name that only their chat had
+        and a name that only their chat had
 - **The first request of each kind** still asks, and shows the text with its names.
 - **Connected apps** still ask with stand-ins such as `Person_017`, and each answer says whose they are.
 - **The reviewing model's label tasks** keep the stand-ins and their checks.
