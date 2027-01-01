@@ -5,6 +5,7 @@
 <div id="chats-said" role="status">{% if said %}<p class="ok">{{ said }}</p>{% endif %}</div>
 <p class="lede">{{ c.kind }}{{ ' chat' if c.kind == 'Direct' }}{% if c.pull == 'left' %}, left out of analysis{% elif c.pull == 'out' %}, kept out{% endif %}.
 {% if c.messages %}{{ "{:,}".format(c.messages) }} message{{ 's' if c.messages != 1 }} stored, {% if first.date() == c.last_stored.date() %}all from {{ first.strftime('%-d %B %Y') }}{% else %}from {{ first.strftime('%-d %B %Y') }} to {{ c.last_stored.strftime('%-d %B %Y') }}{% endif %}{% if sessions %}, in {{ "{:,}".format(sessions) }} conversation{{ 's' if sessions != 1 }}{% endif %}.{% else %}Nothing is stored from it.{% endif %}</p>
+{% if c.left_over %}<p class="prose" id="from-before">{% if c.left_over == 'before' %}{{ 'This message is' if c.messages == 1 else 'These ' ~ "{:,}".format(c.messages) ~ ' messages are' }} from before 0.14.0.{% else %}Nothing says whose {{ 'this message is' if c.messages == 1 else 'these ' ~ "{:,}".format(c.messages) ~ ' messages are' }}.{% endif %} An import with the same {{ 'message can move it' if c.messages == 1 else 'messages can move them' }}.</p>{% endif %}
 {% if c.person %}<p><a href="/people/{{ c.person }}">Read about {{ c.title or 'this person' }}</a></p>{% endif %}
 
 <h2>Pulling</h2>

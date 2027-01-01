@@ -11,10 +11,10 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from tealeaves import chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, people_merge, readiness, search_index as si
+from tealeaves import chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, people_merge, readiness, search_index as si
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.api.pages import chats as chats_pages
-from tealeaves.importers import common
+from tealeaves.importers import common, telegram_api
 from tealeaves.privacy import forget
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -96,8 +96,9 @@ class Archive:
         return pid
 
     def chat(self, kind, who=None):
-        return self.conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id)
-                                    VALUES ('telegram', %s, %s, 'A chat', %s) RETURNING id""",
+        """As one from before each account had its own."""
+        return self.conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, mixed)
+                                    VALUES ('telegram', %s, %s, 'A chat', %s, true) RETURNING id""",
                                  (str(who or 777), kind, who)).fetchone()[0]
 
     def say(self, chat, who, n, day=0, text=None, media=None):
@@ -572,9 +573,10 @@ def test_an_import_with_someones_new_message_and_an_edit_lets_them_be_kept_out(a
     nothing_that_may_not(conn)
 
 
-def _import(a, chat_ids, edits=True, **who):
+def _import(a, chat_ids, edits=True, account=None, later=0, **who):
     """An import of these chats, one after the other, each with a new title. edits: every message was edited since. who: whose
-    it is, or whom it asks about, as write_chats takes them."""
+    it is, or whom it asks about, as write_chats takes them. account: whose chats they are, and later: by how many seconds
+    their messages were sent later, as another account has other messages under the same numbers (#668)."""
     c = cfg.Config.load(a.conn)
     iid = common.start_import(a.conn, "telegram", "desktop_json", None, None)
     a.conn.commit()
@@ -584,7 +586,8 @@ def _import(a, chat_ids, edits=True, **who):
         one = common.ParsedChat(platform_chat_id=str(other or 777), kind="direct" if other else "group", title="Another title",
                                 counterpart_platform_id=f"user{other}" if other else None,
                                 member_count=None if other else 3, member_count_source=None if other else "api")
-        one.messages = [common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=name, sent_at=at,
+        one.account = account
+        one.messages = [common.ParsedMessage(platform_message_id=i, sender_platform_id=who, sender_name=name, sent_at=at + timedelta(seconds=later),
                                              body=f"edited {i}" if edits else body, edited_at=at + timedelta(days=90) if edits else None)
                         for i, who, name, at, body in a.conn.execute(
                             """SELECT m.platform_message_id, 'user' || m.sender_person_id, p.display_name, m.sent_at, m.body FROM messages m
@@ -820,7 +823,35 @@ def test_a_yes_and_keeping_them_out_do_not_wait_for_each_other(archive, conn):
     nothing_that_may_not(conn)
 
 
+def _looks(a):
+    """What a pull does before it fetches a chat, where it finds that the stored one is another account's."""
+    me = db.me_person_id(a.conn)
+    a.conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', 'user999998') ON CONFLICT DO NOTHING", (me,))
+    a.conn.commit()
+    whose = chat_accounts.Whose(own_accounts.handle(a.conn, "user999998"), True, True)
+    for chat, kind in ((777, "group"), (a.ada, "direct")):
+        base = common.ParsedChat(platform_chat_id=str(chat), kind=kind, title="A chat", member_count=None, member_count_source="api")
+        found = [common.ParsedMessage(platform_message_id=i, sent_at=at + timedelta(seconds=37 * (k > 0)), sender_platform_id=None, sender_name=None, body=None)
+                 for k, (i, at) in enumerate(a.conn.execute("SELECT platform_message_id, sent_at FROM messages m JOIN chats ch ON ch.id = m.chat_id "
+                                                            "WHERE ch.platform_chat_id = %s ORDER BY m.id LIMIT 4", (str(chat),)).fetchall())]
+        a.conn.commit()
+        telegram_api._decide(a.conn, base, whose, found)
+        a.conn.commit()
+
+
+def _own_twice(a):
+    """Your import makes the chats from before yours, and the next one shows that their messages were another account's."""
+    _import(a, _all_chats(a), edits=False, me="user999998", account="user999998")
+    _import(a, _all_chats(a), me="user999998", account="user999998", later=37)
+
+
+STRANGER = "user999999"
 AT_ONCE = {
+    "import of someone else's account": lambda a: _import(a, _all_chats(a)[::-1], me="user999998", account=STRANGER, later=37),
+    "import that shows whose a chat is": lambda a: _import(a, _all_chats(a), me="user999998", account=STRANGER),
+    "pull that looks whose chats they are": _looks,
+    "import of your own copy": lambda a: _import(a, _all_chats(a), me="user999998", account="user999998", later=37),
+    "imports that take and move out": _own_twice,
     "import that asks": lambda a: _import(a, _all_chats(a)[::-1], ask=f"user{a.ben}"),
     "import of your other account": lambda a: _import(a, _all_chats(a), me=f"user{a.ben}", how="export"),
     "job": lambda a: si.build(a.conn), "post_import": _post_import, "forget": lambda a: forget.forget(a.conn, a.ada),
@@ -872,7 +903,7 @@ def test_no_two_that_change_the_index_wait_in_a_circle(archive, conn, monkeypatc
         conn.commit()
     nothing_that_may_not(conn)
     conn.commit()
-    for chat in (archive.with_ada, archive.with_ben, archive.group):
+    for (chat,) in conn.execute("SELECT id FROM chats ORDER BY id").fetchall():
         build_sessions(conn, chat, 3)
     as_from_nothing(conn)
 

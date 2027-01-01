@@ -3,6 +3,7 @@ on after it. The worker's own loop runs, with a stand-in model that says in whic
 only. Needs DATABASE_URL (see conftest.py); skipped without it."""
 import os
 import re
+import time
 from collections import Counter
 
 import pytest
@@ -355,6 +356,9 @@ def test_the_counts_survive_a_worker_that_is_killed(conn, model):
     model.during = staticmethod(during)
     with pytest.raises(Killed):
         _run_once(conn, "gpu")
+    until = time.monotonic() + 10
+    while conn.execute(jobs.HELD, (jobs.JOB_LOCK,)).fetchone() and time.monotonic() < until:
+        time.sleep(0.01)   # the database lets go of the lock a moment after the connection closed
     assert jobs.recover_stale(conn, None) == 1
     model.during = staticmethod(lambda n: None)
     _run_once(conn, "gpu")

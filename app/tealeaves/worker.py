@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_index
+from . import chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -29,6 +29,9 @@ def h_post_import(conn, c, job_id, scope):
     out = []
     for chat_id in scope.get("chat_ids", []):
         out.append(sessions.build_sessions(conn, chat_id, gap))
+        conn.commit()
+        chats.hold_people(conn)  # as an import does, before it looks at the chat's row
+        chat_accounts.drop_empty(conn, chat_id)
         conn.commit()
     jobs.enqueue(conn, "classify", {}, priority=20)
     jobs.enqueue(conn, "rollups", {}, priority=30)
