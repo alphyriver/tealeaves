@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% from "_demo.html" import off, why %}{% block title %}A message to remind you{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/you/follow-ups?show=kept">Your follow-ups</a> / <a href="/follow-ups/next">What comes next</a> / A message to remind you</p>{% endblock %}
+{% set BECAME = {'sent': 'It was sent', 'no_answer': "The service didn't answer", 'refused': "The service refused it, or the address isn't right", 'no_key': "The address can't be read with this session.key. Enter it again"} %}
+{% block body %}
+{% set DID = {'saved': 'Saved.', 'removed': 'The address is deleted, and no message is sent.'} %}
+{% if request.query_params.get('did') in DID %}<p class="ok" role="status">{{ DID[request.query_params.get('did')] }}</p>{% endif %}
+{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">It says how many things there are, with a link.</p>
+<form class="eventform" method="post" action="/follow-ups/reminder" data-once>
+<label class="tick span2"><input type="checkbox" name="on" value="1"{% if given.on %} checked{% endif %}> Send me a message</label>
+<fieldset class="field whenline"><legend>On these days</legend><span class="choice days">
+{% for key, name in names.items() %}<label><input type="checkbox" name="day" value="{{ key }}"{% if key in given.days %} checked{% endif %}> {{ name }}</label>
+{% endfor %}</span></fieldset>
+<label class="field">At<input type="time" name="at" value="{{ given.at }}" required></label>
+<label class="field">When something is due that day, at<input type="time" name="due_at" value="{{ given.due_at }}" required></label>
+<p class="key whenline">At most one message a day, at the earlier time.</p>
+<label class="field span2">The address of your notification service{% if r.service %}, to replace the one for {{ r.service }}{% endif %}<input type="password" name="address" value="" maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="service-note" placeholder="{{ 'Kept as it is' if r.service else 'ntfys://... or mailtos://...' }}"></label>
+<p class="key whenline" id="service-note">{% if r.service and not r.readable %}<span class="warn">The saved one can't be read with this session.key. Enter it again.</span> {% endif %}Stored encrypted, and never shown again. <a href="{{ docs('guides/reminder.md#the-address-of-a-service') }}" rel="noreferrer">How to write it</a></p>
+<details class="folded whenline"><summary>Which services can be used</summary><p class="key">{{ services|join(', ') }}.</p></details>
+<label class="field span2">The address you open tealeaves with<input type="url" name="base_url" value="{{ given.base_url }}" maxlength="{{ most }}" required aria-describedby="address-note"></label>
+<p class="key whenline" id="address-note">The link opens only where your device can reach this address.</p>
+<button class="primary"{{ off('reminder', 'reminder-off') }}>Save</button>{{ why('reminder', 'reminder-off') }}
+</form>
+{% if r.service %}<section id="test" aria-labelledby="test-h"><h2 id="test-h">Send a test</h2>
+{% set t = became.test %}{% set waits = t and not t.result %}
+<p class="key live-note" data-key="live-note" data-live-every="{{ 2 if waits else 'off' }}"{% if not waits %} hidden{% endif %}>The test is on its way. This page shows what became of it.</p>
+{% if t and t.result %}<p>{{ BECAME[t.result] }} ({{ t.at }}).{% if t.result == 'sent' %} If it isn't there, look in the service itself.{% endif %}</p>{% endif %}
+{% if became.last %}<p class="key">The last message of a day: {{ BECAME[became.last.result]|lower if became.last.result else 'it is on its way' }} ({{ became.last.at }}).{% if became.last.again %} It is tried again {{ became.last.again }}.{% endif %}</p>{% endif %}
+<form class="inline" method="post" action="/follow-ups/reminder/test" data-once><button{{ off('reminder', 'reminder-off') }}>Send a test to {{ r.service }}</button></form>
+<form method="post" action="/follow-ups/reminder/remove" class="removal" data-confirm="Delete the address of {{ r.service }}? No message is sent any more."><button class="danger"{{ off('reminder', 'reminder-off') }}>Delete the address</button></form>
+</section>{% endif %}
+{% endblock %}

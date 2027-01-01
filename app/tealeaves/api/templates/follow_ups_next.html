@@ -16,5 +16,5 @@
 {% set rest = found.kept - found.shown %}
 {% if rest or suggested %}<p class="key" data-key="rest">{% if rest %}<a href="/you/follow-ups?show=kept">{{ '{:,}'.format(rest) }}{{ ' more' if found.shown }} {{ 'is' if rest == 1 else 'are' }} kept</a>.{% endif %}
 {% if suggested %}<a href="/you/follow-ups">{{ '{:,}'.format(suggested) }} suggestion{{ 's' if suggested != 1 }} to look at</a>.{% endif %}</p>{% endif %}
-<p class="key"><a href="/follow-ups/calendar">Put a reminder in your calendar</a></p>
+<p class="key">To be reminded: <a href="/follow-ups/calendar">in your calendar</a>{% if may_open(request, '/follow-ups/reminder') %} or <a href="/follow-ups/reminder">by a message</a>{% endif %}.</p>
 {% endblock %}
