@@ -121,7 +121,7 @@ def test_a_longer_number_where_the_username_or_the_nickname_is_the_same(conn, no
         conn.execute("UPDATE persons SET nicknames = '{vexorra_2}' WHERE id = %s", (pid,))
     a = nobody()
     if as_well == "yours":
-        a.c.data["me"]["names"] = ["vexorra_2"]
+        a.c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"me": {"names": ["vexorra_2"]}}))
     assert re.fullmatch(r"@?\S+ 0( wrote)?", a.clean_text(text, False)[0])
 
 
