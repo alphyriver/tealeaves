@@ -30,10 +30,11 @@ SELECT 'state.telegram_pulled_as', to_jsonb(h.id), 'state' FROM telegram_account
    AND h.platform_user_id = 'user' || t.user_id WHERE t.id = 1
    AND t.logged_in_at < (SELECT max(started_at) FROM imports WHERE platform = 'telegram' AND source = 'api') ON CONFLICT (key) DO NOTHING;
 
--- The stored chat that Telegram's own list, which is of the account you signed in with, means by an id. NULL when none is.
-CREATE FUNCTION telegram_listed_chat(listed text) RETURNS bigint LANGUAGE sql STABLE AS $$
-    WITH signed_in AS (SELECT h.id FROM telegram_account t JOIN handles h ON h.platform = 'telegram'
-                          AND h.platform_user_id = 'user' || t.user_id WHERE t.id = 1)
+-- The stored chat that Telegram's own list means by an id. It is the list of the account you signed in with, or of a pull's (of_account).
+-- NULL when none is.
+CREATE FUNCTION telegram_listed_chat(listed text, of_account bigint DEFAULT NULL) RETURNS bigint LANGUAGE sql STABLE AS $$
+    WITH signed_in AS (SELECT coalesce(of_account, (SELECT h.id FROM telegram_account t JOIN handles h ON h.platform = 'telegram'
+                          AND h.platform_user_id = 'user' || t.user_id WHERE t.id = 1)) AS id)
     SELECT ch.id FROM chats ch LEFT JOIN signed_in s ON true
      WHERE ch.platform = 'telegram' AND split_part(ch.platform_chat_id, '@', 1) = listed
        AND (ch.account = s.id OR (ch.platform_chat_id = listed AND (ch.account IS NULL OR ch.shared_numbers OR s.id IS NULL)))
