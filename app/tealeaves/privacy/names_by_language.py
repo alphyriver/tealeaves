@@ -22,7 +22,7 @@ from . import names
 LANGUAGES = {"en": "English", "de": "German", "es": "Spanish", "ms": "Malay", "id": "Indonesian", "zh": "Chinese",
              "ja": "Japanese", "mixed": "Mixed"}
 CHATS = Path(__file__).resolve().parents[2] / "tests" / "names_by_language.jsonl"
-GLINER_2 = "fastino/gliner2.5-multi-v1"
+GLINER_2 = "fastino/gliner2-multi-v1"
 
 
 class Gliner2Detector:
