@@ -26,8 +26,8 @@
 {% set t = became.test %}{% set waits = t and not t.result %}
 <p class="key live-note" data-key="live-note" data-live-every="{{ 2 if waits else 'off' }}"{% if not waits %} hidden{% endif %}>The test is on its way. This page shows what became of it.</p>
 {% if t and t.result %}<p>{{ BECAME[t.result] }} ({{ t.at }}).{% if t.result == 'sent' %} If it isn't there, look in the service itself.{% endif %}</p>{% endif %}
-<form class="inline" method="post" action="/follow-ups/reminder/test" data-once><button{{ off('reminder', 'reminder-off') }}>Send a test to {{ r.service }}</button></form>
 {% if became.last %}<p class="key">The last message of a day: {{ BECAME[became.last.result]|lower if became.last.result else 'it is on its way' }} ({{ became.last.at }}).{% if became.last.again %} It is tried again {{ became.last.again }}.{% endif %}</p>{% endif %}
+<form class="inline" method="post" action="/follow-ups/reminder/test" data-once><button{{ off('reminder', 'reminder-off') }}>Send a test to {{ r.service }}</button></form>
 <form method="post" action="/follow-ups/reminder/remove" class="removal" data-confirm="Delete the address of {{ r.service }}? No message is sent any more. This can't be undone."><p class="key">Deleting it removes the address and switches the message off. The days and times stay.</p>
 <button class="danger"{{ off('reminder', 'reminder-off') }}>Delete the address</button></form>
 </section>{% endif %}
