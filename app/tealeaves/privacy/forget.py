@@ -404,7 +404,7 @@ def forget(conn, pid: int) -> dict:
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
     # An import's report lists the ids of people with one name (#404): beside a namesake's, theirs would say who they were.
-    # After the row's update, which waits for an import that is writing one (common.same_name).
+    # An import that is writing one has hold_people until it is stored (common.same_name), so none is missed.
     for iid, same in conn.execute("SELECT id, report->'same_name' FROM imports WHERE report->'same_name' @> %s",
                                   (Jsonb([[pid]]),)).fetchall():
         left = [ids for group in same if len(ids := [i for i in group if i != pid]) > 1]

@@ -74,9 +74,10 @@ def hold_words(conn) -> None:
     """Hold the index of the words in messages (#295, migration 065) until the transaction ends. What takes something out of it
     calls this before it locks any row and before it queues a job, or could wait in a circle with someone who does the same.
 
-    Two hold rows by then. An import that brings edits takes it by a trigger as it ends, or everyone would wait while it
-    stores a long chat. So nobody who has it may wait for a row that an import holds: Forget, a chat's delete, a merge
-    and an account that becomes yours are alone with hold_people, and what is done to a person locks them in a way that an import doesn't mind. A choice for
+    Two hold rows by then. An import that brings edits takes it by a trigger as each chat ends, or everyone would wait while it
+    stores a long one, and takes it as the last of all when a chat of it counts no more. So nobody who has it may wait for a row
+    that an import holds: Forget, a chat's delete, a merge and an account that becomes yours are alone with hold_people, and
+    Keep out, Include and Track wait for a person's row, of which an import only uses the key (FOR KEY SHARE), so it may lock none (#709). A choice for
     chats waits for the rows of all of them first (hold_rows), which only an import and those four change."""
     conn.execute("SELECT search_index_hold()")
 

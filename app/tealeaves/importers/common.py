@@ -140,13 +140,11 @@ class ImportStats:
 
 def same_name(conn, new_people: set) -> list[list[int]]:
     """The people an import added who have the name of someone else, with everyone of that name: two people, or one who
-    came in twice, as an HTML export knows people only by name."""
+    came in twice, as an HTML export knows people only by name. The caller has chats.hold_people, so whoever forgets one of them
+    waits until the report is stored, and then takes them out of it (privacy/forget.py). Nobody's row is held: the import
+    goes on to chats.hold_words, which who keeps them out has by the time they wait for that row (#709)."""
     if not new_people:
         return []
-    # Someone being forgotten right now is waited for, and whoever forgets one of them from here on waits for this import:
-    # it then finds the report and takes them out (privacy/forget.py)
-    conn.execute("""SELECT 1 FROM persons WHERE lower(display_name) IN (SELECT lower(display_name) FROM persons
-                    WHERE id = ANY(%s)) ORDER BY id FOR SHARE""", (list(new_people),))
     return [r[0] for r in conn.execute(
         """SELECT array_agg(p.id ORDER BY p.id) FROM persons p
            WHERE p.forgotten_at IS NULL AND p.id IS DISTINCT FROM %s
