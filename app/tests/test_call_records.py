@@ -224,6 +224,8 @@ def test_what_postgres_notes_about_the_records_is_as_new_as_they_are(conn):
     conn.execute("""INSERT INTO mcp_calls (tool, args, status, detail)
                     SELECT 'people', jsonb_build_object('query', %s || g), 'refused', 'the answer doesn''t match answer_schema: ' || %s || g
                       FROM generate_series(1, 300) g""", (SECRET, SECRET))
+    for column in ("args", "detail"):  # as at the time of 067, whatever a later migration says of them
+        conn.execute(f"ALTER TABLE mcp_calls ALTER {column} SET STATISTICS 100")
     conn.execute("ANALYZE mcp_calls")
     noted = """SELECT count(*) FROM pg_stats WHERE tablename = 'mcp_calls'
                 AND concat(histogram_bounds::text, most_common_vals::text) LIKE '%%' || %s || '%%'"""
