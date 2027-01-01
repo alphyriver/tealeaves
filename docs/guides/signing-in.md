@@ -1,7 +1,7 @@
 # Signing in
 
-Every page needs a session. Only the sign-in page, the static files and the health check are open. You can sign in with
-the built-in admin, with single sign-on, or keep both.
+How to sign in with the built-in admin or with your own sign-in provider, and how to get back in when nobody can. You can keep
+both ways. Every page needs a sign-in: only the sign-in page, the static files and the health check are open.
 
 ## The built-in admin
 
@@ -27,7 +27,7 @@ Any OpenID Connect provider works.
     and the group or user that may sign in. Save, then press Test sign-in.
 3. Sign in through the provider. A new account waits until an admin lets it in: sign in as `admin`, open Settings,
     Account, Sign-in, and choose Make admin, Make user or Turn away. A user reads every page but the admin ones and changes
-    nothing but how many rows their own lists show.
+    nothing but how many rows their own lists show and their own recent searches.
 4. If you like, turn the built-in admin off on the same page. That is allowed only while a single sign-on account is an
     admin, so you can't lock yourself out.
 
@@ -48,7 +48,7 @@ it and can't change it.
 | `OIDC_CLIENT_SECRET` | The client secret, if the provider gives one |
 | `TEALEAVES_OIDC_CLIENT_SECRET_FILE` | A file with the client secret, instead of the line above |
 | `TEALEAVES_OIDC_ADMIN_GROUPS` | Groups whose members are admins, with commas between them |
-| `TEALEAVES_OIDC_USER_GROUPS` | Groups whose members are users, who read and change nothing but how many rows their lists show |
+| `TEALEAVES_OIDC_USER_GROUPS` | Groups whose members are users, who read and change nothing but how many rows their lists show and their recent searches |
 | `TEALEAVES_OIDC_GROUPS_CLAIM` | The claim in the ID token that lists the groups (`groups`) |
 | `TEALEAVES_OIDC_PROVIDER_NAME` | The name on the sign-in button (default: Sign in with SSO) |
 
@@ -85,3 +85,5 @@ The Telegram login has a limit of its own in 15 minutes: three phone numbers, si
 eight codes or two-step passwords. The MCP server lets one address present 20 wrong or missing tokens in 15 minutes.
 
 What else guards the pages is in the [threat model](../reference/threat-model.md#the-web-app-port-8080).
+
+**Next:** [put tealeaves behind a reverse proxy](reverse-proxy.md) to open it from other devices.

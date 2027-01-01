@@ -1,6 +1,6 @@
 # Dashboards
 
-Six Grafana dashboards chart the numbers over time. They are optional: the web app shows everything it needs without
+How to see the numbers over time in Grafana. There are six dashboards, and they are optional: the web app shows everything it needs without
 them. They read two places: VictoriaMetrics, which holds the figures over time, and views in Postgres with counts, dates,
 labels and people's names. Neither holds any text from your chats
 ([what the role can read](../reference/privacy.md#what-can-leave-the-server)).
@@ -69,3 +69,5 @@ The files are in [`app/grafana` on GitHub](https://github.com/kissahq/tealeaves/
     `/run/secrets/tealeaves/grafana_db_password`, or replace the `$__file{...}` line with the password itself.
     - With `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/grafana_db_password` prints it.
     - With `app/docker-compose.yml`: it is `secrets/grafana_db_password`.
+
+**Next:** [the metrics reference](../reference/metrics-reference.md) says what each figure means and how far to trust it.

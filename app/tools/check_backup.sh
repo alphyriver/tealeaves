@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The backup and restore drill (#4, docs/guides/backups.md) on synthetic data, for CI and for trying before relying on
+# The backup and restore drill (#4, docs/developer/development.md) on synthetic data, for CI and for trying before relying on
 # the backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
-# the row counts and the vector index, and that the index of words isn't in it; restores it again on a second, empty server, as on a new machine (#276), and
+# the row counts and the vector index, and that the index of words and the recent searches aren't in it; restores it again on a second, empty server, as on a new machine (#276), and
 # checks the dashboards' access, signing in, the counts and an import there, and that the index of words is made again; checks that old copies are pruned and that
 # a backup by hand works after a nightly one; then checks that a night whose file can't be put in place, whose folder
 # can't be written, without a key, or with a post-quantum key, is recorded as failed and leaves the copies as they were. Needs docker and the app installed (pip install ".[test]"). Run from the app
@@ -73,6 +73,12 @@ with db.connect() as c:
     c.commit()
 PY
 index_words "$DATABASE_URL"
+psql_db tealeaves "WITH a AS (INSERT INTO accounts (provider, subject, username, access, keep_searches) VALUES ('oidc', 'check', 'check', 'user', false) RETURNING id)
+  INSERT INTO recent_searches (account_id, typed) SELECT id, 'kayak' FROM a" >/dev/null
+no_searches() {  # $1: a command that runs SQL, $2: database. What was searched for isn't in the backup, and the account's choice is (#295)
+  [ "$("$1" "$2" "SELECT (SELECT count(*) FROM recent_searches), (SELECT keep_searches FROM accounts WHERE subject = 'check')")" = "0|f" ] \
+    || { echo "the backup holds recent searches, or not the choice to keep none"; exit 1; }
+}
 WORDS=$(words psql_db tealeaves); echo "$WORDS"
 [ "${WORDS%%|*}" -gt 0 ] || { echo "the index of words wasn't made"; exit 1; }
 counts() {  # $1: database
@@ -109,13 +115,14 @@ docker run --rm -v "$WORK:/work" --entrypoint age "$PG_IMAGE" -d -i /work/key.tx
 AFTER=$(counts tealeaves_restore); echo "$AFTER"
 [ "$BEFORE" = "$AFTER" ] || { echo "the restored data differs"; exit 1; }
 [ "$(words psql_db tealeaves_restore)" = "0|0|0|0|0" ] || { echo "the backup holds the index of words"; exit 1; }
+no_searches psql_db tealeaves_restore
 [ -n "$(psql_db tealeaves_restore "SET enable_seqscan = off;
   SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
   || { echo "the vector index gave no answer after the restore"; exit 1; }
 
 echo "== Restore on a new, empty server"
 # A second server from the same image, as on a new machine: its first start makes the roles (postgres/roles.sql),
-# which a one-database dump doesn't carry. Then the steps docs/guides/backups.md gives for a new server.
+# which a one-database dump doesn't carry. Then the steps docs/guides/restoring.md gives for a new server.
 docker run -d --name "$RUN-new" -p "127.0.0.1:$PORT2:5432" \
   -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
   -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" "$PG_IMAGE" >/dev/null
@@ -141,6 +148,7 @@ APPLIED=$(DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -c 'from teale
 [ "$(psql_new tealeaves "SELECT count(*) FROM backups WHERE status = 'running'")" = 0 ] \
   || { echo "the restored database still says that the backup it came from is running"; exit 1; }
 [ "$(words psql_new tealeaves)" = "0|0|0|0|0" ] || { echo "the backup holds the index of words"; exit 1; }
+no_searches psql_new tealeaves
 index_words "$NEW_URL"
 [ "$(words psql_new tealeaves)" = "$WORDS" ] || { echo "the index of words made again after the restore differs"; exit 1; }
 as_grafana() {  # through the published port, where Postgres asks for the password (inside the container it doesn't)

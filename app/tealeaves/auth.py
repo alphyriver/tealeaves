@@ -9,7 +9,8 @@ turned off once an OIDC account is an admin, and turned back on from the server 
 The single sign-on setup can also come from the deploy config (#190): TEALEAVES_OIDC_* environment variables, or
 auth.oidc in config.yaml, with the environment winning. Then Settings shows it read-only, and when admin or user
 groups are given, each sign-in's groups claim decides the account's access (admin, user or turned away) in place
-of an admin letting accounts in one by one. A user reads every page and changes nothing but how many rows its lists show.
+of an admin letting accounts in one by one. A user reads every page and changes nothing but how many rows its lists show and
+its own recent searches.
 
 A session is a random token in an HttpOnly cookie. Only its SHA-256 is stored, so reading the database doesn't
 let anyone sign in. Sessions last auth.session_days (7) without use and are renewed at most once an hour while
@@ -27,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import config as cfg
+from . import config as cfg, search_history
 
 COOKIE = "tl_session"
 BUILTIN = "admin"                 # the built-in admin's username
@@ -140,6 +141,14 @@ def oidc_admins(conn) -> int:
     return conn.execute("SELECT count(*) FROM accounts WHERE provider = 'oidc' AND access = 'admin'").fetchone()[0]
 
 
+def _out(conn, account_ids: list[int]) -> None:
+    """Accounts that can't sign in from now on: their sessions end, and their recent searches go (#295), as they couldn't clear
+    those themselves any more. The accounts are locked first, so that a search under way is waited for and keeps nothing after."""
+    conn.execute("SELECT 1 FROM accounts WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (account_ids,))
+    conn.execute("DELETE FROM auth_sessions WHERE account_id = ANY(%s)", (account_ids,))
+    search_history.clear(conn, *account_ids)
+
+
 def decide(conn, account_id: int, access: str) -> dict:
     """Let an OIDC account in, as an admin or a user, or turn it away. Turning away ends its sessions."""
     if access not in ("admin", "user", "turned_away"):
@@ -156,7 +165,7 @@ def decide(conn, account_id: int, access: str) -> dict:
         raise AuthError(f"{acc['username']} is the only admin. Turn the built-in admin on before changing that.")
     conn.execute("UPDATE accounts SET access = %s, decided_at = now() WHERE id = %s", (access, account_id))
     if access == "turned_away":
-        conn.execute("DELETE FROM auth_sessions WHERE account_id = %s", (account_id,))
+        _out(conn, [account_id])
     return {**acc, "access": access}
 
 
@@ -179,7 +188,7 @@ def oidc_account(conn, subject: str, username: str, access: str | None = None) -
                decided_at = CASE WHEN accounts.access = EXCLUDED.access THEN accounts.decided_at ELSE now() END
            RETURNING id, provider, username, access""", (subject, username, access)).fetchone()
     if access == "turned_away":
-        conn.execute("DELETE FROM auth_sessions WHERE account_id = %s", (row[0],))
+        _out(conn, [row[0]])
     return _account(row)
 
 
@@ -190,7 +199,7 @@ def turn_away_subject(conn, subject: str) -> None:
         """UPDATE accounts SET access = 'turned_away', from_groups = true, decided_at = now()
            WHERE provider = 'oidc' AND subject = %s AND access <> 'turned_away' RETURNING id""", (subject,))]
     if ids:
-        conn.execute("DELETE FROM auth_sessions WHERE account_id = ANY(%s)", (ids,))
+        _out(conn, ids)
 
 
 # ---------------------------------------------------------------- the built-in admin
@@ -219,8 +228,7 @@ def set_builtin(conn, on: bool) -> None:
     _config_row(conn)
     conn.execute("UPDATE auth_config SET builtin_enabled = %s, updated_at = now() WHERE id = 1", (on,))
     if not on:
-        conn.execute("DELETE FROM auth_sessions WHERE account_id IN "
-                     "(SELECT id FROM accounts WHERE provider = 'builtin')")
+        _out(conn, [r[0] for r in conn.execute("SELECT id FROM accounts WHERE provider = 'builtin'")])
 
 
 def _tries(conn, key: str) -> tuple[int, datetime | None]:
@@ -406,7 +414,7 @@ def save_oidc(conn, *, enabled: bool, issuer: str, client_id: str, allow_kind: s
                     allow_value = %s, updated_at = now() WHERE id = 1""",
                  (enabled, issuer, client_id.strip(), allow_kind, allow_value.strip()))
     if not enabled:  # turned off: its sessions end now, as the built-in admin's do when that is turned off (#250)
-        conn.execute("DELETE FROM auth_sessions WHERE account_id IN (SELECT id FROM accounts WHERE provider = 'oidc')")
+        _out(conn, [r[0] for r in conn.execute("SELECT id FROM accounts WHERE provider = 'oidc'")])
     if secret:
         conn.execute("UPDATE auth_config SET client_secret_enc = %s WHERE id = 1",
                      (_fernet().encrypt(secret.strip().encode()).decode(),))

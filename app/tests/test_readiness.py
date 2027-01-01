@@ -2,6 +2,7 @@
 words. Synthetic data only; the tests need DATABASE_URL (see conftest.py) and skip without it."""
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -228,3 +229,18 @@ def test_status_shows_the_same_words_and_the_demo_says_what_it_leaves_out(conn, 
     assert "left out on purpose" in page and page.count(readiness.LEFT_OUT) == 6
     flat = _flat(c.get("/").text)
     assert "Where to start" in flat and "Setting up" not in flat  # Status already says what is left out
+
+
+def test_an_account_that_only_reads_gets_no_links_it_cant_open(conn, monkeypatch):
+    from conftest import SIGNED_IN
+    from tealeaves.api import signin
+
+    def links():
+        status, overview = (_client().get(p).text for p in ("/status", "/"))
+        return [re.findall(r'href="([^"]+)"', part) for part in (
+            status.split('aria-label="What is ready"')[1].split("</table>")[0], overview.split('data-key="setup"')[1].split("</section>")[0])]
+    table, steps = links()
+    assert "/settings/sharing" in table and {"/settings/account", "/import"} <= {*steps}
+    monkeypatch.setattr(signin, "lookup", lambda token: ({**SIGNED_IN, "access": "user"}, False))
+    assert links() == [[h for h in table if "/settings" not in h], [h for h in steps if "/settings" not in h]]
+    assert "/import" in links()[0] and "/import" in links()[1]  # which it can open

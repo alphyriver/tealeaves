@@ -219,8 +219,11 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                            [getattr(me, "username", None), *(getattr(u, "username", None) for u in getattr(me, "usernames", None) or ())])
             conn.commit()
             write_chats(conn, "telegram", "api", [], me_id, iid, c)  # first, so that the account and its chats are yours
+            account = own_accounts.handle(conn, me_id)
+            chat_accounts.pulls_as(conn, account)
+            conn.commit()
             # Deleted chats, and direct chats with someone you forgot, are not fetched at all.
-            deleted, kept_out = chat_accounts.left_out(conn, account := own_accounts.handle(conn, me_id))
+            deleted, kept_out = chat_accounts.left_out(conn, account)
             kept_out |= by_setting
 
             def _wanted(ent) -> bool:
@@ -304,17 +307,22 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                     try:
                         async for m in client.iter_messages(ent, min_id=min_id, reverse=True, limit=None,
                                                             wait_time=1):
-                            page.append(_msg(m))
+                            got = _msg(m)
+                            if len(page) >= 100 and got.sent_at != page[-1].sent_at:
+                                _write_page(conn, base, page, me_id, iid, c, total)
+                                min_id = int(page[-1].platform_message_id)
+                                page = []
+                            page.append(got)
                             if page[-1].sender_platform_id and getattr(m, "sender", None) is not None:
                                 seen.setdefault(page[-1].sender_platform_id, m.sender)
-                            if len(page) >= 100:
+                            if len(page) >= 100 and not _can_cut(conn, base):
                                 _write_page(conn, base, page, me_id, iid, c, total)
                                 min_id = int(page[-1].platform_message_id)
                                 page = []
                         break
                     except FloodWaitError as e:
                         log.warning("FloodWait %ss on a chat (%s); sleeping", e.seconds, kind)
-                        if page:
+                        if page := _in_hand(conn, base, page):
                             _write_page(conn, base, page, me_id, iid, c, total)
                             min_id = int(page[-1].platform_message_id)
                             page = []
@@ -336,7 +344,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     except asyncio.CancelledError:
         log.warning("Telegram pull stopped for a restart; keeping what it fetched")
         conn.rollback()
-        if page and base is not None:
+        if base is not None and (page := _in_hand(conn, base, page)):
             _write_page(conn, base, page, me_id, iid, c, total)
         _progress_end(conn, iid, max(done - 1, 0))
         finish_import(conn, iid, total, "failed", STOPPED)
@@ -348,9 +356,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         _progress_end(conn, iid, max(done - 1, 0))
         if signed_out_error(e):
             from ..telegram_account import mark_signed_out
+            mark_signed_out(conn, type(e).__name__)
             finish_import(conn, iid, total, "failed", SIGNED_OUT)
             queue_post_import(conn, iid, total)
-            mark_signed_out(conn, type(e).__name__)
             conn.commit()
             log.warning("Telegram signed tealeaves out (%s); pulls pause until you log in again", type(e).__name__)
             return {"import_id": iid, "status": "signed_out", "messages_new": total.messages_new}
@@ -390,13 +398,13 @@ async def _place(client, conn, ent, base: ParsedChat, account: int | None) -> ch
             break
         except FloodWaitError as e:
             await _wait_out_flood(conn, e.seconds)
-    place = _decide(conn, base, whose, found, len(found) == len(numbers) > 0)
+    place = _decide(conn, base, whose, found, [str(n) for n in numbers])
     conn.commit()
     return place
 
 
 def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, found: list[ParsedMessage],
-            whole: bool = False) -> chat_accounts.Place:
+            asked: list[str] | None = None) -> chat_accounts.Place:
     """What an import does as it stores a chat (common.write_chats), before there is a message to store."""
     pid, me = base.platform_chat_id, db.me_person_id(conn)
     chat_store.hold_people(conn)
@@ -405,7 +413,7 @@ def _decide(conn, base: ParsedChat, whose: chat_accounts.Whose, found: list[Pars
     chat_store.hold_words(conn)  # what doesn't count any more leaves the index of words
     sent = said(found, dict(conn.execute("SELECT platform_user_id, person_id FROM handles WHERE platform = 'telegram' AND platform_user_id = ANY(%s)",
                                          ([m.sender_platform_id for m in found],)).fetchall()).get)
-    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, me, sent, whole=whole)
+    place = chat_accounts.place(conn, "telegram", pid, base.kind, base.shared_numbers, whose, me, sent, asked=asked)
     if place.chat_id is not None:
         place.since = chat_accounts.pull_from(conn, "telegram", pid, whose, me, sent)
     if place.changed:
@@ -505,6 +513,19 @@ def _cancel_on_sigterm():
         loop.remove_signal_handler(signal.SIGTERM)
         signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
     return restore
+
+
+def _can_cut(conn, base: ParsedChat) -> bool:
+    """Whether a page mustn't end inside an album: beside a small group from before, all of a second has to be seen at once
+    (chat_accounts._copies)."""
+    return base.kind == "group" and chat_accounts.has_left(conn, "telegram", base.platform_chat_id)
+
+
+def _in_hand(conn, base: ParsedChat, page: list[ParsedMessage]) -> list[ParsedMessage]:
+    """What is stored of a page that ends early: without its last second where that can be cut, which is read again."""
+    if not _can_cut(conn, base):
+        return page
+    return [m for m in page if m.sent_at != page[-1].sent_at]
 
 
 def _write_page(conn, base: ParsedChat, page, me_id, iid, c, total: ImportStats) -> None:
