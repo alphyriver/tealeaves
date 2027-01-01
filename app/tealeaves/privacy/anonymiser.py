@@ -1734,7 +1734,7 @@ class Anonymiser:
             (start, stop, "name", "[NAME]", source) for b, end in parts
             if not _PLACEHOLDER.fullmatch(text, b, end) and not refused_find(text[b:end], self.loc)
             and not _inside(b, end, guarded) and not _mid_word(text, b, end, view)
-            for start, stop in _left_over(text, b, end)]   # the "and" of "and May" stays, and says that "May" is a name
+            for start, stop in _left_over(text, b, end) if not _inside(start, stop, guarded)]  # the "and" of "and May" stays, and says that "May" is a name
 
     def _spans(self, text: str, view: ApartView | None = None) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved. view: text's, when its
@@ -1930,10 +1930,11 @@ class Anonymiser:
             """Of what text has become, when its accents were apart."""
             return ApartView(cleaned) if has_loose_accents(text) else None
 
-        def put(text: str, form: str, spans: list[tuple]) -> tuple[str, list[Replacement]]:
+        def put(text: str, form: str, spans: list[tuple], beside=rest) -> tuple[str, list[Replacement]]:
             """form, which is what text has become, with its spans replaced. What was written onto one of them stands alone
-            then, and is read again: a short known name on a number, or a number on a name (#567)."""
-            cleaned, reps = self._apply(form, spans, rest)
+            then, and is read again: a short known name on a number, or a number on a name (#567). beside: rest, or None where
+            the words are only capitalised, as rest has them replaced in lower case too."""
+            cleaned, reps = self._apply(form, spans, beside)
             if any(_ONTO.search(form[max(x[0] - 1, 0):x[0]] + form[x[1]:x[1] + 1]) for x in spans):
                 spans = self._known_spans(cleaned, view(text, cleaned)) + self._fixed_spans(cleaned)
                 cleaned, more = self._apply(cleaned, spans, rest)
@@ -2040,7 +2041,7 @@ class Anonymiser:
                     word = re.split("['’]", cleaned[s:_e])[0]
                     named.append((s, s + len(word), kind, number(word), source))
                 extra = named
-            capped, more = put(text, cleaned, extra) if extra else (cleaned, [])
+            capped, more = put(text, cleaned, extra, None) if extra else (cleaned, [])
             done[text] = (cleaned, capped, reps + more)
         return done
 

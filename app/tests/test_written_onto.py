@@ -89,6 +89,13 @@ def test_a_postal_code_on_a_capitalised_word_goes_too(finds):
     assert finds("model").clean_text("at Quorlen560123 now", True, caps=True)[0] == "at [NAME][POSTCODE] now"
 
 
+def test_a_word_that_only_starts_a_sentence_stays_in_later_texts(finds):
+    a = finds("model")
+    for first, then in (("Good morning all", "a good day, little one"), ("Hi. Little did I know", "a little warm")):
+        a.pseudonymise(first, "local:test", sweep=True, caps=True, numbered=True)
+        assert a.pseudonymise(then, "local:test", sweep=True, caps=True, numbered=True).payload == then
+
+
 @pytest.mark.parametrize("sign", ["\n", "\r\n"])
 def test_sg_at_the_end_of_a_line_is_no_part_of_the_next(finds, sign):
     text = f"[Day 3 Sun 18:00] Person_902: back in SG{sign}200000 steps today"
@@ -117,7 +124,7 @@ def test_a_find_that_is_a_piece_stays(conn, finds, check, text, find):
     ("ask Zorb Person_901 Quellmark", "Zorb Person_901 Quellmark", "ask [NAME] Person_901 [NAME]"),
     ("Person_901 Quellmark Person_902", "Person_901 Quellmark Person_902", "Person_901 [NAME] Person_902"),
     ("去Person_901小明家", "Person_901小明", "去Person_901 [NAME]家"),
-    ("Japan Person_901", "Japan Person_901", "Japan Person_901"), ("with the Quellmark of Person_901", "with the Quellmark of Person_901", "with the [NAME] Person_901"),
+    ("Japan Person_901", "Japan Person_901", "Japan Person_901"), ("Person_901 and Japan", "Person_901 and Japan", "Person_901 and Japan"), ("with the Quellmark of Person_901", "with the Quellmark of Person_901", "with the [NAME] Person_901"),
     ("Person_901 and May", "Person_901 and May", "Person_901 and [NAME]"), ("May and Person_901", "May and Person_901", "[NAME] and Person_901"),
     ("Person_901 and K", "Person_901 and K", "Person_901 and [NAME]"), ("the sim or Person_901", "the sim or Person_901", "the [NAME] or Person_901"),
     ("Person_901 and lim, ok", "Person_901 and lim", "Person_901 and [NAME], ok"), ("Person_901 tan ok", "Person_901 tan", "Person_901 tan ok"),
