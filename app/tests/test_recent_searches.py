@@ -222,15 +222,78 @@ def test_a_search_during_a_forget_leaves_nothing(own, talks, conn):  # noqa: F81
     assert own.list == ["kayak"]
 
 
+def test_forgetting_someone_without_a_chat_of_their_own_clears_every_list(own, reader, talks, conn):  # noqa: F811
+    alone = conn.execute("INSERT INTO persons (display_name) VALUES ('Example Alone') RETURNING id").fetchone()[0]
+    conn.commit()
+    own.search("Example Alone"), reader.search("trombone")
+    assert rows(conn) == 2
+    forget.forget(conn, alone)
+    conn.commit()
+    assert rows(conn) == 0
+
+
+def session(conn, account: int) -> None:
+    conn.execute("INSERT INTO auth_sessions (token_hash, account_id, expires_at) VALUES (uuid_send(gen_random_uuid()), %s, now() + interval '1 day')", (account,))
+
+
+def waits(first, then) -> bool:
+    """Whether the second transaction waits for the first one, which is committed after a moment. Both are done at the end."""
+    done = threading.Event()
+
+    def second():
+        with db.tx() as c:
+            then(c)
+        done.set()
+    with db.connect() as c:
+        first(c)
+        t = threading.Thread(target=second)
+        t.start()
+        waited = not done.wait(0.7)
+        c.commit()
+        t.join()
+    return waited
+
+
+def test_a_search_during_the_switch_leaves_nothing(own, conn):
+    assert waits(lambda c: history.switch(c, own.id, False), lambda c: history.keep(c, own.id, "harpsichord"))
+    assert rows(conn) == 0
+
+
+@pytest.mark.parametrize("provider", ["builtin", "oidc"])
+def test_a_search_while_its_way_to_sign_in_is_turned_off_leaves_nothing(conn, provider):
+    """The account is still an admin then, so that it can come back with its sign-in."""
+    ids = {}
+    for p in ("builtin", "oidc"):
+        ids[p] = conn.execute("""INSERT INTO accounts (provider, subject, username, access) VALUES (%s, 'x', 'x', 'admin')
+                                 ON CONFLICT (provider, subject) DO UPDATE SET access = 'admin' RETURNING id""", (p,)).fetchone()[0]
+    who = ids[provider]
+
+    def off(c):
+        if provider == "builtin":
+            auth.set_builtin(c, False)
+        else:
+            auth.save_oidc(c, enabled=False, issuer="", client_id="", allow_kind="group", allow_value="")
+
+    def keep(c):
+        history.keep(c, who, "harpsichord")
+    for first, then in ((keep, off), (off, keep)):
+        session(conn, who)
+        conn.commit()
+        assert waits(first, then)
+        assert rows(conn) == 0
+
+
 def test_an_account_that_cannot_sign_in_any_more_has_no_list(conn):
     def someone(provider="oidc"):
         conn.execute("INSERT INTO auth_config (id) VALUES (1) ON CONFLICT DO NOTHING")
         who = conn.execute("""INSERT INTO accounts (provider, subject, username, access) VALUES (%s, 'x', 'x', 'admin')
                               ON CONFLICT (provider, subject) DO UPDATE SET access = 'admin' RETURNING id""", (provider,)).fetchone()[0]
+        session(conn, who)
         history.keep(conn, who, "harpsichord")
         assert history.recent(conn, who) == ["harpsichord"]
         return who
     other = conn.execute("INSERT INTO accounts (provider, subject, username, access) VALUES ('oidc', 'y', 'y', 'admin') RETURNING id").fetchone()[0]
+    session(conn, other)
     history.keep(conn, other, "trombone")
     for goes in (lambda who: auth.decide(conn, who, "turned_away"), lambda who: auth.oidc_account(conn, "x", "x", "turned_away"),
                  lambda who: auth.turn_away_subject(conn, "x"), lambda who: conn.execute("DELETE FROM accounts WHERE id = %s", (who,))):
@@ -339,13 +402,26 @@ def test_without_javascript_they_are_ordinary_forms(own):
     assert own.asked()["kept"] is True
 
 
+def test_a_read_only_account_finds_the_switch_on_the_search_page(own, reader, conn):
+    """It can't open Settings, and the box opens nothing while nothing is kept."""
+    form = lambda page: re.search(r'<form id="keep-again"[^>]*>', page)  # noqa: E731
+    assert " hidden" in form(reader.web.get("/search").text)[0]
+    own.change("keep"), reader.change("keep")
+    assert form(own.web.get("/search").text) is None
+    for page in (reader.web.get("/search"), reader.search("kayak")):
+        assert " hidden" not in form(page.text)[0]
+    assert form(reader.web.get("/").text) is None and form(reader.web.get("/search?recent=1").text) is None
+    on = reader.web.post("/search/recent/keep", data={"account": reader.id, "on": "1", "page": "search"}, follow_redirects=False)
+    assert on.headers["location"] == "/search" and reader.asked()["kept"] and not own.asked()["kept"]
+
+
 def test_the_switch_in_settings(own, conn):
     own.search("harpsichord")
     page = own.web.get("/settings/account").text
     box = re.search(r'<input[^>]*form="keep-searches"[^>]*>', page)[0]
     assert " checked" in box and 'role="switch"' in box and "Your last 10, shown under the search box. Off deletes them." in page
     assert page.index('id="keep-searches"') > page.index("savebar")  # not a form within the section's
-    off = own.web.post("/search/recent/keep", data={"account": own.id, "settings": "1"}, follow_redirects=False)
+    off = own.web.post("/search/recent/keep", data={"account": own.id, "page": "settings"}, follow_redirects=False)
     assert off.headers["location"] == "/settings/account#searches" and rows(conn) == 0
     assert " checked" not in re.search(r'<input[^>]*form="keep-searches"[^>]*>', own.web.get("/settings/account").text)[0]
 

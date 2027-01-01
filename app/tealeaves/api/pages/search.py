@@ -61,13 +61,14 @@ def _page(request: Request, covered: search.Covered | None, typed: str | None = 
                 search_history.keep(conn, keep_for, typed)
         if show_recent:
             recent = _recent(conn, request)
+        kept = search_history.kept(conn, request.state.account["id"]) if request.state.account else True
     for found in (lists or {}).values():
         for c in found.conversations:
             c.started_at = c.started_at.astimezone(tz)
             for m in c.messages:
                 m.sent_at = m.sent_at.astimezone(tz)
     page = render(request, "search.html", typed=typed or "", people=people, chosen=chosen if name else None, their_name=name,
-                  covered=covered, lists=lists, problem=problem, recent=recent)
+                  covered=covered, lists=lists, problem=problem, recent=recent, kept=kept)
     page.status_code = status
     page.headers["Cache-Control"] = "no-store"  # also of the empty page, which search.js fills in
     return page
@@ -131,8 +132,11 @@ def clear_recent(request: Request, account: str = Form("")):
     return _changed(request, account, search_history.clear)
 
 
+PAGES = {"settings": "/settings/account#searches", "search": "/search"}  # with the switch, and no list to go back to
+
+
 @router.post("/search/recent/keep")
-def keep_recent(request: Request, on: str = Form(""), account: str = Form(""), settings: str = Form("")):
-    """The switch, under the list and in Settings. Off also deletes the list."""
+def keep_recent(request: Request, on: str = Form(""), account: str = Form(""), page: str = Form("")):
+    """The switch, under the list, in Settings and on the Search page. Off also deletes the list."""
     return _changed(request, account, lambda conn, own: search_history.switch(conn, own, on == "1"),
-                    *(["/settings/account#searches"] if settings else []))
+                    *([PAGES[page]] if page in PAGES else []))

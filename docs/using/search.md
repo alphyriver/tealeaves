@@ -35,12 +35,13 @@ When no conversation has your words, the page says so and shows the closest ones
 
 ## Search for the same again
 
-Press the search box, or the Down key in it, and your last 10 searches open under it. They get fewer as you type. Press one to search
-for it again, or **Remove** to take it off the list. Enter always searches what is in the box, unless you went to a row with the
+Press the search box, or the Down key in it, and your last 10 searches open under it. Press one to search for it again, or
+**Remove** to take it off the list. As you type, only those that fit stay, without **Remove**. Enter always searches what is in the box, unless you went to a row with the
 arrow keys.
 
 The list belongs to your account and is the same on your phone and computer. No other account sees it, the admin's included.
 **Stop keeping my searches**, under the list, deletes it and keeps nothing from then on. The same switch is in **Settings**, **Account**.
+An account that only reads finds it on the Search page. While there is nothing to show, the box opens no list.
 Without JavaScript, **Recent searches** on the Search page opens the list.
 
 ## Find a person or a chat

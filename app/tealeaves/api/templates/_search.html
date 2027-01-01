@@ -17,6 +17,11 @@
 {# The account whose page this is, so that nothing goes to the recent searches of another one that signed in since. #}
 {% macro whose() %}{% if request.state.account %}<input type="hidden" name="account" value="{{ request.state.account.id }}">{% endif %}{% endmacro %}
 
+{# The switch for an account that can't open Settings, while its searches aren't kept. recent.js shows it once they are switched off. #}
+{% macro keep_again(kept) %}
+<form id="keep-again" method="post" action="/search/recent/keep"{{ ' hidden' if kept }}>{{ whose() }}<input type="hidden" name="on" value="1"><input type="hidden" name="page" value="search"><button class="link">Keep my searches</button></form>
+{% endmacro %}
+
 {# The recent searches where no script runs: ordinary forms. #}
 {% macro recently(recent) %}
 <section id="recent" aria-labelledby="h-recent"><h2 id="h-recent">Recent searches</h2>
@@ -24,7 +29,7 @@
 {% elif not recent.kept %}<p class="key">Your searches aren't kept.</p>
 {% elif not recent.searches %}<p class="key">None yet.</p>{% endif %}
 {% if recent.searches %}<ul class="recently">
-{% for typed in recent.searches %}<li><form method="post" action="/search">{{ whose() }}<input type="hidden" name="q" value="{{ typed }}"><button class="link">{{ typed }}</button></form>
+{% for typed in recent.searches %}<li><form method="post" action="/search">{{ whose() }}<input type="hidden" name="q" value="{{ typed }}"><button class="link" dir="auto">{{ typed }}</button></form>
 {% if not recent.demo %}<form method="post" action="/search/recent/remove">{{ whose() }}<input type="hidden" name="q" value="{{ typed }}"><button class="link">Remove<span class="visually-hidden"> {{ typed }}</span></button></form>{% endif %}</li>
 {% endfor %}</ul>{% endif %}
 {% if not recent.demo %}<div class="acts">

@@ -1,12 +1,14 @@
-/* The account's last searches under the search box (#295). They are in no page's source: this asks for them when the box first
-   gets the focus, narrows them here as you type, and lets go of them when the page is left or the session ends.
+/* The account's last searches under the search box (#295). They are in no page's source: this asks for them each time the list
+   opens, as they may have been deleted in another tab or by a Forget, narrows them here while you type, and lets go of them when
+   it shuts. With nothing to show it stays shut.
 
    The box keeps the focus. Around it is a combobox with a grid (ARIA Authoring Practices, "Editable Combobox with Grid Popup"),
    as a row has two things: the search, and Remove. No row is chosen by itself, so Enter searches what was typed. */
 (() => {
   const LIVE = { "X-Tealeaves-Live": "1" };
   let box = null, form, popup, grid, note, said;
-  let list = null, asking = null, edited = false, ended = false;
+  let list = null, ended = false;  // list: as it was when the list opened
+  let asking = null;  // the question under way, for the list to open with
   let at = null;  // the cell that is chosen, as [row, column]
 
   const make = (tag, attributes = {}, text = "") => {
@@ -20,9 +22,9 @@
   function begin() {
     const found = document.getElementById("search-q");
     if (!found || found === box || ended) return;
+    if (box) close();
     box = found;
     form = box.form;
-    edited = false;
     popup = make("div", { class: "recent", hidden: "" });
     note = make("p", { class: "key" });
     grid = make("div", { role: "grid", id: "recent-grid", "aria-label": "Recent searches" });
@@ -31,18 +33,16 @@
     box.after(popup, said);
     for (const [name, value] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-haspopup": "grid",
       "aria-expanded": "false", "aria-controls": "recent-grid" })) box.setAttribute(name, value);
-    box.addEventListener("focus", ask);
-    box.addEventListener("click", () => open());
-    box.addEventListener("input", () => { edited = true; choose(null); open(); });
+    box.addEventListener("click", open);
+    box.addEventListener("input", () => { choose(null); open(); });
     box.addEventListener("keydown", key);
     box.addEventListener("blur", close);
     popup.addEventListener("mousedown", (e) => e.preventDefault());  // the box keeps the focus
     popup.addEventListener("click", (e) => { const cell = e.target.closest("[role=gridcell]"); if (cell) press(cell); });
-    if (document.activeElement === box) ask();
   }
 
-  async function send(address, body) {
-    const answer = await fetch(address, { headers: LIVE, cache: "no-store", ...(body && { method: "POST", body: new URLSearchParams(body) }) });
+  async function send(address, body, signal) {
+    const answer = await fetch(address, { headers: LIVE, cache: "no-store", signal, ...(body && { method: "POST", body: new URLSearchParams(body) }) });
     if (answer.status === 401 || answer.status === 409) {  // the session ended, or another account signed in
       document.dispatchEvent(new CustomEvent("tl:signed-out"));
     }
@@ -52,42 +52,50 @@
   }
   const mine = () => form.dataset.account || "";
 
-  function ask() {
-    if (list || ended) return Promise.resolve();
-    asking ||= send(`/search/recent?account=${mine()}`).then((l) => { if (!ended) list = l; }).catch(() => {}).finally(() => { asking = null; });
-    return asking;
+  const typed = () => folded(box.value);
+  const shown = () => list.searches.filter((s) => folded(s).includes(typed()));
+  // Whether there is something to offer, other than what is in the box already.
+  const offers = () => shown().some((s) => folded(s) !== typed());
+
+  function open() {
+    if (!popup.hidden) return draw();
+    if (ended || (list && typed() && !offers())) return;  // typed on after nothing fitted: that needs no question
+    return asking ? asking.done : ask();
   }
 
-  // What the list shows: those that have what was typed here, or all of them under a box that nothing was typed in.
-  const shown = () => {
-    const typed = edited ? folded(box.value) : "";
-    return list.searches.filter((s) => folded(s).includes(typed));
-  };
-
-  async function open() {
-    await ask();
-    if (!list || ended || document.activeElement !== box) return;
-    draw();
+  function ask() {
+    const own = asking = new AbortController();
+    say("");
+    list = null;
+    own.done = send(`/search/recent?account=${mine()}`, null, own.signal).then((now) => {
+      if (asking !== own) return;  // shut meanwhile
+      list = now;
+      if (document.activeElement === box) draw();
+    }).catch(() => {}).finally(() => { if (asking === own) asking = null; });
+    return own.done;
   }
 
   function draw(what) {
-    const searches = shown(), typed = edited && box.value.trim();
-    if (typed && searches.every((s) => folded(s) === folded(typed))) return close();  // nothing to offer but what is there
-    note.textContent = list.demo || (!list.kept ? "Your searches aren't kept." : list.searches.length ? "" : "No recent searches.");
+    if (!offers()) {
+      hide();
+      if (what) say(`${what} ${list.kept ? "No recent searches." : "Your searches aren't kept."}`);
+      return;
+    }
+    const searches = shown(), all = !typed();  // once something is typed only what fits it, as on a phone this covers the form
+    note.textContent = all ? list.demo : "";
     note.hidden = !note.textContent;
     const rows = searches.map((s) => {
       const row = make("div", { role: "row" }), typedCell = make("div", { role: "gridcell", class: "typed", "data-does": "search" });
-      typedCell.append(make("span", {}, s));
+      typedCell.append(make("span", { dir: "auto" }, s));
       row.append(typedCell);
-      if (!list.demo) row.append(make("div", { role: "gridcell", class: "act", "data-does": "remove", "aria-label": `Remove ${s}` }, "Remove"));
+      if (all && !list.demo) row.append(make("div", { role: "gridcell", class: "act", "data-does": "remove", "aria-label": `Remove ${s}` }, "Remove"));
       row.typed = s;
       return row;
     });
-    if (!list.demo) {
+    if (all && !list.demo) {
       const acts = make("div", { role: "row", class: "acts" });
-      if (list.searches.length) acts.append(make("div", { role: "gridcell", class: "act", "data-does": "clear" }, "Clear all"));
-      acts.append(make("div", { role: "gridcell", class: "act", "data-does": list.kept ? "stop" : "keep" },
-        list.kept ? "Stop keeping my searches" : "Keep my searches"));
+      acts.append(make("div", { role: "gridcell", class: "act", "data-does": "clear" }, "Clear all"),
+        make("div", { role: "gridcell", class: "act", "data-does": "stop" }, "Stop keeping my searches"));
       rows.push(acts);
     }
     grid.replaceChildren(...rows);
@@ -104,13 +112,21 @@
 
   const say = (words) => { said.textContent = words; };
 
-  function close() {
-    if (!popup || popup.hidden) return;
+  function hide() {
+    if (popup.hidden) return;
     popup.hidden = true;
     grid.replaceChildren();
     choose(null);
     box.setAttribute("aria-expanded", "false");
     say("");
+  }
+
+  // Also a list that is still on its way.
+  function close() {
+    if (!popup) return;
+    hide();
+    asking?.abort();
+    asking = list = null;
   }
 
   // Above a phone's keyboard, which covers the page without making it smaller.
@@ -140,6 +156,10 @@
   async function key(e) {
     if (e.isComposing || e.ctrlKey || e.metaKey) return;
     const shut = popup.hidden;
+    if (e.key === "Escape" && (!shut || asking)) {
+      e.preventDefault();  // which would empty the box as well
+      return close();
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (shut) await open();
@@ -150,9 +170,6 @@
       else choose([at[0] + (down ? 1 : -1), at[1]]);
     } else if (shut) {
       return;
-    } else if (e.key === "Escape") {
-      e.preventDefault();  // which would empty the box as well
-      close();
     } else if (at && e.key === "ArrowRight") {
       e.preventDefault();
       choose([at[0], at[1] + 1]);
@@ -168,13 +185,12 @@
   }
 
   function press(cell) {
-    const typed = cell.parentElement.typed;
+    const search = cell.parentElement.typed;
     const does = {
-      search: () => { box.value = typed; form.requestSubmit(); },
-      remove: () => change("remove", { q: typed }, "Removed."),
+      search: () => { box.value = search; form.requestSubmit(); },
+      remove: () => change("remove", { q: search }, "Removed."),
       clear: () => change("clear", {}, "Cleared."),
       stop: () => change("keep", {}, "Stopped."),
-      keep: () => change("keep", { on: "1" }, "Started."),
     };
     does[cell.dataset.does]();
   }
@@ -182,11 +198,13 @@
   async function change(what, body, done) {
     try {
       const now = await send(`/search/recent/${what}`, { ...body, account: mine() });
-      if (ended) return;
+      if (ended || popup.hidden) return;
       list = now;
+      const again = document.getElementById("keep-again");  // for an account that can't open Settings
+      if (again && !list.kept) again.hidden = false;
       const left = shown().length;  // never from a Remove on to what is under the list
-      if (what !== "keep") at = at && left ? [Math.min(at[0], left - 1), at[1]] : null;
-      if (!popup.hidden) draw(done);
+      at = at && left ? [Math.min(at[0], left - 1), at[1]] : null;
+      draw(done);
     } catch {
       if (ended || popup.hidden) return;
       note.textContent = "That wasn't saved. Try again.";
@@ -195,12 +213,8 @@
     }
   }
 
-  function letGo() {
-    close();
-    list = null;
-  }
-  document.addEventListener("tl:signed-out", () => { ended = true; letGo(); });
-  addEventListener("pagehide", letGo);  // the browser can keep the page for Back
+  document.addEventListener("tl:signed-out", () => { ended = true; close(); });
+  addEventListener("pagehide", close);  // the browser can keep the page for Back
   document.addEventListener("tl:searchbox", begin);
   window.visualViewport?.addEventListener("resize", fit);
   begin();

@@ -450,6 +450,9 @@ p.aside { margin: 0.5rem 0 0; }
 .recent [aria-selected=true] { background: var(--paper-deep); outline: 2px solid var(--sencha); outline-offset: -2px; }
 .recently { list-style: none; margin: 0 0 1rem; padding: 0; }
 .recently li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 1rem; border-bottom: 1px solid var(--vein); overflow-wrap: anywhere; }
+.recently button { text-align: start; }
+#keep-again { margin: -1rem 0 1rem; }
+#keep-again button { font-size: 0.95rem; }
 #recent .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 #recent { margin: 0 0 1.5rem; max-width: var(--measure); }
 /* What a search found (#295): conversations, each with the messages that match. */

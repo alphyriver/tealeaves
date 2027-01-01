@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_search.html" import box, recently with context %}{% from "_conversation.html" import read_it %}{% block title %}Search{% endblock %}
+{% extends "base.html" %}{% from "_search.html" import box, recently, keep_again with context %}{% from "_conversation.html" import read_it %}{% block title %}Search{% endblock %}
 {% set read_only = request.state.account and request.state.account.access == 'user' %}
 {% macro n(number, one, more) %}{{ '{:,}'.format(number) }} {{ one if number == 1 else more }}{% endmacro %}
 {% macro result(c) %}{% set day = c.started_at.strftime('%-d %b %Y') %}<li>
@@ -26,6 +26,7 @@
 {% if not covered or covered.messages or covered.coming or covered.chats_out %}
 {{ box('Words you remember', typed, people, chosen) }}
 {% if recent %}{{ recently(recent) }}{% else %}<noscript><p><a href="/search?recent=1#recent">Recent searches</a></p></noscript>{% endif %}
+{% if read_only and not recent and not is_demo() %}{{ keep_again(kept) }}{% endif %}
 {% if covered %}<p class="key covered">{% if covered.ready < covered.messages %}Only {{ '{:,}'.format(covered.ready) }} of {{ n(covered.messages, 'message is', 'messages are') }} ready so far.{% if not is_demo() %} <a href="/status">See Status</a>.{% endif %}
 {%- elif lists %}Searched all {{ n(covered.messages, 'message', 'messages') }}.
 {%- else %}{{ n(covered.messages, 'message', 'messages') }} can be searched.{% endif %}

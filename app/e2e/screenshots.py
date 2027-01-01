@@ -1021,9 +1021,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("search-recent-dark", "/search", {"recent": RECENT, "box": "", "dark": True}),
         ("search-recent-narrowed", "/search", {"recent": RECENT, "box": "den"}),
         ("search-recent-narrowed-dark", "/search", {"recent": RECENT, "box": "den", "dark": True}),
-        ("search-recent-none", "/search", {"box": ""}),
-        ("search-recent-none-dark", "/search", {"box": "", "dark": True}),
-        ("search-recent-off", "/search", {"recent": None, "box": ""}),
+        ("search-recent-off", "/search", {"recent": None, "session": "user", "deploy": True}),  # where Settings can't be opened
+        ("search-recent-off-dark", "/search", {"recent": None, "session": "user", "deploy": True, "dark": True}),
         ("search-recent-list", "/search?recent=1", {"recent": RECENT}),  # where no script runs
         ("overview-recent", "/", {"recent": RECENT, "box": "", "part": (".searchbox", 560)}),
         ("search-read-only", "/search", {**_searched("noodles on the floor"), "session": "user", "deploy": True}),

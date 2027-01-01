@@ -157,7 +157,7 @@
 <div class="savebar"><span class="unsaved" role="status" tabindex="-1"></span>
 <button type="button" class="discard" hidden>Discard</button> <button class="primary">Save<span class="on-wide"> changes</span></button></div>
 </form>{% endif %}
-{% if sec.id == 'account' %}<form id="keep-searches" method="post" action="/search/recent/keep"><input type="hidden" name="account" value="{{ request.state.account.id }}"><input type="hidden" name="settings" value="1"></form>{% endif %}
+{% if sec.id == 'account' %}<form id="keep-searches" method="post" action="/search/recent/keep"><input type="hidden" name="account" value="{{ request.state.account.id }}"><input type="hidden" name="page" value="settings"></form>{% endif %}
 </section>
 </div>
 </div>

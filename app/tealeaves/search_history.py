@@ -37,11 +37,14 @@ def may_keep(conn) -> bool:
 
 def keep(conn, account_id: int, typed: str) -> None:
     """Put a search at the top of the account's list, in a transaction where may_keep() said yes. Nothing for an account that
-    switched this off or was turned away meanwhile."""
+    switched this off or can't sign in any more, whose sessions ended (auth._out)."""
     typed = _plain(typed)
     # Locked, so that two searches at once make no eleventh, and none is stored after the switch or the turning away deleted them
     if not typed or not conn.execute("""SELECT 1 FROM accounts WHERE id = %s AND keep_searches AND access IN ('admin', 'user')
                                         FOR NO KEY UPDATE""", (account_id,)).fetchone():
+        return
+    # Asked by itself: the statement that waited for the lock sees other tables as they were before
+    if not conn.execute("SELECT 1 FROM auth_sessions WHERE account_id = %s LIMIT 1", (account_id,)).fetchone():
         return
     remove(conn, account_id, typed)
     conn.execute("INSERT INTO recent_searches (account_id, typed) VALUES (%s, %s)", (account_id, typed))

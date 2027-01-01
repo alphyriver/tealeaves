@@ -143,7 +143,8 @@ def oidc_admins(conn) -> int:
 
 def _out(conn, account_ids: list[int]) -> None:
     """Accounts that can't sign in from now on: their sessions end, and their recent searches go (#295), as they couldn't clear
-    those themselves any more."""
+    those themselves any more. The accounts are locked first, so that a search under way is waited for and keeps nothing after."""
+    conn.execute("SELECT 1 FROM accounts WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (account_ids,))
     conn.execute("DELETE FROM auth_sessions WHERE account_id = ANY(%s)", (account_ids,))
     search_history.clear(conn, *account_ids)
 
