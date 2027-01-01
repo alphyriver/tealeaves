@@ -8,7 +8,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import check_jobs, config as cfg, db
+from ... import app_index, check_jobs, config as cfg, db
 from ...mcp_server import tokens
 from .shared import _paged, render
 
@@ -97,7 +97,7 @@ def _call_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
         else:
             result = f"Failed: {detail or 'an error on this server'}"
         out.append({"when": f"{day}, {local:%H:%M}", "token": name if token_id else tokens.SERVER_TOKEN,
-                    "asked": tokens.args_text(tool, args), "result": result, "status": status})
+                    "asked": tokens.args_text(tool, tokens.kept_args(conn, args, stored=True)), "result": result, "status": status})
     return out
 
 
@@ -187,6 +187,7 @@ async def apps_new_token(request: Request):
             return _apps(request, error=f'A token called "{name}" already exists. Pick another name, or '
                                                 f'rotate that one.', form=keep)
         tid, value = tokens.create(conn, name, scope, int(days) if days else None)
+        app_index.queue(conn, cfg.Config.load(conn))
     return _apps(request, created={"id": tid, "name": name, "value": value, "rotated": False})
 
 

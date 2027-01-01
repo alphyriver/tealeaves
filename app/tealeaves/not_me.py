@@ -168,7 +168,7 @@ def _look(conn, handles: list[tuple[int, str]], me: int) -> dict:
     (the chats of their account), "mine" (your chats with someone else that their export was taken into, and large groups that you
     wrote in too, which count as of their account), and "sessions", the conversations that a model read with them as you."""
     p = {"me": me, "h": [h for h, _ in handles], "ids": [chat_id for _, uid in handles for chat_id in _direct_ids(uid)]}
-    wrote = dict(conn.execute(f"SELECT m.chat_id, count(*) FROM messages m WHERE {_THEIRS} GROUP BY 1", p).fetchall())
+    wrote = dict(conn.execute(f"SELECT m.chat_id, count(*) FROM messages m WHERE {_THEIRS} GROUP BY 1 ORDER BY 1", p).fetchall())
     not_theirs = "EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND m.sender_person_id = %(me)s AND NOT coalesce(m.sent_as = ANY(%(h)s), false))"
     mine, large = {}, set()
     for i, m, shared in conn.execute(  # a large group is one chat for every account in it, and has the first that it was seen with

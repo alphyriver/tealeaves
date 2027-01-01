@@ -348,7 +348,7 @@ def test_the_import_page_takes_the_same_file_again_for_it(conn, load, done, wrap
     assert "duplicate=" in post()
     _older(conn)
     assert "read_again=1" in (to := post())
-    assert "which account sent your older messages" in _text(to.partition("#")[0])
+    assert "for who sent your older messages" in _text(to.partition("#")[0])
     monkeypatch.setattr(svc.time, "sleep", lambda s: None)
     (done.folder.parent / "failed").mkdir()
     assert [r["status"] for r in svc.scan_inbox(cfg.Config.load(conn))] == ["read again"]
@@ -380,6 +380,48 @@ def test_a_reading_that_was_stopped(conn, load, done, monkeypatch, hard):  # noq
     svc.read_again(cfg.Config.load(conn))
     assert bool(who_sent.state(conn).get("failed")) is hard and not who_sent.waits(conn)
     assert (who_sent.unknown(conn) == 0) is not hard
+
+
+def test_a_restart_in_the_middle_of_a_file_starts_it_anew(conn, load, done, monkeypatch):  # noqa: F811
+    """One large file takes longer than Docker waits, so it stops between two chats, with what it has read."""
+    both = _full(SAM, _chat(KAI, [SAM, KAI]), _chat(ROBIN, [SAM, ROBIN]))
+    load(both)
+    _older(conn)
+    here = who_sent.unknown(conn)
+    (done.folder / "1.json").write_text(json.dumps(both))
+    _web().post("/settings/account/who-sent", follow_redirects=False)
+    read = who_sent.Reading.read
+
+    def then_stop(self, chat):
+        read(self, chat)
+        m.setattr(svc, "_stopping", True)
+    with monkeypatch.context() as m:
+        m.setattr(who_sent.Reading, "read", then_stop)
+        with pytest.raises(SystemExit):
+            svc.read_again(cfg.Config.load(conn))
+    conn.rollback()
+    assert 0 < who_sent.unknown(conn) < here and who_sent.waits(conn)
+    svc.read_again(cfg.Config.load(conn))
+    assert who_sent.unknown(conn) == 0 and who_sent.state(conn)["done"] and not who_sent.state(conn).get("failed")
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_a_chat_noted_as_another_accounts_isnt_looked_at(conn, load, large):  # noqa: F811
+    """Two accounts number their messages on their own, so one number at the same second is two messages. A large group has one
+    number for everyone."""
+    load(YOURS)
+    theirs = conn.execute("""INSERT INTO handles (person_id, platform, platform_user_id)
+                             SELECT id, 'telegram', 'user77' FROM persons ORDER BY id LIMIT 1 RETURNING id""").fetchone()[0]
+    conn.execute("UPDATE messages SET sent_as = NULL")
+    conn.execute("UPDATE chats SET account = %s, shared_numbers = %s", (theirs, large))
+    conn.commit()
+    before = who_sent.unknown(conn)
+    from tealeaves.importers import telegram_desktop as td
+    chats, _ = td.parse_export(YOURS, cfg.tz(cfg.Config.load(conn)), None)
+    td._say_whose(chats, td.account_id(YOURS), None)
+    assert all(c.account == "user11" for c in chats)
+    found = who_sent.read(conn, chats)
+    assert (found == before > 0) is large and (found == 0) is not large
 
 
 def test_the_same_file_uploaded_again_is_read_for_it_and_not_listed(conn, load):  # noqa: F811

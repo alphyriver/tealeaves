@@ -64,7 +64,7 @@ once, so it stays when the text it was made for isn't sent in the end.
 A known name is found with a digit right beside it too: "zoe3" and "3zoe" (#534). When "zoe3" is itself a name the app knows, such
 as someone's username, it is that one. A name of up to three letters counts there only with a capital, so that "min" doesn't match
 in "10min", and a single letter never does. A Presidio, name-model or sweep find of more than three letters with a digit right
-beside it is replaced and saved like any other (#567). Of a contact called "Tan 2", the "tan" in "tan 20" becomes `[NAME]` in lower
+beside it is replaced and saved like any other (#567). Of a contact called "Tan 2" or "Tan-2", the "tan" in "tan 20" becomes `[NAME]` in lower
 case too, unless it is an everyday word such as "will". What was written right onto something that is replaced is read once more by
 itself, for known names and the patterns.
 
@@ -144,6 +144,35 @@ meanwhile; if not, it is refused.
 The MCP tools go through the same gate. While it is shut, label tasks wait and nothing of them is sent; `summaries`, `topics`,
 `life_events` and `search` refuse; and `person_profile`, `self_profile` and `open_loops` still answer with scores, counts and dates
 but leave out quotes, summaries, topic names and the words of follow-ups, with a `withheld` note that says why (#234).
+
+## What a connected app types
+
+The record of a call, on the Apps page, keeps the stand-ins, small numbers and fixed words that an app sent. Of any other text,
+such as a search or an answer to a check, it keeps only the length. Why an answer to a check was refused is kept without the
+words of that answer. The model that an app gives with an answer is kept with it, and only when every part of it is known from
+the names of models. The log of the MCP server has no text from an app either. The update to 0.14.0 takes such text out of the
+records of earlier calls. Backups made before it still have it.
+
+What an app searches for goes to your embedding model as it was typed. tealeaves doesn't store or log it, and no check reads it.
+
+## What a connected app's search compares with
+
+An app's search has vectors of its own, made from each summary as an app may read it: with stand-ins, after every check that
+text for an app gets. The matches, their order, their closeness and their number come from that text. Your own search and Ask
+use other vectors.
+
+- They are made in the background while an app may search: after you give a token "Summaries and search", and after the update
+    to 0.14.0 if one has it already. Your own model reads each summary for them, so this can take hours with many conversations.
+    Your questions and every other job go first. Until they are there, the search says that conversations are still being
+    prepared.
+- When the app learns a name, or a name changes, each summary that it is in is left out of an app's search until its vector is
+    made again. That is settled before a search is read.
+- A summary that the checks couldn't read has no such vector, and an app can't find it.
+- Like the others, they are only made by an embedding model on your network, and they go with their summary. The text with
+    stand-ins is kept beside each. When you forget someone, the ones with their stand-in go at once.
+
+What an app can still learn is what the summaries say, and a name that every check missed is part of that. If only the last
+check of an answer finds such a name, that one answer takes longer.
 
 ## The gate before free text goes out
 
