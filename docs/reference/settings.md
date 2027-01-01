@@ -133,7 +133,7 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `mcp.enabled` | `true` | Whether the server for connected apps runs. |  |
 | `mcp.calls_keep_days` | `180` | How many days the record of each app's calls is kept. 0 keeps it all. |  |
 | `mcp.rate_limit_per_minute` | `60` | The most calls a minute for each token. |  |
-| `anonymiser.regions` | `[]` | Countries whose own patterns run too, such as [sg]. The [privacy page](privacy.md) lists them. The privacy checks have to be measured again before anything is sent. |  |
+| `anonymiser.regions` | `[]` | Countries whose own patterns run too, such as [sg]. [How names are replaced](how-names-are-replaced.md#patterns-for-a-country) lists them. The privacy checks have to be measured again before anything is sent. |  |
 | `anonymiser.gate.min_recall` | `0.95` | The share of names that the checks must have caught when they were last measured, before anything is sent. |  |
 | `anonymiser.gate.min_mentions` | `100` | The fewest names a measurement must have read. |  |
 | `anonymiser.gate.max_age_days` | `30` | How many days a measurement counts. |  |

@@ -165,7 +165,7 @@ are only read, never sent or marked as read.
 
 Each pull fetches messages newer than the last one stored and looks at the last 7 days again for edits. It also fetches the
 profile pictures of the people you track, and your own. They stay on your server;
-[privacy](../reference/privacy.md#profile-pictures) says where they are kept and how to turn them off.
+[privacy](../reference/what-is-kept.md#profile-pictures) says where they are kept and how to turn them off.
 
 The login is stored encrypted with `session.key`, and shows in Telegram under Settings, Devices. Disconnect Telegram on the
 Import page ends it there too. `python -m tealeaves telegram-login` in the api container does the same as the page.
@@ -194,5 +194,5 @@ more once you have seen what their pages show. The selection stays while you pag
 
 At the end of a person's page, **Forget** deletes your chats with them (both sides), their messages in group chats, and
 everything made from those, and keeps them out of later imports. It can't be undone. Backups made before still hold them.
-[Privacy](../reference/privacy.md#forgetting-someone) lists what goes and the little that stays. To remove one chat, use
+[Privacy](../reference/forgetting.md#forgetting-someone) lists what goes and the little that stays. To remove one chat, use
 Delete on the chat's own page.

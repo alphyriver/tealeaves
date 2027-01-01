@@ -35,7 +35,7 @@ To use another model from Ollama's library, set `LLM_READER`, for example `LLM_R
 
 Ollama's cloud models, which run on its own servers, are off in the bundled one. To use one, set `OLLAMA_NO_CLOUD=0` in
 `.env`, run `docker compose up -d`, and sign in with `docker compose exec ollama ollama signin`. The app counts a cloud
-model as [outside your network](../reference/privacy.md#how-pseudonymising-works).
+model as [outside your network](../reference/own-model-outside.md).
 
 ## The graphics card
 
@@ -88,7 +88,7 @@ tealeaves also asks the reader's server which models it has, and each model job 
 the settings that pick the weights and shape the output, a single-model llama-server gives size, parameter count and
 quantisation, and other servers may give only the model id.
 
-Keep the server on your own network, and the model gateway too. When an address is outside it, the app holds back by itself ([privacy](../reference/privacy.md#how-pseudonymising-works)):
+Keep the server on your own network, and the model gateway too. When an address is outside it, the app holds back by itself ([privacy](../reference/own-model-outside.md)):
 
 - **The reader's or the gateway's:** the app treats that model as an outside one. It reads stand-ins only, which can miss a name that
     the app doesn't know, and nothing is sent to an outside model or the reviewing model. The same holds while the app can't tell
