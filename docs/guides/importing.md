@@ -114,6 +114,8 @@ the exports again**, on the same page or under **Settings, Account**, before you
 - What no export has, or has with another time or sender, stays yours. The page says how many messages that is.
 - An older group with their messages goes on counting, as nothing tells whether you are in it too. The page names it. If you aren't
     in it, keep it out on the Chats page.
+- So does a chat with a contact in which some messages say nothing of who sent them, or in which you wrote nothing. The page says so.
+    If it isn't yours, delete it on the Chats page.
 
 If you took someone back before that, **Settings, Account** says so once an export shows that more is theirs, and gives it back too.
 

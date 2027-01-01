@@ -10,7 +10,7 @@ import pytest
 from test_cov_api_import import FakeTelegram, secrets, telegram  # noqa: F401  (fixtures)
 from test_not_me import HTML, THEIRS, YOURS, _back, _emptied, _join
 from test_not_me import _here as _stored
-from test_whose_export import ARI, KAI, ROBIN, SAM, _answer, _chat, _full, _handle, _one, _page, _text, _web, load  # noqa: F401
+from test_whose_export import ARI, KAI, OLD_SAM, ROBIN, SAM, _answer, _chat, _full, _handle, _one, _page, _text, _web, load  # noqa: F401
 
 from tealeaves import config as cfg
 from tealeaves import db, importer_service as svc, not_me, who_sent
@@ -127,6 +127,45 @@ def test_someone_taken_back_before_the_exports_were_read_gives_the_rest_back_too
     assert _one(conn, "SELECT count(*) FROM persons") == people
     assert _here(conn) == never
     assert not_me.left_over(conn) == {} and _web().get(f"/settings/account/not-me/{handle}", follow_redirects=False).status_code == 303
+
+
+@pytest.mark.parametrize("newer", [True, False], ids=["a newer export", "one more chat was known"])
+def test_someone_can_be_taken_back_again(conn, load, done, newer):  # noqa: F811
+    """The first time left some, as the exports had told only a part."""
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    _older(conn)
+    handle = _handle(conn, "user33")[0]
+    if not newer:
+        conn.execute("UPDATE messages SET sent_as = %s WHERE is_me AND chat_id = (SELECT min(chat_id) FROM messages WHERE sender_person_id <> %s)",
+                     (handle, db.me_person_id(conn)))
+        conn.commit()
+    _back(conn, "user33")
+    if newer:
+        load(_full(ROBIN, _chat(ARI, [ROBIN, ARI, ROBIN, ARI])))
+    else:
+        done(THEIRS, YOURS)
+    shown = not_me.preview(conn, cfg.Config.load(conn), handle)["shown"]
+    conn.commit()
+    assert _web().post(f"/settings/account/not-me/{handle}", data={"shown": shown}, follow_redirects=False).status_code == 303
+    assert _one(conn, "SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.title LIKE 'Ari%%' AND ch.skipped_reason IS NULL") == 0
+    assert not_me.left_over(conn) == {}
+
+
+def test_the_page_says_which_older_chats_go_on_counting(conn, load, done):  # noqa: F811
+    """A message that the newest export doesn't have any more, and a chat that they only read."""
+    load(YOURS)
+    load(_full(ROBIN, _chat(ARI, [ROBIN, ARI, ROBIN]), _chat(OLD_SAM, [OLD_SAM] * 2)))
+    _join(conn, "user33")
+    _older(conn)
+    newest = _chat(ARI, [ROBIN, ARI, ROBIN, ROBIN])
+    del newest["messages"][0]
+    done(_full(ROBIN, newest, _chat(OLD_SAM, [OLD_SAM] * 2)))
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    _back(conn, "user33")
+    assert "The chat with Ari Stone goes on counting, as nothing says which account sent some of the messages" in page
+    assert "1 older chat in which only the other side wrote goes on counting" in page
 
 
 def test_a_second_account_of_yours_loses_nothing_while_the_question_is_open(conn, load, done):  # noqa: F811

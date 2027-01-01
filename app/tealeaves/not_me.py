@@ -290,7 +290,7 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
               SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND m.sender_person_id = %(me)s AND NOT coalesce(m.sent_as = ANY(%(h)s), false))
             ORDER BY title, id""", {"w": list(at["wrote"]), "me": me, "h": [h for h, _ in handles]})]
     # And chats of two that go on counting, as messages in them are from nobody knows which account
-    unsure = [titles[i][0] for i in at["mine"] if i in titles and titles[i][1] in ("direct", "bot") and not conn.execute(
+    unsure = [titles[i][0] for i in counting if i not in at["with"] and titles[i][1] in ("direct", "bot") and not conn.execute(
         "SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = %s AND sender_person_id = %s AND sent_as IS NOT NULL AND NOT sent_as = ANY(%s))",
         (i, me, [h for h, _ in handles])).fetchone()[0]]
     silent = conn.execute("""SELECT count(*) FROM chats ch WHERE kind = 'direct' AND mixed AND account IS NULL AND skipped_reason IS NULL AND counterpart_person_id <> %s
