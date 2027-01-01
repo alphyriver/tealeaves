@@ -353,7 +353,7 @@ def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, mon
     real = Anonymiser.pseudonymise
     monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None, keep=frozenset(),
                         every_check=False, **more: (
-        CleanPayload(payload, [], purpose, every_check=True, _minted=True) if purpose == "mcp:check_next"
+        CleanPayload(payload, [], purpose, every_check=True, left_on=frozenset({"presidio", "name_model", "extra_check"}), _minted=True) if purpose == "mcp:check_next"
         else real(self, payload, purpose, sweep, keep, every_check, **more)))
     out = _as(caller, server.check_next)
     assert out["tasks"] == [] and out["notes"][0].startswith("A task was left out: a name was still in it")

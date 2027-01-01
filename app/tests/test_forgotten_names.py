@@ -380,6 +380,36 @@ def test_with_another_key_nothing_leaves_until_the_earlier_one_is_back(conn, key
 
 
 @needs_db
+@pytest.mark.parametrize("groups", [0, 2])
+def test_training_waits_for_the_key_too(conn, keys, tmp_path, groups):  # noqa: F811
+    from tealeaves.privacy import names_train
+
+    def start():
+        with pytest.raises(SystemExit) as e:  # there are no messages to learn from, so it stops there at the latest
+            names_train.run(conn, cfg.Config(cfg.DEFAULTS), names_train.Settings(groups=groups), str(tmp_path / "v1"))
+        conn.rollback()
+        return "leaves out the names of people you forgot" in str(e.value)
+
+    first = keys()
+    _forget(conn, "Zorbina Vexley")
+    _person(conn, "Wren Tolliver")
+    conn.commit()
+    assert not start()
+    keys()
+    assert start()
+    id_key.give_up(conn, id_key.waits_for(conn))  # gone for good
+    conn.commit()
+    assert not start()
+    keys(first)
+    assert not start()
+    conn.execute("UPDATE forgotten_name_hashes SET key_mark = NULL")  # kept by 0.13.0
+    conn.commit()
+    assert not start()
+    keys.folder.joinpath("pseudonym.key").unlink()
+    assert start() == bool(groups)  # without groups the key itself is asked for before
+
+
+@needs_db
 def test_names_alone_can_wait_and_be_given_up(conn, keys):  # noqa: F811
     conn.execute("INSERT INTO forgotten_name_hashes (hash, key_mark) VALUES ('x', 'abcdefabcdef')")
     assert id_key.trouble(conn) is None and id_key.waits_for(conn) == (["abcdefabcdef"], 0)
