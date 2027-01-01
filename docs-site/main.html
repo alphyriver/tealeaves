@@ -11,7 +11,10 @@
 {% block announce %}
 {%- set latest = config.extra.website | d(config.site_url) -%}
 {%- if config.extra.kind == "release" -%}
-  These pages describe tealeaves {{ config.extra.release }}. <a href="{{ latest }}">Go to the latest release's pages</a>
+  These pages describe tealeaves {{ config.extra.release }}.
+  {% if "releases/latest/download" in page.content | d("") %}The commands here download the newest release: for this one, write
+  <code>download/v{{ config.extra.release }}</code> in place of <code>latest/download</code>.{% endif %}
+  <a href="{{ latest }}">Go to the latest release's pages</a>
 {%- elif config.extra.kind != "latest" -%}
   These pages describe what isn't released yet. <a href="{{ latest }}">Go to the latest release's pages</a>
 {%- endif -%}

@@ -24,6 +24,11 @@ from pathlib import Path
 from e2e import opened
 from e2e.screenshots import WIDTHS
 
+# What someone new looks for, and where the first result should lead (#603).
+FINDS = {"reverse proxy": ("guides/reverse-proxy/",), "no GPU": ("install/local-models/", "install/setups/", "install/requirements/", "help/"),
+         "install": ("install/install/", "install/requirements/", "install/setups/"),
+         "backup": ("guides/backups/",), "restore": ("guides/backups/",), "search messages": ("using/search/", "help/")}
+
 SHOTS = {"home": "", "install": "install/install/", "settings": "install/settings/", "privacy": "reference/privacy/"}
 
 
@@ -68,6 +73,8 @@ def version_menu(page, kind: str, phone: bool, picture: str) -> list[str]:
     said = banner.inner_text() if banner.count() else ""
     if (line not in said) if line else said:
         bad.append("the line above the page is wrong")
+    if ("in place of latest/download" in said) != (kind == "release"):  # the start page has the download commands
+        bad.append("the line above the page doesn't say which release the commands download")
     if bool(page.locator('meta[name="robots"][content="noindex"]').count()) != (kind != "latest"):
         bad.append("search engines are told the wrong thing")
     menu = page.locator(".md-nav__source .versions" if phone else ".to-github-first .versions")
@@ -150,13 +157,18 @@ def main(argv=None) -> int:
                     if len(set(stops)) < 4 or stops != sorted(stops):
                         problems.append(f"the header ({where}) isn't in the order that Tab follows: {stops}")
                 page.keyboard.press("/")
-                page.keyboard.type("reverse proxy")
-                try:
-                    # the first of the results: the home page behind them has the same link
-                    page.get_by_role("listbox", name="Search results").locator(
-                        'a[aria-posinset="1"][href*="guides/reverse-proxy"]').wait_for(timeout=10_000)
-                except Exception as e:  # any reason: the page then says what it shows instead
-                    problems.append(f"the search ({where}) doesn't find the reverse proxy guide: {type(e).__name__}")
+                # the first of the results: the home page behind them has the same links
+                first = page.get_by_role("listbox", name="Search results").locator('a[aria-posinset="1"]')
+                for words, wanted in reversed(FINDS.items() if width_name == "desktop" else [*FINDS.items()][:1]):
+                    page.keyboard.press("ControlOrMeta+a")
+                    page.keyboard.type(words)
+                    page.wait_for_timeout(500)  # the results of the words before go once these have some
+                    try:
+                        leads = (first.get_attribute("href", timeout=10_000) or "").removeprefix(home).lstrip("/")
+                    except Exception as e:  # any reason
+                        leads = type(e).__name__
+                    if not leads.startswith(wanted):
+                        problems.append(f"the search ({where}) for {words!r} gives {leads!r} first")
                 page.screenshot(path=str(out / f"docs-search{'-dark' if scheme == 'dark' else ''}-{width_name}.png"))
                 for kind, address in homes.items():
                     at[0] = f"the start page of {kind}"

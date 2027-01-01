@@ -12,9 +12,9 @@ filter and sort. Names on other pages lead to the same place.
 
 ## Choose who to track
 
-Press **Track** on the person's page, or select several people on People. 10 to 20 people is a good start.
+Press **Track** on the person's page, or select several people on People. Start with one or two, and add more later.
 
-By default, a language model writes summaries, follow-ups and ratings only for the people you track. **Who gets summaries**, under
+By default, a language model writes summaries, suggested follow-ups and ratings only for the people you track. **Who gets summaries**, under
 Settings, Analysis, can include everyone, which takes much longer. The mood of messages is scored for everyone, tracked or not, and
 so are emotions if you turned them on.
 
@@ -52,7 +52,7 @@ once. **Undo** doesn't bring the picture back; a later Telegram pull can.
 
 ## What it needs
 
-Counts and charts need only an [import](../guides/importing.md). Summaries, topics, follow-ups and most of How the models read
+Counts and charts need only an [import](../guides/importing.md). Summaries, topics, suggested follow-ups and most of How the models read
 them need a [language model](../install/setups.md), and that you track the person or have everyone summarised. Ratings also need
 about 2,000 words from them in your one-to-one chat in the last 180 days. Both numbers are under Settings, Analysis.
 
