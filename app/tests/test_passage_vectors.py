@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from test_cov_llm_jobs import _cfg, _ctx, needs_db
 from test_models_on_your_network import AWAY, HOME, wire  # noqa: F401
-from test_search_index import START, TAKES_OUT, Archive, _gone, complete
+from test_search_index import TAKES_OUT, Archive, _gone, complete
 
 from tealeaves import chats, config as cfg, db, embedding, jobs, models, passage_vectors as pv, people_actions, readiness, search_index as si, worker
 from tealeaves import llm as llm_mod

@@ -69,7 +69,8 @@ index isn't searched, as the two can't be compared. Your messages are indexed ag
 - **Summaries** take about 13 seconds each with a 14B model on a recent graphics card, so 1,000 take about 4 hours and
     10,000 about a day and a half. On a processor each can take minutes. The Models page goes by your own recent
     summaries. If model jobs have set hours, they run only in those.
-- **The search index** is much quicker, as the model writes nothing.
+- **The search index** is much quicker, as the model writes nothing. For your messages, see
+    [indexing by meaning](requirements.md#indexing-by-meaning).
 
 ## Go back
 
