@@ -31,7 +31,7 @@ JOB = "with the worker's next job"
 RATINGS = "the next time someone's ratings are made, after new messages"
 
 RESCORE = "Messages that are already scored keep their score until `python -m tealeaves rescore`."
-MEASURE = "The privacy checks have to be measured again before anything is sent."
+MEASURE = "The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision."
 MEASURE_READER = "If the reading model is there: " + MEASURE[0].lower() + MEASURE[1:]
 SENDS = "That can send those conversations, and counts towards the monthly budget."
 
@@ -169,6 +169,10 @@ SETTINGS = [
     S("analysis.outside.enabled", "privacy", "Whether any job may use the outside model. With No, every job runs on your own",
       when=JOB, again="If summaries are set to the outside model, each chat's older ones are written again after its next "
       "import. With Yes, t" + SENDS[1:], unless="a job is set to the outside model"),
+    S("analysis.outside.privacy_level", "privacy", "What has to hold before text goes to the outside model. careful: every "
+      "[privacy check](how-names-are-replaced.md#when-text-has-to-wait) passes. own_decision: the checks that are on have to work, "
+      "but how many names they caught on your chats no longer decides", "Privacy level of the outside model", when=NOW),
+    S("mcp.privacy_level", "privacy", "The same for connected apps", "Privacy level of connected apps", when=NOW),
     S("analysis.outside.require_preview", "privacy", "Asking before a send: per_job_type approves a kind of request for 30 "
       "days, always asks about each one, never sends without asking", when=NOW),
     S("analysis.outside.monthly_token_budget", "privacy", "The most tokens sent to the outside model in a month. Requests over "
@@ -187,7 +191,7 @@ SETTINGS = [
     S("anonymiser.presidio", "privacy", "A second look for names, places and numbers in anything sent out (Presidio)",
       when=NOW, again=MEASURE),
     S("anonymiser.llm_sweep", "privacy", "Your own model reads each request to the outside model again and replaces what was "
-      "missed. While it is off, nothing is sent", when=NOW),
+      "missed. While it is off, nothing is sent on the privacy level careful", when=NOW),
     S("anonymiser.llm_sweep_mcp", "privacy", "The same for answers to connected apps, which then take longer", when=NOW),
     S("anonymiser.dates", "privacy", "Dates in anything sent out: relative (3 days ago) or exact", when=NOW),
     S("analysis.routes.check_labels", "privacy", "The reviewing model labels 50 conversations: mcp, or none for off", when=IMPORT),
@@ -201,8 +205,8 @@ SETTINGS = [
     S("mcp.calls_keep_days", "privacy", "How many days the record of each app's calls is kept. 0 keeps it all",
       "Record of calls, days"),
     S("mcp.rate_limit_per_minute", "privacy", "The most calls a minute for each token", "Calls a minute"),
-    S("anonymiser.regions", "privacy", "Countries whose own patterns run too, such as [sg]. The "
-      "[privacy page](privacy.md) lists them", "Country patterns", again=MEASURE),
+    S("anonymiser.regions", "privacy", "Countries whose own patterns run too, such as [sg]. "
+      "[How names are replaced](how-names-are-replaced.md#patterns-for-a-country) lists them", "Country patterns", again=MEASURE),
     S("anonymiser.gate.min_recall", "privacy", "The share of names that the checks must have caught when they were last "
       "measured, before anything is sent", "Names to catch"),
     S("anonymiser.gate.min_mentions", "privacy", "The fewest names a measurement must have read", "Names to measure on"),
@@ -264,7 +268,9 @@ SETTINGS = [
 BY_KEY = {s.key: s for s in SETTINGS}
 
 # Where the app changes a setting that has no control on the Settings page: the page, and what its link says.
-ELSEWHERE = {"mcp.server_token": ("Apps", "/apps", "Turn it on or off"),
+ELSEWHERE = {"analysis.outside.privacy_level": ("Settings, Sharing", "/settings/privacy-level/outside", "See or change it"),
+             "mcp.privacy_level": ("Settings, Sharing", "/settings/privacy-level/apps", "See or change it"),
+             "mcp.server_token": ("Apps", "/apps", "Turn it on or off"),
              "import.platforms.telegram.api_pull": ("Import", "/import#telegram", "Turn it on or off"),
              "import.platforms.telegram.selection": ("Chats", "/chats", "Choose what happens")}
 

@@ -38,7 +38,7 @@ No summary is made again by itself, as a long history can take days. **Make the 
 says how many there are and about how long they take. **Keep the summaries as they are**, on Status, stops Status from asking. The
 Models page can still make them again later.
 
-There is one exception. When the new model runs [outside your network](../reference/privacy.md#how-pseudonymising-works), it
+There is one exception. When the new model runs [outside your network](../reference/own-model-outside.md), it
 reads stand-ins, and every summary written from real names is then made again without asking, the next time messages
 are imported for its chat. Status says so. It has no button to keep them, but **Hide this** puts the notice away. The same happens on the way
 back.
