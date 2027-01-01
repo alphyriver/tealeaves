@@ -59,10 +59,18 @@ class CantTell(RuntimeError):
 def _secret_now() -> bytes | None:
     """What is in pseudonym.key, or None when it is missing, can't be read or isn't a whole key."""
     try:
-        secret = base64.urlsafe_b64decode(cfg.read_secret("pseudonym.key", required=False) or "")
-    except (OSError, UnicodeError, binascii.Error, ValueError):
+        return secret_in(cfg.read_secret("pseudonym.key", required=False) or "")
+    except (OSError, UnicodeError):
         return None
-    return secret if len(secret) == 32 else None  # as the keys service and the anonymiser take it
+
+
+def secret_in(text: str) -> bytes | None:
+    """The key in what pseudonym.key has, as the keys service and the anonymiser take it, or None when it isn't a whole one."""
+    try:
+        secret = base64.urlsafe_b64decode(text)
+    except (binascii.Error, ValueError):
+        return None
+    return secret if len(secret) == 32 else None
 
 
 def _secret() -> bytes | None:

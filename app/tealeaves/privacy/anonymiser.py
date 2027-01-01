@@ -1601,10 +1601,10 @@ class Anonymiser:
         return self._save([(kind, prefix, real, h, source, person_id)])[0]
 
     def _was_forgotten(self, name: str) -> bool:
-        """Whether this is or has the name of someone you forgot."""
+        """Whether this is the name of someone you forgot, and found as such wherever it is."""
         if self.gone is None:
             self._read_gone()
-        return bool(self.gone) and self.gone.in_a_find(name)
+        return bool(self.gone) and self.gone.finds_alone(name)
 
     def _read_gone(self) -> None:
         if self.saves:
@@ -2133,11 +2133,10 @@ class Anonymiser:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved. view: text's, when its
         accents were apart. gone: as for _known_spans."""
         spans = self._known_spans(text, view, gone) + self._fixed_spans(text)
-        forgotten = [x[:2] for x in spans if x[4] == GONE]
 
         def someone_gone(s: int, e: int) -> bool:
-            """Whether a find has the name of someone you forgot in it. Saved, it would bring the name back."""
-            return any(s < stop and e > start for start, stop in forgotten) or gone and any(map(self._was_forgotten, {text[s:e], _shown(text[s:e])}))
+            """Whether a find is the name of someone you forgot. Saved, it would bring the name back, and its hash finds it."""
+            return gone and any(map(self._was_forgotten, {text[s:e], _shown(text[s:e])}))
 
         if view:
             spans += view.composed_spans(self._fixed_spans(view.text))
@@ -2223,7 +2222,7 @@ class Anonymiser:
     @staticmethod
     def _apply(text: str, spans, rest=None) -> tuple[str, list[Replacement]]:
         """text with every span replaced. Earlier passes win; then longer spans. Of a span that overlaps those, the words
-        that they don't cover are replaced as well (#455): beside a person by rest(words) or [NAME], and otherwise by the
+        that they don't cover are replaced as well (#455): beside a person, or someone you forgot, by rest(words) or [NAME], and otherwise by the
         span's own stand-in. Nobody can say here whose the rest of another person's name is, and the stand-in of a place is
         for its whole name: "Quellmark Street" beside a known Quellmark was put back as "Quellmark Quellmark Street" (#511)."""
         order = {"known": 0, GONE: 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
@@ -2254,7 +2253,7 @@ class Anonymiser:
         for s in overlapping:
             covered = under(s)
             whole = s[2] == "person" or s[4] != "town" and _STAND_IN.match(s[3])  # a town's is the same however it is written
-            beside = any(c[2] == "person" for c in covered)
+            beside = any(c[2] == "person" or c[4] == GONE for c in covered)
             edges = [s[0], *(x for c in covered for x in c[:2]), s[1]]
             for start, end in zip(edges[::2], edges[1::2]):
                 for b, e in _left_over(text, start, end):
@@ -2554,7 +2553,7 @@ class Anonymiser:
     def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
                      keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
                      own: dict[str, frozenset[str]] | None = None, numbered: bool = False,
-                     leaves: bool = False, transcripts: frozenset[str] = frozenset(), asked: frozenset[str] = frozenset()) -> CleanPayload:
+                     leaves: bool = False, transcripts: frozenset[str] = frozenset()) -> CleanPayload:
         """Every string in payload with stand-ins, its accented letters each as one character (composed). keep: dict keys,
         at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
@@ -2567,8 +2566,6 @@ class Anonymiser:
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
         transcripts: dict keys whose values llm_jobs.transcript() made. Only there are line headers the app's own, which stay
         as they are; every other string is read whole (no_headers, #638).
-        asked: dict keys at the top whose values are the words of whoever gets the answer. A name of someone you forgot stays
-        there, as what they asked for, unless the same words are also in another place.
         leaves: the caller knows that this may leave your network, as your own model wasn't known to be on it when it
         asked (#488, #464). It only ever adds: without it, a text for your own model ("local:") still counts as one that
         leaves when that can't be told by now.
@@ -2634,8 +2631,6 @@ class Anonymiser:
         as_written = frozenset()
         if purpose == "preview":  # the box for trying a text: it would tell whoever signs in whether a name was forgotten
             as_written = frozenset(strings(payload))
-        elif asked:
-            as_written = {payload[k] for k in asked} - set(strings({k: v for k, v in payload.items() if k not in asked}))
         done = self._clean_all(list(strings(payload)), sweep, caps, self._capitalised,
                                {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None, as_written)
         if sweep and leaves and not self.swept:  # asked for, and it didn't run: nothing goes out without it
