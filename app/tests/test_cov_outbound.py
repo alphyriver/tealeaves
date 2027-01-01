@@ -34,7 +34,7 @@ def _cfg(mode="per_job_type", budget=2_000_000):
 
 def _clean(body=None, purpose="session_summary"):
     body = body if body is not None else {"messages": ["Person_001: see you Saturday", "Self: ok"]}
-    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, every_check=True, _minted=True)
+    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, every_check=True, left_on=frozenset({"presidio", "name_model", "extra_check"}), _minted=True)
 
 
 class Model:
