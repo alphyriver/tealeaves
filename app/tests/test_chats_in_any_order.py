@@ -26,7 +26,7 @@ def _world(rnd, service=False):
     one-to-one chats and small groups. A large group has numbers of its own."""
     accounts = (ME, WORK, ROBIN)
     out = {a: {ARI: [], CLUB: [], LARGE: []} for a in accounts}
-    number, at = {a: rnd.choice([0, 0, rnd.randrange(60)]) for a in accounts}, START
+    number, at = {a: rnd.choice([0, rnd.randrange(60), rnd.randrange(5000)]) for a in accounts}, START
 
     def add(a, chat, n, sender, text):
         m = {"id": n, "type": "message", "date": at.strftime("%Y-%m-%dT%H:%M:%S"), "date_unixtime": str(int(at.timestamp())),
@@ -115,6 +115,8 @@ class _Watch:
 
 @pytest.mark.parametrize("seed", ORDERS)
 def test_yours_counts_once_in_any_order(conn, load, pull, before_accounts, seed):  # noqa: F811
+    """Of the first 1,000 seeds, 407 fails: two old exports of a small group have local times, eleven hours apart, and the numbers of
+    the two accounts are so close that they could be one account's. Then it counts twice, until an export has the group whole."""
     rnd = random.Random(seed)
     world, watch = _world(rnd), _Watch(conn)
     first = load(_full(ME, _chat(KIM, [])))

@@ -607,7 +607,7 @@ def test_settings_dont_call_you_by_an_account_that_nobody_has_here(conn, load):
 
 def test_an_export_read_before_brings_no_name_back(conn, load):
     from tealeaves import chats
-    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(SAM, _chat(KAI, [SAM, KAI]), _chat(99, [KAI, ARI], "private_supergroup")))  # so the large group is yours too
     theirs = _full(ROBIN, _chat(ARI, [ROBIN, ARI]), _chat(99, [KAI, ARI], "private_supergroup"))
     load(theirs)
     _answer(_handle(conn, "user33")[0], "no")

@@ -167,6 +167,8 @@ def let_in_all(conn, chat_ids) -> list[int]:
         """UPDATE chats SET excluded = false, skipped_reason = NULL
            WHERE id = ANY(%s) AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""", (list(chat_ids),))]
     chat_accounts.settle(conn, db.me_person_id(conn), changed, let_in=True)  # someone else's still doesn't count
+    if twice := chat_accounts.drop_twice(conn, changed):
+        jobs.enqueue(conn, "post_import", {"chat_ids": twice}, priority=10)
     if changed:
         requeue(conn, changed, classify=any(classifier.waiting(conn, i) for i in changed))
     return changed
@@ -286,6 +288,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
 
     # Its conversations are locked by now (purge_previews): a job storing a reading of them is waited for and found.
     readers = _forget_readings(conn, chat_id, sessions)
+    chat_accounts.read_again(conn, chat_id)
     if keep_out:
         # Messages take their scores and reactions with them; sessions take their findings.
         conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))

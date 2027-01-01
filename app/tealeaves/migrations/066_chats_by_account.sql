@@ -7,14 +7,14 @@
 --     then one that has it, yours where one of yours does.
 --   mixed: it can have messages of more than one account: every chat from before, and one that an export which doesn't say whose it
 --     is went into. A message of yours is looked for there before it is stored a second time.
---   pull_looks: a pull looks up the chat's last messages in Telegram before it goes on after them, as they can be another
---     account's, with higher numbers than yours. Until one finds the last of them there.
+--   pulled_to: of a mixed one, the number of the last message that a pull has read, as the last one stored can be another
+--     account's, with a higher number. NULL: the next pull looks up what of it Telegram has.
 -- A second chat with the same Telegram id has "@" and a number behind it in platform_chat_id. The number says nothing.
 ALTER TABLE chats ADD COLUMN account bigint REFERENCES handles(id) ON DELETE SET NULL,
                   ADD COLUMN shared_numbers boolean NOT NULL DEFAULT false,
                   ADD COLUMN mixed boolean NOT NULL DEFAULT true,
-                  ADD COLUMN pull_looks boolean NOT NULL DEFAULT true;
-ALTER TABLE chats ALTER COLUMN mixed SET DEFAULT false, ALTER COLUMN pull_looks SET DEFAULT false;
+                  ADD COLUMN pulled_to bigint;
+ALTER TABLE chats ALTER COLUMN mixed SET DEFAULT false;
 CREATE INDEX chats_telegram_id ON chats (split_part(platform_chat_id, '@', 1));
 CREATE INDEX chats_account ON chats (account) WHERE account IS NOT NULL;
 

@@ -339,6 +339,9 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     history_from = c.get("filters.history_from")
     tz = cfg.tz(c)  # history_from is a day in your timezone, as every other date
 
+    def before(m: ParsedMessage) -> bool:
+        return bool(history_from) and m.sent_at.astimezone(tz).date().isoformat() < str(history_from)
+
     known = chat_accounts.is_known(conn, me_pid)
 
     for pc in chats:
@@ -353,7 +356,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         if reason is None:
             place = chat_accounts.place(conn, platform, pc.platform_chat_id, pc.kind, pc.shared_numbers, whose, me_pid,
                                         sent := {m.platform_message_id: m.sent_at if m.timed else None for m in pc.messages},
-                                        pc.apart, into=pc.into)
+                                        pc.apart, into=pc.into, out={m.platform_message_id for m in pc.messages if before(m)})
             if place.chat_id is None and place.reason:  # nothing is stored that is neither read nor counted
                 reason = _skip_reason(pc, c, excluded_chat_ids) or (
                     chat_accounts.SECOND if place.reason == chat_accounts.SECOND and pc.shared_numbers is False else None)
@@ -391,7 +394,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
         shifts = chat_accounts.compare(conn, chat_id, sent)[2] if any(m.edited_at for m in pc.messages) else (0,)
         stats.chats[pc.platform_chat_id] = pc.kind
 
-        there = chat_accounts.counted_already(conn, chat_id, sent, {m.platform_message_id: m.body for m in pc.messages if m.body}) \
+        there = chat_accounts.counted_already(conn, chat_id, sent, {m.platform_message_id: m.body for m in pc.messages if m.body},
+                                              {m.platform_message_id for m in pc.messages if m.edited_at}, import_id) \
             if whose.yours and not pc.shared_numbers else ()
         members: dict[int, list[datetime]] = {}
         changed = False
@@ -408,7 +412,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                     stats.changed_chat_ids.add(row[0])
                     conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (import_id, row[0]))
                 continue
-            if history_from and m.sent_at.astimezone(tz).date().isoformat() < str(history_from):
+            if before(m):
                 stats.left_out["before"] += 1
                 stats.history_from = str(history_from)
                 continue
