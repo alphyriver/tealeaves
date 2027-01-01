@@ -222,7 +222,7 @@ def test_with_no_number_in_common_it_goes_into_the_known_chat_and_the_page_says_
     res = load(_chat(ARI, _msgs((ARI,), ["later words"], first=70, day=9)))
     assert _stored(conn) == {(ME, None): [*MINE, "later words"]} and res["report"]["unsure"] == 1
     page = " ".join(client.get(f"/import/history/{res['import_id']}").text.split())
-    assert "Nothing says whose account 1 of them is from, so its messages went into the chat that was here already" in page
+    assert "Nothing says whose account 1 of them is from, so its messages went into the chat that was here." in page
 
 
 # ---------------------------------------------------------------- chats from before
@@ -674,7 +674,7 @@ def test_a_pull_leaves_a_chat_from_before_that_it_cant_compare(conn, load, pull,
     _as_before(conn)
     looked, read, report = pull(ME, {ARI: _msgs((ME, ARI), ["a new start"], first=90, day=8)})
     page = " ".join(client.get(f"/import/history/{_one(conn, 'SELECT max(id) FROM imports')}").text.split())
-    assert report["beside"] == 1 and "1 of them has messages here from before the update to 0.14.0, and Telegram no longer has any of those" in page
+    assert report["beside"] == 1 and "1 of them has older messages here that Telegram doesn't have any more. They stay in a chat of their own, and both count." in page
     assert looked == [1, 2, 3, 4] and read == {ARI: 0} and _stored(conn) == {("?", None): MINE, (ME, None): ["a new start"]}
     looked, read, _ = pull(ME, {ARI: _msgs((ME, ARI), ["a new start"], first=90, day=8)})
     assert looked == [] and read == {ARI: 90}  # it goes on where the first one ended
@@ -1567,16 +1567,19 @@ def test_an_accounts_own_import_keeps_its_text(conn, load, edited):
     assert _stored(conn) == {(ROBIN, OTHER): ["the newer export's", "hi"], ("?", None): [was]}
 
 
-def test_the_chats_page_says_how_many_are_left_from_before(conn, load, client):
+@pytest.mark.parametrize("since, says", [("before", "These 2 messages are from before 0.14.0. They move when an import shows whose they are."),
+                                         ("later", "Nothing says whose these 2 messages are. They move when an import shows it.")])
+def test_the_chats_page_says_how_many_are_left(conn, load, client, since, says):
     load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ROBIN, ARI), ["Robin's 50", "Robin's 51"], first=50, day=2)])))
     _as_before(conn)
+    if since == "before":
+        conn.execute("UPDATE chats SET created_at = '2026-01-01'")
+        conn.commit()
     old = _one(conn, "SELECT id FROM chats")
-    left = "These 2 messages are left from before 0.14.0"
-    assert "left from before" not in client.get(f"/chats/{old}").text
+    assert "from-before" not in client.get(f"/chats/{old}").text
     load(_full(ME, mine))
-    page = client.get(f"/chats/{old}").text
-    assert left in page and "The rest counts here" in page
-    assert "left from before" not in client.get(f"/chats/{_chat_id(conn, ME)}").text
+    assert says in client.get(f"/chats/{old}").text
+    assert "from-before" not in client.get(f"/chats/{_chat_id(conn, ME)}").text
 
 
 def test_what_is_left_of_a_group_that_is_too_large_is_left_out_too(conn, load):

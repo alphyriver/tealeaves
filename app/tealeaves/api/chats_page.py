@@ -123,6 +123,7 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
         f"""SELECT ch.id, ch.platform, split_part(ch.platform_chat_id, '@', 1), ch.platform_chat_id LIKE '%%@%%', ch.account, ch.shared_numbers, ch.kind, ch.title, ch.member_count, ch.size_confirm_needed,
                   ch.excluded, ch.skipped_reason, ch.deleted_at, coalesce(s.n, 0), s.last, coalesce(s.api, false),
                   s.uploaded, ch.counterpart_person_id, o.display_name,
+                  CASE WHEN ch.created_at < (SELECT applied_at FROM schema_migrations WHERE name = '066_chats_by_account.sql') THEN 'before' ELSE 'unsaid' END,
                   ch.mixed AND ch.account IS NULL AND EXISTS (SELECT 1 FROM chats a WHERE a.platform = ch.platform AND a.account IS NOT NULL
                     AND a.deleted_at IS NULL AND split_part(a.platform_chat_id, '@', 1) = split_part(ch.platform_chat_id, '@', 1))
            FROM chats ch LEFT JOIN handles h ON h.id = ch.account LEFT JOIN persons o ON o.id = h.person_id LEFT JOIN (
@@ -137,7 +138,7 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
 
     def row(dialog, cid=None, pid=None, kind=None, title=None, members=None, confirm=False, excluded=False, reason=None,
             deleted=None, n=0, last=None, api=False, uploaded=None, person=None, owner=None,
-            from_before=False) -> dict:
+            since=None, left_over=False) -> dict:
         pullable = on = new = False
         newest = None
         if dialog:
@@ -153,7 +154,7 @@ def rows(conn, c, tz, only: int | None = None) -> list[dict]:
             title = title or "Saved Messages"
         pull = "out" if excluded or gone else "left" if left else "night" if on else "no"
         out = {"id": cid, "pid": pid, "key": f"c{cid}" if cid else f"t{pid}", "title": title,
-               "owner": owner, "from_before": from_before and n > 0, "left_for": reason or {"saved": "saved_messages"}.get(kind, kind),
+               "owner": owner, "left_over": since if left_over and n > 0 else None, "left_for": reason or {"saved": "saved_messages"}.get(kind, kind),
                "kind": kind_name(kind, members), "members": members, "person": person, "messages": n,
                "last_stored": local(last), "newest": local(newest), "last": local(max(filter(None, (last, newest)), default=None)),
                "once": bool(uploaded and not api),  # only ever uploaded, so nothing newer comes by itself

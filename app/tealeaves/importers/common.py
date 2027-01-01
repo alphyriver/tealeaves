@@ -503,8 +503,9 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
 def said(messages: list[ParsedMessage], known) -> chat_accounts.Sent:
     """What an import says of its messages, to tell them from others with their numbers. known: the person with a platform id, if
     there is one already."""
+    people = {i: known(i) or 0 for i in {m.sender_platform_id for m in messages} if i}  # each once, also those who aren't here yet
     return {m.platform_message_id: chat_accounts.Said(
-        m.sent_at if m.timed or m.media_type == "service" else None, (known(m.sender_platform_id) or 0) if m.sender_platform_id else None, m.body, m.edited_at,
+        m.sent_at if m.timed or m.media_type == "service" else None, people.get(m.sender_platform_id), m.body, m.edited_at,
         m.media_type == "service")
         for m in messages}
 
