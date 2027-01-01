@@ -92,6 +92,7 @@ def ask_question(request: Request, qid: int):
             return RedirectResponse("/ask?error=" + quote_plus("That question was deleted."), status_code=303)
         convs = ask_store.conversations(conn, q["read"])
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
+        slow = q["state"] == "waiting" and ask_store.slow_gateway(conn, q["job_id"])
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
         c = cfg.Config.load(conn)
         unchecked = gate.unchecked(conn) and gate.why_stand_ins(c)
@@ -105,7 +106,7 @@ def ask_question(request: Request, qid: int):
     cited = [convs[s] for s in q["cited"] if s in convs]
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
-                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
+                  missing=len(q["read"]) - len(convs), ahead=ahead, slow=slow, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
                   refused=refused, unchecked=unchecked)
 
 
