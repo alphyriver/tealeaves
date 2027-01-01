@@ -955,6 +955,20 @@ def _searched(typed: str, person: int | None = None) -> dict:
     return {"fill": {"#search-q": typed}, "press": ".searchbox button", **({"pick": {"#search-person": str(person)}} if person else {})}
 
 
+def _recent(searches: tuple | None) -> None:
+    """The last searches of each account (#295), the newest first; none, or None: switched off."""
+    from tealeaves import db, search_history
+    with db.tx() as conn:
+        for (account,) in conn.execute("SELECT id FROM accounts WHERE access IN ('admin', 'user')").fetchall():
+            search_history.clear(conn, account)
+            search_history.switch(conn, account, searches is not None)
+            for typed in reversed(searches or ()):
+                search_history.keep(conn, account, typed)
+
+
+RECENT = ("dentist near the station", "dentsit station", "noodles on the floor", '"the lemon cake recipe"', "bicycle shop")
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed. "pictures" in a setup: the widths at which the page has a
     picture, where another page's shows the same at the other one."""
@@ -1047,6 +1061,15 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("search-nothing-dark", "/search", {**_searched("recipe for a submarine picnic"), "dark": True}),
         ("search-half-ready", "/search", {**_searched("noodles on the floor"), "half_searchable": True}),
         ("search-half-ready-dark", "/search", {**_searched("noodles on the floor"), "half_searchable": True, "dark": True}),
+        # the last searches under the box (#295), pressed and with some letters typed
+        ("search-recent", "/search", {"recent": RECENT, "box": ""}),
+        ("search-recent-dark", "/search", {"recent": RECENT, "box": "", "dark": True}),
+        ("search-recent-narrowed", "/search", {"recent": RECENT, "box": "den"}),
+        ("search-recent-narrowed-dark", "/search", {"recent": RECENT, "box": "den", "dark": True}),
+        ("search-recent-off", "/search", {"recent": None, "session": "user", "deploy": True}),  # where Settings can't be opened
+        ("search-recent-off-dark", "/search", {"recent": None, "session": "user", "deploy": True, "dark": True}),
+        ("search-recent-list", "/search?recent=1", {"recent": RECENT}),  # where no script runs
+        ("overview-recent", "/", {"recent": RECENT, "box": "", "part": (".searchbox", 560)}),
         ("search-read-only", "/search", {**_searched("noodles on the floor"), "session": "user", "deploy": True}),
         ("ask", "/ask", {}),
         ("ask-dark", "/ask", {"dark": True}),
@@ -1272,6 +1295,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
             ("status", "/status", {}),
             ("import", "/import", {"telegram": "logged_out"}),
             ("search", "/search", _searched("noodles on the floor")),
+            ("search-recent", "/search", {"box": ""}),
+            ("settings-account", "/settings/account", {}),
             ("ask", "/ask", {}),
             ("ask-dark", "/ask", {"dark": True}),
             ("ask-waiting", "/ask/2", {}),
@@ -1364,6 +1389,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("read_in_part", lambda on: _read_in_part(seeded, on))
     when("indexing_again", _indexing_again)
     when("half_searchable", _half_searchable)
+    when("recent", _recent, ())
     when("nothing_read", _nothing_read)
     when("held_run", _held_run)
     when("outside_made", _outside_made)
@@ -1417,6 +1443,11 @@ def arrange(page, setup: dict) -> None:
         fold.click()
     for field, value in setup.get("fill", {}).items():
         page.fill(field, value)
+    if "box" in setup:  # the search box pressed, and typed in (#295)
+        page.click("#search-q")
+        page.keyboard.type(setup["box"])
+        page.locator(".recent").wait_for()
+        opened.settle(page)
     if setup.get("press"):  # a form sent, for the page that comes back
         page.click(setup["press"])
         opened.settle(page)
