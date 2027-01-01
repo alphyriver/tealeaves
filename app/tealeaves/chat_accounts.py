@@ -357,6 +357,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
     if own := next((r for r in rows if whose.handle is not None and r[2] == whose.handle), None):
         pid, reason, changed = note(conn, own[0], None, me)
         return Place(own[0], pid, reason, changed=changed)
+    refused = conn.execute("SELECT EXISTS (SELECT 1 FROM handles WHERE id = %s AND yours = 'no')", (whose.handle,)).fetchone()[0]  # you said it isn't you
     second = whose.yours and kind == "group" and _counted(conn, platform, chat_id, me)
     same, unsure, beside, by_another_name, left, conflict, copies_ = None, False, False, False, [], [], []
     for r in [r for r in rows if r[2] is None or r[5] or not whose.known] if not apart else []:
@@ -376,7 +377,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
                 conflict.append(r)
                 continue
         elif agree:
-            by_another_name = whose.other and not r[4] and (r[2] is not None or kind == "direct") and _is_yours_by_another_name(conn, sent, r[0], kind)
+            by_another_name = whose.other and not refused and not r[4] and (r[2] is not None or kind == "direct") and _is_yours_by_another_name(conn, sent, r[0], kind)
             if not whose.other or r[4] or by_another_name:
                 same = r
                 break
