@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import db, eligible, follow_ups, reminder
+from ... import config as cfg, db, eligible, follow_ups, notify, reminder, schedules
 from .. import figures, guard, signin
 from .shared import _int_or_none, _today, _tz_name, render
 
@@ -97,17 +97,77 @@ def calendar_file(request: Request, day: list[str] = Query([]), at: str = "", ad
     """The entry as a file. Nothing is stored here, so it is made from the address alone."""
     with db.tx() as conn:
         now = datetime.now(ZoneInfo(_tz_name(conn)))
-    try:
-        when = time.fromisoformat(at) if re.fullmatch(r"[0-9]{2}:[0-9]{2}", at) else None
-    except ValueError:
-        when = None
-    if when is None:
+    if (when := _clock(at)) is None:
         return _calendar(request, day, at, address, "say at what time, such as 18:00")
     try:
         entry = reminder.calendar_entry(day, when, address, now)
     except ValueError as e:
         return _calendar(request, day, at, address, str(e))
     return Response(entry, media_type="text/calendar", headers={"Content-Disposition": 'attachment; filename="follow-ups.ics"'})
+
+
+def _clock(value: str) -> time | None:
+    return time.fromisoformat(value) if re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value) else None
+
+
+def said(conn, tz) -> dict:
+    """What became of the newest test and the newest day's message, for the pages: {"test", "last"}, each None or {"result" (None while
+    it waits), "at", "again" (when it is tried next)}."""
+    now = datetime.now(tz)
+    return {which: m and {"result": m["result"], "at": schedules.when(m["at"].astimezone(tz), now),
+                          "again": m["waits"] and m["result"] and schedules.when(m["waits"].astimezone(tz), now)}
+            for which, m in (("test", reminder.last(conn, True)), ("last", reminder.last(conn, False)))}
+
+
+def _reminder(request: Request, given: dict | None = None, error: str = ""):
+    with db.tx() as conn:
+        tz = cfg.tz(cfg.Config.load(conn))
+        now = reminder.load(conn)
+        became = said(conn, tz)
+    page = render(request, "follow_ups_reminder.html", names=reminder.DAYS, r=now, became=became, most=reminder.ADDRESS_MOST,
+                  given=given or {"on": now["enabled"], "days": now["days"], "at": f"{now['at']:%H:%M}", "due_at": f"{now['due_at']:%H:%M}",
+                                  "base_url": now["base_url"] or signin.base_url(request)}, services=sorted({s[2] for s in notify.SERVICES.values()}, key=str.lower),
+                  error=error and error[0].upper() + error[1:] + ".")
+    page.status_code = 400 if error else 200
+    return page
+
+
+@router.get("/follow-ups/reminder", response_class=HTMLResponse)
+def reminder_page(request: Request):
+    """The message about your follow-ups, to your phone or by email (#593): off until you give an address and switch it on."""
+    return _reminder(request)
+
+
+@router.post("/follow-ups/reminder", response_class=HTMLResponse)
+def save_reminder(request: Request, on: str = Form(""), day: list[str] = Form([]), at: str = Form(""), due_at: str = Form(""),
+                  base_url: str = Form(""), address: str = Form("")):
+    """Only an admin gets here, as with every form. The address is stored encrypted, and not shown again, not even after an error."""
+    given = {"on": on == "1", "days": day, "at": at, "due_at": due_at, "base_url": base_url}
+    if (when := _clock(at)) is None or (morning := _clock(due_at)) is None:
+        return _reminder(request, given, "say at what time, such as 18:00")
+    try:
+        with db.tx() as conn:
+            reminder.save(conn, on == "1", day, when, morning, base_url, address)
+    except ValueError as e:
+        return _reminder(request, given, str(e))
+    except cfg.SecretMissing:
+        return _reminder(request, given, "the address can't be kept, as there is no session.key that works here")
+    return RedirectResponse("/follow-ups/reminder?did=saved", status_code=303)
+
+
+@router.post("/follow-ups/reminder/test")
+def test_reminder():
+    with db.tx() as conn:
+        if reminder.load(conn)["service"]:
+            reminder.ask_for_test(conn)
+    return RedirectResponse("/follow-ups/reminder#test", status_code=303)
+
+
+@router.post("/follow-ups/reminder/remove")
+def remove_reminder():
+    with db.tx() as conn:
+        reminder.remove_address(conn)
+    return RedirectResponse("/follow-ups/reminder?did=removed", status_code=303)
 
 
 @router.post("/follow-ups/decide")
