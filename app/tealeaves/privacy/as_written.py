@@ -28,10 +28,6 @@ class AsWritten:
     def hash(self) -> str:
         return hashlib.sha256(b"as written" + self.json().encode()).hexdigest()
 
-    def put_back(self, text: str) -> str:
-        """An answer as it came: no stand-in of this text has a word to put back."""
-        return text
-
 
 def names_of(conn, people=None) -> list[tuple[int, str, bool]]:
     """(person, name, whether only the whole of it is theirs, as a nickname) for every name that the app has of these people, or of everyone you keep out: also what their chat or their

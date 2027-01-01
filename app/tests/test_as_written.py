@@ -250,7 +250,60 @@ def test_a_contact_with_the_name_of_a_chat_that_nobody_added(conn, archive):
     assert _made(conn, "Ana Example and Milo Quorvix").payload["user"] == "Ana Example and [NAME]"
 
 
+@pytest.mark.parametrize("job", ["topics", "open_loops", "person_labels", "self_profile"])
+def test_the_instructions_name_nobody_who_is_kept_out(conn, checks, job):
+    """A contact can be called after somebody you keep out, and the instructions of a job name the contact."""
+    from test_cov_llm_jobs import FakeLLM, _seed, _summarise
+    from tealeaves.analysis import llm_jobs
+    chat, pid = _seed(conn, name="Milo Quorvix's mum")
+    _person(conn, "Milo Quorvix", excluded=True)
+    _person(conn, "Day Hansen", excluded=True)   # the app's own words stay, as "Day 14" for a date
+    _summarise(conn, chat)
+    _on(conn, outside="as_written")
+    _set(conn, analysis__outside__enabled=True, analysis__outside__require_preview="never", analysis__label_min_words=10, anonymiser__dates="relative",
+         **{f"analysis__routes__{job}": "outside"})
+    llm = FakeLLM()
+    getattr(llm_jobs, f"job_{job}")(llm_jobs.Ctx(conn, cfg.Config.load(conn), llm, job_id=_job(conn)), {"person_id": pid})
+    sent = [m["content"] for call in llm.calls if call["route"] == "outside" for m in call["messages"]]
+    assert sent and "quorvix" not in json.dumps(sent).lower() and "{" not in sent[0].split("\n")[0]
+    assert job == "self_profile" or "[NAME]'s mum" in sent[0]
+    assert "[NAME] 14" not in sent[0] and (job != "open_loops" or "Day 14" in sent[0])
+
+
+def test_instructions_that_say_nothing_of_their_names_are_read_as_text(conn, archive, checks):
+    from tealeaves.analysis import llm_jobs
+    _on(conn, outside="as_written")
+    _ask_outside(conn, text="a key")
+    ctx = llm_jobs.Ctx(conn, cfg.Config.load(conn), Model(), job_id=_job(conn))
+    ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user, **k: None})()
+    ctx.run("session_summary", "Summarise this for Cleo Example.", "a key", [])
+    assert SENT[-1][1][0]["content"] == "Summarise this for [NAME]."
+
+
+def test_an_answer_is_kept_as_it_came(conn, archive, checks):
+    """A text as written had no stand-ins, so what looks like one is somebody's words."""
+    _on(conn, outside="as_written")
+    conn.execute("UPDATE persons SET display_name = 'Test Owner' WHERE id = (SELECT (value #>> '{}')::bigint FROM settings WHERE key = 'state.me_person_id')")
+    tok = Anonymiser(conn, cfg.Config.load(conn), llm=Model()).clean_text("Ben Example", False)[0]  # a stand-in that is in use
+    conn.commit()
+    assert tok.startswith("Person_")
+    said = f"Self care and Self Storage, and {tok} likes tea"
+    assert _ask_outside(conn, text=said)[0]["summary"] == said
+    conn.execute("UPDATE persons SET display_name = 'Me' WHERE display_name = 'Test Owner'")  # you have no name: a prompt calls you Self
+    conn.commit()
+    assert _ask_outside(conn, text=f"Self and {tok} like tea")[0]["summary"] == f"Me and {tok} like tea"
+
+
 # ---------------------------------------------------------------- connected apps
+
+def test_a_contact_without_a_name_is_no_name(conn, everywhere, archive, checks):
+    from tealeaves.mcp_server import server
+    conn.execute("UPDATE persons SET display_name = 'Unknown 778899' WHERE id = %s", (archive["ben"],))
+    _on(conn, apps="as_written")
+    conn.commit()
+    people = server.list_people()
+    assert set(people["names"].values()) == {"Ana Example"} and "778899" not in json.dumps(people["names"])
+
 
 def test_an_app_gets_the_names_and_still_asks_with_stand_ins(conn, everywhere, checks):
     from tealeaves.mcp_server import server

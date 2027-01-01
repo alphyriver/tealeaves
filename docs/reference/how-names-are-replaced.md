@@ -63,6 +63,7 @@ connected apps, and that includes what other people wrote to you. Raise it only 
     say that somebody was left out. When one of them shares a name with a contact, that contact can become `[NAME]` too.
 - **Some of their names can stay,** as no other check reads the text:
     - a first name or surname that is also an ordinary word, such as Grace, Ben or Tan, where it stands alone
+    - a name that is written together with something else, such as "miloquorvix" or "#MiloQuorvix"
     - a first name of two letters, such as Bo, and after Forget the number of someone who was saved without a name
     - of people you forgot before 0.14.0, also a name typed without its accents, a whole name of ordinary words, such as Will Young,
         and a name that only their chat had
@@ -74,7 +75,7 @@ connected apps, and that includes what other people wrote to you. Raise it only 
 ### Raising a level, and going back
 
 What has left can't be taken back, so raising a level asks for your password, and so does switching a check off on
-My own decision. With single sign-on you sign in there again, which counts for 10 minutes from then. A provider that doesn't say
+My own decision, and for connected apps on As written too, as their label tasks go by the checks. With single sign-on you sign in there again, which counts for 10 minutes from then. A provider that doesn't say
 when you signed in can't be used for it: take the built-in admin, or the line below. While a level is raised, Settings, Requests and
 Status say so at the top, with a button back to Careful. That holds from the next request on, also for a job that is running. A text
 that was made ready before is made again.
