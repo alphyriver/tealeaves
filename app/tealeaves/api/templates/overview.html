@@ -36,7 +36,7 @@ Telegram, or by uploading an export of one chat.</p>
 {% if st.later %}<h3>If you add a large model later</h3>
 <ul class="later">
 {% for s in st.later %}<li><p class="name">{{ s.name }}</p>
-<p>{{ s.text }}{% if s.href and may_open(request, s.href) %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}</p></li>
+{% if s.text %}<p>{{ s.text }}{% if s.href and may_open(request, s.href) %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}</p>{% endif %}</li>
 {% endfor %}</ul>{% endif %}
 <form method="post" action="/setup/close" data-once><button>Close this list</button></form>
 </section>

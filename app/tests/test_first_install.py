@@ -70,7 +70,7 @@ def test_an_install_without_a_model_says_so_calmly(conn):
     for path, page in pages.items():
         for wrong in ("outside your network", "outside it", "isn't answering", "can't tell where", "wait for the name check", "need a look"):
             assert wrong not in page, (path, wrong)
-    for path in ("/", "/status", "/ask", "/requests/checks"):
+    for path in ("/status", "/ask", "/requests/checks"):
         assert "No language model is set up" in pages[path], path
     assert pages["/status"].count(CALM) == 1 and "suggested follow-ups, ratings and Ask need a large model" in pages["/status"]
     assert 'href="/settings/models">Add a model</a>' in c.get("/status").text
@@ -80,7 +80,7 @@ def test_an_install_without_a_model_says_so_calmly(conn):
     parts = {p["key"]: p for p in readiness.parts(conn, cfg.Config.load(conn), NONE)}
     assert {k: parts[k]["word"] for k in ("readings", "search", "ask")} == dict.fromkeys(("readings", "search", "ask"), "Not set up")
     assert parts["outside"]["text"] == "Nothing goes to an outside model."
-    assert "If you add a large model later See that the models answer No language model is set up." in pages["/"] and "Read a first summary" in pages["/"]
+    assert "If you add a large model later See that the models answer Summaries, topics, suggested follow-ups, ratings and Ask need one." in pages["/"] and "Read a first summary" in pages["/"]
     # the page of the models says what sets one up
     assert "COMPOSE_PROFILES=ollama" in pages["/settings/models"] and "LLM_API_BASE=http" in pages["/settings/models"]
     roles = {r.id: r for r in models.roles(conn, cfg.Config.load(conn))}

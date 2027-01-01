@@ -306,15 +306,15 @@ def setup(conn, c, found) -> dict | None:
              "The people you track are the ones a language model reads, once there is one." if tracked and not model else
              "Conversations with the people you track are summarised and described." if tracked else
              "Only people you track are read by a model. One person is enough to start with.", "/people", "Choose a person"),
-        step("models", "See that the models answer", answered, "unset", f"{models.NO_MODEL} Everything that is counted works "
-             "without one. Summaries, topics, suggested follow-ups, ratings and Ask need one.", *ADD_MODEL)
+        step("models", "See that the models answer", answered, "unset", "Summaries, topics, suggested follow-ups, ratings and Ask "
+             "need one.", *ADD_MODEL)
         if not model else
         step("models", "See that the models answer", answered, readings["state"] if readings["state"] in ("failed", "working") else "waiting",
              f"The {'local' if own else 'outside'} model has answered." if answered else readings["text"] if readings["state"] == "failed" else
              _no_model(conn, c, "session_summary") or
              "For the first job. The worker calls the model once there is someone to describe.", "/status", "See Status"),
         step("summary", "Read a first summary", first is not None, readings["state"] if readings["state"] != "ready" else "waiting",
-             "Conversations are summarised as they come in." if first is not None else NEEDS_MODEL if not model else readings["text"],
+             "Conversations are summarised as they come in." if first is not None else "" if not model else readings["text"],
              *(("/status", "See Status") if model else ())),
         step("backups", "Set up backups", backups["state"] == "ready", backups["state"], backups["text"]),
     ]
