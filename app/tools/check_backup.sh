@@ -184,7 +184,7 @@ SEEN=$(as_grafana "SELECT count(*) FROM persons" || true)   # the view grafana.p
   || { echo "the dashboards' role can read message text on the new server"; exit 1; }
 [ "$(as_grafana "SELECT count(*) FROM public.search_words")" = refused ] \
   || { echo "the dashboards' role can read the index of words on the new server"; exit 1; }
-DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets MESSAGES=$(cut -d'|' -f3 <<<"$NEW") python3 - <<'PY'
+DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets MESSAGES=$(psql_new tealeaves "SELECT max(n) FROM (SELECT count(*) AS n FROM messages GROUP BY chat_id) c") python3 - <<'PY'
 import os
 from fastapi.testclient import TestClient
 from tealeaves.api.app import app
@@ -195,7 +195,7 @@ with TestClient(app) as web:
     page = web.get("/chats")
     assert page.status_code == 200, f"Chats answered {page.status_code} on the new server"
     total = f"{int(os.environ['MESSAGES']):,}"
-    assert total in page.text, f"Chats doesn't show the {total} restored messages"
+    assert total in page.text, f"Chats doesn't show the {total} restored messages of the longest chat"
 PY
 python3 -m tealeaves synth --later --out "$WORK/later.json" >/dev/null
 mkdir "$WORK/other"; cp "$WORK/secrets/other.key" "$WORK/other/pseudonym.key"
