@@ -460,7 +460,7 @@ def test_readings_that_search_first_wait_with_the_search_model(conn, gateway, mo
     c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"retrieval": on}}))
     models.record(conn, c)
     more = {"open_loops", "person_labels", "self_profile"}
-    base = {"embed_sessions", "ask", jobs.GROUPING}
+    base = {"embed_sessions", "embed_passages", "ask", jobs.GROUPING}
     assert models.held(conn, c) == set()
     health.mark_down(conn, "refused", False, "local-embed")
     assert models.held(conn, c) == (base | more if on else base)

@@ -37,12 +37,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 from psycopg.types.json import Jsonb
 
 from .. import ask, chats, db, jobs, photos, search_history
 from ..model_errors import ERRORS
 from . import outbound, own_names
+from .anonymiser import UNSPACED
 
 PREFIX = "forgotten:"
 
@@ -194,38 +196,82 @@ def _whole(name: str, between: str) -> str:
     return rf"(?<![^\W_]){_joined(name, between)}(?![^\W_])"
 
 
-def _others_names(conn, pid: int) -> list[str]:
-    """Every name that someone or something else has here."""
+def _others_names(conn, pid: int, own: set[tuple[str, str]] = frozenset()) -> list[str]:
+    """Every name that someone or something else has here. own: the person's own chats, as (platform, id), while they are
+    still here."""
     return [n for (n,) in conn.execute(
         """SELECT unnest(display_name || coalesce(nicknames, '{}')) FROM persons WHERE id <> %(p)s AND forgotten_at IS NULL
            UNION SELECT username FROM handles WHERE person_id <> %(p)s
            UNION SELECT substr(platform_user_id, 6) FROM handles WHERE person_id <> %(p)s AND platform_user_id LIKE 'name:%%'
-           UNION SELECT title FROM chats UNION SELECT title FROM telegram_dialogs""", {"p": pid}) if n]
+           UNION SELECT title FROM chats WHERE (platform, split_part(platform_chat_id, '@', 1)) NOT IN (SELECT * FROM unnest(%(pl)s::text[], %(id)s::text[]))
+              OR kind NOT IN ('direct', 'bot')
+           UNION SELECT title FROM telegram_dialogs WHERE platform_chat_id <> ALL(%(id)s) OR kind NOT IN ('direct', 'bot')""",
+        {"p": pid, "pl": [p for p, _ in own], "id": [i for _, i in own]}) if n]
 
 
-def _clean_texts(conn, pid: int, names: set[str], ids: set[str]) -> None:
-    """Take the names and the ids out of the error texts and file names that are kept with jobs, runs and imports. An error
-    can quote either, and an export's file is often called after its chat. Only where it can't be anyone or anything else:
-    a name that is in someone else's stays, and so does one of a single word unless it is a file's whole name, as "Max" is
-    also in max_tokens. After the person's own chats are gone."""
-    others = _others_names(conn, pid)
+def _numbers(conn, ids: set[tuple[str, str]]) -> set[str]:
+    """The Telegram numbers among the ids of someone's own chats, without one that is a group's here too."""
+    numbers = {cid for platform, cid in ids if platform == "telegram" and cid.isdecimal()}
+    return numbers - _group_ids(conn, list(numbers))
+
+
+def _to_take_out(names: set[str], ids: set[str], others: list[str]) -> tuple[re.Pattern | None, re.Pattern | None]:
+    """What Forget takes out of an error text, and out of a file's name: the names and the ids, only where they can't be
+    anyone or anything else. A name that is in someone else's stays, and so does one of a single word unless it is a
+    file's whole name, as "Max" is also in max_tokens. An upload has the time before its name (inbox.put)."""
     names = {n for n in names if (inside := _joined(n, r"[\W_]+")) 
              and not any(re.search(inside, o, re.IGNORECASE) for o in others)}
     several = sorted((n for n in names if len(re.findall(r"[^\W_]+", n)) > 1), key=len, reverse=True)
     one = [_joined(n, "") for n in names if n not in several]
     number = [rf"(?P<id>(?<![0-9])(?:{'|'.join(sorted(ids))})(?![0-9]))"] if ids else []
-    in_error, in_file = [re.compile("|".join(p), re.IGNORECASE) if p else None for p in (
+    return tuple(re.compile("|".join(p), re.IGNORECASE) if p else None for p in (
         number + [_whole(n, r"[\s_]+") for n in several],
         number + [_whole(n, r"[\W_]+") for n in several]
-        + ([rf"\A(?:{'|'.join(one)})(?=(?:\s*\(\d+\))?(?:\.\w+)?\Z)"] if one else []))]
+        + ([rf"(?:\A|(?<=\A\d{{8}}-\d{{6}}-))(?:{'|'.join(one)})(?=(?:\s*\(\d+\)|-\d+)?(?:\.\w+)?\Z)"] if one else [])))
+
+
+def _without(find: re.Pattern | None, text: str) -> str:
+    return find.sub(lambda m: "(an id)" if m.groupdict().get("id") else "(forgotten)", text) if find else text
+
+
+def _plain(text: str) -> str:
+    """text in small letters and without accents, as a file's name can have them apart from their letters or lose them."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)).casefold()
+
+
+def _readable(name: str) -> str:
+    """A pattern for a name that someone can read in a file's name: also with its words written as one, or beside a digit,
+    and anywhere in a script without spaces between words. An upload has a _ for an accent that stood apart from its letter.
+    Wider than what _to_take_out replaces. For _plain text."""
+    found = r"[\W_]*".join("_?".join(map(re.escape, word)) for word in re.findall(r"[^\W_]+", _plain(name)))
+    return found if not found or UNSPACED.search(name) else rf"(?<![^\W\d_]){found}(?![^\W\d_])"
+
+
+def file_names_kept(conn, pid: int) -> list[str]:
+    """The names of uploaded files that hold one of this person's names and will still do after Forget, for its page."""
+    own, ids = _own_chats(conn, pid)
+    names = _all_names(conn, pid, [r[0] for r in own])
+    files = [f for (f,) in conn.execute("SELECT DISTINCT file_name FROM imports WHERE file_name IS NOT NULL ORDER BY 1")]
+    forms = [form for n in names if (form := _readable(n))]
+    theirs = re.compile("|".join(forms)) if forms else None
+    if not theirs or not (files := [f for f in files if theirs.search(_plain(f))]):
+        return []
+    find = _to_take_out(names, _numbers(conn, ids), _others_names(conn, pid, ids))[1]
+    return [f for f in files if theirs.search(_plain(_without(find, f)))]
+
+
+def _clean_texts(conn, pid: int, names: set[str], ids: set[str]) -> None:
+    """Take the names and the ids out of the error texts and file names that are kept with jobs, runs and imports, where
+    _to_take_out finds them. An error can quote either, and an export's file is often called after its chat. After the
+    person's own chats are gone."""
+    in_error, in_file = _to_take_out(names, ids, _others_names(conn, pid))
     if in_file is None:
         return
 
     def clean(text, find=in_error):
         if isinstance(text, list):
             return [clean(x, find) for x in text]
-        return find.sub(lambda m: "(an id)" if m.groupdict().get("id") else "(forgotten)", text) \
-            if find and isinstance(text, str) else text
+        return _without(find, text) if isinstance(text, str) else text
 
     for iid, name, error in conn.execute(
             "SELECT id, file_name, error FROM imports WHERE file_name IS NOT NULL OR error IS NOT NULL ORDER BY id").fetchall():
@@ -346,8 +392,7 @@ def forget(conn, pid: int) -> dict:
                             WHERE platform = %s AND report->'owner_guess'->>'id' = %s""", (suppression_key(platform, uid), platform, uid))
 
     hash_chat_ids(conn, own_ids)  # after the handles, by which hide_excluded knows them
-    numbers = {cid for platform, cid in own_ids if platform == "telegram" and cid.isdecimal()}
-    _clean_texts(conn, pid, names, numbers - _group_ids(conn, list(numbers)))
+    _clean_texts(conn, pid, names, _numbers(conn, own_ids))
 
     conn.execute(
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,

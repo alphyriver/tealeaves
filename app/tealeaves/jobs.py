@@ -18,7 +18,7 @@ from . import logs, model_errors
 log = logging.getLogger(__name__)
 
 GPU_TYPES = {"classify", "session_summary", "open_loops", "topics", "person_labels", "self_profile",
-             "embed_sessions", "ask",
+             "embed_sessions", "embed_passages", "ask",
              # The reviewing model's Checks labels (#176): sent to the reviewing model, but the anonymiser's sweep reads them with the local model
              "check_labels", "check_short", "check_pairs", "check_traits", "check_politeness",
              "model_test"}  # asked for on the Models page (#392)
@@ -57,7 +57,7 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
 # still runs, and so does a model's test, which says what is wrong with it.
 MODEL_TYPES = GPU_TYPES - {"classify", "model_test"}
 GROUPING = "topics:group"  # for claim's leave: a topics job that only groups stored topics, which asks the search model first
-CHAT_TYPES = MODEL_TYPES - {"embed_sessions"}  # chat calls to the reader model; extra model slots take only these
+CHAT_TYPES = MODEL_TYPES - {"embed_sessions", "embed_passages"}  # chat calls to the reader model; extra model slots take only these
 
 
 def claim(conn, queue: str, leave: tuple[str, ...] = ()):
@@ -223,10 +223,11 @@ def index_soon(conn) -> None:
 
 def goes_first(conn, job_id: int, leave: tuple[str, ...]) -> str | None:
     """The type of the question, or of the indexing that is due, that claim() would take before this running job, were it
-    waiting; or None."""
+    waiting; or None. The index by meaning of your messages stops for any job (#295)."""
     row = conn.execute(
         """SELECT o.type FROM jobs o, jobs j WHERE j.id = %s AND o.queue = j.queue AND o.status = 'pending'
-             AND o.run_after <= now() AND (o.type = 'ask' OR o.type = 'embed_sessions' AND o.created_at <= now() - %s) AND NOT (o.type = ANY(%s))
+             AND o.run_after <= now() AND (o.type = 'ask' OR o.type = 'embed_sessions' AND o.created_at <= now() - %s OR j.type = 'embed_passages')
+             AND NOT (o.type = ANY(%s))
              AND (o.priority, o.id) < (j.priority, j.id) ORDER BY o.priority, o.id LIMIT 1""",
         (job_id, INDEX_AFTER, list(leave))).fetchone()
     return row[0] if row else None

@@ -691,9 +691,10 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .role .tested { display: grid; gap: 0.4rem; }
 .settings .role .tested ul { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 .settings .role .switched { margin: 0.75rem 0; padding: 0.75rem 0.9rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
-.settings .role .switched h4 { margin: 0; font: 1.1rem/1.35 var(--serif); overflow-wrap: anywhere; }
+.settings .role .by-meaning { margin: 0.75rem 0; }
+.settings .role :is(.switched, .by-meaning) h4 { margin: 0; font: 1.1rem/1.35 var(--serif); overflow-wrap: anywhere; }
 .settings .role .switched ul { margin: 0.5rem 0 0; padding-left: 1.1rem; font-size: 0.93rem; color: var(--ink-soft); }
-.settings .role .switched form { margin-top: 0.75rem; }
+.settings .role :is(.switched, .by-meaning) form { margin-top: 0.75rem; }
 .settings .role details { margin-top: 0.5rem; }
 .settings .role summary { font-size: 0.93rem; }
 .settings .role pre { margin: 0.4rem 0; padding: 0.6rem 0.75rem; background: var(--paper-deep); border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
