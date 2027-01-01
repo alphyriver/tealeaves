@@ -367,7 +367,7 @@ def test_the_search_model_needs_1024_dimensions(conn, stack):
     stack.says["/v1/embeddings"] = (200, {"data": None})
     assert "not as a model server does" in _failed(_run(conn, stack, "embeddings"))[1]
     stack.says["/v1/embeddings"] = (200, {"data": []})
-    assert "has 0 dimensions" in _failed(_run(conn, stack, "embeddings"))[1]
+    assert "not as a model server does" in _failed(_run(conn, stack, "embeddings"))[1]
     stack.says["/v1/embeddings"] = (404, {})
     assert _failed(_run(conn, stack, "embeddings"))[0] == "answers"
 

@@ -31,7 +31,7 @@ Ollama, on invented messages:
 | Disk | about 350 MB | about 650 MB |
 
 On a processor that is busy with something else it took up to seven times as long. Other model jobs go first, so the index
-waits while summaries are written. It starts by itself when the bundled Ollama, or one of your own, has the search model on a
+waits while summaries are queued. With `analysis.model_slots` above 1 it can run beside the last of them. It starts by itself when the bundled Ollama, or one of your own, has the search model on a
 graphics card. Otherwise press **Start** in Settings, Models. The page then says about how long the rest takes, and **Stop**
 keeps what is done. With a model server other than Ollama, tealeaves can't tell whether there is a card, so you press it too.
 

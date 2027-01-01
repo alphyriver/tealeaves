@@ -159,7 +159,8 @@ def _meaning(conn, c) -> tuple[str, ...]:
     """Where the index by meaning of your messages stands (#295)."""
     now = passage_vectors.state(conn, c)
     if now["asks"]:
-        return "unset", "It takes the processor a long time, so you start it.", "/settings/models#embeddings", "Start it"
+        return "unset", "It takes the processor a long time, so you start it." if now["card"] is False else \
+            "Without a graphics card it takes long, so you start it.", "/settings/models#embeddings", "Start it"
     far = f"{now['done']:,} of {now['total']:,} conversations so far{', ' + now['takes'] + ' to go' if now['takes'] else ''}."
     whole = now["total"] and now["done"] == now["total"]
     state, text = _work(conn, c, (passage_vectors.JOB,), "New messages are added as they come in." if whole else None,

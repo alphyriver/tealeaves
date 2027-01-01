@@ -330,6 +330,59 @@ def test_nor_one_that_breaks_while_they_are_asked_one_by_one(archive, conn, net)
     assert one(conn, "SELECT count(*) FROM passage_vectors") == 0
 
 
+def _vectors(texts, number=1.0):
+    return [{"index": i, "embedding": [number] * 1024} for i in range(len(texts))]
+
+
+@pytest.mark.parametrize("change", [lambda v: [], lambda v: v[:1] + v[2:], lambda v: v + [{"index": len(v), "embedding": [1.0] * 1024}]])
+def test_an_answer_with_another_number_of_vectors_fails_the_job(archive, conn, net, monkeypatch, change):
+    monkeypatch.setattr(pv, "PART", 3)
+    net.meets = lambda texts: httpx.Response(200, json={"data": change(_vectors(texts))})
+    with pytest.raises(llm_mod.OddAnswer):
+        run(conn)
+    assert len(net.asked) == 3 and waiting(conn) == 0 and one(conn, "SELECT count(*) FROM passage_vectors") == 0
+
+
+def test_vectors_in_another_order_go_to_their_own_passages(archive, conn, net):
+    of = {}
+
+    def meets(texts):
+        of.update({t: float(i + 1) for i, t in enumerate(texts)})
+        return httpx.Response(200, json={"data": [{"index": i, "embedding": [of[t]] * 1024} for i, t in enumerate(texts)][::-1]})
+    net.meets = meets
+    run(conn)
+    ids = [i for (i,) in conn.execute("SELECT id FROM passages")]
+    texts = pv._texts(conn, ids)
+    assert len(ids) > 5 and {i: json.loads(v)[0] for i, v in conn.execute("SELECT passage_id, vector::text FROM passage_vectors")} == {i: of[texts[i]] for i in ids}
+
+
+def test_a_part_that_stored_nothing_isnt_followed_at_once(archive, conn, net, monkeypatch):
+    monkeypatch.setattr(pv, "PART", 2)
+    monkeypatch.setattr(pv, "_store", lambda conn, model, made: 0)
+    assert run(conn) == {"embedded": 0}
+    assert waiting(conn) == 1 and one(conn, "SELECT run_after > now() + interval '1 minute' FROM jobs WHERE type = %s", pv.JOB)
+
+
+def test_an_error_that_passes_leaves_no_passage_out(archive, conn, net):
+    failed = []
+
+    def meets(texts):
+        if len(texts) > 1 or not failed and "d20n0ben" in texts[0]:
+            failed.extend(texts if len(texts) == 1 else [])
+            return httpx.Response(500, json={"error": "busy"})
+    net.meets = meets
+    run(conn)
+    assert len(failed) == 1 and stored(conn) == passages(conn)
+
+
+@pytest.mark.parametrize("vector", [[float("nan")] * 1024, ["0.5"] * 1024, "AACAPwAAgD8=", None])
+def test_a_model_that_gives_no_usable_vector_fails_the_job(archive, conn, net, vector):
+    net.meets = lambda texts: httpx.Response(200, text=json.dumps({"data": [{"index": i, "embedding": vector} for i in range(len(texts))]}))
+    with pytest.raises(llm_mod.OddAnswer):
+        run(conn)
+    assert one(conn, "SELECT count(*) FROM passage_vectors") == 0
+
+
 # ---------------------------------------------------------------- when it starts
 
 def test_with_a_graphics_card_it_follows_the_index_of_words(archive, conn, net):
@@ -460,11 +513,24 @@ def test_status_says_how_far_it_is(archive, conn, net, monkeypatch):
     assert row() == ("Ready", "New messages are added as they come in.")
 
 
-def test_status_offers_the_start(archive, conn, net):
-    net.card = False
+def test_a_count_that_takes_long_is_kept_for_a_minute(archive, conn, net, monkeypatch):
+    monkeypatch.setattr(pv, "_kept", {})
+    embedding.resolve(conn, llm_mod.LLM(_cfg(), conn))
+    monkeypatch.setattr(pv, "SLOW", -1)
+    assert pv.state(conn, _cfg())["done"] == 0
+    run(conn)
+    assert pv.state(conn, _cfg())["done"] == 0
+    monkeypatch.setattr(pv, "SLOW", 100)
+    pv._kept.update({model: (0.0, found) for model, (_, found) in pv._kept.items()})  # the minute is over
+    assert pv.state(conn, _cfg())["done"] == 5 and not pv._kept
+
+
+@pytest.mark.parametrize("model, card, says", [(FIRST, False, "the processor"), ("openai/bge-m3", None, "Without a graphics card")])
+def test_status_offers_the_start(archive, conn, net, model, card, says):
+    net.model, net.card = model, card
     run(conn)
     part = next(p for p in readiness.parts(conn, _cfg(), {"kind": "none"}) if p["key"] == "meaning")
-    assert (part["state"], part["href"]) == ("unset", "/settings/models#embeddings")
+    assert (part["state"], part["href"]) == ("unset", "/settings/models#embeddings") and says in part["text"]
 
 
 def test_the_dashboards_cant_read_it(conn):
