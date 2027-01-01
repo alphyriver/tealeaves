@@ -83,6 +83,8 @@ before anything does:
 
 - Its messages go back to whoever sent them, and so does your one-to-one chat with them.
 - The chats of that account stay on the Chats page as "Not yours", and nothing counts or reads them.
+- A small group of theirs that you are in too may have kept your own copy out of a later export. The page names it. Upload that
+    export again afterwards, and yours is added.
 - Summaries and figures that were made with them as you are made again. Answers on Ask that read those conversations are deleted.
 - No later export makes them you by itself. One of another kind can still ask once, as an HTML export knows them by name and a
     JSON export by their Telegram id. If you were wrong, the same list has the way back.

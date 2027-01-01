@@ -393,20 +393,61 @@ def test_with_nobody_known_any_more_the_rest_counts_as_it_would_have(conn, load)
 
 
 def test_your_own_chat_that_their_export_went_into_stays_yours(conn, load):  # noqa: F811
-    load(YOURS)
+    load((KAI, [SAM, KAI]))
     conn.execute("UPDATE chats SET account = NULL")
     conn.execute("UPDATE messages SET sent_as = NULL")  # as 0.13 stored them
     conn.commit()
-    load(THEIRS)
+    load((ARI, [ROBIN, ARI]))
+    _join(conn, "name:Robin Vale")
+    load((KAI, [SAM, KAI, ROBIN, KAI]))  # says nothing of whose it is, so it goes into the chat that is there
+    kais = [c for c in _chats(conn) if c[4] == "Kai Moreau"]
+    assert [c[1:4] for c in kais] == [(None, "direct", None)]
+    page = _text(f"/settings/account/not-me/{_handle(conn, 'name:Robin Vale')[0]}")
+    assert "2 messages count as written by Robin Vale, not by you, also in Kai Moreau" in page and "Robin Vale's own chat (Ari Stone) stops counting" in page
+    _back(conn, "name:Robin Vale")
+    assert [c for c in _chats(conn) if c[4] == "Kai Moreau"] == kais
+    assert _one(conn, """SELECT array_agg(CASE WHEN m.is_me THEN 'You' ELSE p.display_name END ORDER BY m.id) FROM messages m
+                         JOIN chats ch ON ch.id = m.chat_id JOIN persons p ON p.id = m.sender_person_id
+                         WHERE ch.title = 'Kai Moreau'""") == ["You", "Kai Moreau", "Robin Vale", "Kai Moreau"]
+
+
+def test_your_copy_of_a_group_that_was_left_out_can_be_uploaded_again(conn, load):  # noqa: F811
+    load(_full(SAM, _chat(KAI, [SAM, KAI])))
+    load(_full(ROBIN, _group(SAM, ROBIN, KAI, first=40)))
     _join(conn, "user33")
-    load(_full(ROBIN, _chat(KAI, [ROBIN, KAI, ROBIN], first=30)))
-    assert ("22", "user33", "direct", None, "Kai Moreau") in _chats(conn)
+    yours = _full(SAM, _chat(KAI, [SAM, KAI, SAM]), _group(SAM, ROBIN, KAI))
+    status = "SELECT status FROM imports WHERE id = %s"
+    assert [_one(conn, status, load(yours)) for _ in range(2)] == ["done", "duplicate"]
+    assert [c[1] for c in _chats(conn) if c[0] == str(GROUP)] == ["user33"]
     page = _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
-    assert "Robin Vale's own chats (Ari Stone and Sam Orlo) stop counting" in page
+    assert "An export that came later can hold your own copy of Book club. It was left out while Robin Vale's counted" in page
     _back(conn, "user33")
-    assert ("22", None, "direct", None, "Kai Moreau") in _chats(conn)
-    assert _one(conn, """SELECT array_agg(p.display_name ORDER BY m.id) FROM messages m JOIN chats ch ON ch.id = m.chat_id JOIN persons p ON p.id = m.sender_person_id
-                         WHERE ch.platform_chat_id = '22' AND NOT m.is_me""") == ["Kai Moreau", "Robin Vale", "Kai Moreau", "Robin Vale"]
+    assert _one(conn, status, load(yours)) == "done"
+    assert [c[1:4:2] for c in _chats(conn) if c[0] == str(GROUP)] == [("user11", None), ("user33", "other_account")]
+
+
+def test_no_export_is_named_where_none_left_a_group_out(conn, load):  # noqa: F811
+    load(YOURS)
+    load(_full(ROBIN, _group(SAM, ROBIN, KAI, first=40)))
+    _join(conn, "user33")
+    assert "own copy of" not in _text(f"/settings/account/not-me/{_handle(conn, 'user33')[0]}")
+    _back(conn, "user33")
+    assert _one(conn, "SELECT status FROM imports WHERE id = %s", load(YOURS)) == "duplicate"
+
+
+@pytest.mark.parametrize("first", [SAM, ROBIN])
+def test_a_large_group_that_both_are_in_stays_yours(conn, load, first):  # noqa: F811
+    """It is one chat for every account in it, whoever's export came first."""
+    large = [_full(a, _chat(KAI if a == SAM else ARI, [a]), _chat(901, [SAM, ROBIN, KAI, SAM], "private_supergroup", "Choir")) for a in (SAM, ROBIN)]
+    for data in large if first == SAM else large[::-1]:
+        load(data)
+    if not _handle(conn, "user33")[1]:
+        _join(conn, "user33")
+    if not _handle(conn, "user11")[1]:
+        _join(conn, "user11")
+    _back(conn, "user33")
+    assert [c[1:4] for c in _chats(conn) if c[4] is None and c[0] == "901"] == [("user11", "group", None)]
+    assert _one(conn, """SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id WHERE ch.title = 'Choir' AND m.is_me""") == 2
 
 
 def test_a_summary_that_is_being_written_isnt_kept(conn, load):  # noqa: F811

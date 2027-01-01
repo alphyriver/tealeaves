@@ -142,14 +142,17 @@ _THEIRS = "m.sender_person_id = %(me)s AND m.sent_as = ANY(%(h)s)"  # a message 
 
 def _look(conn, handles: list[tuple[int, str]], me: int) -> dict:
     """The chats that change: "wrote" ({chat: how many messages of theirs}), "with" (your one-to-one chats with them), "own"
-    (the chats of their account), "mine" (your chats with someone else that their export was taken into, so that they count as
-    of their account), and "sessions", the conversations that a model read with them as you."""
+    (the chats of their account), "mine" (your chats with someone else that their export was taken into, and large groups that you
+    wrote in too, which count as of their account), and "sessions", the conversations that a model read with them as you."""
     p = {"me": me, "h": [h for h, _ in handles], "ids": [chat_id for _, uid in handles for chat_id in _direct_ids(uid)]}
     wrote = dict(conn.execute(f"SELECT m.chat_id, count(*) FROM messages m WHERE {_THEIRS} GROUP BY 1", p).fetchall())
     not_theirs = "EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND m.sender_person_id = %(me)s AND NOT coalesce(m.sent_as = ANY(%(h)s), false))"
-    mine = {i: m for i, m in conn.execute(
-        f"""SELECT ch.id, ch.kind = 'direct' AND ch.counterpart_person_id IS DISTINCT FROM %(me)s AND {not_theirs}
-            FROM chats ch WHERE ch.account = ANY(%(h)s) ORDER BY ch.id""", p)}
+    mine, large = {}, set()
+    for i, m, shared in conn.execute(  # a large group is one chat for every account in it, and has the first that it was seen with
+        f"""SELECT ch.id, (ch.kind = 'direct' AND ch.counterpart_person_id IS DISTINCT FROM %(me)s OR ch.shared_numbers) AND {not_theirs},
+                   ch.shared_numbers FROM chats ch WHERE ch.account = ANY(%(h)s) ORDER BY ch.id""", p):
+        mine[i] = m
+        large |= {i} if shared and m else set()
     own = [i for i, m in mine.items() if not m]
     p |= {"own": own, "wrote": list(wrote), "rest": [chat_id for (uid,) in conn.execute(
         "SELECT platform_user_id FROM handles WHERE person_id = %(me)s AND platform = 'telegram' AND NOT id = ANY(%(h)s)", p) for chat_id in _direct_ids(uid)]}
@@ -161,7 +164,7 @@ def _look(conn, handles: list[tuple[int, str]], me: int) -> dict:
               AND (split_part(ch.platform_chat_id, '@', 1) = ANY(%(ids)s)
                    OR ch.id = ANY(%(wrote)s) AND NOT split_part(ch.platform_chat_id, '@', 1) = ANY(%(rest)s))
             ORDER BY ch.id""", p)]
-    whole = sorted({*mine, *with_them, *(r[0] for r in conn.execute("SELECT id FROM chats WHERE id = ANY(%(wrote)s) AND kind = 'direct'", p))})
+    whole = sorted({*(mine.keys() - large), *with_them, *(r[0] for r in conn.execute("SELECT id FROM chats WHERE id = ANY(%(wrote)s) AND kind = 'direct'", p))})
     sessions = [r[0] for r in conn.execute(
         f"""SELECT s.id FROM sessions s WHERE s.chat_id = ANY(%(whole)s)
             UNION SELECT s.id FROM sessions s WHERE s.chat_id = ANY(%(groups)s) AND EXISTS (
@@ -191,6 +194,20 @@ def _stood_back(conn, at: dict, handles: list[tuple[int, str]], me: int) -> tupl
             """SELECT ch.id FROM chats ch JOIN handles h ON h.id = ch.account WHERE ch.skipped_reason = %s AND NOT h.id = ANY(%s)
                  AND coalesce(h.yours, '') NOT IN ('ask', 'no') ORDER BY ch.id""", (chat_accounts.OTHER, h))]
     return back, [r[0] for r in rows if r[1]]
+
+
+def _left_out(conn, stop: list[int], back: list[int]) -> tuple[list[str], list[int]]:
+    """Small groups of theirs that counted, and have no other copy here to count now: an import that came after may have left
+    yours out (chat_accounts.SECOND), and stored nothing of it. (Their names, those imports)."""
+    rows = conn.execute(
+        """SELECT coalesce(ch.title, 'a chat without a name'), array_agg(i.id) FROM chats ch
+             JOIN imports i ON i.status = 'done' AND i.report->'skipped' ? %s
+                           AND i.id > (SELECT min(m.import_id) FROM messages m WHERE m.chat_id = ch.id)
+           WHERE ch.id = ANY(%s) AND ch.kind = 'group' AND NOT ch.shared_numbers AND NOT EXISTS (
+             SELECT 1 FROM chats o WHERE o.id = ANY(%s) AND o.platform = ch.platform
+               AND split_part(o.platform_chat_id, '@', 1) = split_part(ch.platform_chat_id, '@', 1))
+           GROUP BY ch.id ORDER BY 1, ch.id""", (chat_accounts.SECOND, stop, back)).fetchall()
+    return [title for title, _ in rows], sorted({i for _, ids in rows for i in ids})
 
 
 def _direct_ids(uid: str) -> list[str]:
@@ -242,7 +259,7 @@ def preview(conn, c: cfg.Config, handle: int) -> dict | None:
     goes = {"messages": sum(at["wrote"].values()), "stop": [titles[i][0] for i in stop], "elsewhere": elsewhere,
             "only_elsewhere": len(elsewhere) == len(at["wrote"]), "with": sum(i in counting for i in at["with"]),
             "back": sorted({title or "a chat without a name" for (title,) in conn.execute("SELECT title FROM chats WHERE id = ANY(%s)", (back,))}),
-            "again": bool(counting),
+            "left_out": _left_out(conn, stop, back)[0], "again": bool(counting),
             "people": [n for n in people if n in again], "people_gone": [n for n in people if n not in again],
             "profile": any(kind == "self_profile" for kind in readings.values()), "you_stay": count("handles WHERE person_id = %(me)s AND NOT id = ANY(%(h)s)") > 0,
             "questions": count("questions WHERE read_session_ids && %(s)s::bigint[]"),
@@ -325,6 +342,8 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
     conn.execute("DELETE FROM follow_up_reads r USING messages m WHERE m.id = r.message_id AND m.chat_id = ANY(%(chats)s)", p)
     conn.execute("DELETE FROM follow_up_read_to WHERE chat_id = ANY(%(chats)s)", p)
     back, stay_out = _stood_back(conn, at, handles, me)
+    # The same file can be uploaded again, for your copy of a group that it was left out for
+    conn.execute("UPDATE imports SET file_hash = NULL WHERE id = ANY(%s)", (_left_out(conn, at["own"], back)[1],))
     conn.execute("UPDATE handles SET person_id = %(them)s, yours = 'no', came_with = NULL WHERE id = ANY(%(h)s)", p)
     conn.execute("UPDATE chats SET counterpart_person_id = %s, kind = 'direct' WHERE id = ANY(%s)", (them, at["with"]))
     conn.execute("""UPDATE chats ch SET account = (SELECT m.sent_as FROM messages m WHERE m.chat_id = ch.id AND m.is_me GROUP BY 1
