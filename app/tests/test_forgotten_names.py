@@ -110,7 +110,10 @@ def test_a_short_name_beside_a_digit_needs_its_capital(text, n):
 @pytest.mark.parametrize("name, text, found", [
     ("Ah Boy", "met ah boy today", ["ah boy"]), ("Grace Lim", "met grace lim, and lim", ["grace lim"]), ("Mark Tan", "mark_tan", ["mark_tan"]),
     ("Grace Summer", "met grace summer", []), ("Grace Summer", "met Grace Summer", ["Grace Summer"]), ("Will Young", "will young people come", []),
-    ("The Can", "then the can fell", []), ("Zorbina Good Mark", "a good mark", [])])
+    ("The Can", "then the can fell", []), ("Will Tan", "he will tan easily", []), ("Ah Can", "ah can lah", []), ("Ah Can", "met Ah Can", ["Ah Can"]),
+    ("Tan May Ling", "mr tan may be late", []), ("Lee Can Wei", "only lee can do it", []), ("Tan Lim Zorbel", "saw tan lim there", ["tan lim"]),
+    ("Mark Tan", "got full mark. tan lines", []), ("Mark Will", "got full mark. Will you come", []),
+    ("You Are", "You Are late", []), ("Zorbina Good Mark", "a good mark", [])])
 def test_a_whole_name_of_everyday_words(name, text, found):
     """With a surname as Lim in it also in small letters, and otherwise with its capital. Never one such word alone."""
     assert [text[s:e] for s, e in _gone(name).spans(text)] == found
@@ -312,6 +315,23 @@ def test_nothing_that_was_replaced_before_is_left_now(conn, monkeypatch):
 def _broken(key: str) -> str:
     """The same key with a line break in it, as a file can have it."""
     return f"{key[:20]}\n{key[20:]}"
+
+
+@pytest.mark.parametrize("name, alone", [("Zorbina's", True), ("@zorbina", True), ("zorbina VEXLEY\u2019s", True), ("zorbina & vexley", False), ("zorbina", True),
+                                         ("Mark Tan", False), ("Wrenfold's", False), ("'s", False), ("", False), ("@", False), ("\U0001f338", False)])
+def test_whether_a_find_needs_no_stand_in_of_its_own(name, alone):
+    assert _gone("Zorbina Vexley", "Mark Tan").finds_alone(name) == alone
+
+
+@needs_db
+def test_what_a_training_run_left_out_is_read_with_either_form_of_the_key(conn, keys):  # noqa: F811
+    from tealeaves.privacy import names_train
+    broken = _broken(keys())
+    keys(broken)
+    now, before = gone.forgotten_keys()
+    for at, key in (("2026-12-01", before), ("2026-12-02", now)):
+        names_train.keep_unseen(conn, key, at, {"wrenfold"})
+        assert names_train.load_unseen(conn, at)("Wrenfold")
 
 
 @needs_db

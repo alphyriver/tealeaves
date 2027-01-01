@@ -43,9 +43,10 @@ def _keep_forgotten(form: str) -> bool:
 
 
 def _keep_part(form: str) -> bool:
-    """_keep_forgotten for a part of a name: of ordinary words alone, only those that are names too, as "Ben Lim"."""
+    """_keep_forgotten for a part of a name: of ordinary words alone, only common surnames and the like, as "Ben Lim", and not
+    the "tan may" of Tan May Ling."""
     return _keep(form) or (len(form) == 2 and all(map(an.UNSPACED.match, form))) \
-        or (_of_words(form) and an.COMMON_WORDS.issuperset(form.lower().split()))
+        or (_of_words(form) and _NAMES_TOO.issuperset(form.lower().split()))
 
 
 def _of_words(form: str) -> bool:
@@ -54,7 +55,8 @@ def _of_words(form: str) -> bool:
 
 
 _SMALL_WORDS = an.STOPWORDS - (an.COMMON_WORDS - {"the", "and", "can"})
-_NAMES_TOO = an.COMMON_WORDS - an.ORDINARY_ENGLISH - an.STOPWORDS - {"will"}  # those that say little else, such as Lim and Tan
+_NAMES_TOO = an.COMMON_WORDS - an.ORDINARY_ENGLISH - an.STOPWORDS - {"will", "april", "june", "jun", "rose", "jade", "joy"}  # Lim, Tan
+_ASKS_A_CAPITAL = an.STOPWORDS | {"will", "may", "can", "the", "and"}  # beside those too: "he will tan easily"
 
 
 def person_forms(display: str | None, nicknames, usernames, forgotten: bool = False) -> set[str]:
@@ -86,10 +88,10 @@ FORGOTTEN_LABEL = b"tealeaves forgotten names\0"
 
 def forgotten_key() -> bytes | None:
     """The key forgotten names are hashed with, or None when pseudonym.key can't be read."""
-    return next(iter(_forgotten_keys()), None)
+    return next(iter(forgotten_keys()), None)
 
 
-def _forgotten_keys() -> list[bytes]:
+def forgotten_keys() -> list[bytes]:
     """forgotten_key(), and the one that this file gave before 0.14.0 if that was another. It was made from the text in
     pseudonym.key, and a file with a line break in the key is the same key to everything else, so it is made from the key as
     Fernet writes it."""
@@ -201,7 +203,7 @@ class Forgotten:
         k, waits = id_key.key(), id_key.names_wait_for(conn)
         here = k and id_key.mark(k)
         return cls(forgotten_key(), {bytes(h) for h, mark in rows if mark in (None, here)}, sum((mark or "") in waits for _h, mark in rows),
-                   *_forgotten_keys()[1:])
+                   *forgotten_keys()[1:])
 
     def __bool__(self) -> bool:
         return bool(self.key and self.hashes)
@@ -265,9 +267,11 @@ class Forgotten:
                 forms = {written, *others.values(), text[s:end].lower()}
                 if nothing_but:  # a name such as "sunny_day" is only found as it is written
                     spaced = others[" "]
-                    found = (" " not in written and self._kept(written)) or (_of_words(spaced) and self._kept(spaced) and (
-                        not _NAMES_TOO.isdisjoint(spaced.split())
-                        or an._capital_fits(read, s, end)))
+                    others_too = set(spaced.split())
+                    found = (" " not in written and self._kept(written)) or (
+                        _of_words(spaced) and ". " not in written and self._kept(spaced) and (
+                            not _NAMES_TOO.isdisjoint(others_too) and _ASKS_A_CAPITAL.isdisjoint(others_too)
+                            or an._capital_fits(read, s, end)))
                 else:
                     found = self._is_name(read, s, end, forms)
                 if found:
