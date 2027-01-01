@@ -867,3 +867,18 @@ def test_ended_sessions_are_deleted_as_new_ones_start(conn):
     auth.start_session(conn, acc)
     assert conn.execute("SELECT count(*) FROM auth_sessions").fetchone()[0] == 1
     assert auth.session(conn, old) == (None, False)
+
+
+def test_tries_that_come_at_once_are_counted_one_by_one(app, conn):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tealeaves import auth, db
+
+    def one(n):
+        with db.tx() as c:
+            return auth.check_password(c, "admin" if n % 2 else "Admin ", "wrong", f"192.0.2.{n}")[0]
+    with db.tx() as c:
+        c.execute("DELETE FROM auth_failures")
+    with ThreadPoolExecutor(12) as pool:
+        said = list(pool.map(one, range(24)))
+    assert said.count("wrong") == auth.USER_TRIES and said.count("locked") == 24 - auth.USER_TRIES

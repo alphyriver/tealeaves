@@ -388,6 +388,8 @@ OUTSIDE = {"analysis__outside__enabled": True, "analysis__outside__require_previ
 
 def test_a_request_to_the_outside_model_says_how_much_it_holds(conn, key, gate_open, monkeypatch):
     """#451: the prompt is text, which has no parts to count, so the job that wrote it says what is in it."""
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "anonymiser.presidio", False)  # also for what is read when it is sent
     from test_cov_llm_jobs import SmallLLM, _cfg, _ctx, _seed
     from tealeaves.analysis import llm_jobs
     chat_id, pid = _seed(conn, sessions=4)
@@ -449,6 +451,8 @@ def test_counts_leave_out_what_a_request_has_none_of():
 
 def test_the_preview_of_a_request_to_the_outside_model_reads_line_by_line(conn, key, gate_open):
     """#451: the prompt and the text, each under its own heading, as they would be sent; not JSON on one line."""
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "anonymiser.presidio", False)  # also for what is read when it is sent
     from test_cov_llm_jobs import _cfg, _ctx, _seed
     from tealeaves.analysis import llm_jobs
     from tealeaves.privacy import outbound
