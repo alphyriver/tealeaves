@@ -4,7 +4,7 @@
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
 <p class="lede">An entry for the calendar you use already. On the days you choose it reminds you, and its link opens the page with the next three follow-ups.</p>
 <form class="eventform" method="get" action="/follow-ups/calendar/follow-ups.ics">
-<fieldset class="field span2"><legend>On these days</legend><span class="choice">
+<fieldset class="field whenline"><legend>On these days</legend><span class="choice days">
 {% for key, name in names.items() %}<label><input type="checkbox" name="day" value="{{ key }}"{% if key in days %} checked{% endif %}> {{ name }}</label>
 {% endfor %}</span></fieldset>
 <label class="field">At<input type="time" name="at" value="{{ at }}" required></label>
