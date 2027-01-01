@@ -1798,3 +1798,13 @@ def test_a_page_and_an_import_of_the_same_chats_wait_for_each_other(conn, load, 
     load(_full(ME, _chat(ARI, [*mine["messages"], *_msgs((ME, ARI), ["x"], first=49, day=2), *_msgs((ROBIN, ARI), ["Robin's 50"], first=50, day=2)])))
     pressed.join(20)
     assert pressed.ident and not failed
+
+
+def test_your_copy_doesnt_count_in_what_your_second_account_has_emptied(conn, load):
+    """The old chat goes with the next job. An import can come before that."""
+    load(_full(ME, mine, _club(ME, 10)))
+    _as_before(conn)
+    load(_full(WORK, works, _club(WORK, 500)))
+    _yes(conn, WORK)
+    load(_full(ME, _club(ME, 10)))
+    assert _counting(conn, CLUB) == ["one", "three", "two"]

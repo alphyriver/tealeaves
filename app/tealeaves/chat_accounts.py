@@ -378,7 +378,7 @@ def place(conn, platform: str, chat_id: str, kind: str, shared_numbers: bool | N
             left.append(r)
     agreed = same is not None
     if same is None and whose.yours:
-        same = next((r for r in left if r[2] is None), None)  # there is nothing in it
+        same = next((r for r in left if r[2] is None and not second), None)  # there is nothing in it
     elif same is None and not whose.known:
         same = next(iter(left), None)
         unsure = same is not None and bool(sent) and _has_any(conn, same[0])
