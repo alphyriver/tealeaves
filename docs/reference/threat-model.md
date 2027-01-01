@@ -54,7 +54,8 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
     - each token has a rate limit;
     - each address may present 20 wrong or missing tokens in 15 minutes, then waits (#211);
     - `MCP_TRUSTED_PROXIES` makes that address the client's behind a proxy.
-- **Records.** Every call is recorded with its token, refused and failed calls too.
+- **Records.** Every call is recorded with its token, refused and failed calls too. Its record has stand-ins, small numbers and fixed words, and of any other text only the length. The log has no text that an app sent.
+- **Searches.** An app's search compares with summaries that have stand-ins, and its answer rests on that text alone. What is left to you: what the summaries say, and a name that every check missed ([details](privacy.md#what-a-connected-apps-search-compares-with)). Give a token "Summaries and search" only to an app that you trust with them.
 - **What it sends:** the names and identifiers the app finds become stand-ins, and every response is written to the outbound log.
 
 ### Grafana

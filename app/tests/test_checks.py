@@ -118,7 +118,7 @@ def _first_open(conn, bid):
     return row[0] if row else None
 
 
-def _review(conn, bid, value, model="reviewer-test"):
+def _review(conn, bid, value, model="example-reviewer-1"):
     """Claude's answer to the next open item of a batch, as check_jobs.submit stores it."""
     from tealeaves import checks
     iid = _first_open(conn, bid)
@@ -292,7 +292,7 @@ def test_finished_pairs_show_which_side_was_which(conn, client):
     conn.commit()
     page = client.get(f"/checks/{bid}").text
     assert "model-a" in page and "model-b" in page and "2 of 2 pairs judged" in page
-    assert "Model B is the candidate." in page and "reviewer-test" in page
+    assert "Model B is the candidate." in page and "example-reviewer-1" in page
 
 
 @needs_db

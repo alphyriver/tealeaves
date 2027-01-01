@@ -145,6 +145,23 @@ A proxy that `HTTP_PROXY` or `ALL_PROXY` names in the container never gets text 
 
 People become stable tokens (`Person_017`), you are always `Self`, organisations become `Org_004`, places other than countries, the towns of any region you switched on included, become `Place_003`, and numbers become typed placeholders such as `[PHONE]`. Real values are stored encrypted with a key in `secrets/pseudonym.key`, never in Postgres in the clear. Answers that come back are swapped to names only when shown to you locally.
 
+### What a connected app types
+
+The record of a call, on the Apps page, keeps the stand-ins, small numbers and fixed words that an app sent. Of any other text, such as a search or an answer to a check, it keeps only the length. Why an answer to a check was refused is kept without the words of that answer. The model that an app gives with an answer is kept with it, and only when every part of it is known from the names of models. The log of the MCP server has no text from an app either. The update to 0.14.0 takes such text out of the records of earlier calls. Backups made before it still have it.
+
+What an app searches for goes to your embedding model as it was typed. tealeaves doesn't store or log it, and no check reads it.
+
+### What a connected app's search compares with
+
+An app's search has vectors of its own, made from each summary as an app may read it: with stand-ins, after every check that text for an app gets. The matches, their order, their closeness and their number come from that text. Your own search and Ask use other vectors.
+
+- They are made in the background while an app may search: after you give a token "Summaries and search", and after the update to 0.14.0 if one has it already. Your own model reads each summary for them, so this can take hours with many conversations. Your questions and every other job go first. Until they are there, the search says that conversations are still being prepared.
+- When the app learns a name, or a name changes, each summary that it is in is left out of an app's search until its vector is made again. That is settled before a search is read.
+- A summary that the checks couldn't read has no such vector, and an app can't find it.
+- Like the others, they are only made by an embedding model on your network, and they go with their summary. The text with stand-ins is kept beside each. When you forget someone, the ones with their stand-in go at once.
+
+What an app can still learn is what the summaries say, and a name that every check missed is part of that. If only the last check of an answer finds such a name, that one answer takes longer.
+
 ### Known limits
 
 The anonymiser caught 100% of 26 identifying strings in a 20-line synthetic test set, after nicknames were added (88% before). `anonymiser-eval --archive` measures recall on your own chats without any text leaving the server: your contacts' first names and nicknames stand in for unknown names, the messages that mention them are cleaned without the known-names pass, and only counts of what was caught and missed are printed. Someone who isn't one of your contacts and is called by an app word (Claude, Telegram), a listed town or country or a common English word is not caught by Presidio or the sweep; in text that leaves, the capitalised-word pass catches such a name only when it is written with a capital and isn't an ordinary word, a day or a month (April, June and May stay as written). A name written all in lower case or all in capitals is left to Presidio, the sweep and, once it is on, the name-detection model. `anonymiser-eval --archive` measures that model too: on its own, with the other passes, for names written in lower case, for the people a trained model never saw, and by how many ordinary English words it replaces in random messages. Pseudonymising removes identifiers, not context: a detailed enough story can still point to a person. That is why slices of raw text (`get_slice`) stay off and need your approval per request when they are built.
@@ -252,6 +269,8 @@ The People page's Forget action deletes everything about a person and keeps them
 - Questions you asked about them on the Ask page are deleted, and so are questions whose answers read a conversation they were in, since an answer can repeat what was said.
 - The requests on the Requests page made from their conversations or showing their stand-in are deleted, whether they are still waiting or you already approved or declined them, and so are the reviewing model's check items that show them or a group conversation they wrote in. The outbound log keeps only what it records for anything sent: what kind of request it was and how much it held (such as 42 messages), a hash of the payload, the token and replacement counts, and when it went, never the text.
 - Error text that model servers sent before 0.13.0 is replaced by the kind of error, in every run and job, whoever it was about. Such text can quote what the model was asked. Since 0.13.0 only the kind of error and its HTTP status are stored. The upgrade itself changes no stored error, so the older ones stay until you first forget someone or delete a chat. That also takes the harmless reasons of older failed runs, such as a model that was too slow, as nothing tells them apart from the others.
+- What an AI client gave as its model with an answer to a check is replaced by "another model" wherever it doesn't look like the name of one. Since 0.14.0 it is only kept when it does.
+- Their stand-in is taken out of the records of what connected apps asked for. Those records have no other word that says whom a call was about.
 
 That includes every account's one-to-one chat with them, also one that isn't yours and doesn't count (#668). Where an export of their own account was uploaded, the chats that came with it go too, whoever they are with, and a later import of that account's chats stores nothing.
 

@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import psycopg
 
-from . import ask, chat_accounts, db, eligible, jobs, search_history, search_index
+from . import ask, chat_accounts, checks, db, eligible, jobs, search_history, search_index
 from .analysis import classifier
+from .mcp_server import tokens
 from .privacy import outbound
 
 # Jobs that are not running yet; a job that is already running finishes or fails on its own.
@@ -73,9 +74,10 @@ def hold_words(conn) -> None:
     """Hold the index of the words in messages (#295, migration 065) until the transaction ends. What takes something out of it
     calls this before it locks any row and before it queues a job, or could wait in a circle with someone who does the same.
 
-    Two hold rows by then. An import that brings edits takes it by a trigger as it ends, or everyone would wait while it
-    stores a long chat. So nobody who has it may wait for a row that an import holds: Forget, a chat's delete, a merge
-    and an account that becomes yours are alone with hold_people, and what is done to a person locks them in a way that an import doesn't mind. A choice for
+    Two hold rows by then. An import that brings edits takes it by a trigger as each chat ends, or everyone would wait while it
+    stores a long one, and takes it as the last of all when a chat of it counts no more. So nobody who has it may wait for a row
+    that an import holds: Forget, a chat's delete, a merge and an account that becomes yours are alone with hold_people, and
+    Keep out, Include and Track wait for a person's row, of which an import only uses the key (FOR KEY SHARE), so it may lock none (#709). A choice for
     chats waits for the rows of all of them first (hold_rows), which only an import and those four change."""
     conn.execute("SELECT search_index_hold()")
 
@@ -261,6 +263,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     VictoriaMetrics series are the caller's to remove, after commit) and counts for the message shown
     afterwards. Raises LookupError if the chat does not exist, and Busy when an import doesn't let go of it.
     """
+    from . import app_index
     from .privacy import forget, own_names
 
     hold_people(conn, alone=True, wait_s=PAGE_WAITS_S)
@@ -275,6 +278,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     conn.execute("""UPDATE imports SET report = report #- '{owner_guess,name}' WHERE report->'owner_guess'->>'chat' =
                       (SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
     people = [p[0] for p in _people_only_here(conn, chat_id, db.me_person_id(conn))] if delete_people else []
+    app_index.forget_people(conn, people)
     import_ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT import_id FROM messages WHERE chat_id = %s AND import_id IS NOT NULL", (chat_id,))]
     messages = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (chat_id,)).fetchone()[0]
@@ -331,6 +335,8 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
 
     if people:
         own_names.forget_accounts(conn, people, but_asked=True)  # from an export of their account (#550): no foreign key takes them
+        tokens.forget_people(conn, people)
+        checks.clean_model_names(conn)
         # Handles, pseudonyms, findings, rollups and annotations cascade from persons.
         conn.execute("DELETE FROM persons WHERE id = ANY(%s)", (people,))
 
