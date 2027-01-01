@@ -1703,7 +1703,7 @@ class Anonymiser:
 
         def whose() -> tuple[list, ...]:
             return (*own_names.known(self.conn), own_names.of_others(self.conn), self.conn.execute(
-                "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall(), people_merge.other_names(self.conn))
+                "SELECT person_id, username FROM handles WHERE username IS NOT NULL ORDER BY id").fetchall(), people_merge.other_names(self.conn))
 
         # Before the people and after them: whoever becomes you or stops being you meanwhile (#547) is yours or a person in one of the two
         earlier = whose()
@@ -1850,7 +1850,7 @@ class Anonymiser:
 
         for kind, enc, tok in self.conn.execute(
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
-                "'name_model') AND retired_at IS NULL"):
+                "'name_model') AND retired_at IS NULL ORDER BY id"):
             try:
                 value = composed(self.keys.dec(enc))
             except Exception:  # pseudonym.key was replaced: counted, and nothing with it leaves the server (#251)
