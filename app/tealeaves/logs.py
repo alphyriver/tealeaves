@@ -13,6 +13,9 @@ of the errors that are kept (#479).
 
 The address of a page can hold what was searched for, and a name in what the page says after a change, so the access log
 of the web app, the MCP server and the names service has it without the query (#585).
+
+What a connected app sends can be any text, and the library that the MCP server is built on logs the names and addresses in it. Of its
+lines only the library's own words stay, and the names that the server itself has (OWN_NAMES).
 """
 from __future__ import annotations
 
@@ -65,6 +68,19 @@ def _traceback(e: BaseException, seen: frozenset = frozenset()) -> str:
     return out
 
 
+OWN_NAMES: set[str] = set()  # the tools and kinds of request that the MCP server has, which it puts here
+_FILLED_IN = re.compile(r"%[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]")
+
+
+def _without_sent(r: logging.LogRecord) -> None:
+    """Take out of a line of the MCP library what an app sent. What it filled in itself comes after a colon."""
+    args = r.args if isinstance(r.args, tuple) else (r.args,) if r.args else ()
+    r.args = tuple(x if isinstance(x, str) and x in OWN_NAMES else "(left out)" for x in args)
+    r.msg = _FILLED_IN.sub("%s", str(r.msg)) if args else re.split(r"[:'\"]", str(r.msg), maxsplit=1)[0]
+    if r.msg.count("%s") != len(r.args):
+        r.msg, r.args = "a line that couldn't be read", ()
+
+
 def _short(said: str) -> str:
     """The first line of what asyncio logs, up to the task or the call: it goes on with that, which quotes the error."""
     first = said.partition("\n")[0]
@@ -80,6 +96,9 @@ def _record(*args, **kwargs) -> logging.LogRecord:
         r.exc_text = clean_addresses(_traceback(r.exc_info[1]))  # formatters use it as it is
     if r.name.partition(".")[0] == "telethon":  # what would fill its lines are ids, requests and what the server sent
         r.msg, r.args = str(r.msg), ()
+        return r
+    if r.name.partition(".")[0] == "mcp":
+        _without_sent(r)
         return r
     if r.name == "uvicorn.access":  # a request to this app, whose formatter needs the arguments
         if isinstance(r.args, tuple) and len(r.args) == 5:
