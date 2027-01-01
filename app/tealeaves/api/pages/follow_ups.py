@@ -2,7 +2,7 @@
 which page it came from and leads back there, with what happened and an Undo."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -10,7 +10,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import db, eligible, follow_ups
-from .. import guard
+from .. import figures, guard
 from .shared import _int_or_none, _today, _tz_name, render
 
 router = APIRouter()
@@ -58,6 +58,21 @@ def note(conn, request: Request) -> dict | None:
         f"{follow_ups.STATES[state]}: “{text}”."
     return {"says": says, "undo": None if did == "written" else {"id": fid, "was": q.get("was", ""), "until": q.get("until", ""),
                                                                       "at": q.get("at", "")}}
+
+
+@router.get("/follow-ups/next", response_class=HTMLResponse)
+def next_ones(request: Request, after: str = ""):
+    """The next few to deal with, and no more than that (#593). It needs no model. after: as follow_ups.next_ones has it."""
+    with db.tx() as conn:
+        tz = ZoneInfo(_tz_name(conn))
+        now = datetime.now(tz)
+        found = follow_ups.next_ones(conn, now, _int_or_none(after) or 0)
+        for _key, rows in found["groups"]:
+            local_days(rows, tz)
+        suggested = figures.follow_up_counts(conn)[""]
+        decision = note(conn, request)
+    return render(request, "follow_ups_next.html", found=found, suggested=suggested, decision=decision, after=_int_or_none(after),
+                  today=now.date(), tomorrow=now.date() + timedelta(days=1), in_a_week=now.date() + timedelta(days=7))
 
 
 @router.post("/follow-ups/decide")

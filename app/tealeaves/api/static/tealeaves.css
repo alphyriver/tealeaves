@@ -173,6 +173,7 @@ label { cursor: pointer; }
 .fu-said { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; margin: 0.2rem 0; }
 .fu-later { margin: 0.4rem 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 0.9rem/1.5 var(--sans); }
 .fu-later p { margin: 0 0 0.4rem; } .fu-later form { margin: 0; }
+.loops blockquote { margin: 0.15rem 0 0.3rem; color: var(--ink-soft); font: italic 1rem/1.5 var(--serif); }
 .fu-new { display: inline-block; font-size: 0.85rem; line-height: 24px; }  /* tall enough to press (WCAG 2.2, 2.5.8) */
 .transcript li:target { background: var(--paper-deep); }
 .loops li > .muted:last-child { font: 0.85rem/1.5 var(--sans); }
