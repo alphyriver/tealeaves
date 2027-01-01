@@ -765,7 +765,7 @@ PATTERNS: list[tuple[str, re.Pattern, str | None]] = [
     ("ADDRESS", re.compile(rf"{WORD_START}(?:blk|block)\s*\d{{1,4}}[a-z]?{WORD_END}(?:[^\n,.]{{0,30}}#\d{{1,3}}-\d{{1,5}}[a-z]?)?",
                            re.I), "sg"),
     ("ADDRESS", re.compile(rf"#\d{{1,3}}-\d{{1,5}}[a-z]?{WORD_END}", re.I), "sg"),
-    ("POSTCODE", re.compile(rf"{WORD_START}(?:singapore\s*|sg\s*|s\(?)?\d{{6}}{WORD_END}\)?", re.I), "sg"),
+    ("POSTCODE", re.compile(rf"{WORD_START}(?:singapore\s*|sg[^\S\r\n]*|s\(?)?\d{{6}}{WORD_END}\)?", re.I), "sg"),
     # booking refs, OTP-like codes
     ("CODE", re.compile(rf"{WORD_START}(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{{8,}}{WORD_END}"), None),
     ("DATE", re.compile(rf"{WORD_START}(?:\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|\d{{4}}-\d{{2}}-\d{{2}}){WORD_END}"), None),
@@ -995,8 +995,19 @@ def _left_over(text: str, start: int, end: int) -> list[tuple[int, int]]:
         while words and words[-1].group(0) in ("and", "or"):
             words.pop()
         if words:
-            out.append((at + words[0].start(), at + words[-1].end()))
+            last = at + words[-1].end()
+            while last < end and unicodedata.category(text[last])[0] == "M":  # a vowel above or below a letter, as in Thai
+                last += 1
+            out.append((at + words[0].start(), last))
     return out
+
+
+def _free_in(text: str, taken: list[re.Match]) -> Callable[[int, int], bool]:
+    """Whether text[start:end] is clear of every one of taken, without going through them all for each find."""
+    marks = bytearray(len(text))
+    for m in taken:
+        marks[m.start():m.end()] = b"x" * (m.end() - m.start())
+    return lambda start, end: marks.find(b"x", start, end) < 0
 
 
 def _around_stand_ins(text: str, s: int, e: int, stand_ins: list[re.Match], headers: list[re.Match]) -> list[tuple]:
@@ -1667,10 +1678,10 @@ class Anonymiser:
         return self._known_in(text) + (view.composed_spans(self._known_in(view.text, True)) if view else [])
 
     def _known_in(self, text: str, accents_apart: bool = False) -> list[tuple[int, int, str, str, str]]:
-        protected = [m.span() for m in [*self._stand_ins(text), *LINE_HEADER_RE.finditer(text)]]
+        free = _free_in(text, [*self._stand_ins(text), *LINE_HEADER_RE.finditer(text)])
         guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         spans = [(m.start(), m.end(), kind, tok, src) for m, tok, src, kind in self._known_matches(text, accents_apart)
-                 if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
+                 if free(*m.span())
                  and not (src == "saved" and _inside(m.start(), m.end(), guarded))]
         # _apply takes the first of spans in the same place: a known name before a saved find, and of two people whose names
         # differ only in the signs between their words, the one whose name is written so (#652)
@@ -1680,11 +1691,7 @@ class Anonymiser:
     def _fixed_spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
         """The part of _spans that is the same for everyone: the towns and the patterns."""
         stand_ins, headers = list(TOKEN_RE.finditer(text)), list(LINE_HEADER_RE.finditer(text))
-        protected = [m.span() for m in stand_ins + headers]
-
-        def free(s, e):
-            return not any(s < pe and e > ps for ps, pe in protected)
-
+        free = _free_in(text, stand_ins + headers)
         spans = []
         # A town of a region that is switched on becomes a stable place stand-in, one per town however it is written
         # (#130, #204). Countries stay as written.
@@ -1724,9 +1731,10 @@ class Anonymiser:
             return spans
         parts = _around_structure(text, s, e, [m.span() for m in stand_ins + headers])
         return None if parts is None else [
-            (b, end, "name", "[NAME]", source) for part in parts for b, end in _left_over(text, *part)
+            (start, stop, "name", "[NAME]", source) for b, end in parts
             if not _PLACEHOLDER.fullmatch(text, b, end) and not refused_find(text[b:end], self.loc)
-            and not _inside(b, end, guarded) and not _mid_word(text, b, end, view)]
+            and not _inside(b, end, guarded) and not _mid_word(text, b, end, view)
+            for start, stop in _left_over(text, b, end)]   # the "and" of "and May" stays, and says that "May" is a name
 
     def _spans(self, text: str, view: ApartView | None = None) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved. view: text's, when its
@@ -1796,9 +1804,9 @@ class Anonymiser:
     @staticmethod
     def _apply(text: str, spans, rest=None) -> tuple[str, list[Replacement]]:
         """text with every span replaced. Earlier passes win; then longer spans. Of a span that overlaps those, the words
-        that they don't cover are replaced as well (#455), by rest(words) or [NAME]: as nobody can say here whose they are
-        beside a person, in another person's name, and as the stand-in of a place is for its whole name, so that "Quellmark
-        Street" beside a known Quellmark would be put back as "Quellmark Quellmark Street" (#511)."""
+        that they don't cover are replaced as well (#455): beside a person by rest(words) or [NAME], and otherwise by the
+        span's own stand-in. Nobody can say here whose the rest of another person's name is, and the stand-in of a place is
+        for its whole name: "Quellmark Street" beside a known Quellmark was put back as "Quellmark Quellmark Street" (#511)."""
         order = {"known": 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
 
         def rank(s) -> int:
@@ -1826,11 +1834,12 @@ class Anonymiser:
                 choose(s)
         for s in overlapping:
             covered = under(s)
-            whose = s[2] == "person" and any(c[2] == "person" for c in covered)
+            whole = s[2] == "person" or s[4] != "town" and _STAND_IN.match(s[3])  # a town's is the same however it is written
+            beside = any(c[2] == "person" for c in covered)
             edges = [s[0], *(x for c in covered for x in c[:2]), s[1]]
             for start, end in zip(edges[::2], edges[1::2]):
                 for b, e in _left_over(text, start, end):
-                    if whose or s[2] != "person" and _STAND_IN.match(s[3]):  # it would be put back as the whole name
+                    if whole and beside:
                         choose((b, e, "name", "[NAME]", s[4]))
                     else:
                         choose((b, e, *s[2:]))
@@ -1921,6 +1930,16 @@ class Anonymiser:
             """Of what text has become, when its accents were apart."""
             return ApartView(cleaned) if has_loose_accents(text) else None
 
+        def put(text: str, form: str, spans: list[tuple]) -> tuple[str, list[Replacement]]:
+            """form, which is what text has become, with its spans replaced. What was written onto one of them stands alone
+            then, and is read again: a short known name on a number, or a number on a name (#567)."""
+            cleaned, reps = self._apply(form, spans, rest)
+            if any(_ONTO.search(form[max(x[0] - 1, 0):x[0]] + form[x[1]:x[1] + 1]) for x in spans):
+                spans = self._known_spans(cleaned, view(text, cleaned)) + self._fixed_spans(cleaned)
+                cleaned, more = self._apply(cleaned, spans, rest)
+                reps += more
+            return cleaned, reps
+
         def replaced(text: str, read: str, seen_apart: ApartView | None, spans: list[tuple]) -> tuple[str, list[Replacement]]:
             """read, which is text composed, with its spans replaced."""
             if caps:
@@ -1932,13 +1951,7 @@ class Anonymiser:
                 spans = spans + [
                     (s, e, "person", "[NAME]" if numbered is None else number(read[s:e]), "caps") for s, e, *_ in words
                     if any(x[0] < e and x[1] > s and (x[0] > s or x[1] < e) for x in spans)]
-            cleaned, reps = self._apply(read, spans, rest)
-            if any(_ONTO.search(read[max(x[0] - 1, 0):x[0]] + read[x[1]:x[1] + 1]) for x in spans):
-                # What was written onto one of them stands alone now: a short known name on a number, or a number on a name (#567)
-                spans = self._known_spans(cleaned, view(text, cleaned)) + self._fixed_spans(cleaned)
-                cleaned, more = self._apply(cleaned, spans, rest)
-                reps += more
-            return cleaned, reps
+            return put(text, read, spans)
 
         out, originals = {}, {}
         for text in dict.fromkeys(texts):
@@ -1975,7 +1988,7 @@ class Anonymiser:
                     break
             spans = {text: self._sweep_spans(cleaned, finds, view(text, cleaned)) for text, (cleaned, _reps) in out.items()}
             for text, (cleaned, reps) in out.items():
-                cleaned, more = self._apply(cleaned, spans[text], rest)
+                cleaned, more = put(text, cleaned, spans[text])
                 out[text] = (cleaned, reps + more)
             new = new or bool(finds)
         if new:  # as saved finds are matched: another text can have it in lower case, or be one where it was missed
@@ -1993,10 +2006,10 @@ class Anonymiser:
                     redone.append(text)
             for text in redone if finds else ():
                 cleaned, reps = out[text]
-                cleaned, more = self._apply(cleaned, self._sweep_spans(cleaned, finds, view(text, cleaned)), rest)
+                cleaned, more = put(text, cleaned, self._sweep_spans(cleaned, finds, view(text, cleaned)))
                 out[text] = cleaned, reps + more
             for text, (cleaned, reps) in out.items():
-                cleaned, more = self._apply(cleaned, self._known_spans(cleaned, view(text, cleaned)), rest)
+                cleaned, more = put(text, cleaned, self._known_spans(cleaned, view(text, cleaned)))
                 out[text] = (cleaned, reps + more)
         if not caps:
             return {text: (cleaned, cleaned, reps) for text, (cleaned, reps) in out.items()}
@@ -2027,7 +2040,7 @@ class Anonymiser:
                     word = re.split("['’]", cleaned[s:_e])[0]
                     named.append((s, s + len(word), kind, number(word), source))
                 extra = named
-            capped, more = self._apply(cleaned, extra) if extra else (cleaned, [])
+            capped, more = put(text, cleaned, extra) if extra else (cleaned, [])
             done[text] = (cleaned, capped, reps + more)
         return done
 

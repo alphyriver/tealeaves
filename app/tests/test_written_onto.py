@@ -1,6 +1,7 @@
 """What is written right onto a number or a name (#567), a find that takes in a stand-in (#525), and what is left of a place's
 name beside a person (#511). Made-up names only. Needs DATABASE_URL (see conftest.py)."""
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -8,7 +9,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 from test_beside_other_scripts import _person  # noqa: E402
 from test_check_jobs import keys  # noqa: E402, F401 - a fixture
-from test_labels import _anon, _out  # noqa: E402
+from test_labels import Presidio, _anon  # noqa: E402
 
 from tealeaves.privacy import anonymiser as an  # noqa: E402
 
@@ -79,9 +80,20 @@ def test_a_find_beside_a_digit_goes_and_is_saved(conn, finds, check, text, find,
     assert finds("model").clean_text(f"{find.lower()}, {text}", False)[0] == f"{tok}, {cleaned}"  # found again without the check
 
 
-@pytest.mark.parametrize("check", ["presidio", "model"])
+@pytest.mark.parametrize("check", CHECKS)
 def test_a_postal_code_on_a_find_goes_too(conn, finds, check):
     assert an.re.fullmatch(r"at Person_\d{3} \[POSTCODE\] now", finds(check, "quorlen").clean_text("at quorlen560123 now", True)[0])
+
+
+def test_a_postal_code_on_a_capitalised_word_goes_too(finds):
+    assert finds("model").clean_text("at Quorlen560123 now", True, caps=True)[0] == "at [NAME][POSTCODE] now"
+
+
+@pytest.mark.parametrize("sign", ["\n", "\r\n"])
+def test_sg_at_the_end_of_a_line_is_no_part_of_the_next(finds, sign):
+    text = f"[Day 3 Sun 18:00] Person_902: back in SG{sign}200000 steps today"
+    out = finds("model").clean_text(text, True)[0]
+    assert out.endswith(f"{sign}[POSTCODE] steps today") and an.structure_kept(text, out)
 
 
 @pytest.mark.parametrize("check", CHECKS)
@@ -106,6 +118,10 @@ def test_a_find_that_is_a_piece_stays(conn, finds, check, text, find):
     ("Person_901 Quellmark Person_902", "Person_901 Quellmark Person_902", "Person_901 [NAME] Person_902"),
     ("去Person_901小明家", "Person_901小明", "去Person_901 [NAME]家"),
     ("Japan Person_901", "Japan Person_901", "Japan Person_901"), ("with the Quellmark of Person_901", "with the Quellmark of Person_901", "with the [NAME] Person_901"),
+    ("Person_901 and May", "Person_901 and May", "Person_901 and [NAME]"), ("May and Person_901", "May and Person_901", "[NAME] and Person_901"),
+    ("Person_901 and K", "Person_901 and K", "Person_901 and [NAME]"), ("the sim or Person_901", "the sim or Person_901", "the [NAME] or Person_901"),
+    ("Person_901 and lim, ok", "Person_901 and lim", "Person_901 and [NAME], ok"), ("Person_901 tan ok", "Person_901 tan", "Person_901 tan ok"),
+    ("Person_901 วันดี มา", "Person_901 วันดี", "Person_901 [NAME] มา"), ("Person_901 हिन्दी", "Person_901 हिन्दी", "Person_901 [NAME]"),
     ("Hugo Tan and May Person_901", "Hugo Tan and May Person_901", "[NAME] Person_901"),  # a name that is also a word goes
 ])
 def test_the_words_beside_a_stand_in_go_and_are_not_saved(conn, finds, check, text, find, out):
@@ -121,14 +137,31 @@ def test_a_transcript_keeps_its_lines(finds, check):
 
 # ---------- a place's name beside a person ----------
 
-@pytest.mark.parametrize("check", CHECKS)
-@pytest.mark.parametrize("text", ["near Quellmark Street now", "near quellmark street now", "in Vex Quellmark Gardens"])
-def test_what_is_left_of_a_place_is_put_back_once(conn, finds, check, text):
+@pytest.fixture()
+def place(conn, keys, monkeypatch, gate_open):  # noqa: F811
+    """An anonymiser for which Presidio finds these words as a place."""
+    def make(words):
+        engine = Presidio(words)
+        people = engine.analyze
+        engine.analyze = lambda *a, **k: [SimpleNamespace(**{**vars(f), "entity_type": "LOCATION"}) for f in people(*a, **k)]
+        a = _anon(conn, monkeypatch, (), (), ())
+        monkeypatch.setattr(an, "_PRESIDIO", {"engine": engine})
+        return a
+    return make
+
+
+@pytest.mark.parametrize("text,find,out", [
+    ("near Quellmark Street now", "Quellmark Street", "near {} [NAME_1] now"), ("near quellmark street now", "quellmark street", "near {} [NAME_1] now"),
+    ("in Vex Quellmark Gardens", "Vex Quellmark Gardens", "in [NAME_1] {} [NAME_2]"),
+])
+def test_what_is_left_of_a_place_is_put_back_once(conn, place, text, find, out):
     """The stand-in of the place is for its whole name, so it can't be for the rest of it."""
     _person(conn, "Hugo Quellmark")
-    a = finds(check, *(w for w in ("Quellmark Street", "quellmark street", "Vex Quellmark Gardens") if w in text))
-    out = a.pseudonymise(text, "local:test", sweep=True, caps=True, numbered=True)
-    assert "uellmark" not in out.payload and "Place_" not in out.payload
-    assert a.detokenise(out.put_back(out.payload)).replace("Hugo Quellmark", "Quellmark").lower() == text.lower()
-    if check != "sweep":  # it reads "Person_001 Street", in which there is nothing left to find
-        assert not {"street", "gardens"} & set(_out(a, text).lower().split())
+    a = place(find)
+    said = a.pseudonymise(text, "local:test", sweep=True, caps=True, numbered=True)
+    assert said.payload == out.format(an.re.search(r"Person_\d{3}", said.payload).group(0))
+    assert a.detokenise(said.put_back(said.payload)).lower() == text.lower().replace("quellmark", "hugo quellmark")
+
+
+def test_a_place_beside_a_number_keeps_its_stand_in(place):
+    assert an.re.fullmatch(r"at Place_\d{3} \[PHONE\]", place("Quellmark Street +44 20 7946 0000").clean_text("at Quellmark Street +44 20 7946 0000", True)[0])
