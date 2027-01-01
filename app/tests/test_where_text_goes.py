@@ -1,6 +1,7 @@
 """The table of where text from your chats can go, on Settings, Sharing, and the monthly budget with No limit as a choice (#595)."""
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from html import unescape
 
 import pytest
@@ -35,6 +36,7 @@ def test_a_new_install_sends_nothing_out(conn, monkeypatch):
     assert [r[i]["gets"] for i in ("own", "outside", "apps")] == [
         "Nothing, as none is set up", "Nothing, as sending is off", "Nothing, as none is connected"]
     assert not any(r[i]["limit"] for i in r)
+    assert _rows(conn, monkeypatch)["own"]["used"] == "None counted"  # some servers give no count with their answers
 
 
 @needs_db
@@ -76,16 +78,53 @@ def test_connected_apps_say_their_level_and_how_often_they_may_ask(conn, monkeyp
     conn.commit()
     apps = _rows(conn, monkeypatch)["apps"]
     assert (apps["at"], apps["gets"], apps["used"]) == ("Privacy level: Careful", "What they ask for, with stand-ins", "2 answers")
-    assert apps["limit"] == "60 requests a minute for each app"
+    assert apps["limit"] == "60 requests a minute for each token"
     cfg.set_ui_setting(conn, "mcp.privacy_level", "as_written")
     assert _rows(conn, monkeypatch)["apps"]["gets"] == "What they ask for, with the real names"
-    monkeypatch.setenv("TEALEAVES__MCP__CALLS_KEEP_DAYS", "7")  # the records don't reach back a month
-    assert _rows(conn, monkeypatch)["apps"]["used"] == "2 answers in the last 7 days"
     monkeypatch.setenv("TEALEAVES__MCP__ENABLED", "false")
+    cfg.set_state(conn, "mcp_heartbeat", datetime.now(timezone.utc).isoformat())  # it still runs, as nobody restarted it
+    assert _rows(conn, monkeypatch)["apps"]["gets"] == "What they ask for, with the real names"
+    cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat())
     assert _rows(conn, monkeypatch)["apps"]["gets"] == "Nothing, as their server is off"
     monkeypatch.delenv("TEALEAVES__MCP__ENABLED")
     conn.execute("UPDATE mcp_tokens SET expires_at = now() - interval '1 day'")
     assert _rows(conn, monkeypatch)["apps"]["gets"] == "Nothing, as none is connected"
+
+
+@needs_db
+@pytest.mark.parametrize("began,said", [(20, "3 answers in the last 7 days"), (2, "2 answers")])
+def test_records_that_are_kept_for_less_than_the_month_say_so(conn, monkeypatch, began, said):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(wg, "month_start", lambda conn, c: now - timedelta(days=began))
+    for ago in (0, 1, 6):
+        conn.execute("INSERT INTO mcp_calls (tool, args, status, at) VALUES ('list_people', '{}', 'ok', %s)", (now - timedelta(days=ago),))
+    monkeypatch.setenv("TEALEAVES__MCP__CALLS_KEEP_DAYS", "7")
+    assert _rows(conn, monkeypatch)["apps"]["used"] == said
+
+
+@needs_db
+@pytest.mark.parametrize("value", ["soon", ".inf", "[1]", "'60/min'", "0"])
+def test_a_number_that_cant_be_read_doesnt_stop_the_page(conn, tmp_path, monkeypatch, value):
+    (tmp_path / "config.yaml").write_text(f"mcp:\n  calls_keep_days: {value}\n  rate_limit_per_minute: {value}\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    monkeypatch.setattr(cfg, "read_secret", lambda name, **k: "x" if name == "mcp_token" else None)  # the server token alone
+    assert _rows(conn, monkeypatch)["apps"]["limit"] == "60 requests a minute for each token"
+    assert _client().get("/settings/sharing").status_code == 200
+
+
+@needs_db
+def test_the_number_of_the_budget_goes_along_when_the_page_asks_something_first(conn):
+    page = _client().post("/settings/sharing", data={"analysis.own_model_reads": "stand_ins", LIMIT: "up_to", LIMIT + ".most": "7,000"}).text
+    assert f'name="{LIMIT}.most" value="7,000"' in page and LIMIT not in _ui(conn)
+
+
+@needs_db
+def test_a_budget_set_on_the_server_cant_be_changed_on_the_page(conn, monkeypatch):
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET", "0")
+    client = _client()
+    assert len(re.findall(rf'name="{re.escape(LIMIT)}[^>]* disabled>', client.get("/settings/sharing").text)) == 3
+    client.post("/settings/sharing", data={"analysis.outside.enabled": "False", LIMIT: "up_to", LIMIT + ".most": "7000"})
+    assert LIMIT not in _ui(conn)
 
 
 @needs_db

@@ -7,7 +7,7 @@ requests can cost money there, so the table says beside it that the budget doesn
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from .. import config as cfg
 from .. import models
@@ -22,7 +22,24 @@ def month_start(conn, c) -> datetime:
 
 
 def _tokens(n: int) -> str:
-    return f"{n:,} tokens" if n else "Nothing"
+    """What the models' servers counted. One that gives no count with its answer is in no figure, so none isn't "Nothing"."""
+    return f"{n:,} tokens" if n else "None counted"
+
+
+def _whole(value: object, otherwise: int) -> int:
+    """A number of a setting that the server for apps reads, or what stands for one that it can't read."""
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return otherwise
+
+
+def _server_runs(conn) -> bool:
+    """Whether the server for apps was there in the last minutes: it reads mcp.enabled only when it starts."""
+    try:
+        return datetime.now(timezone.utc) - datetime.fromisoformat(cfg.get_state(conn, "mcp_heartbeat")) < timedelta(minutes=11)  # it says so every 5
+    except (TypeError, ValueError):
+        return False
 
 
 def limit(tokens: int) -> str:
@@ -63,21 +80,22 @@ def _outside(conn, c) -> dict:
 
 def _apps(conn, c, since) -> dict:
     """The requests of connected apps that were answered. Their records are kept for some days, which can be less than a month."""
-    days = int(c.get("mcp.calls_keep_days") or 0)
+    days = _whole(c.get("mcp.calls_keep_days"), 0)
+    short = days > 0 and datetime.now(timezone.utc) - timedelta(days=min(days, 366)) > since
     n, apps = conn.execute("""SELECT (SELECT count(*) FROM mcp_calls WHERE status = 'ok' AND at >= %s),
                                      EXISTS (SELECT 1 FROM mcp_tokens WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))""",
                            (since,)).fetchone()
     used = f"{n:,} answer{'s' if n != 1 else ''}" if n else "Nothing"
     row = {"id": "apps", "name": "Connected apps", "at": "", "limit": "",
-           "used": used + (f" in the last {days} days" if 0 < days < 31 else "")}
-    if not c.get("mcp.enabled", True):
+           "used": used + (f" in the last {days} day{'s' if days != 1 else ''}" if short else "")}
+    if not c.get("mcp.enabled", True) and not _server_runs(conn):
         return row | {"gets": "Nothing, as their server is off"}
     if not (apps or c.get("mcp.server_token", True) and cfg.read_secret("mcp_token", required=False)):
         return row | {"gets": "Nothing, as none is connected"}
     on = level.of(c, "apps")
     return row | {"at": f"Privacy level: {level.NAMES[on]}",
                   "gets": f"What they ask for, {'with the real names' if on == level.AS_WRITTEN else 'with stand-ins'}",
-                  "limit": f"{int(c.get('mcp.rate_limit_per_minute') or 60):,} requests a minute for each app"}
+                  "limit": f"{_whole(c.get('mcp.rate_limit_per_minute') or 60, 60):,} requests a minute for each token"}
 
 
 def rows(conn, c: cfg.Config) -> list[dict]:
