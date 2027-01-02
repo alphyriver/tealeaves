@@ -269,12 +269,21 @@ def set_model(c) -> str:
     return c.get("analysis.classifier.sentiment_model") if c.get("analysis.classifier.backend") == "transformers" else LexiconClassifier.name
 
 
+CAUGHT_UP = 0.99  # of the messages that another one has scored: a few can be left over, as from a copy of a chat
+
+
 def active_model(conn, c) -> tuple[str, str] | None:
-    """The classifier whose scores the figures use (#458): the one that is set, once it has scored as many messages as any other.
+    """The classifier whose scores the figures use (#458): the one that is set, once it has scored what any other has scored.
     Until then the one that has scored the most, so that a history isn't without a mood while a new one catches up. Only
     messages that would be scored now are looked at, as a chat that is kept out isn't scored again."""
     return conn.execute(
-        """SELECT s.model, s.model_version FROM message_scores s JOIN messages m ON m.id = s.message_id
-           JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
-           WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
-           GROUP BY 1, 2 ORDER BY count(*) DESC, s.model = %s DESC, max(s.created_at) DESC LIMIT 1""", (set_model(c),)).fetchone()
+        """WITH scored AS MATERIALIZED (
+               SELECT s.message_id, s.model, s.model_version, s.created_at FROM message_scores s JOIN messages m ON m.id = s.message_id
+               JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+               WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'),
+           caught_up AS (
+               SELECT count(*) FILTER (WHERE own) >= %(enough)s * count(*) AS yes FROM (
+                   SELECT bool_or(model = %(set)s) AS own FROM scored GROUP BY message_id HAVING bool_or(model <> %(set)s)) t)
+           SELECT model, model_version FROM scored GROUP BY 1, 2
+           ORDER BY (model = %(set)s AND (SELECT yes FROM caught_up)) DESC, count(*) DESC, model = %(set)s, max(created_at) DESC LIMIT 1""",
+        {"set": set_model(c), "enough": CAUGHT_UP}).fetchone()

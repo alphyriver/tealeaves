@@ -468,7 +468,8 @@ def test_the_figures_use_the_model_that_is_set_once_it_has_caught_up(conn, monke
     score("maker/first", "happy", "sad", "hidden", "big", "pinned")  # three of them nothing scores again: a chat kept out, one too big, a service message
     score("maker/second", "sad")
     assert classifier.active_model(conn, c) == ("maker/first", "1")
-    assert "The figures still use the scores of first, until this one has scored every message. The last command starts that." in counted()
+    assert ("The figures still use the scores of first. This one takes over once it has scored your earlier messages too, "
+            "which the last command starts.") in counted()
     score("maker/second", "happy")
     assert classifier.active_model(conn, c) == ("maker/second", "1") and "still use" not in counted()
     assert classifier.active_model(conn, _cfg(backend="transformers", sentiment_model="maker/first")) == ("maker/first", "1")
@@ -478,3 +479,25 @@ def test_the_figures_use_the_model_that_is_set_once_it_has_caught_up(conn, monke
     assert classifier.active_model(conn, c)[0] != "lexicon" and "still use the scores of" in counted()
     score("lexicon", "happy")
     assert classifier.active_model(conn, c) == ("lexicon", "1") and "still use" not in counted()
+
+
+@needs_db
+def test_new_messages_dont_make_a_model_catch_up(conn):
+    """Those are scored by the one that is set alone. The history would lose its mood while most of it has only the other's."""
+    c = _cfg(backend="transformers", sentiment_model="second")
+    chat = conn.execute("INSERT INTO chats (platform, platform_chat_id, kind) VALUES ('telegram', '1', 'direct') RETURNING id").fetchone()[0]
+
+    def score(model, first, last):
+        conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sent_at, body) SELECT %s, g, now(), 'hi' FROM generate_series(%s::int, %s::int) g
+                        ON CONFLICT DO NOTHING""", (chat, first, last))
+        conn.execute("""INSERT INTO message_scores (message_id, model, model_version) SELECT id, %s, '1' FROM messages
+                        WHERE platform_message_id::int BETWEEN %s AND %s""", (model, first, last))
+        return classifier.active_model(conn, c)[0]
+    assert score("first", 1, 200) == "first"
+    assert score("second", 201, 400) == "first"  # as many, and none that the other has
+    assert score("second", 1, 197) == "second"  # the rest was scored again, but for a few
+    conn.execute("DELETE FROM message_scores WHERE model = 'second' AND message_id IN (SELECT id FROM messages WHERE platform_message_id::int <= 200)")
+    assert score("second", 1, 190) == "second"  # by now it has scored the most
+    conn.execute("DELETE FROM message_scores WHERE model = 'second' AND message_id IN (SELECT id FROM messages WHERE platform_message_id::int > 200)")
+    assert classifier.active_model(conn, c)[0] == "first"  # 190 of 200 aren't enough
+    assert score("second", 191, 198) == "second"  # all but a few are

@@ -860,8 +860,8 @@ def _scoring(conn, c) -> list[Role]:
             role.state, role.last = "unset", None
             role.note = "Optional. A model that works is under Set one up."
         if id_ == "sentiment" and (old := _counted_with(conn, c)):
-            role.note = " ".join(filter(None, (role.note, f"The figures still use the scores of {old}, until this one has "
-                                               "scored every message. The last command starts that.")))
+            role.note = " ".join(filter(None, (role.note, f"The figures still use the scores of {old}. This one takes over "
+                                               "once it has scored your earlier messages too, which the last command starts.")))
         if role.state == "ready" and why:
             role.state, role.note = "failing", why
         out.append(role)
