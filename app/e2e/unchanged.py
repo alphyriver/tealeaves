@@ -3,8 +3,9 @@
     python -m e2e.unchanged --out screenshots     # from the app folder, after the pictures are taken
 
 The same page on another machine now and then gets a few pixels that are one shade lighter or darker, on a rounded corner or
-in text. Such a picture isn't a change of the page, so it shouldn't be listed as one. Main's pictures are in the repository
-tealeaves-screenshots, which anyone can read. Where that can't be reached, as in a fork, every picture stays as it was taken.
+in text. Such a picture isn't a change of the page, so it shouldn't be listed as one. Main's pictures are in a
+repository that anyone can read: PICTURES_REPOSITORY, which .github/workflows/screenshots.yml sets. Where that can't be
+reached, as in a fork, or has none yet, every picture stays as it was taken.
 """
 from __future__ import annotations
 
@@ -75,11 +76,13 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", default="screenshots", help="folder with the pictures")
     out = Path(p.parse_args(argv).out)
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "kissahq")
+    owner, repository = os.environ.get("GITHUB_REPOSITORY_OWNER", "kissahq"), os.environ.get("PICTURES_REPOSITORY")
+    if not repository:
+        p.error("PICTURES_REPOSITORY isn't set: .github/workflows/screenshots.yml has the name")
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            _git("clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout",
-                 f"https://github.com/{owner}/tealeaves-screenshots.git", tmp)
+            _git("clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", "--branch", "main",
+                 f"https://github.com/{owner}/{repository}.git", tmp)
         except subprocess.CalledProcessError as e:
             print("Main's pictures can't be read, so every picture stays as it was taken:", e.stderr.decode().strip())
             return 0
