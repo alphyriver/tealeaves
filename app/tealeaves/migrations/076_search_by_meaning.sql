@@ -13,7 +13,7 @@ CREATE UNLOGGED TABLE search_asks (
     vector             halfvec(1024),  -- neither where no model could answer
     CHECK (answered_at IS NULL OR typed IS NULL)
 );
-ALTER TABLE search_asks ALTER typed SET STATISTICS 0, ALTER vector SET STATISTICS 0;
+ALTER TABLE search_asks ALTER id SET STATISTICS 0, ALTER account_id SET STATISTICS 0, ALTER typed SET STATISTICS 0, ALTER vector SET STATISTICS 0;
 
 -- What a search model makes of a few ordinary questions (passage_vectors.ORDINARY), to see which passages are close to anything.
 CREATE TABLE ordinary_questions (
@@ -22,6 +22,7 @@ CREATE TABLE ordinary_questions (
     vector             halfvec(1024) NOT NULL,
     PRIMARY KEY (embedding_model_id, place)
 );
+ALTER TABLE ordinary_questions ALTER vector SET STATISTICS 0;
 
 -- The vectors so far were made from every message of a passage. Now lines that are said again and again are left out of it, so all of
 -- them go and the worker makes them again by itself. They are made from the messages, which stay, and no release has had them.
@@ -31,6 +32,7 @@ ALTER TABLE passage_vectors ADD COLUMN closeness real,  -- how close it is to or
 
 -- Finds the same short message again, whoever wrote it. It goes with the message, as any index does.
 CREATE INDEX messages_same_words ON messages (hashtextextended(lower(body), 0)) WHERE length(body) BETWEEN 1 AND 80;
+ALTER INDEX messages_same_words ALTER 1 SET STATISTICS 0;
 
 -- Nobody but the app reads these: not the dashboards' role, nor a role that you gave every new table to.
 DO $$

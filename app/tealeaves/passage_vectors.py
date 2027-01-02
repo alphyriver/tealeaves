@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from datetime import datetime
 
 import httpx
 
@@ -250,8 +251,10 @@ def repeated(conn, bodies) -> set[str]:
                 SELECT count(DISTINCT s.id) AS n FROM (
                     SELECT o.chat_id, o.sent_at FROM messages o
                     WHERE hashtextextended(lower(o.body), 0) = hashtextextended(lower(k.body), 0) AND length(o.body) BETWEEN 1 AND {SHORT} LIMIT %s) o
-                JOIN sessions s ON s.chat_id = o.chat_id AND o.sent_at BETWEEN s.started_at AND s.ended_at
-                JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id WHERE {eligible.CONVERSATION}) c
+                CROSS JOIN LATERAL (SELECT i.* FROM sessions i WHERE i.chat_id = o.chat_id AND i.started_at <= o.sent_at
+                                    ORDER BY i.started_at DESC LIMIT 1) s  -- those of a chat don't overlap
+                JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                WHERE o.sent_at <= s.ended_at AND {eligible.CONVERSATION}) c
             WHERE c.n >= %s""", (short, LOOKED, REPEATED))} if short else set()
 
 
@@ -337,20 +340,22 @@ def any_of(conn, model: int | None) -> bool:
     return conn.execute("SELECT EXISTS (SELECT 1 FROM passage_vectors WHERE embedding_model_id = %s AND bits IS NOT NULL)", (model,)).fetchone()[0]
 
 
-_whole_until: dict[int, float] = {}  # by model: until when the pages take it that nothing older is missing
+_reach: dict[int, tuple[float, datetime | None]] = {}  # by model: until when, and how far back
 
 
 def reach(conn, model: int):
-    """How far back this model has read, the newest first, while there is something older that it hasn't. None once there isn't."""
-    if time.monotonic() < _whole_until.get(model, 0):
-        return None
-    done, missing = conn.execute(
-        f"""SELECT min(t.started_at) FILTER (WHERE has), min(t.started_at) FILTER (WHERE NOT has)
-            FROM (SELECT t.started_at, {_HAS} AS has {_FROM}) t""", {"model": model}).fetchone()
-    if done and missing and missing < done:
-        return done
-    _whole_until[model] = time.monotonic() + KEPT
-    return None
+    """How far back this model has read, the newest first, while there is something older that it hasn't. None once there isn't.
+    Looked at again after KEPT seconds, as it takes a while with many messages and hardly changes in that time."""
+    until, back = _reach.get(model, (0, None))
+    if time.monotonic() >= until:
+        done, missing = conn.execute(
+            f"""WITH may AS MATERIALIZED (SELECT ch.id FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id WHERE {eligible.CONVERSATION})
+                SELECT min(t.started_at) FILTER (WHERE v.passage_id IS NOT NULL), min(t.started_at) FILTER (WHERE v.passage_id IS NULL)
+                FROM passages t JOIN may ON may.id = t.chat_id
+                LEFT JOIN passage_vectors v ON v.passage_id = t.id AND v.embedding_model_id = %s""", (model,)).fetchone()
+        back = done if done and missing and missing < done else None
+        _reach[model] = time.monotonic() + KEPT, back
+    return back
 
 
 _kept: dict[int | None, tuple[float, tuple[int, int, int]]] = {}  # by model: until when, and the count

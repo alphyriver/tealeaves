@@ -778,11 +778,13 @@ def close(conn, vector: list[float], model: int, person_id: int | None = None, w
 def _close(conn, vector, model: int, person_id: int | None, first: bool, without: list[int], clock) -> list[Conversation]:
     clock()
     best = conn.execute(
-        f"""WITH near AS MATERIALIZED (
-                SELECT v.passage_id, t.session_id, v.closeness, v.vector FROM passage_vectors v JOIN passages t ON t.id = v.passage_id
-                JOIN sessions s ON s.id = t.session_id JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-                WHERE v.embedding_model_id = %(model)s AND v.bits IS NOT NULL AND {eligible.CONVERSATION}
-                  AND {_THEIRS} = %(first)s AND s.id <> ALL(%(without)s::bigint[])
+        f"""WITH may AS MATERIALIZED (
+                SELECT ch.id FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                WHERE {eligible.CONVERSATION} AND {_THEIRS} = %(first)s),
+            near AS MATERIALIZED (
+                SELECT v.passage_id, t.session_id, v.closeness, v.vector FROM may JOIN passages t ON t.chat_id = may.id
+                JOIN passage_vectors v ON v.passage_id = t.id
+                WHERE v.embedding_model_id = %(model)s AND v.bits IS NOT NULL AND t.session_id <> ALL(%(without)s::bigint[])
                 ORDER BY v.bits <~> binary_quantize(%(typed)s::halfvec(1024))::bit(1024) LIMIT %(candidates)s),
             rated AS (SELECT *, 1 - (vector <=> %(typed)s::halfvec(1024)) - %(off)s * closeness AS score FROM near),
             best AS (SELECT DISTINCT ON (session_id) session_id, passage_id, score FROM rated ORDER BY session_id, score DESC, passage_id)

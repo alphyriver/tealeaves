@@ -541,7 +541,7 @@ def test_while_others_search_it_is_asked_for_again(film, signed_in, conn, monkey
 
 
 def test_how_far_back_it_looks_while_it_is_being_made(film, talks, signed_in, conn, working, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(pv, "_whole_until", {})
+    monkeypatch.setattr(pv, "_reach", {})
     web = signed_in()
     conn.execute("DELETE FROM passage_vectors WHERE passage_id IN (SELECT id FROM passages WHERE started_at < '2026-06-01')")
     conn.commit()
@@ -550,10 +550,11 @@ def test_how_far_back_it_looks_while_it_is_being_made(film, talks, signed_in, co
     assert f"Close in meaning Looks back to {first:%-d %b %Y} so far." in said
     # Not for a new message that isn't in it yet, as everything older is
     index(conn)
+    assert pv.reach(conn, embedding.current(conn)) == first  # for a minute, as it takes a while with many messages
+    pv._reach.clear()
     conn.execute("DELETE FROM passage_vectors WHERE passage_id = (SELECT id FROM passages ORDER BY started_at DESC LIMIT 1)")
     conn.commit()
     assert "so far." not in flat(web.post("/search", data={"q": "film"}).text)
-    assert pv._whole_until and pv.reach(conn, embedding.current(conn)) is None
 
 
 def test_an_install_without_a_search_model_says_so_to_who_can_add_one(talks, signed_in, monkeypatch):  # noqa: F811
