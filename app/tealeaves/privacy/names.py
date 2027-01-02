@@ -39,10 +39,16 @@ GLINER_2 = "fastino/gliner2-multi-v1"
 THRESHOLD = 0.5  # how sure a finder has to be of a name, where nothing else is set
 GLINER_2_THRESHOLDS = (0.35, 0.2)  # GLiNER 2's, for text with spaces and for text without, such as Chinese (#8)
 GLINER_2_REVISION = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
-GLINER_2_FILES = {  # the files of it that are downloaded, each with its SHA-256: other words or settings find other names
-    "config.json": "HASH", "encoder_config/config.json": "HASH", "tokenizer.json": "HASH", "tokenizer_config.json": "HASH",
-    "special_tokens_map.json": "HASH", "added_tokens.json": "HASH", "spm.model": "HASH",
-    "model.safetensors": "7d982cda9e478d98933854a976f777e75732bce6d9fa54c3ee243562b804b627"}
+GLINER_2_FILES = {name: sha for sha, name in (line.split() for line in """
+    7449d789b1be1423ce23549c02cc9bd87410d0fdf525a5468dcff4f0341f2986  config.json
+    298b164a1c473a38bae4a20a5300b224765bf156d5de960078b42e75e172f7ad  encoder_config/config.json
+    a1c7ccb287623cccb7c03150953b6d2a09dd95122933393c9151c3a60095c97e  tokenizer.json
+    ccc4ee4b3054dc0fd736a0b3d4f9e867d55e7c2589020ec790a88892d574d8e2  tokenizer_config.json
+    84ea70143f533d7e99b393d87f20010887a9ac2cba955828ef313886e4e83f4f  special_tokens_map.json
+    3ddf030c5aa61a4c2f6742d78b39329f8e2127bb9e212f758f968ff8787a6e03  added_tokens.json
+    13c8d666d62a7bc4ac8f040aab68e942c861f93303156cc28f5c7e885d86d6e3  spm.model
+    7d982cda9e478d98933854a976f777e75732bce6d9fa54c3ee243562b804b627  model.safetensors
+""".strip().splitlines())}  # the files of it that are downloaded, each with its SHA-256: other words or settings find other names
 GLINER_2_NEEDS = ("config.json", "encoder_config/config.json", "tokenizer_config.json", "model.safetensors")
 GLINER_2_WORDS = ("tokenizer.json", "spm.model")  # and one of these
 READY_MADE = ("gliner", "gliner2")  # the kinds that learned from nobody's chats
