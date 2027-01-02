@@ -63,12 +63,13 @@ def test_settings_show_the_country_patterns():
 
 @pytest.mark.parametrize("text", [
     "+65 9123 4567", "+6591234567", "+47 12 34 56 78", "+33 6 12 34 56 78", "+49 (0)30 123456-78", "+49 (0) 30 12345678", "+1 (555) 010-4477", "+1.555.010.4477",
-    "+351 912 345 678", "0065 9123 4567", "00 44 20 7946 0958", "+44\u00a020\u00a07946\u00a00958", "\uff0b65 9123\u20114567"])
+    "+351 912 345 678", "0065 9123 4567", "00 44 20 7946 0958", "+44\u00a020\u00a07946\u00a00958", "\uff0b65 9123\u20114567", "+44/20 7946 0958", "+65 9123-45-67"])
 def test_a_number_with_a_country_code_goes_in_any_groups(conn, text):
     assert _clean(conn, f"call {text} now") == "call [PHONE] now" and _clean(conn, f"({text})") == "([PHONE])"
 
 
-@pytest.mark.parametrize("text", ["4111 1111 1111 1111", "4111-1111-1111-1111", "4111111111111111", "3782 822463 10005", "378282246310005", "4111 9111 1111 1111"])
+@pytest.mark.parametrize("text", ["4111 1111 1111 1111", "4111-1111-1111-1111", "4111111111111111", "3782 822463 10005", "378282246310005", "4111 9111 1111 1111", "6212 3456 7890 1234 567", "6212345678901234567",
+                                  "4111  1111  1111  1111"])
 @pytest.mark.parametrize("regions", [[], ["sg"]])
 def test_the_number_of_a_payment_card_goes_whole(conn, text, regions):
     assert _clean(conn, f"my card {text}, ok", regions=regions) == "my card [CODE], ok"
@@ -76,6 +77,10 @@ def test_the_number_of_a_payment_card_goes_whole(conn, text, regions):
 
 @pytest.mark.parametrize("text", [
     "+5 kg and +12.50", "+10 000 000 in all", "1,234,567,890", "2 + 2 = 4", "from 2019 to 2024", "+1 for 2026", "at 00 12 or 10:00", "0.00123456789", "5+ 1234", "1000 2000 3000",
-    "12345678901234567890", "10 20 30 40 50 60 70 80"])
+    "12345678901234567890", "2023 2024 2025 2026", "10:00 12 34 56 78 90", "10 20 30 40 50 60 70 80"])
 def test_amounts_sums_and_rows_of_numbers_stay(conn, text):
     assert _clean(conn, text) == text
+
+
+def test_a_number_right_after_a_colon_goes_and_a_date_after_a_time_zone_is_a_date(conn):
+    assert _clean(conn, "Tel:0047 12 34 56 78") == "Tel:[PHONE]" and _clean(conn, "UTC+8 2026-05-04 10:30") == "UTC+8 [DATE] 10:30"

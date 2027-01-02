@@ -449,7 +449,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts, models_only=False) -
     except outbound.HeldForApproval as e:
         # Kept with the pending preview row, in one commit: a Forget that deletes the row then finds the job waiting
         # for it, and lets it run again (#275).
-        jobs.finish(conn, job_id, "awaiting_approval", str(e))
+        jobs.wait_for_ok(conn, job_id, str(e))
         conn.commit()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         conn.commit()

@@ -287,7 +287,7 @@ def test_a_newer_copy_goes_on_with_them_also_after_a_deleted_source_or_a_killed_
     assert model.asked == 1 and [j for j, in conn.execute("SELECT job_id FROM outside_answers")] == [left]
 
 
-@pytest.mark.parametrize("how", ["waits", "again"])
+@pytest.mark.parametrize("how", ["waits", "again", "fails"])
 def test_what_you_said_to_its_requests_goes_along_to_the_copy(conn, gate_open, how):
     """So another text of work you declined asks again there too, whatever you approved since, and the same text stays declined."""
     def send(text, preview="per_job_type"):
@@ -301,13 +301,35 @@ def test_what_you_said_to_its_requests_goes_along_to_the_copy(conn, gate_open, h
         jobs.again(conn, job, "a conversation went")
     else:
         jobs.enqueue(conn, "topics", {"person_id": 1})
-        jobs.wait_for_model(conn, job, "away", 60)
+        jobs.wait_for_model(conn, job, "away", 60) if how == "waits" else jobs.fail(conn, job, jobs.MAX_TRIES, "broken")
     [(job,)] = conn.execute("UPDATE jobs SET status = 'running' WHERE status = 'pending' RETURNING id").fetchall()
     with pytest.raises(outbound.Declined):
         send("one")
     with pytest.raises(outbound.HeldForApproval):
         send("two")
     assert model.asked == 0
+
+
+def test_a_job_that_asks_for_your_ok_gives_way_to_its_newer_copy(conn, gate_open):
+    """Two waiting copies of the same work aren't allowed: the newer one has the request, and sends it once you approve it."""
+    model, job = _Answers(), _running(conn)
+
+    def send(job):
+        return outbound.send_to_outside(conn, _cfg("always"), model, job, "topics", _clean({"messages": ["one"]}), MESSAGES, SCHEMA, [])
+    with pytest.raises(outbound.HeldForApproval):
+        send(job)
+    copy = jobs.enqueue(conn, "topics", {"person_id": 1})
+    jobs.wait_for_ok(conn, job, "waits for your OK")
+    assert dict(conn.execute("SELECT id, status FROM jobs")) == {job: "done", copy: "pending"}
+    conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (copy,))
+    with pytest.raises(outbound.HeldForApproval):
+        send(copy)
+    jobs.wait_for_ok(conn, copy, "waits for your OK")
+    assert conn.execute("SELECT job_id, status FROM outbound_pending").fetchall() == [(copy, "pending")]
+    assert conn.execute("SELECT status FROM jobs WHERE id = %s", (copy,)).fetchone()[0] == "awaiting_approval"
+    conn.execute("UPDATE outbound_pending SET status = 'approved'")
+    send(copy)
+    assert model.asked == 1
 
 
 def test_a_forget_at_the_moment_a_copy_takes_over_leaves_no_answer(conn, gate_open):
