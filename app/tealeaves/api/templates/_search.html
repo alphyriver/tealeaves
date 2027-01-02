@@ -2,7 +2,7 @@
    from, as (id, name), on the Search page; elsewhere person is the one whose page it is, as (id, name), or nobody.
    recent.js opens the account's last searches under it. #}
 {% macro box(label, typed='', people=none, chosen=none, person=none) -%}
-<form class="find searchbox" role="search" method="post" action="/search"{% if request.state.account %} data-account="{{ request.state.account.id }}"{% endif %}>
+<form class="find searchbox" id="search-form" role="search" method="post" action="/search"{% if request.state.account %} data-account="{{ request.state.account.id }}"{% endif %}>
 <label for="search-q">{{ label }}</label>
 <div class="asked"><input type="search" id="search-q" name="q" value="{{ typed }}" maxlength="300" required autocomplete="off"></div>
 {{ whose() }}{% if people %}<span class="labelled"><label for="search-person">Start with</label> <select id="search-person" name="person"><option value="">Anyone</option>

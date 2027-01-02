@@ -1207,6 +1207,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("search", "/search", {}),
         ("search-found", "/search", _searched("noodles on the floor")),
         ("search-found-dark", "/search", {**_searched("noodles on the floor"), "dark": True}),
+        ("search-years", "/search", _searched("moving")),
+        ("search-years-dark", "/search", {**_searched("moving"), "dark": True}),
+        ("search-year", "/search", {**_searched("moving"), "then": "#years [value='2024']"}),  # one is chosen (#295)
+        ("search-year-dark", "/search", {**_searched("moving"), "then": "#years [value='2024']", "dark": True}),
         ("search-person", "/search", _searched("book the court", seeded["people"]["Darren Koh"])),
         ("search-person-dark", "/search", {**_searched("book the court", seeded["people"]["Darren Koh"]), "dark": True}),
         ("search-nothing", "/search", _searched("recipe for a submarine picnic")),
@@ -1649,6 +1653,9 @@ def arrange(page, setup: dict) -> None:
         opened.settle(page)
     if setup.get("press"):  # a form sent, for the page that comes back
         page.click(setup["press"])
+        opened.settle(page)
+    if setup.get("then"):  # and a button on that page
+        page.click(setup["then"])
         opened.settle(page)
     if "close" in setup:  # what is close in meaning can come after the page
         page.locator("#close-in-meaning").wait_for()

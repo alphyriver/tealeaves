@@ -54,12 +54,12 @@ def _in_time_zone(conversations: list[search.Conversation], tz: ZoneInfo) -> Non
             m.sent_at = m.sent_at.astimezone(tz)
 
 
-def _close(conn, answer: tuple, person: int | None, shown: list[int], tz: ZoneInfo, began: float | None = None) -> dict | None:
+def _close(conn, answer: tuple, person: int | None, shown: list[int], tz: ZoneInfo, year: int | None, began: float | None = None) -> dict | None:
     """What is close in meaning besides what is shown, as {"lists", "since" (how far back, while older ones are still missing)}. None when there is
     nothing, or no time for it."""
     model, vector = answer
     try:
-        lists = search.close(conn, vector, model, person, shown, began)
+        lists = search.close(conn, vector, model, person, shown, began, year, tz.key)
     except search.TooLong:
         return None
     if not any(lists.values()):
@@ -71,7 +71,7 @@ def _close(conn, answer: tuple, person: int | None, shown: list[int], tz: ZoneIn
 
 
 def _page(request: Request, covered: search.Covered | None, typed: str | None = None, person: str = "", problem: str | None = None,
-          status: int = 200, keep_for: int | None = None, show_recent: bool = False, ask: str | None = None, answer=None):
+          status: int = 200, keep_for: int | None = None, show_recent: bool = False, ask: str | None = None, answer=None, year: str = ""):
     """covered: None when it isn't known, and then the page doesn't say what was searched. keep_for: the account whose recent
     searches this one goes to. ask: what the search model was asked for it, and answer: what came of that (search_asks.wait)."""
     lists = recent = close = None
@@ -81,11 +81,12 @@ def _page(request: Request, covered: search.Covered | None, typed: str | None = 
         may_keep = keep_for is not None and search_history.may_keep(conn)  # first, as a Forget may begin while it searches
         tz = ZoneInfo(_tz_name(conn))
         chosen = _int_or_none(person)
+        within = search.year_of(conn, year, tz.key)
         people = _people(conn, chosen)
         name = dict(people).get(chosen)  # nobody, for someone who is kept out or forgotten since the page was opened
         if typed is not None and not problem:
             try:
-                lists = search.find(conn, typed, chosen if name else None)
+                lists = search.find(conn, typed, chosen if name else None, year=within, tz=tz.key)
             except search.NothingTyped as e:
                 problem, status = str(e), 422
             except search.TooLong:
@@ -93,7 +94,7 @@ def _page(request: Request, covered: search.Covered | None, typed: str | None = 
             if may_keep and status != 422:
                 search_history.keep(conn, keep_for, typed)
         if lists and isinstance(answer, tuple):
-            close = _close(conn, answer, chosen if name else None, [c.id for found in lists.values() for c in found.conversations], tz, began)
+            close = _close(conn, answer, chosen if name else None, [c.id for found in lists.values() for c in found.conversations], tz, within, began)
         if lists and not ask:
             no_model = not readiness.demo() and may_open(request, MODELS) and not models.has_search(conn, cfg.Config.load(conn))
         if show_recent:
@@ -101,7 +102,10 @@ def _page(request: Request, covered: search.Covered | None, typed: str | None = 
         kept = search_history.kept(conn, request.state.account["id"]) if request.state.account else True
     for found in (lists or {}).values():
         _in_time_zone(found.conversations, tz)
-    page = render(request, "search.html", typed=typed or "", people=people, chosen=chosen if name else None, their_name=name,
+    years = lists.years if lists else {}
+    if within and within not in years:  # one more that is chosen, for other words say
+        years = dict(sorted({**years, within: None if None in years.values() else 0}.items(), reverse=True))
+    page = render(request, "search.html", years=years, year=within, typed=typed or "", people=people, chosen=chosen if name else None, their_name=name,
                   covered=covered, lists=lists, problem=problem, recent=recent, kept=kept, close=close, later=later, no_model=no_model, models_page=MODELS)
     page.status_code = status
     page.headers["Cache-Control"] = "no-store"  # also of the empty page, which search.js fills in
@@ -114,8 +118,8 @@ def search_page(request: Request, recent: str = ""):
 
 
 @router.post("/search", response_class=HTMLResponse)
-def search_now(request: Request, q: str = Form(""), person: str = Form(""), account: str = Form(""), again: str = Form("")):
-    """again: search.js repeats the last search for someone who came back, who may have removed it from the list meanwhile."""
+def search_now(request: Request, q: str = Form(""), person: str = Form(""), account: str = Form(""), again: str = Form(""), year: str = Form("")):
+    """year: one of the buttons over the results, or nothing. again: search.js repeats the last search for someone who came back, who may have removed it from the list meanwhile."""
     q = q[:search.LONGEST]
     keep_for = request.state.account["id"] if _theirs(request, account) and not again else None
     ask, answer = _asked(q, _account(request))  # before a turn and a connection are taken, which others can use meanwhile
@@ -123,7 +127,7 @@ def search_now(request: Request, q: str = Form(""), person: str = Form(""), acco
         keep_for = None
     try:
         with search.turn(_covered) as covered:  # before a connection is taken
-            return _page(request, covered, q, person, keep_for=keep_for, ask=ask, answer=answer)
+            return _page(request, covered, q, person, keep_for=keep_for, ask=ask, answer=answer, year=year)
     except search.Busy:
         return _page(request, None, q, person, BUSY, 503)
 
@@ -144,7 +148,7 @@ def _account(request: Request) -> int | None:
 
 
 @router.post("/search/meaning")
-def close_in_meaning(request: Request, ask: str = Form(""), person: str = Form(""), shown: str = Form("")):
+def close_in_meaning(request: Request, ask: str = Form(""), person: str = Form(""), shown: str = Form(""), year: str = Form("")):
     """What is close in meaning, for a page that came before the search model had answered: 202 while it still hasn't, 204 where there is nothing to
     add. ask: the row that the page was given, which only its account can read. shown: the conversations on the page."""
     account, nothing = _account(request), {"Cache-Control": "no-store"}
@@ -158,7 +162,8 @@ def close_in_meaning(request: Request, ask: str = Form(""), person: str = Form("
             name = dict(_people(conn, chosen)).get(chosen)
             answer = search_asks.read(conn, ask, account)
             on_page = [n for s in shown.split(",")[:200] if (n := _int_or_none(s)) is not None]
-            close = _close(conn, answer, chosen if name else None, on_page, ZoneInfo(_tz_name(conn))) if isinstance(answer, tuple) else None
+            tz = ZoneInfo(_tz_name(conn))
+            close = _close(conn, answer, chosen if name else None, on_page, tz, search.year_of(conn, year, tz.key)) if isinstance(answer, tuple) else None
     except search.Busy:  # the row is still there
         return Response(status_code=202, headers=nothing)
     if not close:
