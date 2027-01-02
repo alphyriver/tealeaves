@@ -394,6 +394,8 @@ def test_a_request_to_the_outside_model_says_how_much_it_holds(conn, key, gate_o
     from tealeaves.analysis import llm_jobs
     chat_id, pid = _seed(conn, sessions=4)
     kinds = ("session_summary", "open_loops", "topics", "person_labels", "self_profile")
+    from conftest import goes_outside
+    goes_outside(conn, *kinds)
     c = _cfg(analysis__routes={k: "outside" for k in kinds}, **OUTSIDE)
     llm_jobs.job_session_summary(_ctx(conn, c=c), {"chat_id": chat_id})
     for kind in kinds[1:]:
@@ -459,6 +461,8 @@ def test_the_preview_of_a_request_to_the_outside_model_reads_line_by_line(conn, 
     chat_id, _pid = _seed(conn, sessions=1)
     jid = conn.execute("INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES ('gpu', 'session_summary', '{}', "
                        "'k1', 'awaiting_approval') RETURNING id").fetchone()[0]
+    from conftest import goes_outside
+    goes_outside(conn, "session_summary")
     ctx = _ctx(conn, c=_cfg(analysis__routes={"session_summary": "outside"}, **OUTSIDE | {
         "analysis__outside__require_preview": "always"}))
     ctx.job_id = jid

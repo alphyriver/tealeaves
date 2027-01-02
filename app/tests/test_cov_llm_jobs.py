@@ -330,6 +330,8 @@ def test_outside_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     chat_id, pid = _seed(conn, sessions=1)
+    from conftest import goes_outside
+    goes_outside(conn, "session_summary")
     c = _cfg(analysis__routes={"session_summary": "outside"}, analysis__outside={"enabled": True, "require_preview": "never"})
     ctx, res = _summarise(conn, chat_id, c=c)
     assert res["summarised"] == 1

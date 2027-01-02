@@ -254,3 +254,11 @@ def singapore(tmp_path, monkeypatch):
     p.write_text("timezone: Asia/Singapore\nanonymiser:\n  regions: [sg]\n")
     monkeypatch.setenv("TEALEAVES_CONFIG", str(p))
     return p
+
+
+def goes_outside(conn, *types: str) -> None:
+    """Set these jobs to the outside model where the settings are, as a send reads them again."""
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "analysis.outside.enabled", True)
+    for job_type in types:
+        cfg.set_ui_setting(conn, f"analysis.routes.{job_type}", "outside")
