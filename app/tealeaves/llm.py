@@ -530,8 +530,9 @@ class LLM:
         can say in counts why an answer failed (#59).
         with_names: the messages may hold names, so where the model runs is asked right before each request, and they go
         only to one on your network (#480). NotOnYourNetwork or PlaceUnknown at once otherwise. Only for text that was
-        cleaned for a model outside, or that the app made up, may a caller say False. gate: outbound.Gate, without which no name of an outside model is asked for. It says before
-        each further try whether the messages may still go, and which model and key they go with (#8)."""
+        cleaned for a model outside, or that the app made up, may a caller say False.
+        gate: outbound.Gate, without which no outside model is asked. It says before each further try whether the messages may
+        still go, and which model and key they go with (#8)."""
         from . import outside_key
         from .privacy import outbound
 

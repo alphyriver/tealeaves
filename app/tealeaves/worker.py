@@ -15,11 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-<<<<<<< HEAD
-from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, outside_key, passage_vectors, rebuild, runs, search_index
-=======
-from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_asks, search_index
->>>>>>> origin/main
+from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, outside_key, passage_vectors, rebuild, runs, search_asks, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
