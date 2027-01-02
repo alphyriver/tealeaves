@@ -287,6 +287,29 @@ def test_a_newer_copy_goes_on_with_them_also_after_a_deleted_source_or_a_killed_
     assert model.asked == 1 and [j for j, in conn.execute("SELECT job_id FROM outside_answers")] == [left]
 
 
+@pytest.mark.parametrize("how", ["waits", "again"])
+def test_what_you_said_to_its_requests_goes_along_to_the_copy(conn, gate_open, how):
+    """So another text of work you declined asks again there too, whatever you approved since, and the same text stays declined."""
+    def send(text, preview="per_job_type"):
+        return outbound.send_to_outside(conn, _cfg(preview), model, job, "topics", _clean({"messages": [text]}), MESSAGES, SCHEMA, [])
+    model, job = _Answers(), _running(conn)
+    with pytest.raises(outbound.HeldForApproval):
+        send("one", "always")
+    conn.execute("UPDATE outbound_pending SET status = 'rejected'")
+    outbound.approve_type(conn, "topics", 1)
+    if how == "again":
+        jobs.again(conn, job, "a conversation went")
+    else:
+        jobs.enqueue(conn, "topics", {"person_id": 1})
+        jobs.wait_for_model(conn, job, "away", 60)
+    [(job,)] = conn.execute("UPDATE jobs SET status = 'running' WHERE status = 'pending' RETURNING id").fetchall()
+    with pytest.raises(outbound.Declined):
+        send("one")
+    with pytest.raises(outbound.HeldForApproval):
+        send("two")
+    assert model.asked == 0
+
+
 def test_a_forget_at_the_moment_a_copy_takes_over_leaves_no_answer(conn, gate_open):
     import threading
     import time

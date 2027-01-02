@@ -918,10 +918,14 @@ PATTERNS: list[tuple[str, re.Pattern, str | None]] = [
     ("URL", re.compile(rf"{WORD_START}https?://\S+|{WORD_START}www\.\S+|{WORD_START}[\w-]+\.(?:com|sg|net|org|io|me|co)"
                        rf"(?:(?:/\S*)?\b|{WORD_END})", re.I), None),
     ("ID", re.compile(rf"{WORD_START}[STFGM]\d{{7}}[A-Z]{WORD_END}", re.I), "sg"),                 # NRIC and FIN shapes
+    # the number of a payment card, in its groups or in one. In doubt it goes: an order number can have that shape too. Before the phone numbers, which would take a part of it
+    ("CODE", re.compile(rf"{WORD_START}(?:\d{{4}}([^\S\r\n]|-|)\d{{4}}\1\d{{4}}\1\d{{4}}|3[47]\d{{2}}([^\S\r\n]|-|)\d{{6}}\2\d{{5}}){WORD_END}"), None),
     # mobiles and landlines, the country code also written onto them (#535), and letters before and after them, as in
     # "hp91234567" (#567). In doubt it goes: an order number can have that shape too
     ("PHONE", re.compile(r"(?:(?:\+?65[\s-]?)?(?<![0-9_])|(?:(?<![0-9_])|\+)65)[3689]\d{3}[\s-]?\d{4}(?![0-9_])"), "sg"),
     ("PHONE", re.compile(rf"\+\d{{1,3}}[\s-]?\d{{2,4}}[\s-]?\d{{3,4}}[\s-]?\d{{3,4}}{WORD_END}"), None),
+    # with a country code, 9 to 15 digits in groups of any size: "+65 9123 4567", "0044 (0)20 7946 0958"
+    ("PHONE", re.compile(r"(?:\+|(?<![\d.,:/-])00[^\S\r\n]?)[1-9](?:[^\S\r\n]?[().-]{0,2}[^\S\r\n]?\d){8,14}(?!\d)"), None),
     ("ADDRESS", re.compile(rf"{WORD_START}\d{{1,4}}[a-z]?\s+(?:[A-Z][a-z]+\s+){{1,4}}(?:Avenue|Ave|Street|St|Road|Rd|Drive|Dr|"
                            r"Crescent|Cres|Lane|Ln|Way|Walk|Close|Link|Central|Rise|Place|Pl|Terrace|Ter|Grove|View)"
                            rf"{WORD_END}\.?(?:\s+\d{{1,3}}[a-z]?{WORD_END})?"), None),  # "221 Baker Street", "456 Kings Road 3"

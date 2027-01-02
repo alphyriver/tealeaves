@@ -158,12 +158,14 @@ def _waiting_copy(conn, job_id: int) -> int | None:
 
 
 def _hand_on(conn, job_id: int, copy: int) -> None:
-    """The newer copy goes on from where this job got: with the outside model's answers so far (#477), and what was done.
+    """The newer copy goes on from where this job got: with the outside model's answers so far (#477), what you said to
+    its requests, and what was done.
     Not which conversations failed: the work was asked for again, so they are tried again. The answers are moved and not
     copied, so that a Forget at the same moment finds them under either job."""
     conn.execute("""UPDATE outside_answers a SET job_id = %(copy)s WHERE job_id = %(job)s AND NOT EXISTS (
                       SELECT 1 FROM outside_answers b WHERE b.job_id = %(copy)s AND b.key = a.key)""",
                  {"copy": copy, "job": job_id})
+    conn.execute("UPDATE outbound_pending SET job_id = %s WHERE job_id = %s AND status <> 'pending'", (copy, job_id))
     conn.execute("""UPDATE jobs l SET progress = j.progress - 'failed' FROM jobs j
                     WHERE l.id = %s AND j.id = %s AND l.progress IS NULL""", (copy, job_id))
 
