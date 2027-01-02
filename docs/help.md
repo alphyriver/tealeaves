@@ -8,8 +8,8 @@ Short answers to what people ask most, each with a link to the whole answer. If 
 **Can I look at it without my own chats?** Yes. The [demo](install/demo.md) runs the web app on invented data, from one file.
 
 **Do I need a graphics card or a language model?** No. Everything that is counted works without either. Summaries, follow-up
-suggestions, ratings and Ask need a model, and a graphics card makes it fast enough for a long history.
-[Three ways to set up](install/setups.md) compares the choices.
+suggestions, ratings and Ask need a large model, and a graphics card makes it fast enough for a long history. Search by meaning needs only
+a small one, which runs without a card. [Four ways to set up](install/setups.md) compares the choices.
 
 **Which chats can it read?** Telegram, from an export or by connecting your account. WhatsApp and Instagram exports are planned.
 See [importing your chats](guides/importing.md).
@@ -47,7 +47,7 @@ See [what the page needs](using/person.md#what-it-needs).
 **How right are the readings?** They are a model's opinion of how someone writes to you, and they can be wrong. The tag beside a
 heading says how each part was made. See [how far to trust it](using/person.md#how-far-to-trust-it).
 
-**Can I search my messages for a word?** Yes, on the **Search** page, without a model. See [Search](using/search.md).
+**Can I search my messages for a word?** Yes, on the **Search** page, without a model. With a small one it also finds what is close in meaning. See [Search](using/search.md).
 
 **Does it remind me of a follow-up?** Yes, in your calendar, on your phone or by email, once you
 set it up. See [A reminder that comes to you](guides/reminder.md).

@@ -1,16 +1,18 @@
-# Three ways to set up
+# Four ways to set up
 
-Everything that is counted works on any machine. Summaries, ratings and the Ask page also need a language model. So choose
-where that runs before you start [installing](install.md). You can change it later without losing anything.
+Everything that is counted works on any machine. Search by meaning also needs a small model, and summaries, ratings and the Ask
+page a large one. So choose what you want and where it runs before you start [installing](install.md). You can change it later
+without losing anything.
 
 | | You need | You get |
 | --- | --- | --- |
 | [Counts only](#counts-only) | No model and no graphics card | Who you talk to, when, who starts, how fast each of you answers, and how that changes. You can also search your messages and save follow-ups of your own |
+| [Search without a graphics card](#search-without-a-graphics-card) | The small search model, which runs on the processor | All of that, and search by meaning: `film` can find a message about a movie |
 | [Your own model server](#your-own-model-server) | A server with an OpenAI-compatible API, here or on another machine | All of that, and summaries, topics, suggested follow-ups, ratings, search by meaning and Ask |
 | [The bundled Ollama](#the-bundled-ollama) | An NVIDIA graphics card with 16 GB, or [8 GB](#a-card-with-8-gb) and a smaller model, or a lot of patience | The same, with nothing else to run |
 
-The first start downloads about 5 GB of images, or about 9 GB with the bundled Ollama. Not sure? Start with counts only and add a model when you want
-one: whatever was imported by then is read afterwards.
+The first start downloads about 5 GB of images, or about 9 GB with the bundled Ollama, which the search model alone uses too. Not
+sure? Start with counts only and add a model when you want one: whatever was imported by then is read afterwards.
 
 ## Counts only
 
@@ -29,8 +31,36 @@ list, which is rougher than a model.
 **Downloads:** the images, about 5 GB.
 
 **It is ready when** the Overview opens after you sign in. Status says that no language model is set up and what that leaves
-out. Nothing else waits for one. On the Overview, three steps under "Setting up" are for a model: choosing whom to track, seeing that the
-models answer, and reading a first summary. Press **Close this list** when you have done the others.
+out. Nothing else waits for one. On the Overview, the two steps that need one stand apart, under "If you add a large model later".
+
+## Search without a graphics card
+
+**Hardware:** 8 GB of memory free for tealeaves, and some more for the search model. No graphics card.
+
+**What works:** everything that works with [counts only](#counts-only), and [search by meaning](../using/search.md#find-it-in-other-words)
+once the search model has read your messages.
+
+**What doesn't:** summaries, topics, suggested follow-ups, ratings and Ask. They need a large model.
+
+**In `.env`,** from release 0.14.0:
+
+```bash
+COMPOSE_PROFILES=ollama
+LLM_READER=none
+```
+
+Leave `GPU` empty. The second line leaves the large model out, so it isn't downloaded. If you have a model server, it can run the search
+model instead: put the `LLM_API_BASE` and `LLM_EMBED` lines of [the next way](#your-own-model-server) in place of the first line.
+
+**Start:** `docker compose up -d`
+
+**Downloads:** the images, about 9 GB with Ollama's own, and then the search model by itself, about 1 GB.
+
+**It is ready when** you have imported a chat, pressed **Start** under "Your messages by meaning" in Settings, Models, and the same place
+says that all conversations are indexed. That took about 4.5 hours for 800,000 messages on a processor with six cores, and longer on a busy one
+([how long](requirements.md#indexing-by-meaning)). The newest are read first, so you can search those before it is done.
+
+To add a large model later, take `LLM_READER=none` out or put a model in its place, and run `docker compose up -d` again.
 
 ## Your own model server
 

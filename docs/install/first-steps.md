@@ -28,7 +28,8 @@ step is only here. Status says at any time which parts are ready, and what the o
     pull.
 
 Counts and activity show within minutes of the import. **Without a language model you are done here.** With
-[one](local-models.md), two steps are left:
+[the search model alone](setups.md#search-without-a-graphics-card), press **Start** in Settings, Models, to search by meaning too. With
+[a large one](local-models.md), two steps are left:
 
 1. **Choose who to track.** Start with one or two people you know well: on the People page, select them and press Track. Everyone is
     counted, but only the people you track, and you, get summaries and a profile. The menu then shows how many you track beside
