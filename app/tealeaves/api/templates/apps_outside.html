@@ -12,7 +12,7 @@
 </ul>
 <h2>An invented example</h2>
 <dl class="prose"><dt>The app asks for</dt><dd>dentist</dd>
-<dt>What leaves</dt><dd>{% if as_written %}Mia, 12 days ago: my dentist is on Lindenstrasse, ask joy for the number{% else %}<mark class="tok">Person_004</mark>, 12 days ago: my dentist is on <mark class="tok">Place_012</mark>, ask joy for the number{% endif %}</dd></dl>
+<dt>What leaves</dt><dd>{% if as_written %}Mia, 12 days ago: my dentist is on Station Road, ask joy for the number{% else %}<mark class="tok">Person_004</mark>, 12 days ago: my dentist is on <mark class="tok">Place_012</mark>, ask joy for the number{% endif %}</dd></dl>
 {% if not as_written %}<p class="prose">Here the checks missed Joy.</p>{% endif %}
 <form class="acts" method="post" action="{{ action }}">{% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<input type="hidden" name="sure" value="outside">
 <button class="primary">Let it search from outside</button> <a href="/apps#tokens">Cancel</a></form>
