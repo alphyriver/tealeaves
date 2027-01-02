@@ -391,9 +391,10 @@ def test_server_shows_where_the_figures_go_after_an_update(conn, monkeypatch):
 
 
 @needs_db
-def test_every_value_in_a_row_of_several_has_a_visible_label(conn):
+def test_every_value_in_a_row_of_several_has_a_visible_label(conn, monkeypatch):
     """A row with several values names each one beside its control (#220): no bare "On", no bare number."""
     from tealeaves.api.settings_page import SECTIONS
+    monkeypatch.setenv("LLM_READER", "none")  # where questions are answered is a choice only then (#8)
     client = _client()
     for sec in SECTIONS:
         multi = [r for r in sec.rows if len(r.fields) > 1]
