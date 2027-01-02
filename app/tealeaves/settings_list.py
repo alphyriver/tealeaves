@@ -176,7 +176,7 @@ SETTINGS = [
     S("analysis.outside.require_preview", "privacy", "Asking before a send: per_job_type approves a kind of request for 30 "
       "days, always asks about each one, never sends without asking", when=NOW),
     S("analysis.outside.monthly_token_budget", "privacy", "The most tokens sent to the outside model in a month. Requests over "
-      "it wait. 0 is no limit", when=NOW),
+      "it wait. 0 is No limit. Your own model at an outside address isn't counted", when=NOW),
     S("analysis.routes.session_summary", "privacy", "Where summaries are written: local or outside", when=JOB,
       again="Each chat's older summaries are written again after its next import. With outside, that can send those "
       "conversations, and counts towards the monthly budget."),

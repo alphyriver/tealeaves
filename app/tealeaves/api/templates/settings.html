@@ -44,6 +44,12 @@
 </select>
 {%- elif f.kind == 'int' -%}
 <input type="text" inputmode="numeric" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ ('{:,}'.format(v) ~ ' ' ~ f.unit)|trim if v is not none }}" aria-label="{{ f.label }}"{{ off }}>
+{%- elif f.kind == 'limit' -%}
+<fieldset class="radios"><legend class="visually-hidden">{{ f.label }}</legend>
+<label class="tick"><input type="radio" name="{{ f.key }}" value="up_to"{{ ' checked' if v }}{{ off }}> At most</label>
+<span class="between"><input type="text" inputmode="numeric" id="{{ fid(f) }}" name="{{ f.key }}.most" value="{{ '{:,}'.format(v or sp.LIMIT) }} {{ f.unit }}" aria-label="{{ f.label }}, at most"{{ off }}></span>
+<label class="tick"><input type="radio" name="{{ f.key }}" value="none"{{ ' checked' if not v }}{{ off }}> No limit</label>
+</fieldset>
 {%- elif f.kind == 'date' -%}
 <input type="date" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ '' if sp.misread(v) else v or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'time' -%}
@@ -143,10 +149,20 @@
 </div>
 {%- endmacro %}
 
+{% macro ways_out(r) -%}
+<div class="set whole-width" id="{{ r.id }}">
+<h3>{{ r.title }}</h3>
+<table class="server-table where-text" aria-label="{{ r.title }}"><thead><tr><th scope="col">Where</th><th scope="col">What it gets</th><th scope="col">Limit here</th><th scope="col">Used this month</th></tr></thead>
+<tbody>{% for w in where %}<tr id="where-{{ w.id }}"><th scope="row">{{ w.name }}{% if w.at %}<span class="what">{{ w.at }}</span>{% endif %}</th>
+<td>{{ w.gets }}</td><td>{% if w.limit %}<span class="label">Limit here: </span>{{ w.limit }}{% endif %}</td><td>{% if w.used %}<span class="label">Used this month: </span>{{ w.used }}{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+</div>
+{%- endmacro %}
+
 {% if signin_page %}{% include "_settings_signin.html" %}
 {% elif sec.id == 'models' %}{% include "_settings_models.html" %}
 {% else %}<form method="post" action="/settings/{{ sec.id }}" data-savebar{{ '="unread"'|safe if unread.keys()|reject('in', env)|list }}>
-{% for r in sec.rows if not r.less and not r.outside %}{{ row(r) }}
+{% for r in sec.rows if not r.less and not r.outside %}{{ ways_out(r) if r.id == 'where' else row(r) }}
 {% if r.id == 'outside' %}{# CSS shows one or the other by the choice above, so it works without scripts and before a save. #}
 {% set hidden = sec.rows|selectattr('outside')|list %}
 <p class="until-yes">{{ hidden|length }} more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget.</p>

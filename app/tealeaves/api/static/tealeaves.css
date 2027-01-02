@@ -679,7 +679,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .tick.off { color: var(--ink-soft); }
 .settings .radios { border: 0; padding: 0; margin: 0; min-width: 0; }
 .settings .between { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding-left: 1.7rem; font-size: 0.93rem; }
-.settings .radios:has(input[value=any]:checked) .between { display: none; }  /* times count only with Only between */
+.settings .radios:has(input:is([value=any], [value=none]):checked) .between { display: none; }  /* they count only with Only between, and with At most */
 .settings .kv { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: 0.4rem 0.75rem; align-items: center; }
 .settings .kv label { font-size: 0.93rem; }
 .settings .kv .whole { grid-column: 1 / -1; }
@@ -722,6 +722,9 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
 .server-table td .muted { font-size: 0.82rem; }
 .server-table td:last-child { width: 11rem; }
 .server-table .label { display: none; }
+.settings .set.whole-width { grid-template-columns: minmax(0, 1fr); }
+.where-text tbody th { width: 24%; }
+.where-text td:last-child { width: 9rem; }
 .settings .facts { margin-top: 0.45rem; font-size: 0.87rem; }
 .settings .facts summary { width: fit-content; color: var(--ink-soft); }
 .settings .facts dl { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 0.3rem 0.9rem; margin: 0.45rem 0 0; }
@@ -763,6 +766,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .server-table tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--vein); }
   .server-table th, .server-table td { border: 0; padding: 0.1rem 0; }
   .server-table tbody th, .server-table td:last-child { width: auto; }
+  .where-text td:empty { display: none; }
   .server-table .label { display: inline; }
   .eventform .span2 { grid-column: auto; }
   .lifelog li { grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; }
