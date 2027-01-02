@@ -324,8 +324,10 @@ BEFORE = [  # as they were: (now, then)
         re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
         re.compile(r"\bhttps?://\S+|\bwww\.\S+|\b[\w-]+\.(?:com|sg|net|org|io|me|co)(?:/\S*)?\b", re.I),
         re.compile(r"\b[STFGM]\d{7}[A-Z]\b", re.I),
+        re.compile(r"(?!)"),  # payment cards: nothing was found then
         re.compile(r"(?:\+?65[\s-]?)?\b[3689]\d{3}[\s-]?\d{4}\b"),
         re.compile(r"\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b"),
+        re.compile(r"(?!)"),  # a country code with groups of any size
         re.compile(r"\b\d{1,4}[a-z]?\s+(?:[A-Z][a-z]+\s+){1,4}(?:Avenue|Ave|Street|St|Road|Rd|Drive|Dr|"
                    r"Crescent|Cres|Lane|Ln|Way|Walk|Close|Link|Central|Rise|Place|Pl|Terrace|Ter|Grove|View)"
                    r"\b\.?(?:\s+\d{1,3}[a-z]?\b)?"),

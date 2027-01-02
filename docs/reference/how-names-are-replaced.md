@@ -130,7 +130,7 @@ run, and no measurement or approval holds the text back. So a name that the app 
 
 ## Patterns for a country
 
-The general patterns (emails, URLs, international phone numbers, street addresses, codes and dates) work anywhere. A country's own
+The general patterns (emails, URLs, phone numbers with a country code, payment card numbers, street addresses, codes and dates) work anywhere. A country's own
 patterns, such as its ID numbers, are used only when you list it, because they would replace ordinary numbers elsewhere. Set
 `anonymiser.regions` in `config.yaml`, or `TEALEAVES__ANONYMISER__REGIONS` in `.env`, to a list of codes:
 
