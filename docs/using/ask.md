@@ -26,7 +26,7 @@ fast you write, [a person's page](person.md) has exact counts.
 
 ## What it needs
 
-- A language model and a search model: [three ways to set up](../install/setups.md) has both. The search model has to be on your
+- A language model and a search model: [four ways to set up](../install/setups.md) says where they can run. The search model has to be on your
     own network.
 - Conversation summaries. Only one-to-one conversations have them: those with people you track, unless you have everyone
     summarised. Group chats have none, so Ask doesn't read them. The page says how many of your conversations it can read.
@@ -55,7 +55,8 @@ can the [outside model](../guides/outside-models-and-mcp.md#send-a-job-to-an-out
     app finds, unless you chose As written.
 - **Your OK:** the question's page first shows exactly what would go, with **Approve** and **Decline**. Approve lets your questions
     go for 30 days. You can stop that on the Requests page.
-- **What stays home:** the search for those summaries. So you still need the search model, which runs without a graphics card.
+- **What stays home:** the search for those summaries. So you still need the search model, which
+    [runs without a graphics card](../install/setups.md#search-without-a-graphics-card).
     Your messages don't go anywhere to be searched.
 - **On the levels Careful and My own decision** you first say in Settings that the checks
     [go without your own model](../reference/how-names-are-replaced.md#without-a-model-of-your-own). On Careful, questions then wait

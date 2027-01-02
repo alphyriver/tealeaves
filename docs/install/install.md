@@ -6,7 +6,7 @@
 # Installing with Docker Compose
 
 Four steps to a running app, from the released images. Check the [requirements](requirements.md) and
-[choose a setup](setups.md) first: counts only, a model server you have, or the bundled Ollama. To look around on invented
+[choose a setup](setups.md) first: counts only, search without a graphics card, a model server you have, or the bundled Ollama. To look around on invented
 data before that, run the [demo](demo.md).
 
 1. **Make a folder and download two files** of the [latest release on GitHub](https://github.com/kissahq/tealeaves/releases/latest):
