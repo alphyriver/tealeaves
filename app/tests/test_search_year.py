@@ -2,6 +2,7 @@
 only. Needs DATABASE_URL (see conftest.py)."""
 import html
 import re
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -117,6 +118,86 @@ def test_a_phrase_that_is_in_many_leaves_out_no_year_that_has_it(talks, say, mon
     assert found.years == years and best(found) == {"others": [one]} and found["others"].fitting == 1
     found = talks.find('"red boat"', year=2016)
     assert found.years == years and best(found) == {"others": []} and len(found["others"].conversations) == 1
+
+
+@pytest.fixture()
+def slow(monkeypatch):
+    """Reading the passages of a phrase is stopped by the database from the nth time on, and then the whole time is over."""
+    def slow(nth):
+        reads, as_it_is = [], search._Phrases._read
+
+        def read(self, hits):
+            if any(h.passage_id not in self.has for h in hits):
+                reads.append(len(hits))
+                if len(reads) >= nth:
+                    self.clock.end = time.monotonic() + 0.2
+                    monkeypatch.setattr(search, "_TEXTS", "SELECT id, pg_sleep(5)::text FROM passages WHERE id = ANY(%(ids)s)")
+            return as_it_is(self, hits)
+        monkeypatch.setattr(search._Phrases, "_read", read)
+        return reads
+    return slow
+
+
+@pytest.fixture()
+def boats(talks, say):  # noqa: F811
+    """In each of two years one that has the phrase, which is looked at first, and 510 that only have its words."""
+    for year in (2018, 2020):
+        say(talks.with_ada, on(year), *["the boat is red"] * 510, apart=timedelta(hours=4))
+    return {year: say(talks.with_ben, on(year, 12), "a red boat")[0] for year in (2018, 2020)}
+
+
+def test_what_a_phrase_found_is_shown_when_the_time_ends(talks, boats, slow):  # noqa: F811
+    reads = slow(2)
+    began = time.monotonic()
+    found = talks.find('"red boat"')
+    assert time.monotonic() - began < 3 and len(reads) >= 2
+    assert boats[2020] in best(found)["others"] and found["others"].fitting is None and found.years == {2020: None, 2018: None}
+
+
+def test_also_when_it_ends_in_the_year_that_was_chosen(talks, boats, slow):  # noqa: F811
+    slow(2)
+    found = talks.find('"red boat"', year=2018)
+    assert best(found) == {"others": [boats[2018]]} and found["others"].fitting is None and found.years == {2020: None, 2018: None}
+
+
+def test_the_year_that_was_chosen_comes_before_the_row_of_years(talks, boats, slow):  # noqa: F811
+    slow(3)  # the year has 511, in two parts
+    found = talks.find('"red boat"', year=2018)
+    assert best(found) == {"others": [boats[2018]]} and found["others"].fitting == 1 and found.years == {2020: None, 2018: None}
+
+
+def test_the_page_says_that_the_time_ended_and_not_that_nothing_is_there(talks, boats, slow, signed_in):  # noqa: F811
+    web = signed_in()
+    slow(2)
+    page = web.post("/search", data={"q": '"red boat"', "person": str(talks.ben)})
+    assert page.status_code == 200 and "<mark>red</mark>" in page.text and [v for v, _, _ in row(page)] == ["", "2020", "2018"]
+    assert page.text.count("There wasn't time to look at all of them.") == 1  # the others': all of Ben's were looked at
+    assert "Nothing has these words" not in page.text
+
+
+def test_a_year_without_the_phrase_still_shows_its_closest(talks, say, slow):  # noqa: F811
+    say(talks.with_ada, on(2020), "a red boat")
+    say(talks.with_ada, on(2018), "the boat is red")
+    slow(2)
+    found = talks.find('"red boat"', year=2018)
+    assert best(found) == {"others": []} and len(found["others"].conversations) == 1 and found.years == {2020: None, 2018: None}
+
+
+@pytest.mark.parametrize("year", [None, 2018])
+def test_a_phrase_that_isnt_found_in_time_is_stopped(talks, boats, slow, year):  # noqa: F811
+    slow(1)
+    with pytest.raises(search.TooLong):
+        talks.find('"red boat"', year=year)
+
+
+def test_showing_what_was_found_has_a_limit_too(talks, boats, slow, monkeypatch):  # noqa: F811
+    slow(2)
+    monkeypatch.setattr(search, "SHOWING", 0.3)
+    monkeypatch.setattr(search, "_MESSAGES", search._MESSAGES.replace("ORDER BY", "AND pg_sleep(5) IS NOT NULL ORDER BY"))
+    began = time.monotonic()
+    with pytest.raises(search.TooLong):
+        talks.find('"red boat"')
+    assert time.monotonic() - began < 3
 
 
 def test_a_phrase_that_nobody_wrote_has_no_years(talks, say):  # noqa: F811

@@ -130,6 +130,7 @@ a good one.
 ## What it can't do yet
 
 Without a search model, search goes by words alone: `film` doesn't find "movie". You can choose a year, but no other dates. Of a text with many
-words, it uses the 12 rarest. A search that takes longer than 3 seconds is stopped.
+words, it uses the 12 rarest. A search that takes longer than 3 seconds is stopped. For something in quotes, the page
+then shows what it found by that time and says so.
 
 **Next:** [Ask](ask.md) in detail, or [how conversations are split](conversations.md#what-a-conversation-is).

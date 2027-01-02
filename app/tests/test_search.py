@@ -339,8 +339,8 @@ def test_a_phrase_shows_what_it_found_when_the_time_is_over(talks, monkeypatch):
         if len(calls) == 2:
             raise search.TooLong
     passage = talks.conn.execute("SELECT id FROM passages WHERE words @@ 'boat'").fetchone()[0]
-    hits = [search._Hit(1, passage, False, True, True, 1.0, None, None, 2020)] + [search._Hit(1, 1, False, True, True, 1.0, None, None, 2019)] * 1000
-    found, whole, _ = search._quoted(talks.conn, hits, ["red boat"], clock)
+    hits = [search._Hit(1, passage, False, True, True, 1.0, None, None, 2020)] + [search._Hit(1, -n, False, True, True, 1.0, None, None, 2019) for n in range(1, 1001)]
+    found, whole = search._Phrases(talks.conn, ["red boat"], clock).best(hits)
     assert [h.passage_id for h in found] == [passage] and not whole
 
 

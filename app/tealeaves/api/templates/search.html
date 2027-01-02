@@ -3,14 +3,15 @@
 {% macro n(number, one, more) %}{{ '{:,}'.format(number) }} {{ one if number == 1 else more }}{% endmacro %}
 {% set in_year = ' in ' ~ year if year else '' %}
 {% macro listed(found) %}{% set fit = found.conversations|selectattr('fits')|list %}{% set close = found.conversations|rejectattr('fits')|list %}
+{% if found.stopped %}<p class="key">There wasn't time to look at all of them.</p>{% endif %}
 {% if fit %}
-{% if found.fitting is none %}<p class="key">The {{ fit|length }} that fit best. More words narrow it down.</p>
+{% if found.stopped %}{% elif found.fitting is none %}<p class="key">The {{ fit|length }} that fit best. More words narrow it down.</p>
 {% elif found.fitting > fit|length %}<p class="key">The {{ fit|length }} that fit best, of {{ '{:,}'.format(found.fitting) }}. More words narrow it down.</p>{% endif %}
 <ol class="found">{% for c in fit %}{{ result(c) }}{% endfor %}</ol>
 {% endif %}
 {% if close %}<p class="{{ 'only-some' if fit else 'nothing' }}">{{ 'These have only some of the words:' if fit else 'Nothing has these words' ~ in_year ~ '. The closest are:' }}</p>
 <ol class="found">{% for c in close %}{{ result(c) }}{% endfor %}</ol>
-{% elif not fit %}<p class="nothing">Nothing has these words{{ in_year }}.</p>{% endif %}
+{% elif not fit and not found.stopped %}<p class="nothing">Nothing has these words{{ in_year }}.</p>{% endif %}
 {% endmacro %}
 {% block body %}
 <div id="search"{% if lists %} data-searched{% endif %}>
