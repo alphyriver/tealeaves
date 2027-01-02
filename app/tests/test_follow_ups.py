@@ -653,6 +653,8 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
     _saved(conn, pid)
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    from conftest import goes_outside
+    goes_outside(conn, "open_loops")
     c = _cfg(analysis__routes={"open_loops": "outside"}, analysis__outside={"enabled": True, "require_preview": "always"},
              anonymiser__presidio=False)
     job = conn.execute("INSERT INTO jobs (queue, type, scope, dedupe_key) VALUES ('gpu', 'open_loops', '{}', 'k') RETURNING id").fetchone()[0]

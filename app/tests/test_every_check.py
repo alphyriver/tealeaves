@@ -81,7 +81,9 @@ def _nothing_left(out) -> None:
 
 
 def _outside(conn, system="Mark what is said by Self."):
+    from conftest import goes_outside
     from tealeaves.analysis import llm_jobs
+    goes_outside(conn, "session_summary")
     c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {
         "routes": {"session_summary": "outside"}, "outside": {"enabled": True, "require_preview": "never"}}}))
     job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 's') RETURNING id"

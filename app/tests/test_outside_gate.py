@@ -146,3 +146,54 @@ def test_forgetting_the_person_drops_the_waiting_job(conn, fake_llm, outside, le
     _run_once(conn, "gpu")
     forget.forget(conn, conn.execute("SELECT counterpart_person_id FROM chats").fetchone()[0])
     assert _state(conn, outside) is None
+
+
+@pytest.mark.parametrize("change", [{"analysis__routes__session_summary": "local"}, {"analysis__outside__enabled": False}])
+@pytest.mark.parametrize("when", ["before it is logged", "as it is sent"])
+def test_a_job_set_back_while_its_request_is_made_sends_nothing(conn, fake_llm, outside, lever, monkeypatch, change, when):
+    """It began with the settings from before, and is made again with those of now."""
+    lever["open"] = True
+    done = []
+
+    def changed():
+        if not done:
+            done.append(True)
+            _set(conn, **change)
+    if when == "as it is sent":
+        real = outbound._log
+        monkeypatch.setattr(outbound, "_log", lambda *a, **kw: (real(*a, **kw), changed())[0])
+    else:
+        check = outbound.check_gate
+        monkeypatch.setattr(outbound, "check_gate", lambda *a: (check(*a), changed())[0])
+    _run_once(conn, "gpu")
+    assert done and _sent(fake_llm) == 0
+    assert len(_log_rows(conn)) == (when == "as it is sent")
+    conn.commit()
+    outbound.release_gate_waits(conn, cfg.Config.load(conn))
+    conn.execute("UPDATE jobs SET run_after = now()")
+    conn.commit()
+    _run_once(conn, "gpu")
+    assert _sent(fake_llm) == 0 and _state(conn, outside)[0] == "done" and any(call["route"] == "local" for llm in fake_llm for call in llm.calls)
+
+
+@pytest.mark.parametrize("mode", ["per_job_type", "never"])
+def test_another_text_of_a_job_you_declined_asks_again(conn, lever, mode):
+    """Also when you approved its kind since, or no longer want to be asked."""
+    lever["open"] = True
+    model, job = Model(), _job(conn)
+
+    def send(text, how=mode, job=job):
+        return outbound.send_to_outside(conn, _outbound_cfg(how), model, job, "topics", _clean({"messages": [text]}), MESSAGES, SCHEMA, [])
+    with pytest.raises(outbound.HeldForApproval):
+        send("one", "always")
+    conn.execute("UPDATE outbound_pending SET status = 'rejected'")
+    outbound.approve_type(conn, "topics", 1)
+    with pytest.raises(outbound.Declined):
+        send("one")
+    with pytest.raises(outbound.HeldForApproval):
+        send("two")
+    assert model.calls == []
+    conn.execute("UPDATE outbound_pending SET status = 'approved' WHERE status = 'pending'")
+    send("two")
+    send("one", job=_job(conn))  # another job isn't concerned
+    assert len(model.calls) == 2
