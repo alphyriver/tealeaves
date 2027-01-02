@@ -12,7 +12,7 @@ Bug reports, ideas and pull requests are welcome.
 2. **Branch from `main`**, with one issue in one pull request.
 3. **Set up and test** as in [developing tealeaves](docs/developer/development.md). The tests empty every table, so never point them at a database with real chats. New code needs tests: CI fails below 90% coverage.
 4. **Give the pull request a conventional title**, such as `fix: the import page says why a file was refused`. It becomes the commit message and the line in the release notes. [Releasing](docs/developer/releasing.md) lists the types.
-5. **Fill in the template.** A change to a page needs pictures from before and after. The Screenshots workflow can't save them for a pull request from a fork, but its run has them as a download.
+5. **Fill in the template.** A change to a page needs pictures from before and after. The Screenshots workflow saves them to [tealeaves-pictures](https://github.com/kissahq/tealeaves-pictures), where they're kept. It can't for a pull request from a fork, but its run has them as a download for 30 days.
 
 A maintainer reviews and merges. [`AGENTS.md`](AGENTS.md) has the rules on wording, privacy and planning. It is written for the AI agents that work here, but the rules are the same for everyone.
 
