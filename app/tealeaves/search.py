@@ -762,9 +762,10 @@ def _covered(conn) -> Covered:
                         UNION ALL SELECT chat_id, started_at, false, started_at, ended_at FROM sessions WHERE chat_id IN (SELECT chat_id FROM away)) x
                     WINDOW earlier AS (PARTITION BY chat_id ORDER BY at, message ROWS UNBOUNDED PRECEDING)) y
                 WHERE NOT start AND at <= ended GROUP BY chat_id, began),
-            counted AS (
-                SELECT s.message_count - coalesce(t.n, 0) AS n, {done} IS TRUE AS done
-                {search_index._FROM.replace("WHERE", "LEFT JOIN theirs t ON t.chat_id = s.chat_id AND t.began = s.started_at WHERE", 1)})
+            counted AS (  -- FULL, as Postgres joins two long lists row by row where it expects short ones, and can't for this kind (#739).
+                SELECT s.n - coalesce(t.n, 0) AS n, s.done FROM (  -- One of theirs is always in s too
+                    SELECT s.chat_id, s.started_at AS began, s.message_count AS n, {done} IS TRUE AS done {search_index._FROM}) s
+                FULL JOIN theirs t ON t.chat_id = s.chat_id AND t.began = s.began)
             SELECT coalesce(sum(n) FILTER (WHERE done), 0)::bigint, coalesce(sum(n), 0)::bigint,
                    (SELECT count(*) FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                      WHERE NOT {eligible.CONVERSATION} AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id)),
