@@ -924,6 +924,33 @@ def _no_model(on: bool | str) -> None:
             health.mark_down(conn, "refused")
 
 
+def _asks_outside(how: str | None) -> None:
+    """An install with the search model alone whose questions go to the outside model (#8): "ok", or "waits", where the second
+    question's request waits for your OK. "route": questions aren't set to it yet. "checks": the privacy level stops them."""
+    if not how:
+        return
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    from tealeaves.analysis.llm_jobs import fill, load_prompt
+    os.environ |= {"LLM_READER": "none", "TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANONYMISER__LLM_SWEEP": "false",
+                   "TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY": "outside",
+                   "TEALEAVES__ANALYSIS__ROUTES__ASK": "local" if how == "route" else "outside",
+                   "TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL": "careful" if how == "checks" else "own_decision"}
+    if how == "waits":
+        with db.tx() as conn:
+            job, question = conn.execute("SELECT job_id, question FROM questions WHERE id = 2").fetchone()
+            conn.execute("UPDATE jobs SET status = 'awaiting_approval' WHERE id = %s", (job,))
+            user = (f"Question: {question}\n\nConversations:\nS1 (2026-08-03, with Person_001): Person_001 and Self compared two flats near "
+                    "[PLACE_1] and agreed to see the second one.\nS2 (2026-09-14, with Person_001): Person_001 asked for help with the boxes, and "
+                    "Self offered the van of Person_002.")
+            conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
+                            VALUES (%s, 'ask', 'outside', %s, %s)""",
+                         (job, Jsonb({"hash": "demo-ask", "holds": {"summaries": 2},
+                                      "body": {"system": fill(load_prompt("ask")[1], owner="Self"), "user": user}}),
+                          Jsonb([{"token": "Person_001"}, {"token": "Person_002"}, {"token": "[PLACE_1]"}])))
+
+
 def _models(state: str | None) -> None:
     """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
@@ -1156,6 +1183,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
         ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True, "reader": "unknown"}),
         ("ask-all", "/ask/all", {}),
+        ("ask-outside-model", "/ask", {"asks_outside": "ok"}),  # (#8)
+        ("ask-outside-ok", "/ask/2", {"asks_outside": "waits"}),
+        ("ask-outside-ok-dark", "/ask/2", {"asks_outside": "waits", "dark": True}),
+        ("ask-outside-not-set", "/ask", {"asks_outside": "route"}),
+        ("ask-outside-checks", "/ask", {"asks_outside": "checks"}),
+        ("settings-sharing-asks-outside", "/settings/sharing", {"asks_outside": "ok"}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         # the parts of pages in the README: docs/assets/<name>-light.png and <name>-dark.png (#291)
         *((f"readme-{name}{'-dark' if dark else ''}", path, {"part": part, "dark": dark, "pictures": ("desktop",)})
@@ -1498,6 +1531,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     _models(setup.get("models"))
     _mcp_port(setup.get("mcp_port"))
     _no_model(setup.get("no_model", False))
+    _asks_outside(setup.get("asks_outside"))
     _reader_switched(setup.get("reader_switched"))
     when("new_chats", _new_chats)
     when("kept_out", _kept_out)
