@@ -264,8 +264,17 @@ def waiting(conn, chat_id: int | None = None) -> bool:
                             AND (%(chat)s::bigint IS NULL OR m.chat_id = %(chat)s))""", {"chat": chat_id}).fetchone()[0]
 
 
-def active_model(conn) -> tuple[str, str] | None:
-    """The classifier whose scores the metrics use: the one with the most scored messages."""
+def set_model(c) -> str:
+    """The name under which new scores are stored, by the settings. A worker without PyTorch uses the word list all the same."""
+    return c.get("analysis.classifier.sentiment_model") if c.get("analysis.classifier.backend") == "transformers" else LexiconClassifier.name
+
+
+def active_model(conn, c) -> tuple[str, str] | None:
+    """The classifier whose scores the figures use (#458): the one that is set, once it has scored as many messages as any other.
+    Until then the one that has scored the most, so that a history isn't without a mood while a new one catches up. Only
+    messages that would be scored now are looked at, as a chat that is kept out isn't scored again."""
     return conn.execute(
-        "SELECT model, model_version FROM message_scores GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 1"
-    ).fetchone()
+        """SELECT s.model, s.model_version FROM message_scores s JOIN messages m ON m.id = s.message_id
+           JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+           WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
+           GROUP BY 1, 2 ORDER BY count(*) DESC, s.model = %s DESC, max(s.created_at) DESC LIMIT 1""", (set_model(c),)).fetchone()

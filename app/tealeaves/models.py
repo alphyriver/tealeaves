@@ -859,10 +859,23 @@ def _scoring(conn, c) -> list[Role]:
         elif not value:
             role.state, role.last = "unset", None
             role.note = "Optional. A model that works is under Set one up."
+        if id_ == "sentiment" and (old := _counted_with(conn, c)):
+            role.note = " ".join(filter(None, (role.note, f"The figures still use the scores of {old}, until this one has "
+                                               "scored every message. The last command starts that.")))
         if role.state == "ready" and why:
             role.state, role.note = "failing", why
         out.append(role)
     return out
+
+
+def _counted_with(conn, c) -> str:
+    """The classifier whose scores the last count used, where another one is set by now (classifier.active_model)."""
+    from .analysis import classifier
+    row = conn.execute("SELECT models->>'sentiment' FROM analysis_runs WHERE kind = 'rollups' AND status = 'done' ORDER BY id DESC LIMIT 1").fetchone()
+    used, _, version = ((row and row[0]) or "").rpartition("@")
+    if not used or version == "demo" or used == classifier.set_model(c):
+        return ""
+    return "the word list" if used == classifier.LexiconClassifier.name else short(used)
 
 
 def _backend_source(c) -> str:

@@ -339,7 +339,7 @@ def _values_dictionary(conn, c):
 
 def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
     tz = cfg.tz(c)
-    model = classifier.active_model(conn)
+    model = classifier.active_model(conn, c)
     values = _values_dictionary(conn, c)
     chats = conn.execute(
         """SELECT id, kind, counterpart_person_id FROM chats

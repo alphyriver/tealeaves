@@ -177,7 +177,7 @@ def start_run(conn, c, job_id, job_type) -> int | None:
     if job_type not in RECORDED_JOBS:
         return None
     if job_type == "rollups":
-        model = classifier.active_model(conn)
+        model = classifier.active_model(conn, c)
         return runs.start(conn, "rollups", c, job_id,
                           models={"sentiment": f"{model[0]}@{model[1]}" if model else None},
                           versions={"stats": stats.STATS_VERSION})
