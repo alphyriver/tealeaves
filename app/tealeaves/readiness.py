@@ -29,6 +29,11 @@ REFUSED = "The search model doesn't count as being on your network, so nothing i
 ADD_MODEL = ("/settings/models", "Add a model")
 NEEDS_MODEL = "This needs a large language model, and none is set up."
 NEEDS_SEARCH = "This needs the search model, and none is set up."
+SHARING = "/settings/sharing"
+ASKS_NOTHING = {  # by models.no_answers
+    "model": (NEEDS_MODEL, *ADD_MODEL), "search": (NEEDS_SEARCH, *ADD_MODEL),
+    "route": ("There is no large model of your own, and questions aren't set to the outside one.", f"{SHARING}#routes", "See where each job runs"),
+    "checks": ("The privacy checks of a question need a large model of your own, and there is none.", SHARING, "See the privacy settings")}
 LEFT_OUT = "Left out of the demo on purpose: it shows invented data that was read beforehand."
 
 
@@ -234,7 +239,7 @@ def parts(conn, c, backup: dict) -> list[dict]:
                 add("search", "Search by meaning", *_work(conn, c, ("embed_sessions",), "Summaries are indexed as they are written." if indexed else None,
                                                           "For the first summaries.", ("embed_sessions",)))
             add("meaning", MEANING, *_meaning(conn, c))
-        add("ask", "Answers to your questions", *(("unset", NEEDS_MODEL, *ADD_MODEL) if not reader else ("failed", REFUSED) if refused else _work(
+        add("ask", "Answers to your questions", *(("unset", *ASKS_NOTHING[why]) if (why := models.no_answers(conn, c)) else ("failed", REFUSED) if refused else _work(
             conn, c, ("ask",), "Ask reads the summaries that fit a question." if summaries or asked else None,
             "For the first summaries.", ("ask",), newest=True)))
     add("outside", "Outside model", *(("ready", "On for the jobs you chose. Each one still passes the privacy checks first.")

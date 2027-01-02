@@ -54,7 +54,7 @@ class Section:
 
 
 ROUTE_ROWS = [("session_summary", "Summaries"), ("person_labels", "How someone comes across"),
-              ("open_loops", vocab.FOLLOW_UPS_TITLE), ("topics", "Topics"), ("self_profile", "Your own profile")]
+              ("open_loops", vocab.FOLLOW_UPS_TITLE), ("topics", "Topics"), ("self_profile", "Your own profile"), ("ask", "Questions you ask")]
 
 CHECK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
              ("check_pairs", "Model comparison pairs"), ("check_traits", "Trait ratings"),
@@ -148,8 +148,7 @@ SECTIONS = [
             [Field("analysis.outside.require_preview", "choice", "Asking before a send",
                    choices=(("per_job_type", "Approve a kind for 30 days"), ("always", "Ask about every request")))],
             outside=True),
-        Row("routes", "Where each job runs", "Your own model or the outside model, job by job. Questions you ask are always answered by "
-            "your own model.",
+        Row("routes", "Where each job runs", "Your own model or the outside model, job by job.",
             [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("outside", "Outside model")))
              for j, words in ROUTE_ROWS],
             outside=True),
@@ -287,6 +286,11 @@ def current(c: cfg.Config, f: Field) -> Any:
     return v
 
 
+def offered(f: Field) -> bool:
+    """Whether the control means anything here. Where questions are answered is a choice only without a model of your own (#8)."""
+    return f.key not in cfg.OWN_MODEL_ONLY or cfg.reader_left_out()
+
+
 def unread(c: cfg.Config, f: Field) -> cfg.Unread | None:
     """What stops imports because of this switch: its value or its name can't be read. Its box is shown unticked, and saving
     the page stores that, as nothing else on it would (#655)."""
@@ -313,7 +317,7 @@ def choices(f: Field, value: Any) -> tuple:
     if f.key == "import.edit_recheck_days":
         return f.choices + ((value, f"{value} days"),)
     if f.key == "analysis.outside.require_preview" and value == "never":
-        return f.choices + (("never", "Send without asking"),)
+        return f.choices + (("never", "Send without asking" + (", but for your questions" if cfg.reader_left_out() else "")),)
     return f.choices + ((value, str(value)),)
 
 
@@ -431,8 +435,9 @@ def details(c: cfg.Config, ui: set[str], section: Section) -> dict[str, dict]:
     .env, and what follows a change}."""
     yaml, out = set(cfg.flatten(cfg.own_yaml())), {}
     for row in section.rows:
-        fields, after, locked = [], [], all(f.key in c.env for f in row.fields)
-        for f in row.fields:
+        here = [f for f in row.fields if offered(f)]
+        fields, after, locked = [], [], all(f.key in c.env for f in here)
+        for f in here:
             unless = settings_list.BY_KEY[f.key].unless
             fields.append({"label": f.label, "default": words(f, settings_list.default(f.key, here=True)) +
                            (f", unless {unless}" if unless else ""),

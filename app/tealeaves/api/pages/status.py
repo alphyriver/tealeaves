@@ -12,7 +12,7 @@ from ... import telegram_account as tg
 from ...analysis import retrieval
 from ... import words as vocab
 from ...metrics import push
-from ...privacy import gate, id_key, level
+from ...privacy import gate, id_key, level, outbound
 from .. import figures, overview
 from .follow_ups import local_days, note as decision_note
 from .shared import render, TRACKED_PEOPLE
@@ -46,7 +46,7 @@ def _problems(conn, tz) -> list[dict]:
         out.append(hold)
     download = model_download.state(conn)
     if download:
-        alone = not models.has_reader(conn, c)
+        alone = bool(models.no_answers(conn, c))
         also = retrieval.on(c) and models.writes(conn, c, *retrieval.QUERIES)
 
         def reads(name):
@@ -58,7 +58,9 @@ def _problems(conn, tz) -> list[dict]:
                         "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
     if wrong := reminder.in_words(conn)["wrong"]:  # it says nothing by itself when it doesn't come (#593)
         out.append({"kind": "reminder", "why": wrong})
-    if not models.writes(conn, c):  # nothing is wrong with a model that was never there (#586)
+    if not models.writes(conn, c) and not models.no_answers(conn, c):  # questions alone are set to the outside model (#8)
+        out.append({"kind": "no_summaries"})
+    elif not models.writes(conn, c):  # nothing is wrong with a model that was never there (#586)
         out.append({"kind": "no_model", "search": models.has_search(conn, c), "flag": not models.has_search(conn, c)})
         if not models.has_search(conn, c):
             return out
@@ -68,7 +70,7 @@ def _problems(conn, tz) -> list[dict]:
     if reader and gate.unchecked(conn):
         out.append({"kind": "unchecked", "why": gate.why_stand_ins(c)})
     if c.get("analysis.embeddings", True) and models.has_search(conn, c) and (why := gate.embedding_refused(conn, c)):
-        out.append({"kind": "embedding", "why": why, "alone": not reader})
+        out.append({"kind": "embedding", "why": why, "alone": bool(models.no_answers(conn, c))})
     return out
 
 
@@ -207,6 +209,7 @@ def status_page(request: Request):
     env = cfg.from_env()
     env.unknown = [name for name in env.unknown if not any(u.in_env and u.set_as.partition("=")[0] == name for u in c.unread)]  # said above
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
+                 "question": f[2].get("question_id") if outbound.declined(f[1], f[4]) else None,
                  "tries": f[3], "error": logs.clean_addresses(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, failed_total=failed_total, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, tests=failing, reading=reading, search=search, backup=backup, collation=collation, imports_any=imports_any,
@@ -269,9 +272,11 @@ def _job_people(conn, failed) -> dict:
 def retry_job(job_id: int):
     """Try a failed job again. If the same work has been queued again since, the failed copy is cleared instead."""
     with db.tx() as conn:
-        row = conn.execute("SELECT status, dedupe_key FROM jobs WHERE id = %s", (job_id,)).fetchone()
+        row = conn.execute("SELECT status, dedupe_key, type, last_error FROM jobs WHERE id = %s", (job_id,)).fetchone()
         if row is None or row[0] != "failed":
             return RedirectResponse("/status?msg=" + quote_plus("That job isn't waiting to be tried again."), status_code=303)
+        if outbound.declined(row[2], row[3]):
+            return RedirectResponse("/status?msg=" + quote_plus("You declined that request, so it isn't tried again."), status_code=303)
         if row[1] and conn.execute(
                 """SELECT 1 FROM jobs WHERE dedupe_key = %s AND id <> %s
                    AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')""",

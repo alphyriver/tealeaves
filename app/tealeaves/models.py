@@ -288,6 +288,19 @@ def _wants_reader(c, job_type: str) -> bool:
     return on < level.OWN_DECISION or on == level.OWN_DECISION and "extra_check" in gate.left_on(c, way)
 
 
+def no_answers(conn, c) -> str:
+    """Why nothing here can answer a question (#8), or "": model, as there is none; route, as questions aren't set to the
+    outside model, which does other jobs here; checks, as those of the privacy level need one of your own; search, as the search model is missing,
+    which finds what a question is about, at home."""
+    if has_reader(conn, c):
+        return ""
+    if not (cfg.reader_left_out() and cfg.outside_enabled(c)):
+        return "model"
+    if cfg.route(c, "ask") != "outside":
+        return "route"
+    return "checks" if _wants_reader(c, "ask") else "" if has_search(conn, c) else "search"
+
+
 def _any(conn, c) -> bool:
     """Whether this install has, or ever had, a language model. Without one, only what is counted works, which is a normal
     way to run it (docs/install/setups.md), so the pages say that instead of what is wrong. Anything that was set for a
@@ -314,6 +327,11 @@ def _profiles() -> set[str]:
     return {p.strip() for p in os.environ.get("COMPOSE_PROFILES", "").split(",") if p.strip()}
 
 
+def search_line() -> str:
+    """The line of .env that runs the search model at home."""
+    return f"COMPOSE_PROFILES={','.join([*sorted(_profiles()), 'ollama'])}"
+
+
 def _not_set_up(role: Role) -> Role:
     """A row of the page on an install without a model: the reading model's says what sets one up, for all of them."""
     role.state = "unset"
@@ -329,7 +347,7 @@ def _not_set_up(role: Role) -> Role:
         return role
     role.note = "Optional. Everything that is counted works without one."
     role.file, role.commands = ".env", [COMMAND]
-    role.line = f"COMPOSE_PROFILES={','.join([*sorted(_profiles()), 'ollama'])}"
+    role.line = search_line()
     role.more = ("That runs the bundled Ollama, which downloads its models by itself. For a model server of your own, put these "
                  "in its place, with your server's address and models:",
                  "LLM_API_BASE=http://192.168.1.20:8080/v1\nLLM_READER=openai/qwen2.5-14b-instruct\nLLM_EMBED=openai/bge-m3")
@@ -534,8 +552,9 @@ def stops(conn, c) -> list[dict]:
     routes = _routes(conn)[0]
     wanted = [(a, use == "reading") for a, use in _needed(c) if use == "reading" or has_search(conn, c) and (
         _also_search(c) or c.get("analysis.embeddings", True))]
-    alone = {} if has_reader(conn, c) else {"alone": True}   # no reading model of your own, so no questions wait either
-    if alone and writes(conn, c) and _gateway_waits(conn, c):  # what the outside model writes does
+    own = has_reader(conn, c)
+    alone = {} if own or not no_answers(conn, c) else {"alone": True}   # nothing answers questions here, so none waits either
+    if not own and writes(conn, c) and _gateway_waits(conn, c):  # what the outside model writes does
         return [{"kind": "model", "last_ok": health.state(conn)["last_ok"], "model": "", "reads": True, "also": False}]
     apart = len({health.server_of(conn, a) for a, _reads in wanted}) > 1
     out = []
@@ -545,7 +564,7 @@ def stops(conn, c) -> list[dict]:
             out.append({"kind": "missing", "reads": reads, "also": also, **alone, **gone})
             continue
         s = health.state(conn, alias)
-        whole = not alone and (not apart or health.server_down_for_all(conn))
+        whole = own and (not apart or health.server_down_for_all(conn))
         # Not while it is downloading: the server is up, and has no model to answer with yet
         if not s["down_since"] or model_download.held_by(conn, "session_summary" if reads or whole else "embed_sessions"):
             continue
@@ -788,7 +807,7 @@ def _outside(conn, c, routes, server, fresh) -> Role:
                 effect="The next request uses it. What the earlier model wrote stays. The key for its provider goes in "
                        + ("app/secrets/outside_model_api_key." if cfg.older_install() else
                           ".env, as OUTSIDE_MODEL_API_KEY."))
-    theirs = [j for j in cfg.JOB_TYPES_WITH_ROUTE if cfg.route(c, j) == "outside"]
+    theirs = [j for j in cfg.outside_jobs() if cfg.route(c, j) == "outside"]
     if not cfg.outside_enabled(c):
         role.state, role.note = "off", "Nothing is sent to an outside model."
     elif not theirs:

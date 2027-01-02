@@ -35,14 +35,32 @@ Chats and people you keep out are never read.
 
 ## Who reads your question
 
-Only your own model answers, never the outside model that you can set up for other jobs. With both models on your own network,
-nothing leaves it.
+Your own model answers, never the outside model that you can set up for other jobs. With both models on your own network,
+nothing leaves it. Only without a model of your own [can the outside one answer](#without-a-large-model-of-your-own).
 
 - **The language model** may run outside your network. It then gets the question and the summaries with stand-ins for the names the app finds, but a name [can be missed](../reference/how-names-are-replaced.md#known-limits).
 - **The search model** may not, because it reads the real names. If it is outside, or tealeaves can't tell where it runs, every
     question is refused and nothing is sent to it.
 
 [Asking about your chats](../reference/privacy.md#asking-about-your-chats) has the details.
+
+## Without a large model of your own
+
+`LLM_READER=none` in `.env` says that you have no large model of your own, for example because you have no graphics card. Only then
+can the [outside model](../guides/outside-models-and-mcp.md#send-a-job-to-an-outside-model) answer questions. Choose it for
+**Questions you ask** in Settings, Sharing, under **Where each job runs**.
+
+- **What leaves:** your question, and the summaries that fit it, by default at most 12. They go as the
+    [privacy level](../reference/how-names-are-replaced.md#raising-a-level-and-going-back) says: with stand-ins for the names the
+    app finds, unless you chose As written.
+- **Your OK:** the question's page first shows exactly what would go, with **Approve** and **Decline**. Approve lets your questions
+    go for 30 days. You can stop that on the Requests page.
+- **What stays home:** the search for those summaries. So you still need the search model, which runs without a graphics card.
+    Your messages don't go anywhere to be searched.
+- **On the level Careful** no question can be asked this way, and on My own decision only with the extra check switched off. That
+    check needs a large model of your own.
+
+How good such answers are hasn't been measured. Once you set up a model of your own, it answers again.
 
 ## How far to trust it
 
