@@ -1,6 +1,10 @@
 """The index by meaning (#295): a vector for each passage of messages (search_index.py), for a search that finds a
-conversation by what it was about. Only the owner's own search is to read it: it is made from the messages with the real
-names in them, so nothing for connected apps may (mcp_server/).
+conversation by what it was about (search.close). Only the owner's own search reads it: it is made from the messages with the
+real names in them, so nothing for connected apps may (mcp_server/).
+
+Two things keep what everyone says all the time from hiding the rest. A message whose very words stand in REPEATED conversations or more
+isn't in the text, and a passage of nothing else has a row without a vector. And each vector has its closeness to a few
+ORDINARY questions beside it, which a search takes half of off: some texts are a little close to anything.
 
 The job embed_passages goes on after the index of words, newest conversations first, in parts that queue the next one, and
 stops for any other model job. Its text goes only to a search model on your network, asked again for each request (#408).
@@ -26,6 +30,10 @@ JOB = "embed_passages"
 PRIORITY = 200     # after every other job for a model
 PART = 500         # passages that one job takes; the next one goes on
 BATCH = 32         # passages in a request at most
+REPEATED = 5       # conversations with the very same message, from which on it says nothing about any of them
+SHORT = 80         # letters of a message that can be such a one: the index messages_same_words (076) has no longer ones
+LOOKED = 500       # messages with the same words that are looked at, as "ok" can be there 50,000 times
+NEAREST = 5        # of the ordinary questions: the mean of so many is the closeness
 SENT = 4_000       # characters of a passage that are sent, as a long message can have more than a search model takes in
 REQUEST = 32_000   # characters in a request, about
 ESTIMATE = 50      # passages read before the pages say how long the rest takes
@@ -36,6 +44,12 @@ WORD = "hello"     # sent in place of any message, to see whether the model is o
 CARD = "passage_vectors_card"    # in app state: whether the search model is on a graphics card, or None where nobody can tell
 START = "passage_vectors_start"  # the model for which Start was pressed. Another one would take the hours again
 PACE = "passage_vectors_pace"    # {"model", "passages", "seconds"}: how fast that one reads
+
+# What people ask for, about many things. Another list needs the vectors' closeness made again, by a migration
+ORDINARY = ("what did we say about the holiday", "when is the birthday party", "someone who was ill last winter", "the restaurant we wanted to try",
+            "who lent me money", "problems at work", "a present for my mother", "the trip by train", "looking for a new job", "what time do we meet",
+            "a film worth watching", "the broken washing machine", "who had an argument with a neighbour", "plans for the weekend",
+            "a recipe with vegetables", "the address of the doctor", "exam next week", "someone who moved abroad", "the dog was sick", "lost keys")
 
 # The passages that may be searched, of conversations that are in the index of words as they are now
 _FROM = f"""FROM passages t JOIN sessions s ON s.id = t.session_id JOIN chats ch ON ch.id = s.chat_id
@@ -136,6 +150,9 @@ def job(ctx, scope: dict) -> dict:
         if not ctx.c.get("analysis.embeddings", True) or not (started(conn, model) or _card(ctx)):
             return {"embedded": 0, "skipped": "it starts when you press Start"}
         ids, timed = _missing(conn, model, PART), [0, 0.0]
+        if ids and not _ordinary(ctx, model):  # another model is there now
+            jobs.enqueue(conn, JOB, {}, priority=PRIORITY, delay_seconds=embedding.CHECK_SECONDS)
+            return {"embedded": 0}
         more, at = len(ids) == PART, 0
         try:
             while at < len(ids):
@@ -175,9 +192,9 @@ def _request(ctx, model: int, ids: list[int]) -> tuple[int, int | None, float]:
         if took and size > REQUEST:
             break
         took.append(i)
-    there = {i: texts[i] for i in took if i in texts}
+    there = {i: texts[i] for i in took if texts.get(i)}
     began = time.monotonic()
-    made = _vectors(ctx, there) if there else {}
+    made = {i: None for i in took if texts.get(i) == ""} | (_vectors(ctx, there) if there else {})
     seconds = time.monotonic() - began
     if embedding.resolve(conn, ctx.llm, queue=False) != model:
         conn.commit()
@@ -186,16 +203,56 @@ def _request(ctx, model: int, ids: list[int]) -> tuple[int, int | None, float]:
     return len(took), _store(conn, model, made), seconds
 
 
+def _ordinary(ctx, model: int) -> bool:
+    """Have the vectors of the ordinary questions, made once for each model. Not when another one answers."""
+    conn = ctx.conn
+    if conn.execute("SELECT count(*) FROM ordinary_questions WHERE embedding_model_id = %s", (model,)).fetchone()[0] == len(ORDINARY):
+        return True
+    made = list(map(whole, ctx.llm.embed(list(ORDINARY))))
+    if embedding.resolve(conn, ctx.llm, queue=False) != model:
+        conn.commit()
+        return False
+    if None in made:
+        raise OddAnswer(model_errors.SEARCH_MODEL + model_errors.ODD_ANSWER)
+    embedding.fits(conn, model, made)
+    store_ordinary(conn, model, made)
+    conn.commit()
+    return True
+
+
+def store_ordinary(conn, model: int, made: list[list[float]]) -> None:
+    conn.execute("""INSERT INTO ordinary_questions (embedding_model_id, place, vector)
+                    SELECT %s, n, u.made::halfvec(1024) FROM unnest(%s::text[]) WITH ORDINALITY u(made, n)
+                    ON CONFLICT (embedding_model_id, place) DO UPDATE SET vector = EXCLUDED.vector""", (model, [json.dumps(v) for v in made]))
+
+
 def _texts(conn, ids: list[int]) -> dict[int, str]:
-    """What each of these passages says now, as it may be searched now. The messages only: no name, date or chat goes with them."""
-    return dict(conn.execute(
-        f"""SELECT t.id, (SELECT left(string_agg(left(m.body, %(sent)s), E'\n' ORDER BY m.sent_at, m.id), %(sent)s) FROM messages m
-                           WHERE m.chat_id = t.chat_id AND m.sent_at BETWEEN t.started_at AND t.ended_at
-                             AND (m.sent_at, m.id) BETWEEN (t.started_at, t.first_message_id) AND (t.ended_at, t.last_message_id)
-                             AND m.body <> '' AND coalesce(m.media_type, '') <> 'service'
-                             AND NOT EXISTS (SELECT 1 FROM persons w WHERE w.id = m.sender_person_id
-                                               AND (w.excluded OR w.forgotten_at IS NOT NULL))) AS said
-            {_FROM} AND t.id = ANY(%(ids)s)""", {"sent": SENT, "ids": ids}).fetchall())
+    """What each of these passages says now, as it may be searched now; "" where nothing is left of it. The messages only: no name,
+    date or chat goes with them."""
+    said = conn.execute(
+        f"""SELECT t.id, ARRAY(SELECT left(m.body, %(sent)s) FROM messages m
+                               WHERE m.chat_id = t.chat_id AND m.sent_at BETWEEN t.started_at AND t.ended_at
+                                 AND (m.sent_at, m.id) BETWEEN (t.started_at, t.first_message_id) AND (t.ended_at, t.last_message_id)
+                                 AND m.body <> '' AND coalesce(m.media_type, '') <> 'service'
+                                 AND NOT EXISTS (SELECT 1 FROM persons w WHERE w.id = m.sender_person_id
+                                                   AND (w.excluded OR w.forgotten_at IS NOT NULL))
+                               ORDER BY m.sent_at, m.id) AS said
+            {_FROM} AND t.id = ANY(%(ids)s)""", {"sent": SENT, "ids": ids}).fetchall()
+    again = repeated(conn, {body for _, bodies in said for body in bodies})
+    return {i: "\n".join(body for body in bodies if body not in again and body.strip())[:SENT] for i, bodies in said}
+
+
+def repeated(conn, bodies) -> set[str]:
+    """Those of these messages whose very words stand in REPEATED conversations or more that may be searched, but for capitals."""
+    short = [b for b in bodies if 0 < len(b) <= SHORT]
+    return {b for (b,) in conn.execute(
+        f"""SELECT k.body FROM unnest(%s::text[]) AS k(body) CROSS JOIN LATERAL (
+                SELECT count(DISTINCT s.id) AS n FROM (
+                    SELECT o.chat_id, o.sent_at FROM messages o
+                    WHERE hashtextextended(lower(o.body), 0) = hashtextextended(lower(k.body), 0) AND length(o.body) BETWEEN 1 AND {SHORT} LIMIT %s) o
+                JOIN sessions s ON s.chat_id = o.chat_id AND o.sent_at BETWEEN s.started_at AND s.ended_at
+                JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id WHERE {eligible.CONVERSATION}) c
+            WHERE c.n >= %s""", (short, LOOKED, REPEATED))} if short else set()
 
 
 def _vectors(ctx, texts: dict[int, str]) -> dict[int, list[float] | None]:
@@ -205,13 +262,13 @@ def _vectors(ctx, texts: dict[int, str]) -> dict[int, list[float] | None]:
     later if it may not be searched any more."""
     out: dict[int, list[float] | None] = {}
     try:
-        out = dict(zip(texts, map(_whole, ctx.llm.embed(list(texts.values())))))
+        out = dict(zip(texts, map(whole, ctx.llm.embed(list(texts.values())))))
     except LLMError as e:
         if _not_the_text(e):
             raise
         _alone(ctx, list(texts), out)
     _alone(ctx, [i for i, v in out.items() if v is None], out)
-    if out and not any(out.values()) and _whole(ctx.llm.embed([WORD])[0]) is None:  # raises too when the model doesn't work
+    if out and not any(out.values()) and whole(ctx.llm.embed([WORD])[0]) is None:  # raises too when the model doesn't work
         raise OddAnswer(model_errors.SEARCH_MODEL + model_errors.ODD_ANSWER)
     return out
 
@@ -223,8 +280,10 @@ def _alone(ctx, ids: list[int], out: dict[int, list[float] | None]) -> None:
         ctx.conn.commit()
         out.pop(i, None)
         try:
-            if i in now:
-                out[i] = _whole(ctx.llm.embed([now[i]])[0])
+            if now.get(i) == "":
+                out[i] = None
+            elif i in now:
+                out[i] = whole(ctx.llm.embed([now[i]])[0])
         except LLMError as e:
             if _not_the_text(e):
                 raise
@@ -235,8 +294,9 @@ def _not_the_text(e: LLMError) -> bool:
     return isinstance(e, (ModelServerDown, NotOnYourNetwork, ModelTooSlow, OddAnswer)) or e.status in (401, 403, 404, 429)
 
 
-def _whole(vector) -> list[float] | None:
-    return vector if isinstance(vector, list) and all(isinstance(x, (int, float)) and math.isfinite(x) for x in vector) else None
+def whole(vector) -> list[float] | None:
+    """None too for one that is all zero, which is close to nothing and would sort as if it was closest."""
+    return vector if isinstance(vector, list) and all(isinstance(x, (int, float)) and math.isfinite(x) for x in vector) and any(vector) else None
 
 
 def _store(conn, model: int, made: dict[int, list[float] | None]) -> int:
@@ -244,12 +304,15 @@ def _store(conn, model: int, made: dict[int, list[float] | None]) -> int:
     transaction ends, so it is either gone by now or takes this vector with it."""
     conn.execute("SELECT search_index_hold()")
     n = conn.execute(
-        """INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector)
-           SELECT t.id, %s, binary_quantize(u.made::halfvec(1024))::bit(1024), u.made::halfvec(1024)
-           FROM unnest(%s::bigint[], %s::text[]) u(id, made) JOIN passages t ON t.id = u.id
+        """INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector, closeness)
+           SELECT t.id, %(model)s, binary_quantize(n.v)::bit(1024), n.v,
+                  CASE WHEN n.v IS NOT NULL THEN (SELECT avg(c) FROM (SELECT 1 - (o.vector <=> n.v) AS c FROM ordinary_questions o
+                                                  WHERE o.embedding_model_id = %(model)s ORDER BY c DESC LIMIT %(nearest)s) near) END
+           FROM unnest(%(ids)s::bigint[], %(made)s::text[]) u(id, made) JOIN passages t ON t.id = u.id
+           CROSS JOIN LATERAL (SELECT u.made::halfvec(1024) AS v OFFSET 0) n
            ON CONFLICT (passage_id) DO UPDATE SET embedding_model_id = EXCLUDED.embedding_model_id, bits = EXCLUDED.bits,
-               vector = EXCLUDED.vector""",
-        (model, list(made), [None if v is None else json.dumps(v) for v in made.values()])).rowcount
+               vector = EXCLUDED.vector, closeness = EXCLUDED.closeness""",
+        {"model": model, "nearest": NEAREST, "ids": list(made), "made": [None if v is None else json.dumps(v) for v in made.values()]}).rowcount
     conn.commit()
     return n
 
@@ -268,6 +331,27 @@ def _keep_pace(conn, model: int, passages: int, seconds: float) -> None:
 
 
 # ---------------------------------------------------------------- for the pages
+
+def any_of(conn, model: int | None) -> bool:
+    """Whether there is anything to compare a search with."""
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM passage_vectors WHERE embedding_model_id = %s AND bits IS NOT NULL)", (model,)).fetchone()[0]
+
+
+_whole_until: dict[int, float] = {}  # by model: until when the pages take it that nothing older is missing
+
+
+def reach(conn, model: int):
+    """How far back this model has read, the newest first, while there is something older that it hasn't. None once there isn't."""
+    if time.monotonic() < _whole_until.get(model, 0):
+        return None
+    done, missing = conn.execute(
+        f"""SELECT min(t.started_at) FILTER (WHERE has), min(t.started_at) FILTER (WHERE NOT has)
+            FROM (SELECT t.started_at, {_HAS} AS has {_FROM}) t""", {"model": model}).fetchone()
+    if done and missing and missing < done:
+        return done
+    _whole_until[model] = time.monotonic() + KEPT
+    return None
+
 
 _kept: dict[int | None, tuple[float, tuple[int, int, int]]] = {}  # by model: until when, and the count
 

@@ -39,6 +39,8 @@ def net(wire, monkeypatch):  # noqa: F811
             return httpx.Response(200, json={"models": [loaded] if wire.card is not None else []})
         if path == "/v1/embeddings":
             texts = json.loads(request.content)["input"]
+            if texts == [*pv.ORDINARY]:  # made once, and no message
+                return plain(request)
             wire.asked += texts
             if (own := wire.meets(texts)) is not None:
                 return own
