@@ -185,6 +185,12 @@ def test_the_number_of_the_first_card_isnt_taken_for_no_setting(monkeypatch):
     assert [classifier.set_device(_cfg(device=d)) for d in (None, "", "auto", 1)] == ["auto", "auto", "auto", "1"]
 
 
+def test_a_test_that_failed_on_the_device_isnt_about_another_one():
+    from tealeaves import model_test
+    auto, second = (model_test.about(_cfg(device=d), "sentiment", {}) for d in ("auto", "cuda:1"))
+    assert second == f"{auto} on cuda:1" and auto.endswith("sentiment  ")  # as it was stored before
+
+
 def _numbers(n):
     return tuple(f"LABEL_{i}" for i in range(n))
 
@@ -194,8 +200,9 @@ def _numbers(n):
     ("sentiment_model", _numbers(3), True), ("sentiment_model", ("NEG", "NEU", "POS"), False), ("sentiment_model", _numbers(2), False),
     ("sentiment_model", ("very negative", "negative", "neutral", "positive", "very positive"), False),
     ("sentiment_model", tuple(f"{n} stars" for n in range(1, 8)), False), ("emotion_model", ("joy", "anger"), True),
-    ("emotion_model", _numbers(6), False), ("formality_model", ("formal", "informal"), True), ("formality_model", _numbers(2), True),
-    ("formality_model", ("casual", "polite"), False), ("formality_model", ("formal",), False), ("formality_model", _numbers(3), False)])
+    ("emotion_model", _numbers(6), False),
+    ("emotion_model", ("0", "1", "2"), False), ("emotion_model", ("joy", "LABEL_1"), False), ("formality_model", ("formal", "informal"), True), ("formality_model", _numbers(2), True),
+    ("formality_model", ("casual", "polite"), False), ("formality_model", ("formal", "casual"), True), ("formality_model", _numbers(3), False)])
 def test_a_model_whose_labels_it_cant_read_is_refused(monkeypatch, key, labels, fits):
     _fake_ml(monkeypatch, labels={"another": labels})
     c = _cfg(**{"backend": "transformers", key: "another"})

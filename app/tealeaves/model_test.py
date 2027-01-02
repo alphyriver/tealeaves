@@ -119,7 +119,8 @@ def about(c, role: str, routes: dict[str, dict]) -> str:
             + f" {logs.plain_address(str(c.get('anonymiser.name_model.url') or ''))}"
     if role == "sentiment":
         return " ".join(str(c.get(f"analysis.classifier.{k}") or "") for k in (
-            "backend", "sentiment_model", "emotion_model", "formality_model"))
+            "backend", "sentiment_model", "emotion_model", "formality_model")) + (
+            f" on {device}" if (device := str(c.get("analysis.classifier.device") or "auto")) != "auto" else "")
     route = routes.get(alias(c, role))
     return f"{route.get('model')} {route.get('server')}" if route else ""
 

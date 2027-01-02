@@ -121,7 +121,7 @@ def _check_labels(pipe, what: str, model: str, key: str, fits, reads: str) -> No
     labels = _labels(pipe)
     if not fits(labels):
         shown = ", ".join(sorted(labels)[:6])[:80] + (", and more" if len(labels) > 6 else "")
-        raise CannotUse(f"The {what} {model[:80]} can't be used, as its labels are {shown}. Those of a {what} have to be {reads}.", key)
+        raise CannotUse(f"The {what} {model[:80]} can't be used, as its labels are {shown}. It needs {reads}.", key)
 
 
 class TransformersClassifier:
@@ -150,14 +150,14 @@ class TransformersClassifier:
             # can be held to EMOTION_MIN (#19)
             self.emo = pipeline("text-classification", model=emotion_model, device=dev, top_k=None,
                                 truncation=True, max_length=256, **extra)
-            _check_labels(self.emo, "emotion model", emotion_model, "emotion_model", lambda has: has != _numbered(len(has)),
+            _check_labels(self.emo, "emotion model", emotion_model, "emotion_model", lambda has: not any(re.fullmatch(r"(label_)?\d+", label) for label in has),
                           "the names of emotions, such as joy")
         self.formal = None
         if formality_model:  # #18: trained on English, French, Italian and Portuguese, so read on English only
             self.formal = pipeline("text-classification", model=formality_model, device=dev, top_k=None,
                                    truncation=True, max_length=256, **extra)
             _check_labels(self.formal, "formality model", formality_model, "formality_model",
-                          lambda has: has == _numbered(2) or {"formal", "informal"} <= has, "formal and informal, or LABEL_0 and LABEL_1")
+                          lambda has: has == _numbered(2) or "formal" in has, "formal among them, or LABEL_0 and LABEL_1")
         log.info("classifier %s loaded on %s%s", model_name, "cuda" if dev >= 0 else "cpu",
                  " in half precision" if self.half else "")
 
