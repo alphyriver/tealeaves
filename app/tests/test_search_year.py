@@ -105,19 +105,18 @@ def test_where_not_all_are_counted_the_years_have_no_numbers(talks, say, monkeyp
     assert found.years == years and found["others"].fitting is None and len(found["others"].conversations) == 3
 
 
-def test_a_phrase_that_is_in_many_names_each_year_that_has_it(talks, say, monkeypatch):  # noqa: F811
+def test_a_phrase_that_is_in_many_leaves_out_no_year_that_has_it(talks, say, monkeypatch):  # noqa: F811
     monkeypatch.setattr(search, "MOST", 3)
     say(talks.with_ada, on(2020), *["a red boat"] * 510, apart=timedelta(hours=4))
     one, = say(talks.with_ben, on(2018), "and much more that was said of the red boat")
-    say(talks.with_ben, on(2016), "a boat that is red, and much more that was said")
-    years = {2020: None, 2018: None}
+    say(talks.with_ben, on(2016), "a boat that is red, and much more that was said")  # its words: not all are read, to see that it isn't there
+    say(talks.with_ben, on(2014), "a boat")
+    years = {2020: None, 2018: None, 2016: None}
     assert talks.find('"red boat"').years == years
     found = talks.find('"red boat"', year=2018)
     assert found.years == years and best(found) == {"others": [one]} and found["others"].fitting == 1
-    monkeypatch.setattr(search, "LOOKING", 0)  # no time to look: one that may have it is there too
-    assert talks.find('"red boat"').years == {**years, 2016: None}
     found = talks.find('"red boat"', year=2016)
-    assert best(found) == {"others": []} and len(found["others"].conversations) == 1
+    assert found.years == years and best(found) == {"others": []} and len(found["others"].conversations) == 1
 
 
 def test_a_phrase_that_nobody_wrote_has_no_years(talks, say):  # noqa: F811

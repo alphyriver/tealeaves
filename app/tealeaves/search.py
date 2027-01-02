@@ -48,7 +48,6 @@ LOOKED = 50     # conversations of a list whose messages are read, to put those 
 CANDIDATES = 4_000  # passages that are closest by the signs of their numbers alone, of which the whole vectors are then compared
 COMMONPLACE = 0.5   # of a passage's closeness to ordinary questions, which is taken off: some are a little close to anything
 NEAR = 5        # conversations of a list by meaning: fewer than MOST, as none of them is known to fit
-LOOKING = 0.3   # seconds that it may take to see which further years have a phrase, when there is more than is shown
 CUT = 280       # characters of a long message that are shown, about
 
 # How well another word stands for the one that was typed
@@ -496,7 +495,7 @@ class _Tally:
 
 
 # The year of a conversation: that of its start, in the app's time zone
-_YEAR = "extract(year FROM s.started_at AT TIME ZONE %(tz)s)::int"
+_YEAR = "date_part('year', s.started_at AT TIME ZONE %(tz)s)::int"  # quicker than extract()
 
 
 def year_of(conn, typed: str, tz: str) -> int | None:
@@ -541,10 +540,17 @@ _THEIRS = """(%(person)s::bigint IS NOT NULL AND (ch.counterpart_person_id = %(p
                            SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(person)s)))"""
 
 
+# What _compared gives: all of them, or the first of each list and then the tallies
+_ALL = "SELECT session_id, id, first, every, fits, score, started_at, fitting, year FROM placed"
+_SOME = f"""{_ALL.replace(" FROM", ", place, NULL::bigint AS n FROM")} WHERE place <= %(most)s
+            UNION ALL SELECT NULL, NULL, first, NULL, NULL, NULL, NULL, count(*) FILTER (WHERE fits), year, NULL, count(*) FILTER (WHERE every)
+            FROM listed GROUP BY first, year"""
+
+
 def _compared(conn, terms: list[Term], person_id: int | None, most: int | None, among: list[Term], each: bool,
               year: int | None = None, tz: str = "UTC") -> tuple[list[_Hit], list[_Tally]]:
     """The conversations with a passage that has one of the terms in among, or each of them; each conversation with its best one. Only
-    those of a year, if one is given, but the tallies are of all."""
+    those of a year, if one is given, but the tallies are of all. most: of a list. None: all of them, and no tallies."""
     many = {id(t): n for n, t in enumerate(terms) if len(t.ways[0][1]) > MANY}
     few = [_query(w for _, ws in t.ways for w in ws) for t in among if id(t) not in many]
     params: dict = {"person": person_id, "most": most, "year": year, "tz": tz, "every": sum(t.weight for t in terms),
@@ -561,22 +567,23 @@ def _compared(conn, terms: list[Term], person_id: int | None, most: int | None, 
         cases = []
         if t.chats:
             params[f"c{n}"] = t.chats
-            cases.append((11.0, f"p.chat_id = ANY(%(c{n})s)"))
+            cases.append((-1.0, f"p.chat_id = ANY(%(c{n})s)"))
         if n in many.values():
             params[f"b{n}"] = t.ways[0][1]
-            cases.append((11.0, f"p.id IN (SELECT id FROM b{n})"))
+            cases.append((-1.0, f"p.id IN (SELECT id FROM b{n})"))
         for k, (well, ws) in enumerate(t.ways if n not in many.values() else ()):
             params[f"q{n}_{k}"] = _query(ws)
             match = f"words @@ %(q{n}_{k})s::tsquery"  # with several words it is quicker to look all passages up once
-            cases.append((t.value(k) + 10 * (well >= STANDS), f"p.id IN (SELECT id FROM passages WHERE {match})" if len(ws) > 16 else f"p.{match}"))
-        values.append(f"CASE {' '.join(f'WHEN {when} THEN {well:.4f}' for well, when in sorted(cases, key=lambda c: -c[0]))} ELSE 0 END AS v{n}")
-        has.append(f"v{n} > 5")  # one that stands for the word has 10 more than it counts
+            cases.append((-t.value(k) if well >= STANDS else t.value(k), f"p.id IN (SELECT id FROM passages WHERE {match})" if len(ws) > 16 else f"p.{match}"))
+        # One that stands for the word is below 0, and comes first. As float8, as sums of numeric are slow
+        values.append(f"CASE {' '.join(f'WHEN {when} THEN {well:.4f}::float8' for well, when in sorted(cases, key=lambda c: (c[0] > 0, -abs(c[0]))))} ELSE 0 END AS v{n}")
+        has.append(f"v{n} < 0")
     rows = conn.execute(
         f"""WITH {''.join(looks)}hit AS MATERIALIZED (
                 SELECT p.id, p.session_id, {', '.join(values)} FROM passages p WHERE {where}),
             valued AS (
                 SELECT id, session_id, {' AND '.join(has)} AS every,
-                       {' + '.join(f'%(w{n})s::float8 * (v{n} %% 10)' for n in range(len(terms)))} AS score,
+                       {' + '.join(f'%(w{n})s::float8 * abs(v{n})' for n in range(len(terms)))} AS score,
                        {' + '.join(f'CASE WHEN {h} THEN %(w{n})s::float8 ELSE 0 END' for n, h in enumerate(has))} AS has FROM hit),
             best AS (SELECT DISTINCT ON (session_id) * FROM valued ORDER BY session_id, every DESC, score DESC, id),
             listed AS (
@@ -588,11 +595,10 @@ def _compared(conn, terms: list[Term], person_id: int | None, most: int | None, 
                 SELECT *, count(*) FILTER (WHERE fits) OVER (PARTITION BY first) AS fitting,
                        row_number() OVER (PARTITION BY first ORDER BY every DESC, fits DESC, score DESC, started_at DESC, session_id) AS place
                 FROM listed WHERE %(year)s::int IS NULL OR year = %(year)s)
-            SELECT place, NULL::bigint AS n, session_id, id, first, every, fits, score, started_at, fitting, year FROM placed
-            WHERE %(most)s::int IS NULL OR place <= %(most)s
-            UNION ALL SELECT NULL, count(*) FILTER (WHERE every), NULL, NULL, first, NULL, NULL, NULL, NULL, count(*) FILTER (WHERE fits), year
-            FROM listed GROUP BY first, year ORDER BY first DESC, place""", params).fetchall()
-    return [_Hit(*r[2:]) for r in rows if r[0] is not None], [_Tally(r[4], r[10], r[1], r[9]) for r in rows if r[0] is None]
+            {_ALL if most is None else _SOME} ORDER BY first DESC, place""", params).fetchall()
+    if most is None:
+        return [_Hit(*r) for r in rows], []
+    return [_Hit(*r[:9]) for r in rows if r[0] is not None], [_Tally(r[2], r[8], r[10], r[7]) for r in rows if r[0] is None]
 
 
 # The messages of some passages: those that the index has the words of (search_index._part), and only while they may be searched.
@@ -647,7 +653,7 @@ _TEXTS = """SELECT g.id, m.body FROM passages g
 def _quoted(conn, hits: list[_Hit], phrases: list[str], clock, year: int | None = None) -> tuple[list[_Hit], bool, dict[int, int | None]]:
     """Those of the conversations (of a year, if one is given) in which each phrase is in a message, a phrase as it was typed but for
     capitals, accents and what stands between the words. Reads until a list is full, or the time is over and there is something to
-    show. And whether all were looked at, and the years that have some, of all the conversations."""
+    show. And whether all were looked at, and the years that have some, or may have, of all the conversations."""
     wanted = [_units(p) for p in phrases]
     pattern = _pattern(wanted)
     has: dict[int, bool] = {}  # of the passages that were read
@@ -680,15 +686,8 @@ def _quoted(conn, hits: list[_Hit], phrases: list[str], clock, year: int | None 
         return out, whole
 
     out, whole = best(hits)
-    if whole:
-        years = Counter(h.year for h in out)
-    else:
-        years, end = dict.fromkeys(h.year for h in out), time.monotonic() + LOOKING
-        todo = [h for h in hits if h.year not in years]
-        while todo and time.monotonic() < end:
-            years.update(dict.fromkeys(h.year for h in read(todo[:500])))
-            todo = [h for h in todo[500:] if h.year not in years]
-        years.update(dict.fromkeys(h.year for h in todo))  # they have its words at least: better one too many than one that is missing
+    # Where not all are read, the years that have its words: better one too many than one that is missing
+    years = Counter(h.year for h in out) if whole else dict.fromkeys(h.year for h in hits)
     if year is not None:
         out, whole = best([h for h in hits if h.year == year])
     return out, whole, years
@@ -772,8 +771,8 @@ def _conversations(conn, hits: list[_Hit], terms: list[Term], phrases: list[str]
 
 def find(conn, typed: str, person_id: int | None = None, names: bool = True, year: int | None = None, tz: str = "UTC") -> Lists:
     """What is found. names: whether a typed name brings up the conversations with that person. year: only what began in it (year_of), in
-    the time zone tz. NothingTyped when there is no word in it, TooLong when it takes more than SECONDS. To be called in a turn(). The transaction goes on as it was, with
-    neither this limit nor the other settings."""
+    the time zone tz. NothingTyped when there is no word in it, TooLong when it takes more than SECONDS. To be called in a
+    turn(). The transaction goes on as it was, with neither this limit nor the other settings."""
     try:
         with conn.transaction(force_rollback=True):
             return _find(conn, typed[:LONGEST], person_id, names, year, tz)
