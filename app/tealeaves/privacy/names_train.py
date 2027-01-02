@@ -851,7 +851,7 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
     if gone.waiting or gone.hashes and not gone.key:  # as for a text that would leave (#598)
         raise SystemExit("the training leaves out the names of people you forgot, and can't look for all of them with the "
                          "pseudonym.key that it has now. Privacy checks says more")
-    threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
+    threshold = names.thresholds(c, "trained")[0]
     groups: list[Group] = []
     if st.groups:  # whatever the measurement needs is checked now, not after hours of training
         from ..llm import LLM

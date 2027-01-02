@@ -3,6 +3,9 @@ nothing, so no download is needed. Skipped where PyTorch isn't installed (CI's t
 same code with stand-ins. All names are invented.
 """
 import random
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -84,3 +87,13 @@ def test_a_tiny_model_trains_saves_loads_and_finds_names(tiny_base, tmp_path):
     assert all(0 <= s < e <= len(long) and set(long[s:e].split()) <= words for s, e, _p in spans)
     (alone,) = det.find([f"ask {NAMES[0]} lah"])
     assert [(s, e) for s, e, _p in alone] == [(4, 4 + len(NAMES[0]))]
+
+
+def test_gliner_2_loads_from_its_folder_alone(tmp_path):
+    """A model of a few words, whose settings name the model that it was made from, as the
+    real one's do. Nothing asks for that one, nor for a network."""
+    pytest.importorskip("gliner2")
+    script = Path(__file__).with_name("gliner2_alone.py")
+    done = subprocess.run([sys.executable, str(script), str(tmp_path / "model")], capture_output=True, text=True,
+                          cwd=Path(__file__).resolve().parents[1])
+    assert done.returncode == 0, done.stderr[-2000:]

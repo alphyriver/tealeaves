@@ -1,4 +1,4 @@
-# Made by tools/lock.sh from: transformers>=5.27.1 sentencepiece protobuf gliner>=0.2.24,<0.2.25 on --index-url https://download.pytorch.org/whl/cu132 torch==2.14.1
+# Made by tools/lock.sh from: transformers>=5.27.1 sentencepiece protobuf gliner>=0.2.24,<0.2.25 gliner2>=2.2.2,<3 on --index-url https://download.pytorch.org/whl/cu132 torch==2.14.1
 # needs of image.txt: click<9.0.0,>=8.4.2
 # needs of image.txt: filelock
 # needs of image.txt: filelock>=3.10.0
@@ -9,19 +9,25 @@
 # needs of image.txt: packaging
 # needs of image.txt: packaging>=20.0
 # needs of image.txt: packaging>=20.9
+# needs of image.txt: pydantic<3,>=2.0
 # needs of image.txt: pyyaml>=5.1
 # needs of image.txt: pyyaml>=6
 # needs of image.txt: regex>=2025.10.22
+# needs of image.txt: requests<3,>=2.28
 # needs of image.txt: tqdm
+# needs of image.txt: tqdm<5,>=4.64
 # needs of image.txt: tqdm>=4.42.1
 # needs of image.txt: tqdm>=4.60
 # needs of image.txt: typer
 # needs of image.txt: typing-extensions>=4.1.0
 # needs of image.txt: typing-extensions>=4.10.0
+# needs of image.txt: urllib3<3,>=1.26
 flatbuffers==26.12.11 \
     --hash=sha256:d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3
 gliner==0.2.24 \
     --hash=sha256:efe614e05b31d06d848373aef8270f567e34fe1b4e96f816a8c70cef24908a6c
+gliner2==2.2.2 \
+    --hash=sha256:fac4b3439b03aa46b045a84371fad2ba2b1b021063449e7e74dfdbb9828589a3
 hf-xet==1.8.2 \
     --hash=sha256:37ca99065226ae1795d51108603d3b7822e2f95b6e643aa10a10ab59d0704802
 huggingface-hub==2.8.0 \

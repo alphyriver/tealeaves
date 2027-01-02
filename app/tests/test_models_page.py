@@ -370,12 +370,16 @@ def test_the_word_list_and_the_names_service(conn, monkeypatch, one_env):
     said = {"ok": True, "kind": "trained"}
     got = _roles(conn, **on)["names"]
     assert (got.state, got.model, got.never) == ("ready", "Trained on your own chats", "Answering now")
-    assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner" and not got.choose and got.more is None
+    assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner2" and not got.choose and got.more is None
     load = "docker compose --profile train run --rm names-job"   # the service loads only what is there already
     up = "docker compose --profile names up -d"
-    assert got.commands == [f"{load} anonymiser-eval --archive --name-model gliner", up]
+    assert got.commands == [f"{load} anonymiser-eval --archive --name-model gliner2", up]
     assert _roles(conn)["names"].commands == [load, up]
+    got = _roles(conn, **on, anonymiser__name_model__kind="gliner2")["names"]
+    assert got.model == "gliner2-multi-v1" and got.commands == [up] and not got.choose and got.more is None
+    assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained"
     got = _roles(conn, **on, anonymiser__name_model__kind="gliner")["names"]
+    assert got.commands == [f"{load} anonymiser-eval --archive --name-model gliner", up]
     assert got.model == "gliner_multi-v2.1" and got.choose
     assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__GLINER_MODEL=urchade/gliner_multi-v2.1"
     assert got.more[1] == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained"
@@ -395,7 +399,7 @@ def test_the_steps_on_the_page_name_every_line(conn, monkeypatch, one_env):
     page = words()
     assert "To use a model instead, put this line in .env , with the model you want: TEALEAVES__ANALYSIS__CLASSIFIER__" in page
     assert "as the word list is used without it: TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=transformers Then run" in page
-    assert "put this line in .env : TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner Then run, one after the other:" in page
+    assert "put this line in .env : TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner2 Then run, one after the other:" in page
     monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__KIND", "gliner")
     page = words()
     assert "with the model you want: TEALEAVES__ANONYMISER__NAME_MODEL__GLINER_MODEL=urchade/" in page

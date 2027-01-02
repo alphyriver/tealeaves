@@ -217,11 +217,12 @@ SETTINGS = [
     S("anonymiser.gate.max_age_days", "privacy", "How many days a measurement counts", "Days a measurement counts"),
     S("anonymiser.name_model.enabled", "privacy", "Ask the [name model](../guides/name-model.md) too. While it doesn't "
       "answer, nothing is sent", "Name model", again=MEASURE),
-    S("anonymiser.name_model.kind", "privacy", "trained for the one you train, gliner for a ready-made one",
+    S("anonymiser.name_model.kind", "privacy", "trained for the one you train, gliner2 for a ready-made one, gliner for the one before it",
       "Name model: kind", again=MEASURE),
     S("anonymiser.name_model.path", "privacy", "Where training writes the model", "Name model: folder"),
-    S("anonymiser.name_model.gliner_model", "privacy", "The ready-made model", "Name model: ready-made one", again=MEASURE),
-    S("anonymiser.name_model.threshold", "privacy", "Lower finds more names, and replaces more ordinary words",
+    S("anonymiser.name_model.gliner_model", "privacy", "The model for the kind gliner", "Name model: for gliner", again=MEASURE),
+    S("anonymiser.name_model.threshold", "privacy", "Lower finds more names, and replaces more ordinary words. Not set "
+      "is 0.5, and for `gliner2` 0.35, or 0.2 in text with Chinese, Japanese, Korean or Thai",
       "Name model: threshold", again=MEASURE),
     S("anonymiser.name_model.device", "privacy", "Where it runs: cpu, cuda or auto", "Name model: device"),
     S("anonymiser.name_model.url", "privacy", "Its address", "Name model: address"),

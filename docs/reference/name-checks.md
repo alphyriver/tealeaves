@@ -110,14 +110,23 @@ speaker, or the task is left out, since a stand-in that ate part of the layout c
 
 ## The name-detection model
 
-It is a small model trained on your own archive (`tealeaves names-train`), or GLiNER, an off-the-shelf model, as the baseline to
+It is a small model trained on your own archive (`tealeaves names-train`), or GLiNER 2, an off-the-shelf model, as the baseline to
 compare it with. It runs on your server in a container of its own (`names`), on the CPU unless you choose the GPU, and the
 anonymiser sends it the text and gets back only where the names are. Every name it finds is replaced and saved like a Presidio find,
-unless it is one of the words that [are never saved](#what-is-never-taken-for-a-name). Training reads your contacts' names in your
+unless it is one of the words that [are never saved](#what-is-never-taken-for-a-name) or a name that is also a word (below). Training reads your contacts' names in your
 messages as examples, leaves out of the lesson any word the other detectors read as a name (so other people's names aren't taught as
 ordinary words, while the messages it tests on are kept whole), holds some people out to test on, prints counts only and writes the
 weights once to the models volume. The weights are learned from your chats, so they stay on the server like the database and are
-never published. While the model is on and doesn't answer, nothing that would leave the server is sent: MCP answers and the
+never published.
+
+Some names are also words: grace, mark, will, or a surname such as Lim. The model reads the sentence, so where it takes one for a name,
+that place becomes `[NAME]`. The word isn't saved, and stays everywhere else.
+
+GLiNER 2 is one fixed version of one model, `fastino/gliner2-multi-v1`. tealeaves downloads only its settings, words and weights, and
+no code. Each time it loads them it checks that every file is the one it knows and that no other is there, and it loads them
+without a network.
+
+While the model is on and doesn't answer, nothing that would leave the server is sent: MCP answers and the
 reviewing model's label tasks are refused until it answers again, and the Privacy checks page shows text without it.
 
 ## When a check can't run
@@ -194,7 +203,7 @@ outside model, go out only while every check passes; the Privacy checks page lis
     check go with the model that gave them. Other weights under the same name are noticed when the model server says which weights
     it has, as Ollama does (`llm.model_server`); where it doesn't, the page says so, and measuring again after such a change is up
     to you. It reads the messages training reads: no service lines, and nothing from chats that are kept out or skipped. For a
-    trained model only the names its training left out count, as it learned the others; GLiNER learned none, so all count. Training
+    trained model only the names its training left out count, as it learned the others; a ready-made one learned none, so all count. Training
     keeps those names as keyed hashes, so a contact added or merged later doesn't change which ones they are. A model trained in
     groups goes by the measurement made while it was trained ([in groups](#measuring-in-groups-for-a-small-archive)). A trained
     model must also have been trained on this archive ([why](#after-a-wiped-database));
@@ -254,14 +263,14 @@ shut however many names were read, the privacy checks say so instead of showing 
 held-out figure. Weights trained before the id was recorded are treated the same way, as it isn't known which archive they were
 trained on. The model goes on replacing the names it finds meanwhile. To measure it again:
 
-1. Train the model again on the new archive with `names-train --replace`, or switch to GLiNER, which wasn't trained on any archive,
-    with `TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner` in `.env`.
+1. Train the model again on the new archive with `names-train --replace`, or switch to GLiNER 2, which wasn't trained on any archive,
+    with `TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner2` in `.env`.
 2. After training, restart the names service, so it loads the new model: `docker compose restart names`. After a change in `.env`,
     run `docker compose --profile names up -d` instead, as a restart keeps the old settings.
 3. Run `anonymiser-eval --archive` with the extra check and the names service on.
 
 The gate then opens only if that measurement passes. On a small archive it can stay shut, as too few names may belong to held-out
-people, or GLiNER may catch too few. In that case train with `names-train --replace --groups`
+people, or GLiNER 2 may catch too few. In that case train with `names-train --replace --groups`
 ([in groups](#measuring-in-groups-for-a-small-archive)), which makes step 3 unnecessary.
 
 A restored backup carries the id with it, so weights trained on that archive still count after a restore, also on a new server, if

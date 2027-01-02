@@ -119,10 +119,12 @@ DEFAULTS: dict[str, Any] = {
         "presidio": True,
         # The name-detection model (#67), served by the names container (`tealeaves names`). enabled: the anonymiser
         # asks it, and refuses anything that would leave the server while it doesn't answer. kind: trained (the
-        # weights `tealeaves names-train` writes to path, once) or gliner (an off-the-shelf model, the baseline).
+        # weights `tealeaves names-train` writes to path, once) gliner2 (an off-the-shelf model, the baseline)
+        # or gliner (the one before it, whose model gliner_model names).
+        # threshold: None = names.thresholds, by the kind.
         # device: cpu leaves the GPU to the local language model; auto or cuda uses the GPU.
         "name_model": {"enabled": False, "url": "http://names:8082", "kind": "trained", "path": "/models/names/v1",
-                       "gliner_model": "urchade/gliner_multi-v2.1", "threshold": 0.5, "device": "cpu",
+                       "gliner_model": "urchade/gliner_multi-v2.1", "threshold": None, "device": "cpu",
                        "timeout_seconds": 60},
         # The gate before free text leaves (#3, privacy/gate.py): the latest `anonymiser-eval --archive`, run with
         # the extra check and the name model, must have read at least min_mentions names, caught min_recall of them
@@ -717,7 +719,7 @@ NOT_READ = (yaml.YAMLError, ValueError, LookupError, TypeError, RecursionError)
 
 def _env_value(dotted: str, raw: str) -> Any:
     """A variable's text as the key's value, or ValueError saying what is wrong with it."""
-    default = get_path(DEFAULTS, dotted, _ABSENT)
+    default = 0.5 if dotted == "anonymiser.name_model.threshold" else get_path(DEFAULTS, dotted, _ABSENT)  # a number, not set
     as_it_is = dotted in CAREFUL or any(_under(dotted, key) for key in KEEPS_OUT)
     if isinstance(default, str):
         return raw  # text as written: a schedule, a time zone or an address isn't read as YAML

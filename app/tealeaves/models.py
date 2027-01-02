@@ -878,8 +878,10 @@ def _names(c) -> Role:
                 "On the privacy level Careful, no summary or conversation can be sent without it.", where="Your own server, in a service of its own",
                 effect="The privacy checks stay shut until names caught on your own chats are measured with the new "
                        "model. docs/guides/name-model.md goes through it.")
-    trained = (c.get("anonymiser.name_model.kind") or "trained") == "trained"
-    role.model = "Trained on your own chats" if trained else short(str(c.get("anonymiser.name_model.gliner_model")))
+    kind = c.get("anonymiser.name_model.kind") or "trained"
+    trained = kind == "trained"
+    role.model = "Trained on your own chats" if trained else short(
+        names.GLINER_2 if kind == "gliner2" else str(c.get("anonymiser.name_model.gliner_model")))
     command, job = "docker compose --profile names up -d", "docker compose --profile train run --rm names-job"
     detector = names.for_anonymiser(c)
     if detector is None:
@@ -888,15 +890,21 @@ def _names(c) -> Role:
         role.set_in(_config_line(c, "anonymiser.name_model.enabled", True, command))
         role.commands = [job, command]   # trained first: the service only loads what is there
         return role
-    other = _config_line(c, "anonymiser.name_model.kind", "gliner" if trained else "trained", command)
+    other = _config_line(c, "anonymiser.name_model.kind", "gliner2" if trained else "trained", command)
     if trained:
         role.set_in(other)
-        role.lead, role.choose = "To use GLiNER instead, a ready-made model that needs no training, put", False
+        role.lead, role.choose = "To use GLiNER 2 instead, a ready-made model that needs no training, put", False
+    elif kind == "gliner2":
+        role.set_in(other)
+        role.lead, role.choose = "To use a model that you have trained on your own chats instead, put", False
+        role.commands = [command]
     else:
         role.set_in(_config_line(c, "anonymiser.name_model.gliner_model", c.get("anonymiser.name_model.gliner_model"), command))
         role.more = ("Or, to use one that you have trained on your own chats instead, only this line and the last command:",
                      other["line"])
-    role.commands = [f"{job} anonymiser-eval --archive --name-model gliner", command]   # downloads it, and measures it
+    if kind != "gliner2":
+        ready = "gliner2" if trained else "gliner"
+        role.commands = [f"{job} anonymiser-eval --archive --name-model {ready}", command]   # downloads it, and measures it
     if gate.address_place(detector.url) == "outside":
         role.where, role.state, role.never = "At an address outside your network", "failing", ""
         role.note = "No text is sent to it there, so nothing with free text is sent out. Run it on your own network."
