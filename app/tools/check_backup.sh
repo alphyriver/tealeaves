@@ -81,13 +81,14 @@ PY
 index_words "$DATABASE_URL"
 # What a search model made of one of its passages (#295): left out too, and checked on its own, as no model runs here.
 psql_db tealeaves "WITH m AS (INSERT INTO embedding_models (name) VALUES ('check') RETURNING id)
-  INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector) SELECT (SELECT min(id) FROM passages), id, repeat('1', 1024)::bit(1024),
-    array_fill(1, ARRAY[1024])::halfvec(1024) FROM m" >/dev/null
+  INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector, closeness) SELECT (SELECT min(id) FROM passages), id, repeat('1', 1024)::bit(1024),
+    array_fill(1, ARRAY[1024])::halfvec(1024), 0 FROM m" >/dev/null
 [ "$(psql_db tealeaves "SELECT count(*) FROM passage_vectors")" = 1 ] || { echo "no vector of a passage was stored"; exit 1; }
 psql_db tealeaves "WITH a AS (INSERT INTO accounts (provider, subject, username, access, keep_searches) VALUES ('oidc', 'check', 'check', 'user', false) RETURNING id)
   INSERT INTO recent_searches (account_id, typed) SELECT id, 'kayak' FROM a" >/dev/null
+psql_db tealeaves "INSERT INTO search_asks (typed) VALUES ('kayak')" >/dev/null   # a search that waits for the search model
 no_searches() {  # $1: a command that runs SQL, $2: database. What was searched for isn't in the backup, and the account's choice is (#295)
-  [ "$("$1" "$2" "SELECT (SELECT count(*) FROM recent_searches), (SELECT keep_searches FROM accounts WHERE subject = 'check')")" = "0|f" ] \
+  [ "$("$1" "$2" "SELECT (SELECT count(*) FROM recent_searches) + (SELECT count(*) FROM search_asks), (SELECT keep_searches FROM accounts WHERE subject = 'check')")" = "0|f" ] \
     || { echo "the backup holds recent searches, or not the choice to keep none"; exit 1; }
 }
 WORDS=$(words psql_db tealeaves); echo "$WORDS"

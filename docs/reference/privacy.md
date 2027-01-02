@@ -98,6 +98,9 @@ Forget deletes everything about a person and keeps them out of later imports. It
 
 ## Asking about your chats
 
+What you type on the Search page goes to no outside model and no connected app. Your search model reads it, for
+[what is close in meaning](../using/search.md#find-it-in-other-words), and only while it is on your own network.
+
 The Ask page answers a question with your own model, from the conversation summaries closest to it (by their bge-m3 embeddings).
 Neither the question nor the summaries go to an outside model, unless you say that you have no model of your own and choose the
 outside one for questions. [Ask](../using/ask.md) says how to use it.

@@ -1,14 +1,19 @@
-"""Find something you only half remember (#295): a search of the messages by their words, with what the index of words holds
-(search_index.py). It needs no model.
+"""Find something you only half remember (#295): a search of the messages by their words (find), with what the index of words holds
+(search_index.py), and by their meaning (close), with the vectors of passage_vectors.py. The first needs no model. The second needs what
+the search model makes of the words typed, which search_asks.py gets from the worker.
 
 Each typed word is looked up among the words that were ever written, for its other forms and for the word it may be a misspelling
 of. A word counts by how rare it is, so "the" hardly matters. What is found are conversations, each by its best passage. A person
 is a hint and never a filter: their conversations are a list of their own, and everyone else's another.
 
+By meaning there is always something that is closest, and no score tells a right answer from none. So what is found that way is a list
+of its own, called close in meaning, and never said to fit. Whether something has the words is said by the search by words alone.
+
 What is typed is a parameter of each query and never a part of it, nothing here logs it, and no error quotes it.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import threading
@@ -20,7 +25,7 @@ from datetime import datetime
 
 import psycopg
 
-from . import db, eligible, readiness, search_index
+from . import db, eligible, passage_vectors, readiness, search_index
 
 LONGEST = 300   # characters that can be typed
 WORDS = 12      # terms that are searched for, quoted or not: of more, the rarest
@@ -32,11 +37,14 @@ AT_ONCE = 3     # searches at work in this process
 WAITING = 8     # and that wait for one of them to end. Each holds one of the web app's 40 threads
 PATIENCE = 6    # seconds that they wait
 MOST = 10       # conversations in a list
-CLOSEST = 5     # up to so many when they don't have the words, or only some of them
+CLOSEST = 3     # up to so many when they don't have the words, or only some of them
 SHOWN = 3       # messages of a conversation
 FEW = 20_000    # passages: as many are compared even where fewer would do, for more of the closest
 MANY = 200      # words of a term
 LOOKED = 50     # conversations of a list whose messages are read, to put those first that have the words in one message
+CANDIDATES = 4_000  # passages that are closest by the signs of their numbers alone, of which the whole vectors are then compared
+COMMONPLACE = 0.5   # of a passage's closeness to ordinary questions, which is taken off: some are a little close to anything
+NEAR = 5        # conversations of a list by meaning: fewer than MOST, as none of them is known to fit
 CUT = 280       # characters of a long message that are shown, about
 
 # How well another word stands for the one that was typed
@@ -100,8 +108,8 @@ def turn(before=lambda: None):
 class _Clock:
     """Stops a search after SECONDS: called before each query that can take long, it gives that one the time that is left."""
 
-    def __init__(self, conn):
-        self.conn, self.end = conn, time.monotonic() + SECONDS
+    def __init__(self, conn, began: float | None = None):
+        self.conn, self.end = conn, (time.monotonic() if began is None else began) + SECONDS
 
     def __call__(self) -> None:
         left = self.end - time.monotonic()
@@ -484,6 +492,11 @@ def _hits(conn, terms: list[Term], person_id: int | None, clock) -> list[_Hit]:
     return _compared(conn, terms, person_id, LOOKED, *then[0])
 
 
+# Whether a conversation is one with the person that was chosen
+_THEIRS = """(%(person)s::bigint IS NOT NULL AND (ch.counterpart_person_id = %(person)s OR EXISTS (
+                           SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(person)s)))"""
+
+
 def _compared(conn, terms: list[Term], person_id: int | None, most: int | None, among: list[Term], each: bool) -> list[_Hit]:
     """The conversations with a passage that has one of the terms in among, or each of them; each conversation with its best one."""
     many = {id(t): n for n, t in enumerate(terms) if len(t.ways[0][1]) > MANY}
@@ -522,8 +535,7 @@ def _compared(conn, terms: list[Term], person_id: int | None, most: int | None, 
             best AS (SELECT DISTINCT ON (session_id) * FROM valued ORDER BY session_id, every DESC, score DESC, id),
             listed AS (
                 SELECT b.*, s.started_at, every OR has > %(every)s::float8 / 2 AS fits,
-                       %(person)s::bigint IS NOT NULL AND (ch.counterpart_person_id = %(person)s OR EXISTS (
-                           SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(person)s)) AS first
+                       {_THEIRS} AS first
                 FROM best b JOIN sessions s ON s.id = b.session_id JOIN chats ch ON ch.id = s.chat_id
                 LEFT JOIN persons p ON p.id = ch.counterpart_person_id WHERE {eligible.CONVERSATION}),
             placed AS (
@@ -651,6 +663,15 @@ def _marked(body: str, terms: list[Term], phrases: list[list[str]]) -> list[tupl
     return [p for p in parts if p[0]]
 
 
+def _about(conn, sessions: list[int]) -> dict[int, list]:
+    """What a Conversation has between its id and whether it fits."""
+    return {sid: row for sid, *row in conn.execute(
+        """SELECT s.id, ch.id, CASE WHEN ch.kind = 'direct' THEN p.id END, CASE WHEN ch.kind = 'direct' THEN coalesce(p.display_name, ch.title) ELSE ch.title END,
+                  ch.kind <> 'direct', s.started_at
+           FROM sessions s JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE s.id = ANY(%s)""", (sessions,))}
+
+
 def _conversations(conn, hits: list[_Hit], terms: list[Term], phrases: list[str], loose: str) -> list[Conversation]:
     """The best of one list, in the order they are shown, with the messages that made them fit."""
     texts = _messages(conn, [h.passage_id for h in hits])
@@ -665,11 +686,7 @@ def _conversations(conn, hits: list[_Hit], terms: list[Term], phrases: list[str]
     rated.sort(key=lambda r: (r[0].every, r[0].fits, r[0].score + max(r[2]) / 2), reverse=True)
     fitting = sum(h.fits for h, _, _ in rated)
     rated = rated[:min(max(fitting, CLOSEST), MOST)]
-    about = {sid: row for sid, *row in conn.execute(
-        """SELECT s.id, ch.id, CASE WHEN ch.kind = 'direct' THEN p.id END, CASE WHEN ch.kind = 'direct' THEN coalesce(p.display_name, ch.title) ELSE ch.title END,
-                  ch.kind <> 'direct', s.started_at
-           FROM sessions s JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE s.id = ANY(%s)""", ([h.session_id for h, _, _ in rated],))}
+    about = _about(conn, [h.session_id for h, _, _ in rated])
     wanted = [_units(p) for p in phrases]
     out = []
     for h, messages, worth in rated:
@@ -730,6 +747,64 @@ def _find(conn, typed: str, person_id: int | None, names: bool) -> dict[str, Fou
         own = [h for h in hits if h.first == first]
         fitting = sum(h.fits for h in own) if phrases else (own[0].of if own else 0)
         out[name] = Found(_conversations(conn, own[:LOOKED], terms, phrases, loose), fitting if whole else None)
+    return out
+
+
+# ---------------------------------------------------------------- by meaning
+
+def has_phrase(typed: str) -> bool:
+    """Whether something stands in quotes: that asks for exactly these words, and nothing that is only close to them."""
+    return bool(_apart(typed[:LONGEST])[0])
+
+
+def has_words(typed: str) -> bool:
+    return bool(search_index.words(typed[:LONGEST]))
+
+
+def close(conn, vector: list[float], model: int, person_id: int | None = None, without=(), began: float | None = None) -> dict[str, list[Conversation]]:
+    """The conversations closest in meaning to what was typed, in the lists that find() gives. vector: what the search model made of
+    it, and model: which one that was, as only its own vectors can be compared. without: the conversations that are shown already. began:
+    when the search began, if this is a part of it. TooLong, and the rest, as for find()."""
+    try:
+        with conn.transaction(force_rollback=True):
+            # Every passage is looked at, so no index of one of these tables is quicker than the whole of it
+            conn.execute("SELECT set_config('jit', 'off', true), set_config('work_mem', '16MB', true)")
+            clock = _Clock(conn, began)
+            return {name: _close(conn, vector, model, person_id, first, [*without], clock)
+                    for name, first in (("theirs", True), ("others", False)) if person_id is not None or not first}
+    except psycopg.errors.QueryCanceled:
+        raise TooLong from None
+
+
+def _close(conn, vector, model: int, person_id: int | None, first: bool, without: list[int], clock) -> list[Conversation]:
+    clock()
+    best = conn.execute(
+        f"""WITH may AS MATERIALIZED (
+                SELECT ch.id FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                WHERE {eligible.CONVERSATION} AND {_THEIRS} = %(first)s),
+            near AS MATERIALIZED (
+                SELECT v.passage_id, t.session_id, v.closeness, v.vector FROM may JOIN passages t ON t.chat_id = may.id
+                JOIN passage_vectors v ON v.passage_id = t.id
+                WHERE v.embedding_model_id = %(model)s AND v.bits IS NOT NULL AND t.session_id <> ALL(%(without)s::bigint[])
+                ORDER BY v.bits <~> binary_quantize(%(typed)s::halfvec(1024))::bit(1024) LIMIT %(candidates)s),
+            rated AS (SELECT *, 1 - (vector <=> %(typed)s::halfvec(1024)) - %(off)s * closeness AS score FROM near),
+            best AS (SELECT DISTINCT ON (session_id) session_id, passage_id, score FROM rated ORDER BY session_id, score DESC, passage_id)
+            SELECT session_id, passage_id FROM best ORDER BY score DESC, session_id LIMIT %(most)s""",
+        {"model": model, "person": person_id, "first": first, "without": without, "typed": json.dumps(vector), "off": COMMONPLACE,
+         "candidates": CANDIDATES, "most": NEAR}).fetchall()
+    clock()
+    texts = _messages(conn, [passage for _, passage in best])
+    about = _about(conn, [sid for sid, _ in best])
+    again = passage_vectors.repeated(conn, {m[-1] for messages in texts.values() for m in messages})
+    out = []
+    for sid, passage in best:
+        if sid not in about or not (messages := texts.get(passage)):  # it may not be searched any more, since a moment ago
+            continue
+        # What the model read of it. Which of these is the close one isn't known, so the longest are shown, as they say the most
+        said = sorted((n for n, m in enumerate(messages) if m[-1] not in again), key=lambda n: -len(messages[n][-1]))[:SHOWN] or [0]
+        out.append(Conversation(sid, *about[sid], False, [
+            Message(mid, at, who, me, [(body[:CUT] + ("\u2026" if len(body) > CUT else ""), False)])
+            for mid, at, me, who, body in (messages[n] for n in sorted(said))], messages[said[0]][0]))
     return out
 
 

@@ -71,7 +71,7 @@ def marked(found) -> list[str]:
 # ---------------------------------------------------------------- the test set
 
 def test_every_question_by_words_is_answered_in_the_first_three(seeded, conn):
-    """Among the demo's 12,000 messages. Those by meaning wait for the search by meaning; "Nothing has these words" is said where
+    """Among the demo's 12,000 messages. Those by meaning are in test_search_set.py. "Nothing has these words" is said where
     nothing has."""
     ids, people = search_testset.store(conn)
     places = {}
@@ -671,7 +671,7 @@ def test_who_is_not_signed_in_can_not(signed_in):
 def test_without_a_language_model(talks, signed_in):
     talks.talk(talks.with_ada, "the kayak")
     page = flat(signed_in().post("/search", data={"q": "kayak"}).text)
-    assert "Ada Example" in page and "model" not in page
+    assert "Ada Example" in page and page.count("model") == 1 and page.endswith("Add a search model to find close meanings too.")
 
 
 def test_the_box_on_the_overview_and_on_a_persons_page(talks, signed_in):

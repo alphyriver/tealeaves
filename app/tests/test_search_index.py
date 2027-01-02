@@ -1344,4 +1344,4 @@ def test_connected_apps_and_dashboards_have_no_way_to_the_index():
     app = Path(si.__file__).resolve().parents[1]
     for f in [*(app / "tealeaves" / "mcp_server").glob("*.py"), *(app / "grafana").rglob("*.json"), *(app / "tealeaves" / "notebooks").glob("*.py")]:
         text = f.read_text()
-        assert not any(t in text for t in ("search_index", "passages", "search_words", "passage_sessions", "passage_vectors")), f.name
+        assert not any(t in text for t in ("search_index", "passages", "search_words", "passage_sessions", "passage_vectors", "search_asks", "ordinary_questions")), f.name

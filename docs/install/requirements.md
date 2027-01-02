@@ -21,14 +21,15 @@ What a machine needs to run tealeaves. When yours has it, go on to [installing](
 
 ## Indexing by meaning
 
-The search model reads all your messages once, a few at a time, and then only new ones. Measured with bge-m3 in the bundled
+The search model reads all your messages once, a few at a time, and then only new ones. Lines that stand in five or more
+conversations are left out, and looking for those is about a tenth of the time on a graphics card. Measured with bge-m3 in the bundled
 Ollama, on invented messages:
 
 | | 800,000 messages | 1.5 million |
 | --- | --- | --- |
-| RTX 3070 Ti, 8 GB | about 25 minutes | about 45 minutes |
+| RTX 3070 Ti, 8 GB | about 30 minutes | about 50 minutes |
 | Processor with six cores (Ryzen 5 5600), otherwise idle | about 4.5 hours | about 8 hours |
-| Disk | about 350 MB | about 650 MB |
+| Disk | about 360 MB | about 670 MB |
 
 On a processor that is busy with something else it took up to seven times as long. Other model jobs go first, so the index
 waits while summaries are queued. With `analysis.model_slots` above 1 it can run beside the last of them. It starts by itself when the bundled Ollama, or one of your own, has the search model on a

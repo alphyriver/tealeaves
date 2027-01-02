@@ -1,0 +1,22 @@
+{# What a search found (#295), for the Search page and for what comes onto it later (_close.html). #}
+{% from "_conversation.html" import read_it %}
+{% set read_only = request.state.account and request.state.account.access == 'user' %}
+{% macro result(c) %}{% set day = c.started_at.strftime('%-d %b %Y') %}<li data-conversation="{{ c.id }}">
+<h3><a href="{{ '/people/' ~ c.person_id if c.person_id else '/chats/' ~ c.chat_id ~ '#conversations' }}">{{ c.who or 'A chat without a name' }}</a> <span class="when">{{ day }}</span></h3>
+<ol class="transcript">
+{% for m in c.messages %}<li class="{{ 'me' if m.me }}"><span class="at">{{ m.sent_at.strftime('%H:%M') }}</span>
+<span class="who">{{ 'You' if m.me else (m.who or 'Unknown') }}</span>
+<span class="text">{% for text, found in m.parts %}{% if found %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</span></li>
+{% endfor %}</ol>
+<p class="acts">{{ read_it(c.id, c.started_at, c.best) }}{% if c.person_id and not read_only %} <a class="fu-new" href="/follow-ups/new?message={{ c.best }}">Follow up<span class="visually-hidden"> on the conversation with {{ c.who }} from {{ day }}</span></a>{% endif %}</p>
+</li>{% endmacro %}
+
+{# The conversations close in meaning, which are never said to fit. close: {"lists", "since"}, as _close() in api/pages/search.py gives it. #}
+{% macro close_ones(close, their_name) %}<section aria-labelledby="close-in-meaning"><h2 id="close-in-meaning">Close in meaning</h2>
+<p class="key">The closest your search model found. They may not fit.</p>
+{% if close.since %}<p class="key">Looks back to {{ close.since.strftime('%-d %b %Y') }} so far.</p>{% endif %}
+{% for key in ('theirs', 'others') if close.lists.get(key) %}
+{% if 'theirs' in close.lists %}<p class="only-some" id="close-{{ key }}">With {{ their_name if key == 'theirs' else 'other people' }}:</p>{% endif %}
+<ol class="found"{% if 'theirs' in close.lists %} aria-labelledby="close-{{ key }}"{% endif %}>{% for c in close.lists[key] %}{{ result(c) }}{% endfor %}</ol>
+{% endfor %}
+</section>{% endmacro %}

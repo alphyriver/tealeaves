@@ -15,7 +15,11 @@ import threading
 import time
 
 from . import config as cfg
+<<<<<<< HEAD
 from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, outside_key, passage_vectors, rebuild, runs, search_index
+=======
+from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_asks, search_index
+>>>>>>> origin/main
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -591,6 +595,8 @@ def main(once: bool = False) -> None:
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
     threads.append(threading.Thread(target=model_download.watch, args=(stop,), daemon=True, name="worker-models"))
     threads.append(threading.Thread(target=watch_reader, args=(stop,), daemon=True, name="worker-reader"))
+    # Not one of the threads that the worker ends without: a search by words doesn't need it
+    threading.Thread(target=search_asks.watch, args=(stop,), daemon=True, name="worker-searches").start()
     if slots > 1:
         log.info("%s model jobs at once (analysis.model_slots)", slots)
     for t in threads:
