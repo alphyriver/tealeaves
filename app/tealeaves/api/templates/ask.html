@@ -29,8 +29,8 @@ summaries, and names the conversations it used. {% if place == 'lan' or is_demo(
 </form>
 {{ why('ask', 'demo-ask') }}
 <p class="key" data-key="reach">{% if not conversations %}There is no conversation to read yet.{% else %}Ask can read {{ "{:,}".format(reachable) }} of {{ "{:,}".format(conversations) }} conversation{{ 's' if conversations != 1 }}{% if not summarised %}, as {{ 'none has' if conversations != 1 else 'it has no' }}{{ ' a' if conversations != 1 }} summary yet{% endif %}.
-{%- set left = summarised - reachable %}{% set more = "{:,}".format(left) ~ " more " ~ ("has" if left == 1 else "have") ~ " a summary" %}
-{%- if not left %}{% elif refused %} {{ more }}, but nothing is sent to the embedding model now.{% elif not indexing %} {{ more }}, but indexing is off (<code>TEALEAVES__ANALYSIS__EMBEDDINGS</code> on the server).{% elif replaced %} The embedding model changed, so {{ "{:,}".format(left) }} more {{ 'is' if left == 1 else 'are' }} being indexed again.{% endif %}{% endif %}</p>
+{%- set left = summarised - reachable %}
+{%- if not left %}{% elif refused %} Nothing is sent to the embedding model now, so Ask can't find {{ "{:,}".format(left) }} more with a summary.{% elif not indexing %} Indexing is off (<code>TEALEAVES__ANALYSIS__EMBEDDINGS</code> on the server), so Ask can't find {{ "{:,}".format(left) }} more with a summary.{% elif replaced %} The embedding model changed, so {{ "{:,}".format(left) }} more {{ 'is' if left == 1 else 'are' }} being indexed again.{% endif %}{% endif %}</p>
 
 <h2 id="questions">Your questions</h2>
 {% if hold %}{{ notice("Questions are paused for " ~ hold.by ~ ".", "Jobs on the GPU, questions included, wait until it ends; waiting questions go first then. If it stops without saying so, they carry on at " ~ hold.until ~ " at the latest.", '', 'gpu-hold') }}{% endif %}
