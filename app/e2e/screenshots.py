@@ -926,7 +926,8 @@ def _no_model(on: bool | str) -> None:
 
 def _asks_outside(how: str | None) -> None:
     """An install with the search model alone whose questions go to the outside model (#8): "ok", or "waits", where the second
-    question's request waits for your OK. "route": questions aren't set to it yet. "checks": the privacy level stops them."""
+    question's request waits for your OK. "route": questions aren't set to it yet. "checks": the privacy level stops them. "alone": on that level too,
+    as the checks go without a model of your own, and were measured that way."""
     if not how:
         return
     from psycopg.types.json import Jsonb
@@ -936,7 +937,9 @@ def _asks_outside(how: str | None) -> None:
     os.environ |= {"LLM_READER": "none", "TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANONYMISER__LLM_SWEEP": "false",
                    "TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY": "outside",
                    "TEALEAVES__ANALYSIS__ROUTES__ASK": "local" if how == "route" else "outside",
-                   "TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL": "careful" if how == "checks" else "own_decision"}
+                   "TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL": "careful" if how in ("checks", "alone") else "own_decision"}
+    if how == "alone":
+        _measured_alone()
     if how == "waits":
         with db.tx() as conn:
             job, question = conn.execute("SELECT job_id, question FROM questions WHERE id = 2").fetchone()
@@ -949,6 +952,20 @@ def _asks_outside(how: str | None) -> None:
                          (job, Jsonb({"hash": "demo-ask", "holds": {"summaries": 2},
                                       "body": {"system": fill(load_prompt("ask")[1], owner="Self"), "user": user}}),
                           Jsonb([{"token": "Person_001"}, {"token": "Person_002"}, {"token": "[PLACE_1]"}])))
+
+
+def _measured_alone() -> None:
+    """Said on Settings, as a reader does, and measured without a model of your own."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, cfg.WITHOUT_OWN_MODEL, True)
+        was, c = cfg.get_state(conn, "anonymiser_archive_recall") or {}, cfg.Config.load(conn)
+        cfg.set_state(conn, "anonymiser_archive_recall", {
+            **was, "sweep": False, "model": {"kind": "gliner", "model": "urchade/gliner_multi-v2.1", "threshold": 0.5}, "at": clock.time(),
+            "mentions": 412, "capitalised": 300, "missed_with_model_caps": 14, "missed_with_model_caps_lower": 9, "passes": gate.passes(c),
+            "made_with": gate.made_with(c)})
 
 
 def _models(state: str | None) -> None:
@@ -1189,6 +1206,11 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-outside-not-set", "/ask", {"asks_outside": "route"}),
         ("ask-outside-checks", "/ask", {"asks_outside": "checks"}),
         ("settings-sharing-asks-outside", "/settings/sharing", {"asks_outside": "ok"}),
+        ("settings-sharing-no-own-model", "/settings/sharing", {"asks_outside": "alone", "reader": "outside"}),
+        ("settings-sharing-no-own-model-dark", "/settings/sharing", {"asks_outside": "alone", "reader": "outside", "dark": True}),
+        ("requests-checks-no-own-model", "/requests/checks", {"asks_outside": "alone", "reader": "outside"}),
+        ("requests-checks-no-own-model-dark", "/requests/checks", {"asks_outside": "alone", "reader": "outside", "dark": True}),
+        ("requests-no-own-model", "/requests", {"asks_outside": "alone", "reader": "outside"}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         # the parts of pages in the README: docs/assets/<name>-light.png and <name>-dark.png (#291)
         *((f"readme-{name}{'-dark' if dark else ''}", path, {"part": part, "dark": dark, "pictures": ("desktop",)})

@@ -115,6 +115,7 @@ DEFAULTS: dict[str, Any] = {
         "dates": "relative",
         "llm_sweep": True,        # the extra check of all text that leaves, which the privacy gate needs (#453)
         "llm_sweep_mcp": False,   # and of answers to connected apps that have only figures in them
+        "without_own_model": False,  # with LLM_READER=none: go without the extra check, as there is no model of your own to make it (#8)
         "presidio": True,
         # The name-detection model (#67), served by the names container (`tealeaves names`). enabled: the anonymiser
         # asks it, and refuses anything that would leave the server while it doesn't answer. kind: trained (the
@@ -201,6 +202,7 @@ UI_KEYS = {
     "analysis.outside.monthly_token_budget",
     "anonymiser.llm_sweep",
     "anonymiser.llm_sweep_mcp",
+    "anonymiser.without_own_model",
     "anonymiser.presidio",
     "anonymiser.dates",
     "llm.timeout_seconds",
@@ -213,6 +215,8 @@ UI_KEYS = {
 OWN_MODEL_ONLY = {"analysis.routes.ask": "ask"}
 JOB_TYPES_WITH_ROUTE = tuple(k for k in DEFAULTS["analysis"]["routes"] if k not in OWN_MODEL_ONLY.values())
 UI_KEYS |= {f"analysis.routes.{k}" for k in JOB_TYPES_WITH_ROUTE} | set(OWN_MODEL_ONLY)
+
+WITHOUT_OWN_MODEL = "anonymiser.without_own_model"  # means something only there too (without_own_model)
 
 
 def outside_jobs() -> tuple[str, ...]:
@@ -444,6 +448,13 @@ def reader_left_out() -> bool:
     """Whether LLM_READER=none in .env says that there is no reading model of your own (#296): the gateway then lists no
     local-reader. app/docker-compose.yml has a file of the gateway's own for that, and doesn't read the line."""
     return not older_install() and (os.environ.get("LLM_READER") or "").strip().lower() == "none"
+
+
+def without_own_model(c: "Config") -> bool:
+    """Whether the checks of what leaves go without the extra check, which only a model of your own makes (#8). It takes both: LLM_READER=none
+    says that there is none, and you said in Settings that the other checks are to do. A model of yours that is down, or that is
+    there again, never brings it about, and only true itself counts."""
+    return c.get(WITHOUT_OWN_MODEL) is True and reader_left_out()
 
 
 def secrets_dir() -> Path:
@@ -935,6 +946,7 @@ CAREFUL = {
     "anonymiser.presidio": (SWITCH, True),
     "anonymiser.llm_sweep": (SWITCH, True),  # off lets text go without it on the privacy level own_decision
     "anonymiser.llm_sweep_mcp": (SWITCH, True),
+    "anonymiser.without_own_model": (SWITCH, False),
     "anonymiser.name_model.enabled": (SWITCH, True),
     "anonymiser.dates": (("relative", "exact"), "relative"),
     "mcp.enabled": (SWITCH, False),
@@ -1369,7 +1381,7 @@ def _can_be_kept(conn, value: Any) -> bool:
 
 
 def set_ui_setting(conn, key: str, value: Any) -> None:
-    if key not in UI_KEYS or key in OWN_MODEL_ONLY and not reader_left_out():
+    if key not in UI_KEYS or key in (*OWN_MODEL_ONLY, WITHOUT_OWN_MODEL) and not reader_left_out():
         raise ValueError(f"setting {key} cannot be changed from the web UI")
     if key in from_env().values:
         raise ValueError(f"setting {key} is set in the server's environment ({env_name(key)})")

@@ -33,7 +33,8 @@ SHARING = "/settings/sharing"
 ASKS_NOTHING = {  # by models.no_answers
     "model": (NEEDS_MODEL, *ADD_MODEL), "search": (NEEDS_SEARCH, *ADD_MODEL),
     "route": ("There is no large model of your own, and questions aren't set to the outside one.", f"{SHARING}#routes", "See where each job runs"),
-    "checks": ("The privacy checks of a question need a large model of your own, and there is none.", SHARING, "See the privacy settings")}
+    "checks": ("The privacy checks need a large model of your own, or your word in Settings that you have none.", f"{SHARING}#checks",
+               "See the privacy settings")}
 LEFT_OUT = "Left out of the demo on purpose: it shows invented data that was read beforehand."
 
 

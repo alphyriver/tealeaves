@@ -160,6 +160,7 @@ SECTIONS = [
             "Anything sent to an outside model or a connected app goes through these. The extra check has your own model "
             "reread it: slower, catches more. On the level Careful, text is sent only while it is on.",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
+             Field(cfg.WITHOUT_OWN_MODEL, "bool", "I have no model of my own: go without the extra check"),
              Field("anonymiser.llm_sweep", "bool", "Extra check"),
              Field("anonymiser.llm_sweep_mcp", "bool", "Extra check of figures too, for connected apps"),
              Field("anonymiser.dates", "tick", "Dates as \"3 days ago\"",
@@ -287,8 +288,11 @@ def current(c: cfg.Config, f: Field) -> Any:
 
 
 def offered(f: Field) -> bool:
-    """Whether the control means anything here. Where questions are answered is a choice only without a model of your own (#8)."""
-    return f.key not in cfg.OWN_MODEL_ONLY or cfg.reader_left_out()
+    """Whether the control means anything here. Where questions are answered is a choice only without a model of your own, and so is
+    going without the extra check, which has no switch then: that model would make it (#8)."""
+    if f.key in ("anonymiser.llm_sweep", "anonymiser.llm_sweep_mcp"):
+        return not cfg.reader_left_out()
+    return f.key not in (*cfg.OWN_MODEL_ONLY, cfg.WITHOUT_OWN_MODEL) or cfg.reader_left_out()
 
 
 def unread(c: cfg.Config, f: Field) -> cfg.Unread | None:

@@ -284,6 +284,8 @@ def _wants_reader(c, job_type: str) -> bool:
     way = "apps" if job_type == "prepare_for_apps" else "outside" if cfg.route(c, job_type) == "outside" else None
     if way is None:
         return True
+    if cfg.without_own_model(c):  # the checks go without it then (#8)
+        return False
     on = level.of(c, way)
     return on < level.OWN_DECISION or on == level.OWN_DECISION and "extra_check" in gate.left_on(c, way)
 

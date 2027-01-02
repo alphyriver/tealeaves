@@ -58,7 +58,7 @@ def see(request: Request, way: str):
                       off=[words for key, words in SWITCHES.items() if key not in gate.left_on(c, way)],
                       caught=_caught(conn, c) if on == level.CAREFUL else None,
                       # Presidio can have been off then too: a figure with another setting of it doesn't count
-                      tested_with=[SWITCHES[key] for key in ("name_model", "extra_check") if key not in gate.left_on(c, way)], password=me["provider"] == "builtin",
+                      tested_with=[SWITCHES[key] for key in sorted(gate.all_of_them(c), reverse=True) if key not in gate.left_on(c, way)], password=me["provider"] == "builtin",
                       confirmed=auth.confirmed(conn, me.get("session_id")))
 
 

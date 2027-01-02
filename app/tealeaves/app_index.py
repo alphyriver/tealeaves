@@ -141,7 +141,7 @@ class Names(an.Anonymiser):
     def __init__(self, conn, c: Config):
         super().__init__(conn, c, name_detector=None)
         # On the privacy level My own decision, a summary can be read by fewer checks (#595). It is read again once there are more
-        on = gate.left_on(c, "apps") if level.of(c, "apps") == level.OWN_DECISION else gate.ALL_OF_THEM
+        on = gate.left_on(c, "apps") if level.of(c, "apps") == level.OWN_DECISION else gate.all_of_them(c)
         self.checks = "" if on >= gate.ALL_OF_THEM else "|".join(["fewer", *sorted(on)])
         # On As written it has the real names, without those of people you forgot or keep out
         if level.of(c, "apps") >= level.AS_WRITTEN:

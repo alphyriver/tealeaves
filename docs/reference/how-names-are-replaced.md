@@ -35,13 +35,29 @@ only while every privacy check passes. Requests, Privacy checks lists them:
 
 - at least 95% of 100 or more names in your own chats were caught, in a measurement of the last 30 days
 - the name-detection model and the extra check are on and work, and so does Presidio, unless you switched it off
-- your own model is on your network
+- your own model is on your network, unless you [have none](#without-a-model-of-your-own)
 
 While one of them fails, requests wait and go on by themselves later. A connected app still gets scores, counts and dates, without
 quotes, summaries or topic names. It gets nothing at all while Presidio or the name-detection model is on and doesn't work. Just
 before anything goes, tealeaves looks again whether someone in it was forgotten or kept out.
 
 [The name-detection model](../guides/name-model.md) says how to measure, also with few chats.
+
+### Without a model of your own
+
+The extra check needs a large model of your own. If you have none, for example because you have no graphics card, text can leave
+without that check, on the same level Careful:
+
+1. Set `LLM_READER=none` in `.env` and run `docker compose up -d`.
+2. In Settings, Sharing, under **Privacy checks**, switch on **I have no model of my own: go without the extra check**.
+3. [Measure](../guides/name-model.md#train-it) how many names the other checks catch on your own chats. Text leaves once that is 95%
+    too. A figure from before doesn't count.
+
+- **What it costs:** a name that only your own model would have found stays in the text. The
+    [name-detection model](../guides/name-model.md) has to be on.
+- **Your own model is down or comes back:** it never starts this way by itself. Once you take `LLM_READER=none` out, all the checks
+    are asked for again, and nothing leaves until you have measured with them.
+- **Connected apps** go by it too.
 
 ### My own decision
 

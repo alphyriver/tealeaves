@@ -92,7 +92,9 @@ def fits(conn, clean, way: str, opened: int | None = None) -> int:
             raise Changed("somebody was forgotten or kept out while this was made ready")
         fit = level >= AS_WRITTEN
     else:
-        fit = clean.left_on is not None and clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
+        # On Careful by what counts as every check now: one made ready without a model of your own isn't enough once there is one (#8)
+        fit = clean.left_on is not None and clean.left_on >= gate.left_on(c, way) and (
+            level >= OWN_DECISION or clean.every_check and clean.left_on >= gate.all_of_them(c))
     if fit and (opened is None or level >= opened):
         return level if isinstance(clean, AsWritten) else min(level, OWN_DECISION)
     raise Changed("the privacy level or a check was changed while this was made ready")

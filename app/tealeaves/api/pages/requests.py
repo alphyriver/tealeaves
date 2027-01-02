@@ -145,6 +145,9 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
             elif state == "not_measured":
                 detail = ("Not measured yet with the extra check and the name model on. On the server, run "
                           "anonymiser-eval --archive with both on.")
+            elif state == "not_measured_without":
+                detail = ("Not measured yet without a model of your own. On the server, run anonymiser-eval --archive with the name "
+                          "model on.")
             elif state in ("other_archive", "unknown_archive"):
                 why = ("The name model was trained on another archive, or on this one before its database was wiped"
                        if state == "other_archive" else "It isn't known which archive the name model was trained on")
@@ -227,9 +230,14 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
             detail = {"off": "Off in Settings, under Privacy checks.",
                       "outside": "Off: your own model is at an outside address, or its address isn't known, so it "
                                  "never reads what the other passes missed." if model else
-                                 "Off: it needs a language model, and none is set up.",
+                                 "Off: it needs a language model, and none is set up." + (
+                                     " Settings can go without it." if cfg.reader_left_out() else ""),
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
+        elif key == "no_own_model":
+            what = "No model of your own"
+            detail = {"ok": "As you said in Settings. None looks for names that the other checks missed.",
+                      "here": "One answers on your network. Take LLM_READER=none out of .env, and it makes the extra check."}[state]
         elif key == "forgotten_names":
             what = "Names of people you forgot"
             detail = ("They were kept with a different pseudonym.key, so they can't be looked for in other people's messages. No text that "
@@ -261,7 +269,7 @@ def _checks_now(c, st: dict, tz) -> str:
     sweep, for_apps = c.get("anonymiser.llm_sweep"), c.get("anonymiser.llm_sweep_mcp")
     where = ("on" if sweep and for_apps else "on for text, and off for answers with figures only" if sweep else
              "on for connected apps only" if for_apps else "off")
-    return f"{test} The extra check is {where}."
+    return test + (" Your own model doesn't look for missed names here." if cfg.without_own_model(c) else f" The extra check is {where}.")
 
 
 def _held_back(all_checks: dict, st: dict) -> str:
@@ -331,7 +339,7 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
         # where text leaves without the extra check: on As written, and on My own decision while it is off for that way out
         unread = [level.TITLES[way] for way in level.WAYS if level.of(c, way) >= level.AS_WRITTEN
-                  or level.of(c, way) > level.CAREFUL and "extra_check" not in gate.left_on(c, way)]
+                  or "extra_check" not in (gate.all_of_them(c) if level.of(c, way) == level.CAREFUL else gate.left_on(c, way))]
     return render(request, "requests_checks.html", unread=unread, gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   forgotten=any(ch["key"] == "forgotten_names" for ch in gate_st["checks"]), sample=example, asked=asked, has_messages=has_messages, text=text,
                   own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c),

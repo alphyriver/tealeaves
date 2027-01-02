@@ -74,10 +74,11 @@
 <div class="set" id="{{ r.id }}">
 <div class="what">
 <h3>{{ r.title }}{% if one %}{{ chip(r.fields[0]) }}{% endif %}</h3>
-<p>{{ r.explain }}
+<p>{{ r.explain if not (r.id == 'checks' and no_own) else "Anything sent to an outside model or a connected app goes through these." }}
 {%- if r.id == 'asking' %} <a href="/requests#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
 {%- elif r.id == 'budget' %} Used this month: {{ '{:,}'.format(used) }} tokens.
 {%- elif r.id == 'routes' and not no_own %} Questions you ask are always answered by your own model.
+{%- elif r.id == 'checks' and no_own %} <a href="/requests/checks">See what they catch</a>
 {%- elif r.id == 'length' and short_effect %} {{ short_effect }}
 {%- elif r.id == 'timeout' %} <a href="/settings/models#timeout">How the two limits work</a>{% endif %}</p>
 {% if r.id == 'names' and known_names %}<p>Used too, from your Telegram account or an export: {{ known_names|join(', ') }}.</p>{% endif %}

@@ -134,7 +134,8 @@ network) go on without the missing check.
 
 ## Answers to connected apps
 
-The figure of [the gate](#the-gate-before-free-text-goes-out) counts all four passes, so everything the gate lets out gets every one
+The figure of [the gate](#the-gate-before-free-text-goes-out) counts all four passes, or three
+[without a model of your own](how-names-are-replaced.md#without-a-model-of-your-own), so everything the gate lets out gets every one
 of them: label tasks, jobs for an outside model, and the answers to connected apps that have text in them (#453). On the privacy level
 My own decision, that is every one that is switched on. For connected apps, either switch of the extra check has it read their text.
 `anonymiser.llm_sweep_mcp` adds the local model's sweep to the answers that hold only figures and dates, which go out also while the
@@ -204,6 +205,13 @@ outside model, go out only while every check passes; the Privacy checks page lis
     hold. So the worker checks once a minute and records the answer and which model it is, and the web app reads that record. The
     worker, the MCP server and `names-job` hold the key and ask the gateway themselves; when it doesn't answer, they go by the
     record too. A record over 30 minutes old counts as not checked, and the gate stays shut.
+
+[Without a model of your own](how-names-are-replaced.md#without-a-model-of-your-own), which takes `LLM_READER=none` and
+`anonymiser.without_own_model` (#8), the last two give way to one: no model answers as `local-reader` on this network after all. The
+measurement must then have been made without the extra check, which `anonymiser-eval --archive` and `names-train --groups` leave out
+by themselves while the setting is on. A figure made one way never counts for the other, and a text made ready without the extra
+check is refused at the door once the setting is off. All that leaves then gets three passes, whatever `anonymiser.llm_sweep` and
+`anonymiser.llm_sweep_mcp` say.
 
 Where the gate says shut below, a check stops text on the privacy level that is chosen for that way out.
 

@@ -1,0 +1,365 @@
+"""The privacy checks on an install that says it has no model of its own (#8): what leaves goes without the extra check, once the
+others catch enough names on your own chats, and only after you said so in Settings. Invented names only. Needs DATABASE_URL (see
+conftest.py)."""
+import json
+import os
+import time
+
+import pytest
+
+pytestmark = [pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)"), pytest.mark.real_reader_place]
+
+from test_ask import _client  # noqa: E402
+from test_cov_cli import _archive_with_names, _NameModel, _run  # noqa: E402
+from test_cov_mcp_server import _finding, _prepared, archive, secrets  # noqa: E402, F401 - fixtures
+from test_every_check import SENT, SWEPT, Model  # noqa: E402
+from test_names_train import _group_archive, _group_cfg, _group_run, _run_groups  # noqa: E402
+from test_overview import _flat  # noqa: E402
+from test_privacy_gate import GLINER, MADE_WITH, _routes  # noqa: E402
+
+from tealeaves import config as cfg, models  # noqa: E402
+from tealeaves.privacy import anonymiser as an, gate, level, names, outbound  # noqa: E402
+
+KEY = "anonymiser.without_own_model"
+TEXT = "had tea with toviq and Zorbina, then quellmark came"   # the name model finds the first, and its capital the second
+AT_HOME = [{"alias": "local-reader", "model": "ollama/qwen3:14b"}]
+
+
+class Service(names.RemoteDetector):
+    """The names service, which finds toviq."""
+    up = True
+
+    def __init__(self):
+        super().__init__("http://127.0.0.1:1", 1)
+
+    def health(self):
+        return {"ok": self.up, **GLINER}
+
+    def find(self, texts):
+        return [[(t.index("toviq"), t.index("toviq") + 5, 0.9)] if "toviq" in t else [] for t in texts]
+
+
+def _say(conn, value=True, key=KEY) -> None:
+    conn.execute("""INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (key, json.dumps(value)))
+    conn.commit()
+
+
+def _measured(conn, **over) -> None:
+    """A test on your own chats, as anonymiser-eval --archive keeps it with the settings of now."""
+    c = cfg.Config.load(conn)
+    cfg.set_state(conn, "anonymiser_archive_recall", {
+        "mentions": 400, "capitalised": 100, "missed_with_model_caps": 8, "missed_with_model_caps_lower": 6, "sweep": False,
+        "model": GLINER, "at": time.time(), "passes": gate.passes(c), "made_with": {"reader": None, "parts": MADE_WITH["parts"]}, **over})
+    conn.commit()
+
+
+def _status(conn) -> dict:
+    st = gate.status(conn, cfg.Config.load(conn))
+    conn.commit()
+    return st
+
+
+def _shut(conn) -> dict:
+    """{check: state} of those that keep the text here."""
+    st = _status(conn)
+    assert not st["open"]
+    assert gate.reasons(st)  # each has its words
+    return {ch["key"]: ch["state"] for ch in st["checks"] if not ch["ok"]}
+
+
+@pytest.fixture()
+def service(monkeypatch):
+    found = Service()
+    monkeypatch.setattr(names, "for_anonymiser", lambda c: found if c.get("anonymiser.name_model.enabled") else None)
+    return found
+
+
+@pytest.fixture()
+def none_here(conn, service, no_presidio, monkeypatch):
+    """LLM_READER=none, a gateway without a model of yours, and a name model."""
+    import tealeaves.llm
+    SWEPT.clear()
+    SENT.clear()
+    an._sweep_cache_clear()
+    _routes(monkeypatch, [])
+    monkeypatch.setenv("LLM_READER", "none")
+    monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED", "true")
+    monkeypatch.setattr(tealeaves.llm, "LLM", Model)
+    return service
+
+
+@pytest.fixture()
+def alone(conn, none_here):
+    """The same once you have said so, and the other checks catch enough."""
+    _say(conn)
+    _measured(conn)
+    return none_here
+
+
+def _to_the_outside_model(conn) -> None:
+    for key, value in (("analysis.routes.session_summary", "outside"), ("analysis.outside.enabled", True), ("analysis.outside.require_preview", "never")):
+        _say(conn, value, key)
+
+
+def _ask_outside(conn, c=None):
+    """One request of a job. c: the settings that it started with, which are those of now otherwise."""
+    from tealeaves.analysis import llm_jobs
+    _to_the_outside_model(conn)
+    job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', 'session_summary', gen_random_uuid(), 'running') RETURNING id").fetchone()[0]
+    ctx = llm_jobs.Ctx(conn, c or cfg.Config.load(conn), Model(), job_id=job)
+    ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user, **k: None})()
+    return ctx.run("session_summary", "Summarise this.", TEXT, [])
+
+
+# ---------------------------------------------------------------- when it counts
+
+@pytest.mark.parametrize("line,value,on", [
+    ("none", True, True), ("none", False, False), (None, True, False), ("ollama_chat/qwen2.5:14b", True, False), ("none", "true", False),
+    ("none", 1, False), ("none", None, False), ("none", ["yes"], False)])
+def test_it_takes_the_line_and_your_word_and_only_true_counts(conn, monkeypatch, line, value, on):
+    monkeypatch.setenv("LLM_READER", line) if line else monkeypatch.delenv("LLM_READER", raising=False)
+    _say(conn, value)
+    c = cfg.Config.load(conn)
+    assert cfg.without_own_model(c) is on
+    assert gate.every_check(c) == {"sweep": not on, "caps": True} and ("extra_check" in gate.all_of_them(c)) is not on
+
+
+def test_settings_that_were_not_loaded_in_the_usual_way_are_read_as_strictly(monkeypatch):
+    monkeypatch.setenv("LLM_READER", "none")
+    assert [cfg.without_own_model(cfg.Config({"anonymiser": {"without_own_model": v}})) for v in (True, "true", 1, "false")] == [True, False, False, False]
+
+
+def test_every_install_starts_without_it(conn, monkeypatch):
+    for line in ("", "none"):
+        monkeypatch.setenv("LLM_READER", line)
+        assert not cfg.without_own_model(cfg.Config.load(conn))
+
+
+def test_a_line_that_cannot_be_read_switches_nothing_on(conn, monkeypatch):
+    monkeypatch.setenv("LLM_READER", "none")
+    for line, on in (("true", True), ("yes please", False), ("'true'", False)):
+        monkeypatch.setenv("TEALEAVES__ANONYMISER__WITHOUT_OWN_MODEL", line)
+        assert cfg.without_own_model(cfg.Config.load(conn)) is on, line
+
+
+# ---------------------------------------------------------------- what has to pass
+
+def test_the_other_checks_open_the_gate_once_they_catch_enough(conn, alone):
+    st = _status(conn)
+    assert st["open"] and [ch["key"] for ch in st["checks"]] == ["recall", "presidio", "name_model", "no_own_model"]
+
+
+def test_without_your_word_it_stays_shut_and_says_what_you_can_do(conn, none_here):
+    _measured(conn)
+    assert {"recall", "extra_check", "reader"} <= set(_shut(conn))
+    assert gate.LEFT_OUT in gate.reasons(_status(conn))
+
+
+@pytest.mark.parametrize("over,state", [
+    ({"missed_with_model_caps": 21}, "low"), ({"mentions": 40, "missed_with_model_caps": 0}, "too_few"), ({"at": time.time() - 40 * 86400}, "old"),
+    ({"model": {**GLINER, "threshold": 0.3}}, "other_model"), ({"made_with": {"reader": None, "parts": {"presidio": "0"}}}, "other_versions"),
+    ({"made_with": None}, "unknown_models")])
+def test_the_bar_is_the_same(conn, alone, over, state):
+    _measured(conn, **over)
+    assert _shut(conn) == {"recall": state}
+
+
+def test_a_check_that_does_not_work_keeps_the_text_here(conn, alone, monkeypatch):
+    alone.up = False
+    assert _shut(conn) == {"name_model": "down"}
+    alone.up = True
+    monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED", "false")
+    assert _shut(conn) == {"name_model": "off"}
+    monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED", "true")
+    gate.note_presidio(conn, cfg.Config.load(conn), "ImportError")
+    assert _shut(conn) == {"presidio": "down"}
+
+
+def test_a_model_of_yours_that_answers_after_all_keeps_the_text_here(conn, alone, monkeypatch):
+    _routes(monkeypatch, AT_HOME)
+    gate._forget_place()
+    assert _shut(conn) == {"no_own_model": "here"}
+
+
+def test_a_figure_made_one_way_never_opens_the_other(conn, alone, monkeypatch):
+    with_it = {"sweep": True, "made_with": MADE_WITH}
+    _measured(conn, **with_it)
+    assert _shut(conn) == {"recall": "not_measured_without"}
+    asked = {**gate.passes(cfg.Config(cfg.DEFAULTS))}   # one made with --no-sweep before you said so
+    _measured(conn, passes=asked)
+    assert _shut(conn) == {"recall": "other_settings"}
+
+    _measured(conn)   # and the other way round: your own model is there again, with the setting still on
+    monkeypatch.delenv("LLM_READER")
+    _routes(monkeypatch, AT_HOME)
+    gate._forget_place()
+    monkeypatch.setattr(gate, "_extra_check", lambda conn, c, place: {"key": "extra_check", "ok": True, "state": "ok"})
+    assert _shut(conn) == {"recall": "not_measured"}
+    _measured(conn, sweep=True, passes={"presidio": True, "regions": [], "without_own_model": True})
+    assert _shut(conn) == {"recall": "other_settings"}
+
+
+# ---------------------------------------------------------------- what leaves
+
+def test_a_job_leaves_on_careful_with_the_other_checks(conn, archive, alone):  # noqa: F811
+    _ask_outside(conn)
+    (route, messages), = SENT
+    said = json.dumps(messages)
+    assert route == "outside" and not SWEPT
+    assert "toviq" not in said and "Zorbina" not in said and "had tea with" in said
+    assert conn.execute("SELECT level FROM outbound_log").fetchone()[0] == level.CAREFUL
+
+
+@pytest.mark.parametrize("change", ["your word", "the line", "the name model", "the figure"])
+def test_nothing_leaves_once_one_of_them_is_gone(conn, archive, alone, monkeypatch, change):  # noqa: F811
+    if change == "your word":
+        _say(conn, False)
+    elif change == "the line":
+        monkeypatch.delenv("LLM_READER")
+    elif change == "the name model":
+        alone.up = False
+    else:
+        _measured(conn, missed_with_model_caps=40)
+    with pytest.raises((outbound.GateShut, an.ExtraCheckNotRun)):
+        _ask_outside(conn)
+    assert not SENT and not conn.execute("SELECT 1 FROM outbound_log").fetchone()
+
+
+@pytest.mark.parametrize("extra_check", [True, False])
+def test_your_word_taken_back_holds_for_a_text_that_was_made_ready(conn, archive, alone, monkeypatch, extra_check):  # noqa: F811
+    """A job can go on for hours with the settings it started with."""
+    _to_the_outside_model(conn)
+    c = cfg.Config.load(conn)
+    clean = an.Anonymiser(conn, c, name_detector=alone).pseudonymise(TEXT, purpose="outside:session_summary", every_check=True)
+    assert clean.every_check and "extra_check" not in clean.left_on and level.fits(conn, clean, "outside") == level.CAREFUL
+    conn.commit()
+    _say(conn, extra_check, "anonymiser.llm_sweep")
+    _say(conn, False)
+    with pytest.raises(level.Changed):
+        level.fits(conn, clean, "outside")
+    conn.rollback()
+    with pytest.raises(outbound.GateShut):
+        _ask_outside(conn, c)
+    assert not SENT
+
+
+def test_one_that_got_the_extra_check_may_still_go(conn, alone):
+    clean = an.CleanPayload("hi", [], "outside:x", every_check=True, left_on=frozenset({"presidio", "name_model", "extra_check"}), _minted=True)
+    assert level.fits(conn, clean, "outside") == level.CAREFUL
+
+
+@pytest.mark.parametrize("figures_too", [False, True])
+def test_connected_apps_get_answers_this_way_too(conn, archive, alone, figures_too):  # noqa: F811
+    from tealeaves.mcp_server import server
+    conn.execute("DELETE FROM findings")
+    _finding(conn, "summary", {"summary": TEXT}, archive["ana"], archive["session"])
+    _say(conn, figures_too, "anonymiser.llm_sweep_mcp")
+    _prepared(conn)
+    out = json.dumps(server.summaries())
+    assert "had tea with" in out and "toviq" not in out and "Zorbina" not in out and not SWEPT
+    assert server._respond("get_metrics", {"count": 3}, text=False) == {"count": 3} and not SWEPT   # figures alone
+    _say(conn, False)
+    with pytest.raises(Exception, match="extra check needs a model of your own"):
+        server.summaries()
+
+
+def test_my_own_decision_asks_for_the_checks_that_are_there(conn, archive, alone):  # noqa: F811
+    _say(conn, "own_decision", level.WAYS["outside"])
+    _measured(conn, missed_with_model_caps=200)
+    c = cfg.Config.load(conn)
+    assert gate.left_on(c, "outside") == {"presidio", "name_model"} and level.status(conn, c, "outside")["open"]
+    _ask_outside(conn)
+    assert len(SENT) == 1 and not SWEPT
+
+
+def test_jobs_for_the_outside_model_no_longer_wait_for_one_of_yours(conn, none_here):
+    _to_the_outside_model(conn)
+    c = cfg.Config.load(conn)
+    assert not models.writes(conn, c) and "session_summary" in models.held(conn, c)
+    conn.commit()
+    _say(conn)
+    c = cfg.Config.load(conn)
+    assert models.writes(conn, c) and "session_summary" not in models.held(conn, c)
+
+
+# ---------------------------------------------------------------- the measurement
+
+def test_the_command_measures_what_leaves_and_opens_the_gate(conn, secrets, none_here, monkeypatch, capsys):  # noqa: F811
+    _archive_with_names(conn)
+    _say(conn)
+    _say(conn, 1, "anonymiser.gate.min_mentions")
+    model = _NameModel(["espie"])
+    model.kind, model.name = GLINER["kind"], GLINER["model"]
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    monkeypatch.setattr(names, "identity", lambda detector: dict(GLINER))
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--name-model", "gliner")
+    said = capsys.readouterr().out
+    assert "sweep" not in said and "extra check" not in said and "privacy gate" not in said and not SWEPT
+    kept = cfg.get_state(conn, "anonymiser_archive_recall")
+    assert kept["sweep"] is False and kept["passes"]["without_own_model"] and kept["made_with"]["reader"] is None
+    st = _status(conn)
+    assert next(ch for ch in st["checks"] if ch["key"] == "recall")["state"] in ("ok", "low")
+
+    _say(conn, False)
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--name-model", "gliner")
+    assert gate.UNKNOWN_READER_LEFT_OUT in capsys.readouterr().out
+
+
+def test_a_name_model_trained_in_groups_is_measured_the_same_way(conn, tmp_path, monkeypatch):
+    _group_archive(conn, tmp_path, monkeypatch)
+    _group_run(monkeypatch, misses={"jorvik"}, sweep=lambda text: SWEPT.append(text) or {"items": []})
+    SWEPT.clear()
+    monkeypatch.setenv("LLM_READER", "none")
+    c = _group_cfg()
+    c.data["anonymiser"]["without_own_model"] = True
+    _meta, printed = _run_groups(conn, c, tmp_path / "v1")
+    kept = cfg.get_state(conn, gate.GROUPS_KEY)
+    assert not SWEPT and kept["sweep"] is False and kept["passes"] == gate.passes(c) and kept["passes"]["without_own_model"]
+    assert kept["held_out_mentions"] and "extra check" not in "\n".join(printed) and gate.UNKNOWN_READER not in printed
+
+
+# ---------------------------------------------------------------- the pages
+
+def test_settings_offers_it_only_without_a_model_of_your_own(conn, none_here, monkeypatch):
+    client = _client()
+    page = client.get("/settings/sharing").text
+    assert f'name="{KEY}"' in page and 'name="anonymiser.llm_sweep"' not in page and 'name="anonymiser.llm_sweep_mcp"' not in page
+    res = client.post("/settings/sharing", data={KEY: "on", "anonymiser.presidio": "on", "anonymiser.dates": "on"}, follow_redirects=False)
+    assert "Saved" in res.headers["location"]
+    c = cfg.Config.load(conn)
+    assert cfg.without_own_model(c) and c.get("anonymiser.llm_sweep") is True   # one that the page leaves out isn't switched off
+    conn.commit()
+
+    monkeypatch.delenv("LLM_READER")
+    page = client.get("/settings/sharing").text
+    assert f'name="{KEY}"' not in page and 'name="anonymiser.llm_sweep"' in page
+    with pytest.raises(ValueError, match="cannot be changed"):
+        cfg.set_ui_setting(conn, KEY, True)
+
+
+def test_on_my_own_decision_it_asks_who_you_are(conn, none_here):
+    """There the extra check was asked for until now, so more can leave."""
+    _say(conn, "own_decision", level.WAYS["outside"])
+    res = _client().post("/settings/sharing", data={KEY: "on", "anonymiser.presidio": "on", "anonymiser.dates": "on"}, follow_redirects=False)
+    assert res.status_code == 200 and "the extra check" in _flat(res.text)
+    assert not cfg.without_own_model(cfg.Config.load(conn))
+
+
+def test_the_pages_say_what_is_checked(conn, none_here):
+    client = _client()
+    page = _flat(client.get("/requests/checks").text)
+    assert "Settings can go without it" in page and "No model of your own" not in page
+    _say(conn)
+    page = _flat(client.get("/requests/checks").text)
+    assert "Not measured yet without a model of your own" in page and "No model of your own" in page and "Extra check" not in page
+    conn.commit()
+    _measured(conn, missed_with_model_caps=16)
+    page = _flat(client.get("/requests/checks").text)
+    assert "They all pass" in page and "96.0% of 400 names" in page
+    page = _flat(client.get("/requests").text)
+    assert "caught 384 of 400 names. Your own model doesn't look for missed names here." in page and "extra check is" not in page
+    page = _flat(client.get("/settings/privacy-level/outside").text)
+    assert "384 of 400 names" in page and "That was with" not in page

@@ -20,6 +20,14 @@ measurement on your own chats (`anonymiser-eval --archive`).
   the gate stays shut. The same holds while the app can't tell where it runs (reader_on_network, #464): the gateway gives
   no list of models, an address can't be looked up, or nobody has been able to ask for RECORD_MAX_SECONDS.
 
+Without a model of your own (#8) the last two can't pass. Someone who says so twice, with LLM_READER=none in .env and in
+Settings (without_own_model), has in their place:
+
+- no_own_model: none answers on your network after all.
+
+The measurement is then one that was made without the extra check too. Each way of checking has its own: a figure made in one never
+opens the gate for the other, and a text made ready in one doesn't pass as made in the other (every_check, all_of_them, passes).
+
 The embedding model reads summaries, questions and topic names with the names in them, and stand-ins would not find
 what you ask about, so nothing is sent to one outside your network at all (#408): require_on_network. Your own model gets
 a prompt with names in it only after the same question, right before each request (LLM.chat, #480).
@@ -669,17 +677,34 @@ def archive_problem(conn, model: dict) -> str | None:
 # (anonymiser-eval --archive and names-train --groups), and so does everything that the gate lets out
 # (Anonymiser.pseudonymise with every_check), so neither can have a check that the other doesn't (#453).
 EVERY_CHECK = {"sweep": True, "caps": True}
+ALL_OF_THEM = frozenset({"name_model", "extra_check"})  # those of them that can be switched off
 
 
-ALL_OF_THEM = frozenset({"name_model", "extra_check"})  # with these on, a text on "My own decision" gets every check that is measured
+def without_own_model(c) -> bool:
+    """Whether what leaves goes without the extra check, which needs a model of your own (#8)."""
+    from .. import config as cfg
+
+    return cfg.without_own_model(c)
+
+
+def every_check(c) -> dict[str, bool]:
+    """EVERY_CHECK, or what stands for it without a model of your own (without_own_model): the same without the extra check."""
+    return {**EVERY_CHECK, "sweep": EVERY_CHECK["sweep"] and not without_own_model(c)}
+
+
+def all_of_them(c) -> frozenset[str]:
+    """ALL_OF_THEM here. With these on, a text on "My own decision" gets every check that is measured."""
+    return ALL_OF_THEM - {"extra_check"} if without_own_model(c) else ALL_OF_THEM
 
 
 def left_on(c, way: str) -> frozenset[str]:
     """Which of the checks that can be switched off are on: those that a text needs on the level "My own decision" (level.py). The
-    extra check has a switch of its own for connected apps, for their figures; either of the two has it read their text."""
+    extra check has a switch of its own for connected apps, for their figures; either of the two has it read their text. Neither counts
+    where there is no model of your own to make it (without_own_model)."""
     return frozenset(key for key, on in (("presidio", c.get("anonymiser.presidio", True)),
                                          ("name_model", c.get("anonymiser.name_model.enabled")),
-                                         ("extra_check", c.get("anonymiser.llm_sweep") or way == "apps" and c.get("anonymiser.llm_sweep_mcp"))) if on)
+                                         ("extra_check", not without_own_model(c) and (
+                                             c.get("anonymiser.llm_sweep") or way == "apps" and c.get("anonymiser.llm_sweep_mcp")))) if on)
 
 
 def passes(c) -> dict:
@@ -687,7 +712,10 @@ def passes(c) -> dict:
     them, and counts only while they are the same (#316, #337)."""
     from .anonymiser import locale_for
 
-    return {"presidio": bool(c.get("anonymiser.presidio", True)), "regions": list(locale_for(c).regions),
+    settings = {"presidio": bool(c.get("anonymiser.presidio", True)), "regions": list(locale_for(c).regions)}
+    if without_own_model(c):
+        return {**settings, "without_own_model": True}
+    return {**settings,
             # which model answers the extra check, at the address LLM uses; what the name stands for is in made_with
             "extra_check": [os.environ.get("LLM_BASE_URL") or _whose(c)[0], _whose(c)[1]]}
 
@@ -695,23 +723,28 @@ def passes(c) -> dict:
 UNKNOWN_READER = ("note: which model answers for your own model can't be told now, as the model gateway doesn't answer or "
                   "doesn't say, so this figure won't open the privacy gate")
 
+UNKNOWN_READER_LEFT_OUT = ("note: LLM_READER=none says that you have no model of your own to make the extra check, so this figure won't "
+                           "open the privacy gate. Say under Settings, Sharing, that the checks go without it, and run this again")
+
 
 def made_with(c, fresh: bool = False) -> dict:
     """What finds names beside the name model, whose own identity is kept apart: the model behind your own model's name, and
     the versions of Presidio, spaCy and its models. Kept with every measurement, which counts only while they are the
-    same (#457). fresh: ask the gateway again."""
+    same (#457). Without a model of your own no reader had a part in it. fresh: ask the gateway again."""
     from .anonymiser import detector_versions
 
     if fresh:
         _forget_place()
-    return {"reader": reader_model(c), "parts": detector_versions() if c.get("anonymiser.presidio", True) else {}}
+    return {"reader": None if without_own_model(c) else reader_model(c), "parts": detector_versions() if c.get("anonymiser.presidio", True) else {}}
 
 
-def _made_with_others(measured, now: dict, place: str) -> str | None:
+def _made_with_others(measured, now: dict, place: str, without: bool = False) -> str | None:
     """Why a measurement made with these doesn't count now, or None when it does. The model behind your own model's name
-    is compared only while it is on your network, as the gate says why it is shut otherwise."""
-    if not isinstance(measured, dict) or not measured.get("reader"):
+    is compared only while it is on your network, as the gate says why it is shut otherwise, and not without one."""
+    if not isinstance(measured, dict) or not (measured.get("reader") or without):
         return "unknown_models"
+    if without:
+        return None if measured.get("parts") == now["parts"] else "other_versions"
     then, reader = measured["reader"], now["reader"]
     if place == "lan" and then != reader:
         if not reader:
@@ -729,7 +762,8 @@ def _recall_check(conn, c, serving: dict | None = None, place: str = "lan") -> d
     what the names service says it runs now: a measurement of another model, threshold or training doesn't count.
     For weights trained on another archive, or on one they don't name, there is no figure at all, whatever was
     measured (archive_problem). Weights trained with names-train --groups learned everyone's names, so only the
-    figure from that training counts (#316). Any figure counts only while the other passes' settings are the same."""
+    figure from that training counts (#316). Any figure counts only while the other passes' settings are the same, and only for
+    the way it was made: with the extra check, or without a model of your own (#8)."""
     from .. import config as cfg
     from . import names, names_train
 
@@ -750,8 +784,9 @@ def _recall_check(conn, c, serving: dict | None = None, place: str = "lan") -> d
         r = cfg.get_state(conn, GROUPS_KEY) or {}
         model = r.get("model")
         check["groups"] = groups
-    if not r.get("sweep") or not isinstance(model, dict) or not (groups or "missed_with_model_caps" in r):
-        return {**check, "state": "not_measured"}
+    without = without_own_model(c)
+    if bool(r.get("sweep")) == without or not isinstance(model, dict) or not (groups or "missed_with_model_caps" in r):
+        return {**check, "state": "not_measured_without" if without else "not_measured"}
     at = datetime.fromtimestamp(float(r.get("at") or 0), timezone.utc)
     age = (datetime.now(timezone.utc) - at).days
     held_out = bool(groups) or model.get("kind") == "trained"
@@ -771,7 +806,7 @@ def _recall_check(conn, c, serving: dict | None = None, place: str = "lan") -> d
     if r.get("passes") != passes(c):
         return {**check, "state": "other_settings"}
     now = made_with(c)
-    if others := _made_with_others(r.get("made_with"), now, place):
+    if others := _made_with_others(r.get("made_with"), now, place, without):
         return {**check, "state": others}
     check["no_revision"] = bool(now["reader"]) and not now["reader"].get("revision")
     if held_out and r.get("held_out_mentions") is None:
@@ -882,6 +917,12 @@ def _extra_check(conn, c, place: str) -> dict:
     return {"key": "extra_check", "ok": True, "state": "ok"}
 
 
+def _no_own_model(place: str) -> dict:
+    """In place of the two checks that need a model of your own. One that answers at home could make the extra check, whatever
+    LLM_READER says: text waits until it does, or until the gateway doesn't list it any more."""
+    return {"key": "no_own_model", "ok": place != "lan", "state": "here" if place == "lan" else "ok"}
+
+
 def _forgotten_names(conn) -> list[dict]:
     """A check only while it fails: names of people you forgot can't be looked for without the key that they need (#598)."""
     from . import id_key
@@ -893,14 +934,16 @@ def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy checks page shows."""
     place = reader_place(c)
     model_check, serving = _name_model_check(conn, c)
-    checks = [_recall_check(conn, c, serving, place), _presidio_check(conn, c), model_check, _extra_check(conn, c, place),
-              {"key": "reader", "ok": place == "lan", "state": place}, *_forgotten_names(conn)]
+    own = [_no_own_model(place)] if without_own_model(c) else [
+        _extra_check(conn, c, place), {"key": "reader", "ok": place == "lan", "state": place}]
+    checks = [_recall_check(conn, c, serving, place), _presidio_check(conn, c), model_check, *own, *_forgotten_names(conn)]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
 
 
 REASONS = {
     ("recall", "not_measured"): "names caught on your own chats haven't been measured with the extra check and "
                                 "the name model",
+    ("recall", "not_measured_without"): "names caught on your own chats haven't been measured without a model of your own",
     ("recall", "other_model"): "names caught on your own chats were measured with another name model than the one "
                                "running now",
     ("recall", "other_archive"): "the name model was trained on another archive, so how many names it catches on your "
@@ -929,16 +972,22 @@ REASONS = {
     ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't list it or doesn't "
                            "show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
+    ("no_own_model", "here"): "the checks are set to go without a model of your own, and one answers on your network",
     ("forgotten_names", "other_key"): "the names of people you forgot can't be looked for with the pseudonym.key that is here",
 }
 
 
 NO_MODEL = "no language model is set up, so the extra check can't run"
+LEFT_OUT = "the extra check needs a model of your own, and Settings doesn't say yet to go without it"
 
 
 def reasons(st: dict, model: bool = True) -> list[str]:
     """Why the gate is shut, in words with no names or numbers from the chats. model: False on an install that has none
-    (models.has_reader), where it isn't at an outside address either (#587). It changes these words only, and never st."""
+    (models.has_reader), where it isn't at an outside address either (#587). One that says it has none in LLM_READER is told what
+    it can do (#8). It changes these words only, and never st."""
+    from .. import config as cfg
+
+    left_out = cfg.reader_left_out()
     return list(dict.fromkeys(
-        NO_MODEL if not model and ch["key"] in ("extra_check", "reader") and ch["state"] != "off" else REASONS[(ch["key"], ch["state"])]
+        (LEFT_OUT if left_out else NO_MODEL) if (left_out or not model) and ch["key"] in ("extra_check", "reader") and ch["state"] != "off" else REASONS[(ch["key"], ch["state"])]
         for ch in st["checks"] if not ch["ok"]))
