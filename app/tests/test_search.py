@@ -258,7 +258,7 @@ def test_the_same_fit_as_when_every_passage_is_compared(talks, conn, monkeypatch
     for n in range(40):
         typed = " ".join(rng.sample(kinds, rng.randint(1, 6)))
         terms = search._terms(conn, [], typed, conn.execute("SELECT count(*) FROM passages").fetchone()[0])
-        of = lambda hits: {(h.session_id, h.every) for h in hits if h.fits}  # noqa: E731
+        of = lambda found: {(h.session_id, h.every) for h in found[0] if h.fits}  # noqa: E731
         pruned = search._looked_at(terms)[-1]
         assert not pruned[1]
         assert of(search._compared(conn, terms, None, None, *pruned)) == of(search._compared(conn, terms, None, None, terms, False)), typed
@@ -339,8 +339,8 @@ def test_a_phrase_shows_what_it_found_when_the_time_is_over(talks, monkeypatch):
         if len(calls) == 2:
             raise search.TooLong
     passage = talks.conn.execute("SELECT id FROM passages WHERE words @@ 'boat'").fetchone()[0]
-    hits = [search._Hit(1, passage, False, True, True, 1.0, None, None)] + [search._Hit(1, 1, False, True, True, 1.0, None, None)] * 1000
-    found, whole = search._quoted(talks.conn, hits, ["red boat"], clock)
+    hits = [search._Hit(1, passage, False, True, True, 1.0, None, None, 2020)] + [search._Hit(1, 1, False, True, True, 1.0, None, None, 2019)] * 1000
+    found, whole, _ = search._quoted(talks.conn, hits, ["red boat"], clock)
     assert [h.passage_id for h in found] == [passage] and not whole
 
 

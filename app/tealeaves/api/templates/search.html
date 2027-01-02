@@ -1,15 +1,16 @@
 {% extends "base.html" %}{% from "_search.html" import box, recently, keep_again with context %}{% from "_found.html" import result, close_ones with context %}{% block title %}Search{% endblock %}
 {% set read_only = request.state.account and request.state.account.access == 'user' %}
 {% macro n(number, one, more) %}{{ '{:,}'.format(number) }} {{ one if number == 1 else more }}{% endmacro %}
+{% set in_year = ' in ' ~ year if year else '' %}
 {% macro listed(found) %}{% set fit = found.conversations|selectattr('fits')|list %}{% set close = found.conversations|rejectattr('fits')|list %}
 {% if fit %}
 {% if found.fitting is none %}<p class="key">The {{ fit|length }} that fit best. More words narrow it down.</p>
 {% elif found.fitting > fit|length %}<p class="key">The {{ fit|length }} that fit best, of {{ '{:,}'.format(found.fitting) }}. More words narrow it down.</p>{% endif %}
 <ol class="found">{% for c in fit %}{{ result(c) }}{% endfor %}</ol>
 {% endif %}
-{% if close %}<p class="{{ 'only-some' if fit else 'nothing' }}">{{ 'These have only some of the words:' if fit else 'Nothing has these words. The closest are:' }}</p>
+{% if close %}<p class="{{ 'only-some' if fit else 'nothing' }}">{{ 'These have only some of the words:' if fit else 'Nothing has these words' ~ in_year ~ '. The closest are:' }}</p>
 <ol class="found">{% for c in close %}{{ result(c) }}{% endfor %}</ol>
-{% elif not fit %}<p class="nothing">Nothing has these words.</p>{% endif %}
+{% elif not fit %}<p class="nothing">Nothing has these words{{ in_year }}.</p>{% endif %}
 {% endmacro %}
 {% block body %}
 <div id="search"{% if lists %} data-searched{% endif %}>
@@ -24,12 +25,16 @@
 {%- if covered.coming %} More are coming in.{% endif %}
 {%- if covered.chats_out or covered.people_out %} Left out: {% if covered.chats_out %}{{ n(covered.chats_out, 'chat', 'chats') }}{% endif %}{{ ' and ' if covered.chats_out and covered.people_out }}{% if covered.people_out %}{{ n(covered.people_out, 'person', 'people') }}{% endif %}.{% endif %}</p>{% endif %}
 {% if lists %}
+{% if year or years|length > 1 %}<div class="filter" id="years" role="group" aria-label="Year">
+<button form="search-form" name="year" value="" aria-pressed="{{ 'false' if year else 'true' }}">All years</button>
+{% for y, many in years.items() %}<button form="search-form" name="year" value="{{ y }}" aria-pressed="{{ 'true' if y == year else 'false' }}">{{ y }}{% if many is not none %}, {{ '{:,}'.format(many) }}<span class="visually-hidden"> {{ 'conversation' if many == 1 else 'conversations' }}</span>{% endif %}</button>
+{% endfor %}</div>{% endif %}
 {% if 'theirs' in lists %}
 <section aria-labelledby="with-them"><h2 id="with-them">With {{ their_name }}</h2>{{ listed(lists.theirs) }}</section>
 <section aria-labelledby="with-others"><h2 id="with-others">With other people</h2>{{ listed(lists.others) }}</section>
 {% else %}<section aria-labelledby="with-anyone"><h2 id="with-anyone">Conversations</h2>{{ listed(lists.others) }}</section>{% endif %}
 {% if close %}{{ close_ones(close, their_name) }}
-{% elif later %}<div data-ask="{{ later }}" data-person="{{ chosen or '' }}" hidden><p class="key" role="status"></p></div>
+{% elif later %}<div data-ask="{{ later }}" data-person="{{ chosen or '' }}" data-year="{{ year or '' }}" hidden><p class="key" role="status"></p></div>
 {% elif no_model %}<p class="key"><a href="{{ models_page }}">Add a search model</a> to find close meanings too.</p>{% endif %}
 {% endif %}
 {% else %}
