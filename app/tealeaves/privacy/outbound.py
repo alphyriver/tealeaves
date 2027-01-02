@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
@@ -45,6 +46,7 @@ class SourceGone(Exception):
     """What this payload was made from was deleted or excluded while it was being made: nothing is held or sent."""
 
 
+UNWANTED = "what asked for this was deleted meanwhile"
 REJECTED = "payload rejected by you"   # the error of a job that ended as you declined its request
 
 
@@ -242,6 +244,16 @@ def _may_leave(conn, clean: CleanPayload | AsWritten, opened: int) -> int:
         raise GateShut(f"waits for a moment: {e}") from e
 
 
+def release_questions(conn, c: cfg.Config) -> int:
+    """Questions whose request waited for your OK go back in the queue once your own model answers them, and the request goes:
+    nobody has to approve what won't be sent (#8). Returns how many."""
+    if cfg.reader_left_out() or cfg.route(c, "ask") == "outside":
+        return 0
+    held = [r[0] for r in conn.execute("DELETE FROM outbound_pending WHERE job_type = 'ask' AND status = 'pending' RETURNING job_id")]
+    return conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
+                           WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,)).rowcount if held else 0
+
+
 def release_gate_waits(conn, c: cfg.Config) -> int:
     """Requests that waited for the privacy checks go back in the queue once those no longer stop them. A job that no
     longer goes to the outside model goes back at once. Returns how many."""
@@ -289,11 +301,12 @@ def _minted(clean) -> bool:
 
 def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload | AsWritten,
                    messages: list[dict], schema: dict, person_ids: list[int], session_ids=(), optional: bool = False,
-                   holds: dict[str, int] | None = None) -> dict:
+                   holds: dict[str, int] | None = None, wanted: Callable[[], bool] | None = None) -> dict:
     """Send a pseudonymised payload to the outside model, or hold it: while the privacy gate is shut (GateShut), or
     for your approval. session_ids names the conversations it was made from: if one of them is gone by now, nothing
     is held or sent (SourceGone). One you declined raises Declined; optional says on the held row that its job goes on
-    without it, so that declining it doesn't end the job. holds says how much it holds, as counts alone: {"messages": 42}."""
+    without it, so that declining it doesn't end the job. holds says how much it holds, as counts alone: {"messages": 42}.
+    wanted: whether what asked for it is still there, as a question you can delete is (#8); it locks that until the transaction ends."""
     if not _minted(clean):
         raise NotAllowed("only a payload that the anonymiser made can be sent to the outside model")
     if not _made_for_leaving(clean, "outside"):
@@ -304,6 +317,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         raise NotAllowed("job involves an excluded person; it never goes to the outside model")
     if not lock_sources(conn, session_ids):
         raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
+    if wanted and not wanted():
+        raise SourceGone(UNWANTED)
 
     # This job had it answered already, and stopped at a later call (#477). A summary is stored as it comes instead.
     key = None if job_type == "session_summary" else _answer_key(conn, c, clean, schema)
@@ -365,11 +380,13 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
 
     def still() -> None:
         _may_leave(conn, clean, on)
+        if wanted and not wanted():
+            raise SourceGone(UNWANTED)
         conn.commit()  # nothing stays open while the model reads
     still()  # the log and the locks can have been waited for
     try:
         answer = llm.complete_json(job_type, messages, schema, route="outside", gate=Gate(still))
-    except (LLMError, GateShut):
+    except (LLMError, GateShut, SourceGone):
         conn.commit()  # what the answers cost counts towards the month's budget, also when the job fails on them
         raise
     if key:

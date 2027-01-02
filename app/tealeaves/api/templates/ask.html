@@ -12,7 +12,7 @@ summaries, and names the conversations it used. {% if place == 'lan' or is_demo(
 
 {% if stops == 'model' %}{{ no_model(search=search_only) }}
 {% elif stops == 'route' %}{% call notice("No model answers questions yet.", "You have no large model of your own, and questions aren't set to the outside one.", 'calm', 'no-answers') %}<a class="button-link" href="/settings/sharing#routes">See where each job runs</a>{% endcall %}
-{% elif stops == 'checks' %}{% call notice("The privacy checks stop questions here.", "On this privacy level they need a large model of your own, and you have none.", 'calm', 'no-answers') %}<a class="button-link" href="/settings/sharing#level">See the privacy level</a>{% endcall %}
+{% elif stops == 'checks' %}{% call notice("The privacy checks stop questions here.", "The extra check of what leaves needs a large model of your own, and you have none.", 'calm', 'no-answers') %}<a class="button-link" href="/settings/sharing">See the privacy settings</a>{% endcall %}
 {% elif stops == 'search' %}{% call notice("Questions need the search model.", "It finds what a question is about, and runs at home without a graphics card. Put this line in .env, then run docker compose up -d:", 'calm', 'no-answers') %}<pre>{{ search_line }}</pre><a class="button-link" href="/settings/models">Other ways</a>{% endcall %}
 {% elif refused %}{{ embedding_refused("Questions can't be answered now.", refused) }}{% endif %}
 <h2 id="ask">Ask a question</h2>

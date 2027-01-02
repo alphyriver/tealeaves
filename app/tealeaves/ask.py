@@ -194,7 +194,7 @@ def slow_gateway(conn, job_id: int | None) -> bool:
 
 
 def still_asked(conn, qid: int) -> bool:
-    """Whether a question is still there. It stays until the transaction ends, so a Delete waits for what its job stores."""
+    """Whether a question is still there. It stays until the transaction ends, so a Delete waits for what its job stores or sends."""
     return conn.execute("SELECT 1 FROM questions WHERE id = %s FOR KEY SHARE", (qid,)).fetchone() is not None
 
 
@@ -227,9 +227,10 @@ def forget_person(conn, pid: int, session_ids: list[int]) -> int:
 
 
 def _delete(conn, where: str, params: tuple) -> int:
-    rows = conn.execute(f"DELETE FROM questions {where} RETURNING finding_id, job_id", params).fetchall()
-    findings = [f for f, _j in rows if f is not None]
-    asked = [j for _f, j in rows if j is not None]
+    rows = conn.execute(f"DELETE FROM questions {where} RETURNING id, finding_id", params).fetchall()
+    findings = [f for _q, f in rows if f is not None]
+    keys = [jobs.dedupe_key("ask", {"question_id": q}) for q, _f in rows]  # every job it had: it is asked again when a summary changes
+    asked = [r[0] for r in conn.execute("SELECT id FROM jobs WHERE dedupe_key = ANY(%s)", (keys,))] if keys else []
     if findings:
         conn.execute("DELETE FROM findings WHERE id = ANY(%s) AND kind = 'answer'", (findings,))
     if asked:  # with what was held or kept of its request (#8), also of one that runs now or ran

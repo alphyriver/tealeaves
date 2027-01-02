@@ -58,7 +58,9 @@ def _problems(conn, tz) -> list[dict]:
                         "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
     if wrong := reminder.in_words(conn)["wrong"]:  # it says nothing by itself when it doesn't come (#593)
         out.append({"kind": "reminder", "why": wrong})
-    if not models.writes(conn, c):  # nothing is wrong with a model that was never there (#586)
+    if not models.writes(conn, c) and not models.no_answers(conn, c):  # questions alone are set to the outside model (#8)
+        out.append({"kind": "no_summaries"})
+    elif not models.writes(conn, c):  # nothing is wrong with a model that was never there (#586)
         out.append({"kind": "no_model", "search": models.has_search(conn, c), "flag": not models.has_search(conn, c)})
         if not models.has_search(conn, c):
             return out

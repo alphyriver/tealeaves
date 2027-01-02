@@ -20,7 +20,9 @@
 {% if q.state == 'approval' %}
 <section class="wide" data-key="approval">
 <h2>Waiting for your OK</h2>
-{% if held %}<p class="prose">Nothing has left yet. This is what {{ held.to }} would get.</p>
+{% if stops %}<p class="prose">It can't be answered with the settings of now. <a href="/ask">Ask</a> says why.</p>
+{% elif not outside %}<p class="prose">Nothing has to leave: your own model answers it in a moment.</p>
+{% elif held %}<p class="prose">This hasn't been sent yet. It is what {{ held.to }} would get.</p>
 <p class="key">{% if held.what %}It holds {{ held.what }}, about{% else %}About{% endif %} {{ "{:,}".format(held.tokens) }} tokens. {% if held.as_written %}It goes with the real names and messages.{% else %}Names, numbers and places replaced: {{ "{:,}".format(held.replacements) }}.{% endif %}</p>
 {% for heading, text in held.texts|reverse %}{% if loop.first %}<pre class="payload" tabindex="0" role="region" aria-label="{{ heading }}">{{ text|highlight }}</pre>
 {% else %}<details class="folded" data-key="held-more"><summary>{{ heading }}</summary><pre class="payload" tabindex="0" role="region" aria-label="{{ heading }}">{{ text|highlight }}</pre></details>{% endif %}{% endfor %}
@@ -29,7 +31,7 @@
 <div class="acts"><button name="action" value="reject">Decline</button> <button class="primary" name="action" value="approve" aria-describedby="approve-means">Approve</button></div></form>
 {% else %}<p class="prose"><a href="/requests#waiting">Requests</a> shows what waits.</p>{% endif %}
 </section>
-<p class="key live-note" data-key="live-note" data-live-every="60" hidden></p>
+<p class="key live-note" data-key="live-note" data-live-every="{{ 60 if outside else 5 }}" hidden></p>
 {% elif q.state in ('waiting', 'answering') %}
 <section data-key="pending">
 <h2>Answer{{ example() }}</h2>
@@ -40,7 +42,7 @@
 {% elif q.state == 'failed' %}
 <section data-key="failed">
 <h2>Answer</h2>
-{% if q.declined %}<p class="prose">You declined the request, so nothing was sent.</p>
+{% if q.declined %}<p class="prose">You declined the request, so it wasn't sent.</p>
 {% else %}<p class="bad">The question couldn't be answered{% if q.attempts %} after {{ q.attempts }} tr{{ 'y' if q.attempts == 1 else 'ies' }}{% endif %}.{% if q.error %} <span class="muted">{{ q.error }}</span>{% endif %}</p>{% endif %}
 {{ ask_again(q) }}
 </section>

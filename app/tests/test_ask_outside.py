@@ -79,7 +79,7 @@ def test_the_first_question_shows_what_would_leave_and_goes_after_your_ok(conn, 
     page = _flat(client.get(f"/ask/{qid}").text)
     held, people, sessions = conn.execute("SELECT payload->'body'->>'user', person_ids, session_ids FROM outbound_pending").fetchone()
     assert (people, sessions) == ([chat[1]], sorted(chat[2]))  # so that what goes takes it along
-    assert "Nothing has left yet." in page and "4 summaries" in page and "for 30 days" in page
+    assert "This hasn't been sent yet." in page and "4 summaries" in page and "for 30 days" in page
     assert "Ana" in page and not re.search("Ana|Zorbina", held) and re.search(r"Person_\d{3}", held)  # the question itself is yours
     assert "Waiting for your OK" in _flat(client.get("/ask").text) and "Waiting for your OK" in _flat(client.get("/ask/all").text)
     conn.commit()
@@ -111,7 +111,7 @@ def test_declined_sends_nothing_and_asked_about_every_one_approves_one(conn, out
     _work(conn)
     assert ask.get(conn, first)["declined"] and not outside.calls
     page = _flat(_client().get(f"/ask/{first}").text)
-    assert "You declined the request, so nothing was sent." in page and "Ask again" in page
+    assert "You declined the request, so it wasn't sent." in page and "Ask again" in page
     conn.commit()
     _approve(conn, second)
     assert outbound.approved_types(conn) == ([] if always else ["ask"])
@@ -189,18 +189,57 @@ def test_what_goes_while_a_question_waits_takes_its_request_along(conn, outside,
         assert q is None and conn.execute("SELECT count(*) FROM jobs WHERE type = 'ask' AND status <> 'done'").fetchone()[0] == 0
 
 
-def test_a_question_deleted_while_its_request_is_made_leaves_none(conn, outside, monkeypatch):
+@pytest.mark.parametrize("mode", ["per_job_type", "never"])
+def test_a_question_deleted_while_its_request_is_made_is_neither_kept_nor_sent(conn, outside, monkeypatch, mode):
+    _set(conn, analysis__outside__require_preview=mode, analysis__outside__monthly_token_budget=10)
     qid = _asked(conn)
-    real = outbound.send_to_outside
+    real = outbound.check_gate  # the last of the checks before the request is held or goes
 
-    def deleted_first(*a, **kw):
+    def deleted_first(*a):
         ask.delete(conn, qid)
         conn.commit()
-        return real(*a, **kw)
-    monkeypatch.setattr(outbound, "send_to_outside", deleted_first)
+        return real(*a)
+    monkeypatch.setattr(outbound, "check_gate", deleted_first)
     _work(conn)
-    assert conn.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 0 and not outside.calls
-    assert conn.execute("SELECT status FROM jobs WHERE type = 'ask'").fetchall() == [("done",)]
+    assert not outside.calls and not conn.execute("SELECT 1 FROM outbound_pending UNION ALL SELECT 1 FROM outbound_log").fetchone()
+    assert set(conn.execute("SELECT status FROM jobs WHERE type = 'ask'").fetchall()) == {("done",)}
+
+
+def test_a_question_deleted_between_two_tries_is_not_sent_again(conn, outside):
+    _set(conn, analysis__outside__require_preview="never")
+    qid = _asked(conn)
+    tries = []
+
+    def complete(job_type, messages, schema, route="local", gate=None, with_names=True):
+        gate.still()
+        tries.append(route)
+        ask.delete(conn, qid)
+        gate.still()
+        tries.append("again")
+    outside.complete_json = complete
+    _work(conn)
+    assert tries == ["outside"]
+
+
+def test_deleting_takes_the_requests_of_every_time_it_was_asked(conn, outside, chat):  # noqa: F811
+    """A summary that changed while the model wrote has the question asked again, by another job."""
+    qid = _asked(conn)
+    _work(conn)
+    conn.commit()
+    _approve(conn, qid)
+
+    def meanwhile(user):
+        conn.execute("UPDATE findings SET superseded_by = id WHERE kind = 'summary' AND session_id = %s", (chat[2][0],))
+        conn.commit()
+        return {"answer": "A lunch.", "refs": ["S1"]}
+    outside.answers["ask"] = meanwhile
+    _work(conn)
+    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'ask'").fetchone()[0] == 2
+    assert conn.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 1
+    first = conn.execute("SELECT min(id) FROM jobs WHERE type = 'ask'").fetchone()[0]
+    conn.execute("INSERT INTO outside_answers (job_id, key, answer) VALUES (%s, 'k', '{}')", (first,))
+    ask.delete(conn, qid)
+    assert not conn.execute("SELECT 1 FROM outbound_pending UNION ALL SELECT 1 FROM outside_answers").fetchone()
 
 
 @pytest.mark.parametrize("how", ["chat", "summary"])
@@ -280,11 +319,39 @@ def test_with_a_model_of_your_own_no_question_leaves_whatever_a_file_says(conn, 
 def test_a_request_that_waited_is_answered_at_home_once_there_is_a_model(conn, outside, monkeypatch):
     qid = _asked(conn)
     _work(conn)
+    assert outbound.release_questions(conn, cfg.Config.load(conn)) == 0 and ask.get(conn, qid)["state"] == "approval"
     conn.commit()
     monkeypatch.delenv("LLM_READER")
-    _approve(conn, qid)
-    worker._run("gpu", conn, cfg.Config.load(conn), *jobs.claim(conn, "gpu"))
+    page = _flat(_client().get(f"/ask/{qid}").text)
+    assert "your own model answers it in a moment" in page and "Approve" not in page
+    c = cfg.Config.load(conn)
+    assert outbound.release_questions(conn, c) == 1 and not conn.execute("SELECT 1 FROM outbound_pending").fetchone()
+    worker._run("gpu", conn, c, *jobs.claim(conn, "gpu"))
     assert ask.get(conn, qid)["state"] == "answered" and [x["route"] for x in outside.calls] == ["local"]
+
+
+@pytest.mark.parametrize("change", [{"analysis__outside__privacy_level": "careful"}, {"analysis__outside__enabled": False},
+                                    {"analysis__routes__ask": "local"}])
+def test_a_request_that_the_settings_of_now_stop_is_not_offered(conn, outside, change):
+    qid = _asked(conn)
+    _work(conn)
+    _set(conn, **change)
+    page = _flat(_client().get(f"/ask/{qid}").text)
+    assert "can't be answered with the settings of now" in page and "Approve" not in page
+
+
+def test_status_says_when_only_questions_are_set_to_the_outside_model(conn, outside):
+    page = _flat(_client().get("/status").text)
+    assert "No job writes summaries here." in page and "need a large model" not in page
+    conn.commit()
+    _set(conn, analysis__routes__session_summary="outside")
+    assert "No job writes summaries here." not in _flat(_client().get("/status").text)
+
+
+def test_the_extra_check_alone_stops_questions_too_and_ask_says_so(conn, outside):
+    _set(conn, anonymiser__llm_sweep=True)
+    page, works = _ask_page()
+    assert "The extra check of what leaves needs a large model of your own" in page and not works
 
 
 def test_where_questions_are_answered_is_offered_only_without_a_model_of_your_own(conn, outside, monkeypatch):

@@ -57,7 +57,8 @@ can the [outside model](../guides/outside-models-and-mcp.md#send-a-job-to-an-out
     go for 30 days. You can stop that on the Requests page.
 - **What stays home:** the search for those summaries. So you still need the search model, which runs without a graphics card.
     Your messages don't go anywhere to be searched.
-- **On the level Careful** no question can be asked this way, because its checks need a large model of your own.
+- **On the level Careful** no question can be asked this way, and on My own decision only with the extra check switched off. That
+    check needs a large model of your own.
 
 How good such answers are hasn't been measured. Once you set up a model of your own, it answers again.
 

@@ -275,7 +275,7 @@ class Ctx:
     def _run(self, job_type: str, system: str, user: str, person_ids: list[int],
              schema: str | None = None, answer_schema: dict | None = None,
              session_ids=(), optional: bool = False, holds: dict[str, int] | None = None,
-             transcripts: bool = False, saved: str = "", small: bool = False) -> tuple[dict, str, str]:
+             transcripts: bool = False, saved: str = "", small: bool = False, wanted=None) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
         which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
@@ -283,7 +283,7 @@ class Ctx:
         one deletes a request held from it (#275). optional: the job goes on without this call when you decline it.
         holds: how much the prompt holds, for the Requests page (#451). transcripts: user is made of transcript()s, whose
         line headers stay. saved: what stands after the instructions and isn't the app's own text, as the follow-ups you saved.
-        small: user is what the app wrote in small letters itself, as the names of topics are."""
+        small: user is what the app wrote in small letters itself, as the names of topics are. wanted: as in send_to_outside."""
         instructions, system = system, system + ("\n\n" + saved if saved else "")
         route = self.route(job_type)
         headed = frozenset({"user"} if transcripts else ())
@@ -319,7 +319,7 @@ class Ctx:
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
-                                          person_ids, session_ids, optional=optional, holds=holds)
+                                          person_ids, session_ids, optional=optional, holds=holds, wanted=wanted)
             self.odd = 0
             if isinstance(clean, AsWritten):  # it had no stand-ins, so "Self care" and a Person_001 in it are somebody's words
                 if db.unnamed(self.me_name):  # but for yours, while you have no name
@@ -1822,14 +1822,8 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
     payload: dict = {"answer": None, "cited": []}
     if kept:
         about = sorted({p for p in (pid, *(r[5] for r in kept)) if p})
-        try:
-            res, route, model = ctx.run("ask", system, head + _ask_lines(ctx, kept), about, session_ids=[r[0] for r in kept],
-                                        holds={"summaries": len(kept)})
-        except outbound.HeldForApproval:
-            if ask_store.still_asked(ctx.conn, scope["question_id"]):
-                raise
-            ctx.conn.rollback()  # a request about a question that you deleted meanwhile isn't kept
-            return {"skipped": "the question was deleted while it was being answered"}
+        res, route, model = ctx.run("ask", system, head + _ask_lines(ctx, kept), about, session_ids=[r[0] for r in kept],
+                                    holds={"summaries": len(kept)}, wanted=lambda: ask_store.still_asked(ctx.conn, scope["question_id"]))
         ref_map = {f"S{i}": r[0] for i, r in enumerate(kept, 1)}
         cited = list(dict.fromkeys(ref_map[r] for r in res.get("refs", []) if r in ref_map))
         said = "\n".join([question, *(f"{who} {p.get('summary', '')} {p.get('topics', '')}" for _s, _at, who, p, *_ in kept)])
