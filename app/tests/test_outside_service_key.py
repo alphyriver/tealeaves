@@ -207,7 +207,7 @@ def test_an_error_is_asked_once_and_told_in_our_words(here, service, answer, err
 def test_a_service_that_is_too_slow(here, service):
     join(here)
     approved(here)
-    c, service.answers = cfg.Config.load(here), [lambda s: time.sleep(1)]
+    c, service.answers = cfg.Config.load(here), [lambda s: threading.Event().wait(1)]  # the gateway of the tests takes time.sleep away
     llm = LLM(c, here)
     llm.timeout = 0.3
     with pytest.raises(ModelTooSlow, match="in time"):

@@ -38,7 +38,7 @@ HOME = "That is on your own network. Set up a model of your own with LLM_READER 
 
 # IPv6 that is public is in the first; the others are parts of it that aren't, or that have an IPv4 address inside
 GLOBAL6 = ipaddress.ip_network("2000::/3")
-NOT_GLOBAL6 = [ipaddress.ip_network(n) for n in ("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")]  # with Teredo, and 6to4
+NOT_GLOBAL6 = [ipaddress.ip_network(n) for n in ("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")]  # with Teredo, and 6to4. Newer versions of Python say so too
 # What Python doesn't count as private: the old 6to4 relays, and the address at which Azure's machines ask about themselves
 NOT_GLOBAL4 = [ipaddress.ip_network(n) for n in ("192.0.0.0/24", "192.88.99.0/24", "240.0.0.0/4", "168.63.129.16/32")]
 ISATAP = (0x00005efe, 0x02005efe)  # in the middle of an IPv6 address that has an IPv4 one at its end

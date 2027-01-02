@@ -301,6 +301,8 @@ def test_nothing_that_the_service_wrote_is_in_an_error_or_a_log(service, caplog)
 
 def test_the_text_is_never_sent_without_encryption_when_time_is_up():
     """An SSLSocket's own shutdown drops the encryption first, and a send that is under way would go on in the clear."""
+    dropped = []
+
     class Tls(ssl.SSLSocket):
         def __new__(cls):
             return socket.socket.__new__(cls)
@@ -309,11 +311,12 @@ def test_the_text_is_never_sent_without_encryption_when_time_is_up():
             socket.socket.__init__(self)
 
         def shutdown(self, how):
-            raise AssertionError("this one drops the encryption")
+            dropped.append(how)
     s = Tls()
     with pytest.raises(TimeoutError), outside_service._ends_after(s, 0.01):
         time.sleep(0.1)
     socket.socket.close(s)
+    assert dropped == []
 
 
 def test_within():
