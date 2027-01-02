@@ -55,7 +55,7 @@ class Provider(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(said)))
-        self.send_header("x-echo", key)
+        self.send_header("x-echo", KEY)
         self.end_headers()
         self.wfile.write(said)
 

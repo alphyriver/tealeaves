@@ -2,7 +2,7 @@
 {% block crumb %}<p class="crumb"><a href="/settings/models#outside">Models</a></p>{% endblock %}
 {% block body %}
 {% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
-{% if now.kept %}{{ kept_line(now) }}{{ remove() }}{% endif %}
+{% if now.kept %}{{ kept_line(now) }}<div class="inline-form">{{ remove() }}</div>{% endif %}
 {% if not offered %}
 <p class="prose">{% if now.env %}The server's environment sets the outside model, so that one is used. To use a key from here, take <code>LLM_OUTSIDE</code> and its key out there first.
 {%- elif not now.heard %}The worker hasn't heard from the model gateway yet. Try again in a minute.

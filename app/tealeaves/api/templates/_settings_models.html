@@ -19,7 +19,7 @@
 </div>{% endif %}
 {% if r.id == 'outside' and outside_key %}<div data-key="outside-key-row">
 {% if outside_key.kept %}{{ kept_line(outside_key) }}{{ missing_list(outside_key.missing) }}
-<p class="controls"><a class="button-link" href="/settings/models/outside-key">Replace the key</a> {{ remove() }}</p>
+<div class="inline-form">{% if not outside_key.env %}<a class="button-link" href="/settings/models/outside-key">Replace the key</a>{% endif %}{{ remove() }}</div>
 {% elif outside_key.env %}<p>The server's environment sets it{{ ', for ' ~ outside_key.target.name if outside_key.target.name }}.</p>
 {% else %}<p class="controls"><a class="button-link" href="/settings/models/outside-key">Add a key</a></p>{% endif %}
 </div>{% endif %}

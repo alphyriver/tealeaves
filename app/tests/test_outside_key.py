@@ -268,7 +268,7 @@ def test_the_servers_own_outside_model_wins(here, monkeypatch, how):
     assert [b["model"] for b in gw.asked] == ["outside-reader"] and not [b for b in gw.asked if {"api_key", "num_retries"} & {*b}]
     a = admin(app_of())
     page = text(a, "/settings/models")
-    assert "the server's environment sets the outside model" in page and "Replace the key" in page and "Remove the key" in page
+    assert "the server's environment sets the outside model" in page and "Replace the key" not in page and "Remove the key" in page
     assert 'name="key"' not in a.get(PAGE).text
     assert "environment+sets" in a.post(PAGE, data=form(key=KEY2)).headers["location"]
     with pytest.raises(outside_key.Invalid):
