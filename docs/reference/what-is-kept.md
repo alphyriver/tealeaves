@@ -14,7 +14,7 @@ profile pictures. [Forgetting and deleting](forgetting.md) says how any of it go
 | Secrets as files with tight permissions, mounted read-only, each service getting only the files it reads | Built (`tools/make_secrets.sh`, #208) |
 | Web app only reachable through your [reverse proxy](../guides/reverse-proxy.md) (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
 | Telegram login session encrypted | Built (only if you turn on the API pull) |
-| An outside model's key from Settings encrypted with a key of its own | Built (only if you add one) |
+| An outside model's key from Settings, and another service's address, encrypted with a key of its own | Built (only if you add one) |
 | Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `BACKUP_AGE_RECIPIENT` holds the public key |
 
 Back up `pseudonym.key`, `session.key` and `sealing.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym

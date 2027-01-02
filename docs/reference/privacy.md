@@ -50,6 +50,7 @@ you download from can send the large files from storage addresses of their own, 
 | Telegram | You connect your account to pull chats | Your login, and which chats to fetch. Nothing that tealeaves made |
 | Your model server | You set `LLM_API_BASE` | What your own model reads: real names at an address known to be on your network, stand-ins at any other |
 | The outside model's provider: Anthropic or OpenAI with a key from Settings, or the one that `.env` sets | You switch it on for a job, or press its test | Requests with stand-ins, or as written if you choose that. The test sends invented text. The key goes along |
+| Another service, at the address that an admin typed in Settings | The same. Saving it looks its name up | The same, straight from the worker and not through the model gateway. Your name server sees the name |
 | Your notification service, or your mail server | You switch the [reminder](../guides/reminder.md) on, or send a test | How many things there are to follow up on, or are due today, and a link to your tealeaves. No name and no text. The service also sees your server's internet address and when it was sent |
 | The sign-in provider | You set up single sign-on | What signing in needs |
 | Your S3 server | You keep profile pictures there | The pictures, encrypted |

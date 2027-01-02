@@ -1016,10 +1016,10 @@ def _models(state: str | None) -> None:
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
     another embedding model waits for a restart, and the app waits longer than the gateway, "downloading", where the
     bundled Ollama has neither model yet, "missing", where the reader's own Ollama doesn't have it (#428), or "one-down",
-    where the search model has a server of its own that isn't answering (#533), or "key" and "key-env", with a key for an
-    outside model that was added in Settings (#8): used, and not used as .env has one. None: no record, as the seed left it."""
+    where the search model has a server of its own that isn't answering (#533), or "key", "key-service" and "key-env", with a key
+    for an outside model that was added in Settings (#8): for a provider, for another service, and not used as .env has one. None: no record, as the seed left it."""
     from tealeaves import config as cfg
-    from tealeaves import db, health, models, outside_key
+    from tealeaves import db, health, models, outside_key, outside_service
     for name in ("LLM_READER", "LLM_EMBED", "LLM_OUTSIDE"):
         os.environ.pop(name, None)
     with db.tx() as conn:
@@ -1066,6 +1066,13 @@ def _models(state: str | None) -> None:
             health.mark_down(conn, "refused", False, "local-embed")
         if state in ("key", "key-env"):
             outside_key.save(conn, cfg.Config.load(conn), "anthropic", "claude-sonnet-5-6", "sk-ant-invented-for-the-picture-1a2B")
+            conn.execute("UPDATE outside_key SET added_at = '2026-01-15 10:00+00'")
+        if state == "key-service":
+            looks_up, outside_service.checked = outside_service.checked, lambda to: []  # pictures ask nobody for an invented name
+            try:
+                outside_key.save(conn, cfg.Config.load(conn), "service", "some-maker/a-model-1", "invented-for-the-picture-1a2B", "https://api.example.com/v1")
+            finally:
+                outside_service.checked = looks_up
             conn.execute("UPDATE outside_key SET added_at = '2026-01-15 10:00+00'")
         if state == "key-env":
             routes[3]["key_given"] = "yes"
@@ -1413,6 +1420,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-outside-key", "/settings/models/outside-key", {"models": "ready"}),
         ("settings-outside-key-dark", "/settings/models/outside-key", {"models": "ready", "dark": True}),
         ("settings-outside-key-replace", "/settings/models/outside-key", {"models": "key"}),
+        ("settings-models-key-service", "/settings/models", {"models": "key-service"}),
+        ("settings-outside-key-service", "/settings/models/outside-key", {"models": "key-service"}),
+        ("settings-outside-key-service-dark", "/settings/models/outside-key", {"models": "key-service", "dark": True}),
         ("settings-outside-key-env", "/settings/models/outside-key", {"models": "key-env"}),
         ("settings-models-new", "/settings/models", {"reader": "unknown"}),
         ("settings-models-unknown", "/settings/models", {"models": "ready", "reader": "unknown"}),

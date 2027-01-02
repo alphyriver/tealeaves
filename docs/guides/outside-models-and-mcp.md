@@ -17,7 +17,8 @@ On the level Careful, free text such as a conversation or a summary goes out onl
 
 ## Send a job to an outside model
 
-There are two ways to set one up: a key that an admin adds in Settings, for Anthropic or OpenAI, or lines in `.env`, for any provider.
+There are two ways to set one up: a key that an admin adds in Settings, for Anthropic, OpenAI or another service
+that speaks the OpenAI API, or lines in `.env`, for any provider.
 The lines in `.env` win, and Settings says so. Either way nothing is sent until you allow it under Sharing.
 
 ### Add a key in Settings
@@ -26,6 +27,18 @@ The lines in `.env` win, and Settings says so. Either way nothing is sent until 
     you are with your password, or by signing in again with single sign-on.
 2. The page then lists what is still missing before anything can be sent, with a link to each.
 3. **Test the outside model** sends one invented sentence. It counts in the budget and is listed under Sent, like any other request.
+
+**Another service** needs its address, such as `https://api.example.com/v1`, and the model's name as the service writes it:
+
+- tealeaves asks it directly, at the address plus `/chat/completions`. The model gateway has no part in it.
+- It has to be on the internet, under a name, with `https` and a valid certificate. Port 443 and those from 1024 on work. tealeaves
+    looks the name up for each request and sends nothing when it leads to a home network, or to another address (a redirect).
+- No proxy is used, also when the server's environment names one.
+- For a model on your own network, set up [your own model](../install/local-models.md) instead.
+- Another address counts as another provider, and needs its key again.
+- Going back to a version that doesn't know this yet sends nothing with that key. Remove it in Settings, Models, there.
+
+For all of them:
 
 - **Another provider starts every OK anew.** What was waiting is made again and asks again. Another key or model of the same provider
     keeps your OK.

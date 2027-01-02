@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import app_index, db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, passage_vectors, rebuild
-from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
+from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid, ServiceFailed
 from ..privacy import gate, level, outbound
 from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, ForgottenUnknown, PresidioFailed,
                                   PresidioUnavailable, composed, no_headers)
@@ -557,7 +557,8 @@ def _kind(e: LLMError) -> str:
         return "too long for the model"
     if isinstance(e.__cause__, (PresidioFailed, PresidioUnavailable, NameModelUnavailable)):
         return "it couldn't be checked for names, so it wasn't sent"
-    return f"the model gateway answered {e.status}" if e.status else "the model gave no usable answer"
+    who = "the outside service" if isinstance(e, ServiceFailed) else "the model gateway"
+    return f"{who} answered {e.status}" if e.status else "the model gave no usable answer"
 
 
 def _last_try(ctx: Ctx) -> bool:

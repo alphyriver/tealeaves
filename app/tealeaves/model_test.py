@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 import httpx
 
 from . import config as cfg, health, jobs, logs, model_download, models, outside_key, rebuild, runs
-from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelMissing, ModelServerDown, ModelTooSlow, OddAnswer, PromptTooLong
+from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelMissing, ModelServerDown, ModelTooSlow, OddAnswer, PromptTooLong, ServiceFailed
 from .privacy import gate, names, outbound
 
 KEY = "model_tests"        # in app state: {role: the last result}
@@ -165,6 +165,8 @@ def _added_key(t: Test, conn, c, job_id: int) -> None:
             t.add("model", False, f"{to.name} refused the request for {to.model} ({e.status}). Check the name of the model.")
         if e.status is not None:
             t.add("answers", False, f"{to.name} had an error ({e.status}). Try again later.")
+        if isinstance(e, ServiceFailed):  # a name stays as it is written
+            t.add("address", False, f"{e}." if str(e).startswith(to.name) else f"{str(e)[:1].upper()}{str(e)[1:]}.")
         t.add("answers", True, f"{to.name} accepted the key and answered.")
         t.add("job", False, "The answer wasn't in the form that was asked for. Another model may do better.")
     finally:
