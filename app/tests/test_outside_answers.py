@@ -194,6 +194,7 @@ def test_kept_answers_go_when_you_decline_the_next_request_or_the_worker_stopped
     conn.commit()
     _client().post(f"/requests/waiting/{rid}", data={"action": "reject"})
     assert _kept(conn) == []
+    _set(conn, analysis__outside__require_preview="never")
     _send(conn, _Answers(), job := _running(conn, {"person_id": 2}))
     conn.execute("UPDATE jobs SET attempts = 3 WHERE id = %s", (job,))
     assert len(_kept(conn)) == 1 and jobs.recover_stale(conn, None) == 1 and _kept(conn) == []

@@ -103,7 +103,9 @@ DEFAULTS: dict[str, Any] = {
         },
         # enabled: whether any job may use the outside model. None (unset) means "yes if any route is outside",
         # so a config.yaml written before this key keeps working; the settings page stores true or false.
-        "outside": {"enabled": None, "require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
+        # privacy_level: careful, own_decision or as_written (privacy/level.py, #595), and mcp.privacy_level for connected apps.
+        "outside": {"enabled": None, "privacy_level": "careful", "require_preview": "per_job_type",
+                    "monthly_token_budget": 2_000_000},
     },
     "anonymiser": {
         # regions (#204): the countries whose own patterns the anonymiser also runs, such as ["sg"] for Singapore's
@@ -147,7 +149,7 @@ DEFAULTS: dict[str, Any] = {
     },
     # internal_url (#17): where the API reaches the MCP server inside the stack, such as http://mcp:8081; set, the
     # The Apps page asks its /healthz each time it opens. Empty: the page goes by the MCP server's heartbeat.
-    "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": "", "internal_url": "",
+    "mcp": {"enabled": True, "privacy_level": "careful", "rate_limit_per_minute": 60, "public_url": "", "internal_url": "",
             "calls_keep_days": 180,  # the record of each call is kept this many days; 0 keeps it all (#252)
             "server_token": True},  # whether the mcp_token secret, if there is one, still works (#372)
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
@@ -164,6 +166,8 @@ DEFAULTS: dict[str, Any] = {
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page
 # (api/settings_page.py) says what each one does.
 UI_KEYS = {
+    "analysis.outside.privacy_level",
+    "mcp.privacy_level",
     "mcp.server_token",
     "analysis.routes.check_labels",
     "analysis.routes.check_short",
@@ -904,13 +908,17 @@ KEEPS_OUT = {
 SWITCH = (True, False)
 BUDGET = range(10 ** 18)  # 0 is no limit
 LIMIT, OLD_LIMIT = "analysis.outside.monthly_token_budget", "analysis.claude.monthly_token_budget"
+PRIVACY_LEVELS = ("careful", "own_decision", "as_written")
 CAREFUL = {
     "analysis.outside.enabled": (SWITCH, False),
+    "analysis.outside.privacy_level": (PRIVACY_LEVELS, "careful"),
+    "mcp.privacy_level": (PRIVACY_LEVELS, "careful"),
     "analysis.outside.require_preview": (("always", "per_job_type", "never"), "always"),
     LIMIT: (BUDGET, DEFAULTS["analysis"]["outside"]["monthly_token_budget"]),
     "analysis.own_model_reads": (("names", "stand_ins"), "stand_ins"),
     "import.platforms.telegram.api_pull": (SWITCH, False),
     "anonymiser.presidio": (SWITCH, True),
+    "anonymiser.llm_sweep": (SWITCH, True),  # off lets text go without it on the privacy level own_decision
     "anonymiser.llm_sweep_mcp": (SWITCH, True),
     "anonymiser.name_model.enabled": (SWITCH, True),
     "anonymiser.dates": (("relative", "exact"), "relative"),
@@ -1308,34 +1316,41 @@ class Config:
 
 
 def sync_yaml_to_settings(conn) -> None:
-    """Mirror config.yaml into the settings table. Rows the web UI changed are left alone, and so are rows whose
-    value is the same already, so a start with nothing changed writes nothing (#104)."""
+    """Keep config.yaml's list of chats to leave out in the settings table, with what stands there for a forgotten person's chat.
+    Nothing else of the file is copied, as every setting is read from the file itself: what an earlier version copied goes. A
+    start with nothing changed writes nothing (#104)."""
     from .privacy import id_key
     from .privacy.forget import hide_excluded
 
-    flat = flatten(load_yaml())
-    if "filters.exclude" in flat:  # the file can still list the chat of someone forgotten
-        if id_key.some_unknown(conn):  # nothing says which of them is: what is stored stays (#596)
-            del flat["filters.exclude"]
-        else:
-            flat["filters.exclude"] = hide_excluded(conn, flat["filters.exclude"])
-    # Read first and upsert only what differs: an upsert that changes nothing still locks its row, which is a WAL
-    # record of its own.
-    have = dict(conn.execute("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(flat),)).fetchall())
-    for key, value in flat.items():
-        try:
-            new = json.dumps(value)
-            if key in have and have[key] == json.loads(new):
-                continue
-            conn.execute(
-                """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
-                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-                   WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""",
-                (key, new),
-            )
-        except (TypeError, ValueError, psycopg.DataError):  # such as !!binary, .nan or "\0", which JSON or Postgres can't hold
-            raise SettingError(f"{key} in config.yaml has a value that can't be kept. A value is text, a number other "
-                               "than .inf and .nan, true, false, a list or a map.") from None
+    flat, key = flatten(load_yaml()), "filters.exclude"
+    if not _can_be_kept(conn, flat):  # a run keeps the settings that it was made with
+        wrong = next(k for k, v in flat.items() if not _can_be_kept(conn, {k: v}))
+        raise SettingError(f"{wrong} in config.yaml has a value that can't be kept. A value is text, a number other "
+                           "than .inf and .nan, true, false, a list or a map.") from None
+    conn.execute("DELETE FROM settings WHERE source = 'yaml' AND key <> %s", (key,))
+    if key not in flat or id_key.some_unknown(conn):  # nothing says which chat is a forgotten person's: what is stored stays (#596)
+        return
+    if not _is_chat_list(flat[key]):
+        conn.execute("DELETE FROM settings WHERE source = 'yaml' AND key = %s", (key,))
+        return
+    value = json.dumps(hide_excluded(conn, flat[key]))  # the file can still list the chat of someone forgotten
+    # Read first: an upsert that changes nothing still locks its row, which is a WAL record of its own
+    if (have := conn.execute("SELECT value FROM settings WHERE key = %s", (key,)).fetchone()) and have[0] == json.loads(value):
+        return
+    conn.execute(
+        """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+           WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""", (key, value))
+
+
+def _can_be_kept(conn, value: Any) -> bool:
+    """Whether the database can hold a value: not !!binary, .nan or "\\0", which JSON or Postgres can't."""
+    try:
+        with conn.transaction():
+            conn.execute("SELECT %s::jsonb", (json.dumps(value),))
+    except (TypeError, ValueError, psycopg.DataError):
+        return False
+    return True
 
 
 def set_ui_setting(conn, key: str, value: Any) -> None:

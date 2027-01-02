@@ -1,7 +1,8 @@
 # When your own model is outside your network
 
 Your own model reads your chats with the real names, but only at an address known to be on your network. This page says what happens
-at any other, and how to set up the model gateway so that tealeaves can tell.
+at any other, and how to set up the model gateway so that tealeaves can tell. Where it says that the gate stays shut, text goes all
+the same on the privacy level [My own decision](how-names-are-replaced.md#my-own-decision) once the extra check is switched off.
 
 ## What changes at an outside address
 

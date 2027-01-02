@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from . import config as cfg, health, jobs, model_download, model_errors, rebuild, runs
 from .analysis import retrieval
-from .privacy import gate
+from .privacy import gate, level
 
 KEY = "models"             # the worker's record, in app state
 BUNDLED = "bundled"        # get_it's word for the Ollama of the compose files, which a command here can reach
@@ -377,9 +377,8 @@ def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, 
     declined, that a newer copy replaced or whose work was done since says nothing about the model. sent: whether it
     had been sent to the outside model, whatever its route is by now. like, unlike: patterns for the error."""
     row = conn.execute(
-        """SELECT last_error FROM jobs f WHERE type = ANY(%s) AND status = 'failed'
-             AND finished_at > coalesce(%s::timestamptz, '-infinity') AND coalesce(last_error, '') !~ %s
-             AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id AND d.status = 'done')
+        f"""SELECT last_error FROM ({jobs.NOT_REDONE} OFFSET 0) r, LATERAL (SELECT * FROM jobs j WHERE j.id = r.id OFFSET 0) f
+           WHERE r.type = ANY(%s) AND finished_at > coalesce(%s::timestamptz, '-infinity') AND coalesce(last_error, '') !~ %s
              AND EXISTS (SELECT 1 FROM outbound_log o WHERE o.job_id = f.id AND o.destination = 'outside') = %s
              AND coalesce(last_error, '') ~* %s AND (%s = '' OR coalesce(last_error, '') !~* %s)
            ORDER BY finished_at DESC LIMIT 1""", (types, since, NO_FAILURE, sent, like, unlike, unlike)).fetchone()
@@ -650,7 +649,9 @@ def _reader(conn, c, routes, server, fresh) -> Role:
                "The model gateway doesn't show where it runs, so it counts as outside your network." if place == "unlisted" else
                "It counts as outside your network until the model gateway says where it runs.")
         role.note = (role.note + " " if role.note else "") + (
-            f"{why} It reads stand-ins only, the extra check doesn't run and the reviewing model's label tasks wait.")
+            f"{why} It reads stand-ins only" + (", the extra check doesn't run and the reviewing model's label tasks wait."
+                                                if level.of(c, "apps") == level.CAREFUL or "extra_check" in gate.left_on(c, "apps")
+                                                else " and the extra check doesn't run."))
         if gate.unchecked(conn):
             role.note += " Its jobs wait until the name model can read their text first."
     return role
@@ -787,7 +788,7 @@ def _backend_source(c) -> str:
 def _names(c) -> Role:
     from .privacy import names
     role = Role("names", "Name model", "Finds people's names, so they can be replaced before anything leaves this server. "
-                "Without it, no summary or conversation can be sent.", where="Your own server, in a service of its own",
+                "On the privacy level Careful, no summary or conversation can be sent without it.", where="Your own server, in a service of its own",
                 effect="The privacy checks stay shut until names caught on your own chats are measured with the new "
                        "model. docs/guides/name-model.md goes through it.")
     trained = (c.get("anonymiser.name_model.kind") or "trained") == "trained"

@@ -41,15 +41,17 @@ from .. import config as cfg
 from .. import app_index, db, eligible, embedding, logs
 from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
+from ..chats import hold_people
 from ..api import guard
-from ..privacy import outbound
+from ..privacy import level, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckNotRun, ForgottenUnknown
 from . import tokens
 
 log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
-the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence, not
+the owner is Self. Tokens are stable across conversations. An answer with names says whose tokens are in it, and tools
+still ask for the token. Ratings are model guesses from text with evidence, not
 measurements, and a confidence is the number the model gave itself, held lower where little backs the rating, not a
 measured chance of being right; compare a person with their own past rather than with others. With the check tools,
 check the local model's work: check_list, then check_next for tasks and check_submit for each answer, following
@@ -204,6 +206,7 @@ class Read:
     events: set[int] = field(default_factory=set)   # life events
     labels: list[tuple[list[int], int | None]] = field(default_factory=list)  # (conversations, person) as _left_out takes
     tasks: list[dict] = field(default_factory=list)  # check tasks
+    made: list = field(default_factory=list)         # and each of them as it was made ready (a CleanPayload)
 
 
 def _left_out(conn, sessions: list[int], pid: int | None) -> bool:
@@ -231,25 +234,37 @@ def _still_there(conn, read: Read) -> bool:
 
 
 def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None,
-             transcripts: frozenset[str] = frozenset(), whole=None, cut: dict[str, int] | None = None) -> dict:
+             transcripts: frozenset[str] = frozenset(), whole=None, cut: dict[str, int] | None = None, stand_ins: bool = False) -> dict:
     """keep: fields of the app's own fixed text that go out unchanged, and transcripts: those with a transcript (both
     Anonymiser.pseudonymise). text: whether the
     answer has any words from your conversations, or written from them. It then gets every check that the measurement
     behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words. read: what it
     was made from, which an answer with text must say: your own model can take minutes over it, and by then the gate may
     have shut or someone in it may have been forgotten. whole: looks at the answer as it would go out, and raises if it may not.
-    cut: {field: characters that each text in it is cut to}, once it has its stand-ins: none is cut through."""
+    cut: {field: characters that each text in it is cut to}, once it has its stand-ins: none is cut through. On the privacy level
+    As written (level.py, #595) the answer goes with the real names, and says whom each Person_017 in it stands for. stand_ins:
+    for one that never does, as the label tasks."""
     if text and read is None:
         raise PermissionError("an answer with text must say what it was made from")
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        llm = _sweep_llm(c, conn, text)
+        as_written = not stand_ins and level.of(c, "apps") >= level.AS_WRITTEN
+        llm = None if as_written else _sweep_llm(c, conn, text)
         anon = Anonymiser(conn, c, llm=llm)
         anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
         payload = {k: anon.owner_as_self(v) if k in BY_A_MODEL else v for k, v in payload.items()}
         try:
-            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts)
+            if as_written:
+                text, read = True, read or Read()  # with names in it, figures are no longer only figures
+                payload, people = _with_names(conn, anon, payload)
+                read.people |= people
+                clean = anon.as_written(payload, purpose=f"mcp:{tool}", way="apps", keep=keep, transcripts=transcripts)
+            else:
+                clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text, transcripts=transcripts,
+                                          own_decision="apps" if level.of(c, "apps") >= level.OWN_DECISION else None)
+        except level.Changed as e:
+            raise Refused(f"{str(e)[0].upper()}{str(e)[1:]}. Ask again.") from None
         except (ExtraCheckNotRun, ForgottenUnknown) as e:  # so that the app and its calls on the Apps page say why (#464)
             raise Refused(str(e)) from None
         finally:
@@ -263,16 +278,34 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
             raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
                           "less: a shorter window, fewer metrics or people, or the next page.")
+        opened = None
         if text or (read and read.tasks):
-            _gate(conn, cfg.Config.load(conn))  # before any lock: it asks the names service
+            opened = _gate(conn, cfg.Config.load(conn), level.OWN_DECISION if stand_ins else level.AS_WRITTEN)  # before any lock: it asks the names service
+        if as_written:
+            hold_people(conn)  # before the people's rows, as Forget does
         if read and not _still_there(conn, read):
             raise Refused("Someone or something in this answer was removed or changed in tealeaves while it was being "
                           "made. Ask again.")
-        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text)
+        try:
+            oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text, parts=read.made if read else (), opened=opened)
+        except level.Changed as e:
+            raise Refused(f"{str(e)[0].upper()}{str(e)[1:]}. Ask again.") from None
     state = _CALL.get()
     if state is not None:
         state.update(outbound_id=oid, size=size)
     return clean.payload
+
+
+def _with_names(conn, anon, payload: dict) -> tuple[dict, set[int]]:
+    """payload with the name of everyone whose stand-in is in it, as names: {"Person_017": "Ana Lim"}, and who they are. The
+    stand-ins stay what an app asks with. Nobody you keep out or forgot is among them, and no contact without a name."""
+    tokens = sorted(set(re.findall(r"\bPerson_\d{3,}\b", json.dumps(payload, ensure_ascii=False, default=str))))
+    people = {t: pid for t in tokens if (pid := anon.person_for_token(t)) is not None}
+    names = dict(conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND NOT excluded AND forgotten_at IS NULL "
+                              "AND display_name !~* '^unknown '",
+                              ([*people.values()],)).fetchall())
+    called = {t: names[pid] for t, pid in people.items() if names.get(pid)}
+    return ({**payload, "names": called} if called else payload), {people[t] for t in called}
 
 
 def _cut(v, cuts: dict[str, int], chars: int | None = None):
@@ -581,7 +614,7 @@ def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
                          "summary, labels with evidence and the model's own confidence, top topics and open loops. Quotes, summaries, topic "
-                         "names and loop texts come only while every privacy check passes; else withheld says why.")
+                         "names and loop texts come only while the privacy checks let text out; else withheld says why.")
 def person_profile(person: str, window_days: int = 180) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -614,8 +647,8 @@ def person_profile(person: str, window_days: int = 180) -> dict:
 
 @server.tool(description="Profile of Self (the archive owner) over the last window_days: metrics, labels with "
                          "evidence, how Self's style shifts by contact in that window, and open loops Self owes. "
-                         "compare_with: optional person tokens. Quotes, summaries and loop texts come only while every "
-                         "privacy check passes; else withheld says why.")
+                         "compare_with: optional person tokens. Quotes, summaries and loop texts come only while the "
+                         "privacy checks let text out; else withheld says why.")
 def self_profile(window_days: int = 180, compare_with: list[str] | None = None) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -683,7 +716,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
                          "page; pass next_cursor as cursor for the next. They are what a model found in the conversations it "
                          "last read; follow-ups that Self wrote, or keeps from before those, aren't among them. "
                          "messages_read below conversation_messages means the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
-                         "words come only while every privacy check passes; else withheld says why.")
+                         "words come only while the privacy checks let text out; else withheld says why.")
 def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -771,6 +804,7 @@ SEARCH_MATCHES = 40    # the closest summaries a search returns, in pages of PAG
 QUERY_CHARS = 300
 STAND_INS = ("Summaries have stand-ins for the names that tealeaves finds. Ask about a person by their stand-in: a name that is typed "
              "finds nothing by itself.")
+NAMED = "Ask about a person by their stand-in: names says whom each stands for."
 NO_QUERY = "Give query: what to look for, in plain words."
 QUERY_SENT = "(as you sent it)"
 PREPARING = "Your conversations are still being prepared for connected apps, so search can't find them yet. Try again later."
@@ -778,29 +812,35 @@ BUSY = "Search is busy with something else. Ask again in a minute."
 NOT_INDEXED = "Indexing conversations is off in tealeaves, so connected apps can't search them."
 
 
-def _gate(conn, c) -> None:
-    """The free-text tools answer only while every check before free text leaves passes (#3)."""
+def _checks(st: dict) -> str:
+    return ("every privacy check before free text leaves passes" if st["level"] == level.CAREFUL else
+            "each privacy check that is switched on works")
+
+
+def _gate(conn, c, most: int = level.AS_WRITTEN) -> int:
+    """The free-text tools answer only while no check stops free text on the level that connected apps have (#3, #595), which
+    is returned. most: level.status."""
     from .. import models
     from ..privacy import gate
-    st = gate.status(conn, c)
+    st = level.status(conn, c, "apps", most)
     if not st["open"]:
-        raise Refused("This tool answers only once every privacy check before free text leaves passes, and now "
+        raise Refused(f"This tool answers only once {_checks(st)}, and now "
                       + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in tealeaves shows the checks.")
+    return st["level"]
 
 
 _WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no stand-ins needed
 
 
 def _withheld(conn, c) -> str | None:
-    """None while every privacy check before free text leaves passes; else what the structured tools leave out of
+    """None while the privacy checks let free text out on the level of connected apps; else what the structured tools leave out of
     their answers, and why (#234). They still answer with scores, counts and dates, which carry no words."""
     from .. import models
     from ..privacy import gate
-    st = gate.status(conn, c)
+    st = level.status(conn, c, "apps")
     if st["open"]:
         return None
-    return ("Quotes, summaries, topic names and the words of open loops are left out until every privacy check "
-            "before free text leaves passes, and now " + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in "
+    return (f"Quotes, summaries, topic names and the words of open loops are left out until {_checks(st)}, and now " + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in "
             "tealeaves shows the checks.")
 
 
@@ -833,11 +873,11 @@ def _summary_item(c, anon, row, now: datetime) -> dict:
             "person": anon.person_token(pid), "summary": text or ""}
 
 
-@server.tool(description="Conversation summaries, newest first, with stand-ins: one per conversation (a session of "
+@server.tool(description="Conversation summaries, newest first: one per conversation (a session of "
                          "messages) in the last window_days (default 30). person: a token from list_people, or all for "
                          "every tracked person. messages_read below messages means the summary was written from the "
                          "start and end of a long conversation, or before its newest messages came in. 20 come a page; pass next_cursor as cursor for the next. "
-                         "Answers only while the privacy checks in tealeaves pass.")
+                         "Answers only while tealeaves' privacy checks let text out.")
 def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -859,10 +899,10 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
                     read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 
-@server.tool(description="Topics a model found in conversations, with stand-ins: each with its person, how "
+@server.tool(description="Topics a model found in conversations: each with its person, how "
                          "many conversations it came up in and when it last did, most frequent first. person: a token "
-                         "or all. 20 come a page; pass next_cursor as cursor for the next. Answers only while the "
-                         "privacy checks in tealeaves pass.")
+                         "or all. 20 come a page; pass next_cursor as cursor for the next. Answers only while "
+                         "tealeaves' privacy checks let text out.")
 def topics(person: str = "all", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -886,9 +926,9 @@ def topics(person: str = "all", cursor: str = "") -> dict:
                     read=Read(people={r[0] for r in page}, findings={r[-1] for r in page}))
 
 
-@server.tool(description="Life events written in tealeaves, newest first, with stand-ins: when, what, and the person "
+@server.tool(description="Life events written in tealeaves, newest first: when, what, and the person "
                          "it is about if any. person: a token or all. 20 come a page; pass next_cursor as cursor for "
-                         "the next. Answers only while the privacy checks in tealeaves pass.")
+                         "the next. Answers only while tealeaves' privacy checks let text out.")
 def life_events(person: str = "all", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -911,10 +951,9 @@ def life_events(person: str = "all", cursor: str = "") -> dict:
 
 
 @server.tool(description="Search the conversation summaries by meaning (the local embedding model, not word match), "
-                         "closest first, with stand-ins. query: what to look for, in plain words (up to 300 "
-                         "characters). " + STAND_INS + " "
-                         "person: a token or all. Up to 40 matches, 20 a page; pass next_cursor as "
-                         "cursor for the next. Answers only while the privacy checks in tealeaves pass.")
+                         "closest first. query: what to look for, in plain words (up to 300 "
+                         "characters). person: a token from list_people, or all. Up to 40 matches, 20 a page; pass next_cursor as "
+                         "cursor for the next. Answers only while tealeaves' privacy checks let text out.")
 def search(query: str, person: str = "all", cursor: str = "") -> dict:
     # It is compared as it was typed, with text that has stand-ins (app_index.py)
     query = " ".join("".join(" " if unicodedata.category(ch) in ("Cc", "Cs") else ch for ch in query or "").split())[:QUERY_CHARS]
@@ -931,8 +970,10 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         try:
             try:
                 app_index.fresh(conn, c)
-            except app_index.Waiting:
+            except (app_index.Waiting, level.Changed):
                 raise Refused(BUSY) from None
+            except ForgottenUnknown as e:
+                raise Refused(str(e)) from None
             try:
                 # only to an embedding model on this network (#408)
                 model, (vector,) = embedding.vectors(conn, llm, [query])
@@ -947,7 +988,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
                 except app_index.NotWhole as e:  # a check took out more than the search knew: it is made again from what is left
                     try:
                         app_index.take(conn, c, llm, e.now)
-                    except app_index.Waiting:
+                    except (app_index.Waiting, level.Changed):
                         raise Refused(BUSY) from None
                     except Exception as why:
                         raise Refused(f"The search model isn't answering, so search can't run now ({type(why).__name__}).") from None
@@ -984,7 +1025,7 @@ def _matches(conn, c, vector: list[float], alias: str, model: int, pid: int | No
         if now := {m["session"]: m["summary"] for m, (_s, _f, words, _d) in zip(answer["matches"], page) if m["summary"] != words}:
             raise app_index.NotWhole(now)
     return _respond("search", {"query": QUERY_SENT, "matches": items, "total": len(near), "next_cursor": more,
-                               "notes": STAND_INS + " closeness is 1 minus the cosine distance between the query's embedding and "
+                               "notes": (NAMED if level.of(c, "apps") >= level.AS_WRITTEN else STAND_INS) + " closeness is 1 minus the cosine distance between the query's embedding and "
                                         "that of the summary as it is here: higher is closer." + notes},
                     keep=frozenset({"notes", "query"}), whole=whole, cut={"summary": SUMMARY_CHARS},
                     read=Read(people={rows[n[0]][3] for n in page}, findings={n[1] for n in page}))
@@ -1005,7 +1046,7 @@ def check_list(kind: str = "") -> dict:
             batches = check_jobs.listing(conn, cfg.Config.load(conn), check_jobs.kind_for(kind))
         except check_jobs.TaskError as e:
             raise Refused(str(e)) from None
-    return _respond("check_list", {"batches": batches}, text=False)
+    return _respond("check_list", {"batches": batches}, text=False, stand_ins=True)
 
 
 @server.tool(description="Up to limit (1 to 5) tasks from the reviewing model's open checks; kind or batch (from check_list) "
@@ -1020,15 +1061,16 @@ def check_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict
         except check_jobs.TaskError as e:
             raise Refused(str(e)) from None
         llm = _check_llm(c, conn)
+        made: list = []
         try:
-            out = check_jobs.next_tasks(llm_jobs.Ctx(conn, c, llm, job_id=None), batch, limit, want)
+            out = check_jobs.next_tasks(llm_jobs.Ctx(conn, c, llm, job_id=None), batch, limit, want, made)
         except llm_jobs.NoOwner:
             out = {"tasks": [], "notes": ["Nothing to do yet."]}
         finally:
             llm.http.close()
     # Each task got every check on its own (check_jobs.next_tasks), and the notes are the app's words.
-    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"]),
-                    transcripts=check_jobs.TRANSCRIPTS)
+    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"], made=made),
+                    transcripts=check_jobs.TRANSCRIPTS, stand_ins=True)
 
 
 @server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "
@@ -1047,7 +1089,7 @@ def check_submit(task: str, answer: dict, model: str = "") -> dict:
     if refused is not None:
         raise Refused(refused)
     # It is saved by now, so this answer has no words that a check could refuse: "saved" is the task's own id.
-    return _respond("check_submit", out, keep=frozenset({"saved"}), text=False)
+    return _respond("check_submit", out, keep=frozenset({"saved"}), text=False, stand_ins=True)
 
 
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)

@@ -66,7 +66,7 @@ What was forgotten is recognised by what the export or the pull knew the person 
 
 ### Their name in other people's messages
 
-Their name forms (the name, its parts, nicknames and usernames) are also kept as keyed hashes, with a key derived from
+Their name forms (the name, its parts, nicknames, usernames, and what their chat was called) are also kept as keyed hashes, with a key derived from
 `pseudonym.key`, in a table that holds little else: no link to the "Forgotten person" or to anyone, and no date. Other people's
 messages that mention them stay, and without these hashes a later training run of the name model would read those mentions as
 ordinary words and learn to miss exactly the names that should never leave. Training hashes the words of each message, and the runs
@@ -85,7 +85,7 @@ Some of their names aren't found, and are treated like a stranger's:
 - **People deleted with a chat.** Nothing of their names is kept, on purpose.
 - **Names of two Latin letters** (Jo), and a single Chinese character.
 - **Some ways of writing a name, for people you forgot before 0.14.0.** A name saved with a low line, a dot or another sign in it or
-    beside it (Zorbina_Vexley) is found only as it was saved.
+    beside it (Zorbina_Vexley) is found only as it was saved, and one with accents only where they are typed.
 
 Two-letter names in Hangul, kana, Thai and the like are kept since 0.13.0 only (#537): those of someone forgotten before that are
 gone, so they can't be left out. The checks also save the names that they find, encrypted and without saying whose they are. Forget
@@ -101,7 +101,7 @@ Telegram's ids are numbers, so a plain hash could be checked by trying all of th
 from `pseudonym.key`, which is in no backup (#596). Whoever has only the database or a backup can't tell whom you forgot. Whoever
 has `pseudonym.key` as well can still check an id. The first start of 0.14.0 puts the hashes of everyone you forgot earlier under
 the key too. Backups made before that still hold the plain ones until they are gone. So can a copy of the database's volume:
-Postgres leaves what a row held before in the table's file until it writes that file anew (`VACUUM FULL`). A `pg_dump` doesn't
+Postgres leaves what a row held before in the files of the table and its indexes until it writes them anew (`VACUUM FULL`). A `pg_dump` doesn't
 have it.
 
 Without the key, or with another one, nobody you forgot can be recognised, and an import would bring them back. So exports and

@@ -182,8 +182,8 @@ def test_the_last_test_and_where_the_extra_check_is_on_in_a_line():
                     "answers with figures only.")
     assert _checks_now(on(True, True), st, timezone.utc).endswith("The extra check is on.")
     assert _checks_now(on(False, False), {"checks": []}, timezone.utc) == (
-        "They haven't been tested on your own chats yet. The extra check is off, so no text from your conversations "
-        "goes to an outside model or a connected app.")
+        "They haven't been tested on your own chats yet. The extra check is off.")
+    assert _checks_now(on(False, True), {"checks": []}, timezone.utc).endswith("The extra check is on for connected apps only.")
 
 
 def test_the_send_log_shows_eight_then_pages(conn, key):
@@ -388,6 +388,8 @@ OUTSIDE = {"analysis__outside__enabled": True, "analysis__outside__require_previ
 
 def test_a_request_to_the_outside_model_says_how_much_it_holds(conn, key, gate_open, monkeypatch):
     """#451: the prompt is text, which has no parts to count, so the job that wrote it says what is in it."""
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "anonymiser.presidio", False)  # also for what is read when it is sent
     from test_cov_llm_jobs import SmallLLM, _cfg, _ctx, _seed
     from tealeaves.analysis import llm_jobs
     chat_id, pid = _seed(conn, sessions=4)
@@ -449,6 +451,8 @@ def test_counts_leave_out_what_a_request_has_none_of():
 
 def test_the_preview_of_a_request_to_the_outside_model_reads_line_by_line(conn, key, gate_open):
     """#451: the prompt and the text, each under its own heading, as they would be sent; not JSON on one line."""
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "anonymiser.presidio", False)  # also for what is read when it is sent
     from test_cov_llm_jobs import _cfg, _ctx, _seed
     from tealeaves.analysis import llm_jobs
     from tealeaves.privacy import outbound

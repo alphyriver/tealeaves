@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups, models, not_me, own_accounts, readiness, words as vocab
+from .. import check_status, db, eligible, follow_ups, jobs, models, not_me, own_accounts, readiness, words as vocab
 from .. import telegram_account as tg
 from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
@@ -261,17 +261,15 @@ def system_line(conn, now: datetime, budget: int) -> dict:
     if held.get("waiting_budget") or held.get("too_large"):
         line["links"].append(("/settings/sharing#budget", "Raise the budget"))
     if n := held.get("waiting_gate"):
-        line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting until every "
-                         f"privacy check passes.")
+        line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting for the "
+                         f"privacy checks.")
         line["links"].append(("/requests/checks", "See the checks"))
     return line
 
 
 def failed_jobs(conn) -> int:
     """How many jobs failed for good and whose work hasn't been done since."""
-    return conn.execute("""SELECT count(*) FROM jobs f WHERE status = 'failed' AND NOT EXISTS (
-                               SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id AND d.status = 'done')
-                        """).fetchone()[0]
+    return conn.execute(f"SELECT count(*) FROM ({jobs.NOT_REDONE}) f").fetchone()[0]
 
 
 def failed_words(n: int) -> str:

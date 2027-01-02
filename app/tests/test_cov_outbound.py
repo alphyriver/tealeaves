@@ -34,7 +34,7 @@ def _cfg(mode="per_job_type", budget=2_000_000):
 
 def _clean(body=None, purpose="session_summary"):
     body = body if body is not None else {"messages": ["Person_001: see you Saturday", "Self: ok"]}
-    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, every_check=True, _minted=True)
+    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, every_check=True, left_on=frozenset({"presidio", "name_model", "extra_check"}), _minted=True)
 
 
 class Model:
@@ -66,12 +66,12 @@ def _log_rows(conn):
 def test_only_a_pseudonymised_payload_can_go(conn):
     model = Model()
     job = _job(conn)
-    with pytest.raises(PermissionError, match="pseudonymised"):
+    with pytest.raises(PermissionError, match="that the anonymiser made"):
         outbound.send_to_outside(conn, _cfg(), model, job, "t", {"messages": ["Ana"]}, MESSAGES, SCHEMA, [])
     forged = CleanPayload({"messages": ["Ana"]}, [], "t")  # made by hand, not by pseudonymise()
     with pytest.raises(PermissionError):
         _send(conn, _cfg(), model, job, forged)
-    with pytest.raises(PermissionError, match="MCP results must be pseudonymised"):
+    with pytest.raises(PermissionError, match="MCP results must come from the anonymiser"):
         outbound.log_mcp(conn, forged, "person_profile")
     assert model.calls == [] and _log_rows(conn) == []
 
@@ -124,7 +124,7 @@ def test_once_you_approve_the_payload_it_goes_and_is_logged(conn):
         _send(conn, _cfg(), model, job, clean)
     conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now()")
     assert _send(conn, _cfg(), model, job, clean) == {"summary": "fine"}
-    assert model.calls == [("session_summary", "outside", outbound.GATE)]
+    assert [c[:2] for c in model.calls] == [("session_summary", "outside")] and isinstance(model.calls[0][2], outbound.Gate)
     (dest, purpose, job_id, by, shown, reps, what, size, tokens, h, token_id), = _log_rows(conn)
     assert (dest, purpose, job_id, by, shown, reps) == ("outside", "session_summary", job, "preview", True, 1)
     assert what == "Conversation summary: 2 messages" and size == len(clean.json().encode())
