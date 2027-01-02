@@ -115,7 +115,7 @@ outside one for questions. [Ask](../using/ask.md) says how to use it.
 - **When a summary is written again,** an answer that read the earlier one says so and offers to ask again. The page shows only the
     current summaries, and Ask keeps no copy of the earlier ones.
 - **What is left out:** every conversation in a chat you keep out, and every one-to-one conversation with someone you keep out or
-    have forgotten. The page says how many summarised conversations that is.
+    have forgotten. They are in none of the numbers on the page.
 
 ## Other people's messages
 

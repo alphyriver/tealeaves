@@ -146,18 +146,18 @@ def test_no_old_vector_or_cached_query_is_used_after_the_model_changes(conn, cha
     monkeypatch.setattr(llm_jobs, "ASK_INDEXES", 0)   # the summaries that a question doesn't index itself (#429)
     llm_jobs.job_ask(_ctx(conn, llm=new), {"question_id": qid})
     q = ask.get(conn, qid)
-    assert q["read"] == [] and q["fit"] == {"closest": 0, "read": 0, "not_indexed": 4}
+    assert q["read"] == [] and q["fit"] == {"closest": 0, "read": 0, "not_indexed": 4, "summarised": 4, "without": 0}
     conn.commit()
     client = _client()
     answer = client.get(f"/ask/{qid}").text
-    assert "Nothing was read." in answer and "Widen the dates" not in answer and "Ask again once they are." in answer
+    assert "Read none of 4 conversations with a summary." in answer and "Widen the dates" not in answer and "Ask again once they are." in answer
     with monkeypatch.context() as m:   # indexing off: no page says that it is under way
         m.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")
         page, answer = client.get("/ask").text, client.get(f"/ask/{qid}").text
         assert "Indexing is off" in page and "being indexed again" not in page
         assert "Indexing is off" in answer and "Ask again once" not in answer
     page = " ".join(client.get("/ask").text.split())
-    assert "0 of 4 summarised conversations can be searched so far. The embedding model changed" in page
+    assert "Ask can read 0 of 4 conversations. The embedding model changed, so 4 more are being indexed again." in page
     assert "4 summarised conversations that this question allows weren't indexed yet" in client.get(f"/ask/{qid}").text
 
     assert llm_jobs.job_embed_sessions(_ctx(conn, llm=new), {}) == {"embedded": 4}
@@ -258,7 +258,7 @@ def test_an_index_made_in_part_searches_only_the_new_part(conn, chat, monkeypatc
     new = embedding.resolve(conn, Embedder(NEW))
     conn.execute("UPDATE embeddings SET embedding_model_id = %s WHERE ref_id = ANY(%s)", (new, sids[:2]))
     conn.commit()
-    assert ask.coverage(conn, "local-embed") == (2, 4, 0) and embedding.being_replaced(conn, "local-embed")
+    assert ask.coverage(conn, "local-embed") == (2, 4, 4) and embedding.being_replaced(conn, "local-embed")
     qid = ask.ask(conn, "lunch")
     llm_jobs.job_ask(_ctx(conn, llm=Embedder(NEW)), {"question_id": qid})
     assert set(ask.get(conn, qid)["read"]) == set(sids[:2]) and ask.get(conn, qid)["fit"]["not_indexed"] == 2
@@ -564,7 +564,7 @@ def test_an_upgrade_with_the_same_model_indexes_nothing_again(conn, chat):
     _run(conn, OLD[0], 2)
     _run(conn, None, 1)         # the gateway didn't answer this run
     conn.commit()
-    assert ask.coverage(conn, "local-embed") == (4, 4, 0)   # searchable before the worker has looked, too
+    assert ask.coverage(conn, "local-embed") == (4, 4, 4)   # searchable before the worker has looked, too
     worker._queue_indexing(conn, _cfg())
     assert _waiting(conn) == []
     embedding.resolve(conn, Embedder())

@@ -656,11 +656,20 @@ def _nothing_read(on: bool) -> None:
     from tealeaves import db
     with db.tx() as conn:
         if not _ANSWER:
-            _ANSWER.extend(conn.execute("""SELECT f.payload, q.read_session_ids FROM questions q JOIN findings f ON f.id = q.finding_id
+            _ANSWER.extend(conn.execute("""SELECT f.payload, q.read_session_ids, f.input_ref FROM questions q JOIN findings f ON f.id = q.finding_id
                                            WHERE q.id = 1""").fetchone())
-        payload, read = ({"answer": None, "cited": []}, []) if on else _ANSWER
-        conn.execute("UPDATE findings SET payload = %s WHERE id = (SELECT finding_id FROM questions WHERE id = 1)", (Jsonb(payload),))
+        payload, read, ref = ({"answer": None, "cited": []}, [], {"fit": {"closest": 0, "read": 0, "summarised": 0, "without": 2390}}) if on else _ANSWER
+        conn.execute("UPDATE findings SET payload = %s, input_ref = %s WHERE id = (SELECT finding_id FROM questions WHERE id = 1)",
+                     (Jsonb(payload), Jsonb(ref)))
         conn.execute("UPDATE questions SET read_session_ids = %s WHERE id = 1", (read,))
+
+
+def _not_answered(on: bool) -> None:
+    """The question that waits as one that couldn't be answered, or as the seed left it."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("""UPDATE jobs SET status = %s, attempts = %s, last_error = %s WHERE id = (SELECT job_id FROM questions WHERE id = 2)""",
+                     ("failed", 3, "The model server took too long to answer.") if on else ("pending", 0, None))
 
 
 def _reader_switched(state: str | None) -> None:
@@ -1197,6 +1206,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
                                           "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
                                  "press": ".askform button"}),
         ("ask-nothing-read", "/ask/1", {"nothing_read": True}),
+        ("ask-not-answered", "/ask/2", {"not_answered": True}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -1536,6 +1546,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("by_meaning", _by_meaning, None)
     when("recent", _recent, ())
     when("nothing_read", _nothing_read)
+    when("not_answered", _not_answered)
     when("held_run", _held_run)
     when("outside_made", _outside_made)
     when("outside_summary", lambda on: _outside_summary(seeded, on))
