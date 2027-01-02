@@ -1025,7 +1025,7 @@ class Keyring:
         return self.fernet.decrypt(bytes(blob)).decode()
 
 
-# One Presidio engine per process (#34). Building it loads the English and Chinese spaCy models, about 500 MiB at
+# One Presidio engine per process (#34). Building it loads the spaCy models, more than 900 MB at
 # its peak. Built per Anonymiser, every MCP call loaded them again, and a few calls at once (MetaMCP sends them in
 # parallel) went past the MCP container's 1 GiB limit and got it killed mid-request. The lock makes callers that
 # arrive while it is being built wait for that one build instead of starting their own.
@@ -1056,9 +1056,13 @@ def _suffix_list_from_package() -> None:
     tx.TLD_EXTRACTOR = tx.TLDExtract(cache_dir=None, suffix_list_urls=(), fallback_to_snapshot=True)
 
 
+ANY = "xx"  # spaCy's code for the model that was made from Wikipedia in many languages (#8)
+
+
 def _build_presidio():
     _suffix_list_from_package()
     try:
+        import spacy
         from presidio_analyzer import AnalyzerEngine
         from presidio_analyzer.nlp_engine import NlpEngineProvider
 
@@ -1079,17 +1083,26 @@ def _build_presidio():
                     "FAC": "LOCATION", "ORG": "ORGANIZATION",
                 },
                 "labels_to_ignore": ["CARDINAL", "ORDINAL", "QUANTITY", "MONEY", "PERCENT", "TIME", "DATE",
-                                     "NORP", "LANGUAGE", "EVENT", "PRODUCT", "WORK_OF_ART", "LAW"],
+                                     "NORP", "MISC", "LANGUAGE", "EVENT", "PRODUCT", "WORK_OF_ART", "LAW"],
             },
         })
-        return AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=[m["lang_code"] for m in models])
+        engine = provider.create_engine()
+        try:
+            import xx_ent_wiki_sm  # noqa: F401
+        except ModuleNotFoundError as e:
+            if e.name != "xx_ent_wiki_sm":
+                raise
+        else:  # one that is there and doesn't load makes Presidio unavailable: nothing may be read without it unsaid
+            # Without the words it was made from: 1.4 million, which it never looks at, and 280 MB of memory instead of 20
+            engine.nlp[ANY] = spacy.load("xx_ent_wiki_sm", exclude=["vocab"])
+        return AnalyzerEngine(nlp_engine=engine, supported_languages=[*engine.nlp])
     except Exception as e:  # not installed in this image or model missing
         log.warning("Presidio not available (%s): text that would leave the server is refused, and local text is read without it", e)
         return None
 
 
 # What Presidio's finds depend on beside its settings (#457).
-_DETECTORS = ("presidio-analyzer", "spacy", "en-core-web-sm", "zh-core-web-sm")
+_DETECTORS = ("presidio-analyzer", "spacy", "en-core-web-sm", "zh-core-web-sm", "xx-ent-wiki-sm")
 
 
 @functools.lru_cache(maxsize=1)
@@ -1201,17 +1214,20 @@ PRESIDIO_RETRY_SECONDS = 300  # an engine that couldn't be built is tried again 
 
 def presidio_finds(engine, text: str, entities) -> list:
     """Presidio's results for entities in text at or above PRESIDIO_MIN_SCORE, read as Chinese when the text has
-    Chinese and the engine reads it, else as English. PresidioFailed when it fails: nobody may take that for a text
-    with no names in it (#454). The anonymiser and the name model's training (#77) both read Presidio here.
+    Chinese and the engine reads it. Any other text is read as English and, for names, by the model for many languages too:
+    nothing has to tell which language it is, and the two find more than either does, in English as well (#8). PresidioFailed
+    when it fails: nobody may take that for a text with no names in it (#454). The anonymiser and the name model's training
+    (#77) both read Presidio here.
 
     Threads take turns. A long conversation needs 100 MB or more while it is read, so four calls at once could take
     the MCP server past its 1 GB limit (#161); what is found is the same either way."""
     if engine is None or not text.strip():
         return []
-    lang = "zh" if _CJK.search(text) and "zh" in engine.supported_languages else "en"
+    langs = ["zh"] if _CJK.search(text) and "zh" in engine.supported_languages else [x for x in ("en", ANY) if x in engine.supported_languages]
     with _PRESIDIO_TURN:
         try:
-            results = engine.analyze(text=text, language=lang, entities=list(entities))
+            results = [r for lang in langs if (wanted := [x for x in entities if lang != ANY or x in _NAMED])
+                       for r in engine.analyze(text=text, language=lang, entities=wanted)]
         except Exception as e:
             log.warning("presidio failed: %s", type(e).__name__)
             raise PresidioFailed(type(e).__name__) from None
