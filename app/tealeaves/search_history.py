@@ -19,14 +19,14 @@ def _demo() -> bool:
     return os.environ.get("TEALEAVES_DEMO") == "1"
 
 
-def _plain(typed: str) -> str:
+def plain(typed: str) -> str:
     """As it is kept: one line, with single spaces."""
     return " ".join("".join(" " if unicodedata.category(c) in ("Cc", "Cs") else c for c in typed).split())
 
 
 def _same(typed: str) -> str:
     """Equal for two searches that count as one: other capitals, spaces or ways to write an accent make no other search."""
-    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", _plain(typed)).casefold())
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", plain(typed)).casefold())
 
 
 def may_keep(conn) -> bool:
@@ -38,7 +38,7 @@ def may_keep(conn) -> bool:
 def keep(conn, account_id: int, typed: str) -> None:
     """Put a search at the top of the account's list, in a transaction where may_keep() said yes. Nothing for an account that
     switched this off or can't sign in any more, whose sessions ended (auth._out)."""
-    typed = _plain(typed)
+    typed = plain(typed)
     # Locked, so that two searches at once make no eleventh, and none is stored after the switch or the turning away deleted them
     if not typed or not conn.execute("""SELECT 1 FROM accounts WHERE id = %s AND keep_searches AND access IN ('admin', 'user')
                                         FOR NO KEY UPDATE""", (account_id,)).fetchone():
@@ -83,6 +83,8 @@ def switch(conn, account_id: int, on: bool) -> None:
 
 
 def clear_all(conn) -> None:
-    """Empty the list of every account, and have no search kept until this transaction ends."""
+    """Empty the list of every account, and have no search kept until this transaction ends. What waits for the search model goes too
+    (search_asks.py), as it is about the same."""
     conn.execute(f"SELECT pg_advisory_xact_lock({_LOCK})")
     conn.execute("DELETE FROM recent_searches")
+    conn.execute("DELETE FROM search_asks")
