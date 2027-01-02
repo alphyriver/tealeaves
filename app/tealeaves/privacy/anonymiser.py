@@ -1035,7 +1035,7 @@ class Keyring:
         return self.fernet.decrypt(bytes(blob)).decode()
 
 
-# One Presidio engine per process (#34). Building it loads the spaCy models, about 500 MiB at
+# One Presidio engine per process (#34). Building it loads the spaCy models, more than 900 MB at
 # its peak. Built per Anonymiser, every MCP call loaded them again, and a few calls at once (MetaMCP sends them in
 # parallel) went past the MCP container's 1 GiB limit and got it killed mid-request. The lock makes callers that
 # arrive while it is being built wait for that one build instead of starting their own.
@@ -1098,10 +1098,13 @@ def _build_presidio():
         })
         engine = provider.create_engine()
         try:
+            import xx_ent_wiki_sm  # noqa: F401
+        except ModuleNotFoundError as e:
+            if e.name != "xx_ent_wiki_sm":
+                raise
+        else:  # one that is there and doesn't load makes Presidio unavailable: nothing may be read without it unsaid
             # Without the words it was made from: 1.4 million, which it never looks at, and 280 MB of memory instead of 20
             engine.nlp[ANY] = spacy.load("xx_ent_wiki_sm", exclude=["vocab"])
-        except OSError:
-            pass  # not installed
         return AnalyzerEngine(nlp_engine=engine, supported_languages=[*engine.nlp])
     except Exception as e:  # not installed in this image or model missing
         log.warning("Presidio not available (%s): text that would leave the server is refused, and local text is read without it", e)
