@@ -16,6 +16,7 @@ import json
 import logging
 
 from . import ask, chat_accounts, chats, config as cfg, db, eligible, jobs, own_accounts, people_actions, photos
+from .analysis import sessions
 from .importers.telegram_html import title_hash
 from .privacy import outbound, own_names
 
@@ -398,10 +399,10 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
                     WHERE id = ANY(%s)""", (at["mine"],))
     conn.execute("UPDATE follow_ups SET person_id = %s WHERE person_id = %s AND chat_id = ANY(%s)", (them, me, at["with"]))
     # The conversations are made anew, with ids of their own: a job that is reading one of them now can't store what it read
-    # with them as you, as nothing else about the conversation would tell it
+    # with them as you, as nothing else about the conversation would tell it. Their passages say the same as before
     conn.execute("DELETE FROM embeddings WHERE scope = 'session' AND ref_id = ANY(%(s)s)", p)
     ask.forget_sessions(conn, at["sessions"])
-    conn.execute("DELETE FROM sessions WHERE id = ANY(%(s)s)", p)
+    anew = sessions.made_anew(conn, at["sessions"])
     conn.execute("DELETE FROM chat_members WHERE chat_id = ANY(%(chats)s) AND person_id IN (%(me)s, %(them)s)", p)
     conn.execute("""INSERT INTO chat_members (chat_id, person_id, first_seen, last_seen)
                     SELECT chat_id, sender_person_id, min(sent_at), max(sent_at) FROM messages
@@ -422,5 +423,8 @@ def take_back(conn, c: cfg.Config, handle: int, shown: str) -> dict | None:
         chats.requeue(conn, again, classify=bool(counts))
     if q["kept_out"]:
         people_actions.act(conn, "exclude", [them])
+    # Nothing stays of a chat that doesn't count any more. A later import or choice that brings it back groups it again
+    conn.execute(f"""DELETE FROM sessions s USING chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                     WHERE s.id = ANY(%s) AND ch.id = s.chat_id AND NOT {eligible.CONVERSATION}""", (anew,))
     log.info("an account that counted as yours is person %s: %s messages in %s chats", them, moved, len(at["wrote"]))
     return {"person": them, "name": q["name"], "messages": moved}
