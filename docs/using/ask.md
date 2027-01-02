@@ -13,7 +13,7 @@ Answers to questions about your chats, in a few sentences, with the conversation
 
 1. Write the question in your own words, for example "When did we last talk about moving?" It can have up to 500 characters.
 2. If you can, choose a person under **Conversations with**, or a **From** and **To** date. The answer then reads only those
-    conversations.
+    conversations. A person means your one-to-one chats with them.
 3. Press **Ask**. The question goes ahead of other work for the model. Its page shows the answer when it is ready.
 4. Open a conversation under **From these conversations** to check the answer.
 
@@ -29,7 +29,7 @@ fast you write, [a person's page](person.md) has exact counts.
 - A language model and a search model: [three ways to set up](../install/setups.md) has both. The search model has to be on your
     own network.
 - Conversation summaries. Only one-to-one conversations have them: those with people you track, unless you have everyone
-    summarised. The page says how many can be searched so far.
+    summarised. Group chats have none, so Ask doesn't read them. The page says how many of your conversations it can read.
 
 Chats and people you keep out are never read.
 
@@ -66,10 +66,17 @@ How good such answers are hasn't been measured. Once you set up a model of your 
 ## How far to trust it
 
 An answer rests on the summaries, by default at most 12 of them, and not on the messages themselves. So it can miss a detail that a
-summary leaves out, or a conversation that wasn't among the closest. Two signs tell you more:
+summary leaves out, or a conversation that wasn't among the closest. The question's page tells you more:
 
+- **How much it could look at,** for example "Read 4 of 10 conversations with a summary. 2,390 more have none." The numbers are of
+    the person and dates you chose, when it was answered. Groups count among those without a summary, also the ones you share with
+    the person. Chats and people you keep out are in no number. Answers from before tealeaves kept these numbers don't have the line.
 - **The answer names no conversation.** The page says to treat it as unsupported.
 - **Nothing was read.** No conversation with a summary matches your choices. Widen the dates, or choose another person.
+
+"Nothing found" in few conversations doesn't mean that it isn't there. **Search the messages instead** looks for the question's
+words in the messages themselves, in groups too, and starts with the person you chose. Like any [search](search.md), it is then
+among your recent ones.
 
 ## What it can't do yet
 

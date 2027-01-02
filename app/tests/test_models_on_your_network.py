@@ -2397,7 +2397,7 @@ def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     assert "Questions and search by meaning are off." in status and says in status
     page = client.get("/ask").text
     assert "Questions can&#39;t be answered now." in page and says in page
-    assert '<button class="primary" disabled>Ask</button>' in page and "once the worker has indexed them" not in page
+    assert '<button class="primary" disabled>Ask</button>' in page and "Nothing is sent to the embedding model now, so Ask can't find " in page
     refused = client.post("/ask", data={"question": "When did we plan lunch?"})
     assert refused.status_code == 422 and "this one wasn&#39;t saved" in refused.text
     assert "When did we plan lunch?" in refused.text  # what was typed is kept in the form
@@ -2410,4 +2410,4 @@ def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     _place(conn)
     assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/models").text
     page = client.get("/ask").text
-    assert '<button class="primary">Ask</button>' in page and "once the worker has indexed them" in page
+    assert '<button class="primary">Ask</button>' in page and "Ask can't find" not in page

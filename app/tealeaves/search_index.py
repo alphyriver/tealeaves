@@ -152,6 +152,12 @@ def due(conn) -> bool:
     return conn.execute(f"SELECT EXISTS (SELECT 1 FROM search_words_due) OR EXISTS (SELECT 1 {_DUE})").fetchone()[0]
 
 
+def anything(conn) -> bool:
+    """Whether a search can find anything yet."""
+    return conn.execute(f"""SELECT EXISTS (SELECT 1 FROM passages x JOIN chats ch ON ch.id = x.chat_id
+                            LEFT JOIN persons p ON p.id = ch.counterpart_person_id WHERE {eligible.CONVERSATION})""").fetchone()[0]
+
+
 def progress(conn) -> tuple[int, int]:
     """How many of the conversations that may be searched are in the index, and how many there are."""
     return conn.execute(f"SELECT count(*) FILTER (WHERE {_DONE}), count(*) {_FROM}").fetchone()

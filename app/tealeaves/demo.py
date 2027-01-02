@@ -18,7 +18,7 @@ from pathlib import Path
 from psycopg import sql
 
 from . import config as cfg
-from . import db, demo_conversations, follow_ups, runs, schedules, search_index, synth
+from . import ask, db, demo_conversations, follow_ups, runs, schedules, search_index, synth
 from .analysis.sessions import build_sessions
 from .analysis.stats import STATS_VERSION, rebuild_rollups
 from .importers import telegram_desktop
@@ -438,7 +438,8 @@ def seed(today: date | None = None) -> dict:
                    VALUES ('answer', %s, %s, 'local', 'local-reader', 'ask.v1', %s::jsonb, %s::jsonb, %s) RETURNING id""",
                 (f"ask|question:{qid}|once|local-reader|ask.v1", pid,
                  json.dumps({"question_id": qid, "session_ids": sids, "summary_ids": [fid for _, fid in read],
-                             "fit": {"closest": len(read), "read": len(read)}}),
+                             "fit": {"closest": len(read), "read": len(read),
+                                     **ask.allowed(conn, pid, None, None, "UTC")}}),
                  json.dumps({"answer": text, "cited": sids[:2]}), run)).fetchone()[0]
             end_run(run)
             return answer, sids, asked

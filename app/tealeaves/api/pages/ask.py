@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, models, schedules
+from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, models, schedules, search, search_index
 from ...privacy import gate, level
 from . import requests as requests_page
 from .shared import _int_or_none, _paged, render, _tz_name
@@ -38,7 +38,7 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         people = _ask_people(conn)
         c = cfg.Config.load(conn)
         alias, indexing = llm_client.embed_alias(c), c.get("analysis.embeddings", True)
-        reachable, summarised, kept_out = ask_store.coverage(conn, alias)
+        reachable, summarised, conversations = ask_store.coverage(conn, alias)
         replaced = reachable < summarised and embedding.being_replaced(conn, alias)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
@@ -49,7 +49,7 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, refused=refused, error=error,
+                  summarised=summarised, conversations=conversations, replaced=replaced, indexing=indexing, refused=refused, error=error,
                   deleted=deleted, hold=hold, unchecked=unchecked, place=place, stops=stops, search_only=search_only, search_line=models.search_line(),
                   outside=cfg.route(c, "ask") == "outside", as_written=level.of(c, "outside") == level.AS_WRITTEN,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
@@ -105,6 +105,7 @@ def ask_question(request: Request, qid: int):
         held = requests_page._waiting(conn, tz, pid) if pid else []
         stops, always = models.no_answers(conn, c), c.get("analysis.outside.require_preview") == "always"
         outside = cfg.route(c, "ask") == "outside"
+        searchable = q["state"] in ("answered", "failed") and search_index.anything(conn)
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:
         q["answered"] = q["answered"].astimezone(tz)
@@ -115,7 +116,7 @@ def ask_question(request: Request, qid: int):
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
                   missing=len(q["read"]) - len(convs), ahead=ahead, slow=slow, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
                   refused=refused, unchecked=unchecked, held=held[0] if held else None, stops=stops, always=always,
-                  outside=outside)
+                  outside=outside, searchable=searchable, longest=search.LONGEST)
 
 
 @router.post("/ask/{qid}/request")
