@@ -124,10 +124,10 @@ _READ_TOO = an._LIKE_ASCII | {0x2019: "'"}
 
 def _also(form: str) -> set[str]:
     """form, and the other ways that a contact's name is found in: with a space for a low line or a dot between its words, and
-    without the signs around it."""
+    without the signs around it, each also without its accents."""
     plain = _plain(form)
     spaced, keep = " ".join(_LINES_AND_DOTS.sub(" ", plain).split()), _keep_forgotten if " " in form else _keep_part
-    return {form, *(f for w in (plain, spaced) for f in (w, _trimmed(w)) if keep(f))}
+    return {form, *(f for w in (plain, spaced) for t in (w, _trimmed(w)) for f in (t, an.without_accents(t)) if keep(f))}
 
 
 _LINES_AND_DOTS = re.compile(f"_|{an._DOT}")
@@ -260,6 +260,7 @@ class Forgotten:
         self.key, self.hashes, self.waiting = key, hashes, waiting
         self.keys = [k for k in (key, before) if k]
         self.rows = len(hashes)  # how many there were when they were read, also those that need another key
+        self.any_case = False  # whether a name of ordinary words, as "Will Young", counts in small letters too
         self._looked: dict[str, bool] = {}
         self._read: dict[str, list[tuple[int, int]]] = {}
 
@@ -348,7 +349,7 @@ class Forgotten:
                     others_too = set(spaced.split())
                     found = (" " not in written and self._kept(written)) or (
                         _of_words(spaced) and ". " not in written and self._kept(spaced) and (
-                            not _NAMES_TOO.isdisjoint(others_too) and _ASKS_A_CAPITAL.isdisjoint(others_too)
+                            self.any_case or not _NAMES_TOO.isdisjoint(others_too) and _ASKS_A_CAPITAL.isdisjoint(others_too)
                             or an._capital_fits(read, s, end)))
                 else:
                     found = self._is_name(read, s, end, forms)

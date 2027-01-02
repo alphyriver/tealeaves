@@ -8,6 +8,9 @@ share theirs. Every install starts on Careful, and only an admin who proves who 
 2. own_decision, called "My own decision": the same checks replace names, and those that are switched on have to work, but how
    many names they caught on your own chats doesn't decide any more: a low figure, an old one or none lets text go. A check
    that is switched off isn't asked for.
+3. as_written, called "As written": nothing is replaced and no check is asked for, but for the names of people you forgot or keep
+   out, which become [NAME] (Anonymiser.as_written). That makes a payload of a type of its own, AsWritten, which the doors in
+   outbound.py take only while this level is on. The reviewing model's label tasks go out with stand-ins all the same.
 
 The level is read from the database each time it is asked for, and never from the settings that a job has held since it
 started, so going back to Careful holds for the very next request. The gate itself knows no levels: gate.status says what
@@ -23,18 +26,19 @@ import logging
 
 from .. import config as cfg
 from . import gate
+from .as_written import AsWritten, left_out_now
 
 log = logging.getLogger(__name__)
 
-CAREFUL, OWN_DECISION = 1, 2
-LEVELS = {"careful": CAREFUL, "own_decision": OWN_DECISION}  # as the setting has them
-NAMES = {CAREFUL: "Careful", OWN_DECISION: "My own decision"}
+CAREFUL, OWN_DECISION, AS_WRITTEN = 1, 2, 3
+LEVELS = {"careful": CAREFUL, "own_decision": OWN_DECISION, "as_written": AS_WRITTEN}  # as the setting has them
+NAMES = {CAREFUL: "Careful", OWN_DECISION: "My own decision", AS_WRITTEN: "As written"}
 WAYS = {"outside": "analysis.outside.privacy_level", "apps": "mcp.privacy_level"}
 TITLES = {"outside": "the outside model", "apps": "connected apps"}
 
 
 class Changed(PermissionError):
-    """The level went back, or a check was switched on, while a text was made ready: it is made again, and nothing was sent."""
+    """The level went back, a check was switched on, or somebody was forgotten, while a text was made ready: it is made again, and nothing was sent."""
 
 
 def of(c: cfg.Config, way: str) -> int:
@@ -54,6 +58,8 @@ def stops(check: dict, level: int) -> bool:
         return False
     if level < OWN_DECISION:
         return True
+    if level >= AS_WRITTEN:  # whom you forgot is never sent, and nobody can say now whether such a name is in a text
+        return check["key"] == "forgotten_names"
     # The measurement is what the level is about. Where your own model runs matters only to the extra check, which says so
     # itself while it is on. And "off" is your own choice, unlike one that is down.
     return not (check["key"] in ("recall", "reader") or (check["key"] in ("name_model", "extra_check") and check["state"] == "off"))
@@ -65,27 +71,36 @@ def narrow(st: dict, level: int) -> dict:
     return {"open": st["open"] if level < OWN_DECISION else not stopping, "checks": stopping, "level": level}
 
 
-def status(conn, c: cfg.Config, way: str) -> dict:
-    """gate.status on the level that this way out has now."""
-    return narrow(gate.status(conn, c), now(conn, way))
+def status(conn, c: cfg.Config, way: str, most: int = AS_WRITTEN) -> dict:
+    """gate.status on the level that this way out has now, or on most, for what gets stand-ins on a higher one too."""
+    return narrow(gate.status(conn, c), min(now(conn, way), most))
 
 
 def fits(conn, clean, way: str, opened: int | None = None) -> int:
-    """The level in force, when a text that was made ready may leave on it. It may when it got each check that is switched on at
-    this moment, as a job can hold older settings, and, on level 1, every check that the measurement counts. opened: the level that the gate was
+    """The level that a text which was made ready may leave on now. One with stand-ins got each check that is switched on at this
+    moment, as a job can hold older settings, and, on level 1, every check that the measurement counts, and never leaves on more than
+    level 2. One as written (AsWritten) needs level 3 to be on still. opened: the level that the gate was
     open on, as on a lower one other checks could have shut it. Changed when it was made for a level, or with switches, that no
     longer hold; outbound.NotAllowed is for one that was never made ready to leave."""
+    from ..chats import hold_people
+
     c = cfg.Config.load(conn)
     level = of(c, way)
-    fit = clean.left_on is not None and clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
+    if isinstance(clean, AsWritten):
+        hold_people(conn)  # nobody is forgotten until this commits
+        if clean.left_out != left_out_now(conn):
+            raise Changed("somebody was forgotten or kept out while this was made ready")
+        fit = level >= AS_WRITTEN
+    else:
+        fit = clean.left_on is not None and clean.left_on >= gate.left_on(c, way) and (clean.every_check or level >= OWN_DECISION)
     if fit and (opened is None or level >= opened):
-        return level
+        return level if isinstance(clean, AsWritten) else min(level, OWN_DECISION)
     raise Changed("the privacy level or a check was changed while this was made ready")
 
 
 def ways(c: cfg.Config) -> list[dict]:
     """Each way out with its level, for the pages. line: the variable that sets it, if one does."""
-    return [{"way": way, "to": TITLES[way], "level": of(c, way), "name": NAMES[of(c, way)], "line": c.env.get(key)}
+    return [{"way": way, "to": TITLES[way], "level": of(c, way), "name": NAMES[of(c, way)], "as_written": of(c, way) >= AS_WRITTEN, "line": c.env.get(key)}
             for way, key in WAYS.items()]
 
 

@@ -3,7 +3,7 @@
 {% block body %}
 <p class="lede">Everything sent to the outside model and to apps you connected, newest first. Only a description, the size and a fingerprint of each are kept, never the text.</p>
 {% if sent %}
-<p class="key">Size in tokens. Passed means the privacy checks found no name tealeaves didn't already know; a name caught was replaced before anything left. Sends from before 0.12.0 say Checked: they went through the same checks, but what those found wasn't counted.</p>
+<p class="key">Size in tokens. Passed means the privacy checks found no name tealeaves didn't already know; a name caught was replaced before anything left. Sends from before 0.12.0 say Checked: they went through the same checks, but what those found wasn't counted.{% if sent|selectattr('as_written')|list %} As written went with the real names, and nothing was checked.{% endif %}</p>
 <section class="wide" id="sent">{{ sent_table(sent) }}</section>
 {{ pager('/requests/sent', paged, anchor='#sent') }}
 {% else %}<p class="muted">Nothing has been sent yet.</p>{% endif %}

@@ -44,7 +44,7 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
                     "what": what or outbound.purpose_label(purpose),
                     "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days",
                            "test": "You asked for the test"}.get(approved_by or "", ""),
-                    "level": _raised_name(on), "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
+                    "level": _raised_name(on), "as_written": (on or 1) >= level.AS_WRITTEN, "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
     return out
 
 
@@ -72,7 +72,7 @@ def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) 
         out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
-                    "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
+                    "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": len(reps or []), "as_written": (on or 1) >= level.AS_WRITTEN, "body": body,
                     "texts": _texts(body)})
     return out
 
@@ -272,7 +272,8 @@ def _held_back(all_checks: dict, st: dict) -> str:
     apps = "conversations and summaries don't go to the reviewing model or a connected app"
     shut = [words for way, words in (("outside", outside), ("apps", apps)) if not st[way]["open"]]
     return (f" Not every check passes yet, so {', and '.join(shut)}." if shut else
-            f" Not every check passes, and on {level.NAMES[level.OWN_DECISION]} text leaves all the same.")
+            f" Not every check passes, and on {' and '.join(level.NAMES[x] for x in sorted({s['level'] for s in st.values()}))} text leaves "
+            "all the same.")
 
 
 @router.get("/requests", response_class=HTMLResponse)
@@ -328,8 +329,9 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         gate_st = gate.status(conn, c)
         example, model = _sample(conn, c, text) if asked else None, models.set_up(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-        # where text leaves without the extra check: on My own decision while it is off for that way out
-        unread = [level.TITLES[way] for way in level.WAYS if level.of(c, way) > level.CAREFUL and "extra_check" not in gate.left_on(c, way)]
+        # where text leaves without the extra check: on As written, and on My own decision while it is off for that way out
+        unread = [level.TITLES[way] for way in level.WAYS if level.of(c, way) >= level.AS_WRITTEN
+                  or level.of(c, way) > level.CAREFUL and "extra_check" not in gate.left_on(c, way)]
     return render(request, "requests_checks.html", unread=unread, gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   forgotten=any(ch["key"] == "forgotten_names" for ch in gate_st["checks"]), sample=example, asked=asked, has_messages=has_messages, text=text,
                   own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c),
