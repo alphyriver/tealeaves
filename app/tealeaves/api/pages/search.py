@@ -1,4 +1,7 @@
-"""Search (#295): find a conversation by the words that were in it. The search itself is in search.py.
+"""Search (#295): find a conversation by the words that were in it, and those that are close in meaning. The search itself is in search.py.
+
+What is close in meaning needs the search model, which the worker asks (search_asks.py). The page waits for it a moment. When that
+takes longer, the page comes with what the words found, and search.js asks for the rest (close_in_meaning) and puts it below.
 
 What was typed comes with a form and is never in an address, which a browser's history and access logs keep (#280). The page that
 shows what was found is kept by no cache, and search.js searches again when someone comes back to it.
@@ -7,14 +10,15 @@ The account's recent searches (search_history.py) are in no page's source: recen
 where no script runs are they a part of the page, when asked for with a link."""
 from __future__ import annotations
 
+import time
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from ... import db, eligible, search, search_history
+from ... import config as cfg, db, eligible, models, passage_vectors, readiness, search, search_asks, search_history
 from .. import demo_off
-from .shared import _go, _int_or_none, _tz_name, render
+from .shared import _go, _int_or_none, _tz_name, may_open, render, templates
 
 router = APIRouter()
 
@@ -31,6 +35,7 @@ def _people(conn, chosen: int | None) -> list[tuple[int, str]]:
 
 
 BUSY = "Other searches are still running. Try again in a moment."
+MODELS = "/settings/models"
 TOO_LONG = "This search took too long. Try fewer words, or less common ones."
 
 
@@ -39,11 +44,35 @@ def _covered() -> search.Covered | None:
         return search.covered(conn)
 
 
+def _in_time_zone(conversations: list[search.Conversation], tz: ZoneInfo) -> None:
+    for c in conversations:
+        c.started_at = c.started_at.astimezone(tz)
+        for m in c.messages:
+            m.sent_at = m.sent_at.astimezone(tz)
+
+
+def _close(conn, answer: tuple, person: int | None, shown: list[int], tz: ZoneInfo, began: float | None = None) -> dict | None:
+    """What is close in meaning besides what is shown, as {"lists", "since" (how far back, while older ones are still missing)}. None when there is
+    nothing, or no time for it."""
+    model, vector = answer
+    try:
+        lists = search.close(conn, vector, model, person, shown, began)
+    except search.TooLong:
+        return None
+    if not any(lists.values()):
+        return None
+    for found in lists.values():
+        _in_time_zone(found, tz)
+    since = passage_vectors.reach(conn, model)
+    return {"lists": lists, "since": since and since.astimezone(tz)}
+
+
 def _page(request: Request, covered: search.Covered | None, typed: str | None = None, person: str = "", problem: str | None = None,
-          status: int = 200, keep_for: int | None = None, show_recent: bool = False):
+          status: int = 200, keep_for: int | None = None, show_recent: bool = False, ask: str | None = None, until: float = 0):
     """covered: None when it isn't known, and then the page doesn't say what was searched. keep_for: the account whose recent
-    searches this one goes to."""
-    lists = recent = None
+    searches this one goes to. ask: what the search model was asked for it, and until: how long to wait for that."""
+    lists = recent = close = later = None
+    no_model, began = False, time.monotonic()
     with db.tx() as conn:
         may_keep = keep_for is not None and search_history.may_keep(conn)  # first, as a Forget may begin while it searches
         tz = ZoneInfo(_tz_name(conn))
@@ -59,16 +88,25 @@ def _page(request: Request, covered: search.Covered | None, typed: str | None = 
                 problem, status = TOO_LONG, 503
             if may_keep and status != 422:
                 search_history.keep(conn, keep_for, typed)
+        if lists and ask:
+            answer = search_asks.wait(ask, _account(request), until)
+            if answer is search_asks.WAITING:
+                later = ask
+            elif answer:
+                fit = [c.id for found in lists.values() for c in found.conversations if c.fits]
+                close = _close(conn, answer, chosen if name else None, fit, tz, began)
+                for key in close["lists"] if close else ():
+                    if close["lists"][key]:  # in place of those that have only some of the words, or none
+                        lists[key].conversations = [c for c in lists[key].conversations if c.fits]
+        if lists and not ask:
+            no_model = not readiness.demo() and may_open(request, MODELS) and not models.has_search(conn, cfg.Config.load(conn))
         if show_recent:
             recent = _recent(conn, request)
         kept = search_history.kept(conn, request.state.account["id"]) if request.state.account else True
     for found in (lists or {}).values():
-        for c in found.conversations:
-            c.started_at = c.started_at.astimezone(tz)
-            for m in c.messages:
-                m.sent_at = m.sent_at.astimezone(tz)
+        _in_time_zone(found.conversations, tz)
     page = render(request, "search.html", typed=typed or "", people=people, chosen=chosen if name else None, their_name=name,
-                  covered=covered, lists=lists, problem=problem, recent=recent, kept=kept)
+                  covered=covered, lists=lists, problem=problem, recent=recent, kept=kept, close=close, later=later, no_model=no_model, models_page=MODELS)
     page.status_code = status
     page.headers["Cache-Control"] = "no-store"  # also of the empty page, which search.js fills in
     return page
@@ -84,11 +122,39 @@ def search_now(request: Request, q: str = Form(""), person: str = Form(""), acco
     """again: search.js repeats the last search for someone who came back, who may have removed it from the list meanwhile."""
     q = q[:search.LONGEST]
     keep_for = request.state.account["id"] if _theirs(request, account) and not again else None
+    ask, until = search_asks.ask(q, _account(request)), time.monotonic() + search_asks.WAIT  # the model reads while the words are looked up
     try:
         with search.turn(_covered) as covered:  # before a connection is taken
-            return _page(request, covered, q, person, keep_for=keep_for)
+            return _page(request, covered, q, person, keep_for=keep_for, ask=ask, until=until)
     except search.Busy:
         return _page(request, None, q, person, BUSY, 503)
+
+
+def _account(request: Request) -> int | None:
+    return request.state.account["id"] if request.state.account else None
+
+
+@router.post("/search/meaning")
+def close_in_meaning(request: Request, ask: str = Form(""), person: str = Form(""), shown: str = Form("")):
+    """What is close in meaning, for a page that came before the search model had answered: 202 while it still hasn't, 204 where there is nothing to
+    add. ask: the row that the page was given, which only its account can read. shown: the conversations on the page."""
+    account, nothing = _account(request), {"Cache-Control": "no-store"}
+    with db.tx() as conn:
+        waits = search_asks.waits(conn, ask, account)
+    if waits:
+        return Response(status_code=202, headers=nothing)
+    try:
+        with search.turn(), db.tx() as conn:
+            chosen = _int_or_none(person)
+            name = dict(_people(conn, chosen)).get(chosen)
+            answer = search_asks.read(conn, ask, account)
+            on_page = [n for s in shown.split(",")[:200] if (n := _int_or_none(s)) is not None]
+            close = _close(conn, answer, chosen if name else None, on_page, ZoneInfo(_tz_name(conn))) if answer else None
+    except search.Busy:  # the row is still there
+        return Response(status_code=202, headers=nothing)
+    if not close:
+        return Response(status_code=204, headers=nothing)
+    return templates.TemplateResponse(request, "_close.html", {"close": close, "their_name": name}, headers=nothing)
 
 
 # ---------------------------------------------------------------- the account's recent searches
