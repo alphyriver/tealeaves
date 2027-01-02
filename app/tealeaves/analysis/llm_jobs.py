@@ -1810,6 +1810,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         _index_newest(ctx, model)
     not_indexed = ask_store.not_indexed(ctx.conn, ctx.llm.embed_alias, model, pid, start, end, str(ctx.tz))
     found = _closest(ctx, vector, model, pid, start, end, ask_sessions(ctx.c))
+    allowed = ask_store.allowed(ctx.conn, pid, start, end, str(ctx.tz))  # after the look, so that what it found is among them
     head = f"Question: {question}\n\nConversations:\n"
     kept = []
     for row in found:  # closest first, as many as fit
@@ -1854,7 +1855,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                            delay_seconds=5)
         ctx.conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job, scope["question_id"]))
         return {"skipped": "a conversation it read changed while it was being answered; asked again"}
-    fit = {"closest": len(found), "read": len(read), "not_indexed": not_indexed}
+    fit = {"closest": len(found), "read": len(read), "not_indexed": not_indexed, **allowed}
     ids = _store(ctx, kind="answer", job_key=_job_key("ask", f"question:{scope['question_id']}", "once", model,
                                                        version),
                  supersede_prefix=f"ask|question:{scope['question_id']}|",

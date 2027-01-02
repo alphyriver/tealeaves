@@ -101,9 +101,10 @@ def empty(c) -> None:
 
 
 @pytest.fixture()
-def conn():
+def conn(monkeypatch):
     """A migrated database with every table emptied."""
-    from tealeaves import db
+    from tealeaves import ask, db
+    monkeypatch.setattr(ask, "SLOW", float("inf"))  # a count on a busy machine isn't kept for the next page or test
     with db.connect() as c:
         if not migrated(c):
             db.migrate()

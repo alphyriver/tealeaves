@@ -9,6 +9,7 @@ isn't taken while the embedding model, which reads it, isn't on your network (#4
 from __future__ import annotations
 
 import re
+import time
 from datetime import date
 
 from . import config as cfg
@@ -135,18 +136,28 @@ def outdated(conn, alias: str, read: list[int], summary_ids: list[int] | None) -
               AND f.session_id = ANY(%s) AND NOT f.id = ANY(%s)""", (alias, read, summary_ids)).fetchone()
 
 
+SLOW, KEPT = 0.1, 60   # a count for the Ask page that took this many seconds is kept for so many
+_kept: dict[str, tuple[float, tuple[int, int, int]]] = {}  # by search model: until when, and the count
+
+
 def coverage(conn, alias: str) -> tuple[int, int, int]:
-    """(conversations a question can reach, summarised conversations that may be searched, summarised ones left out
-    because their chat or person is kept out). A summary is reachable once the embedding model in place (alias, and
-    the model behind it) has made a vector from it."""
-    return conn.execute(
-        f"""SELECT count(e.id) FILTER (WHERE {eligible.CONVERSATION}), count(*) FILTER (WHERE {eligible.CONVERSATION}),
-                   count(*) FILTER (WHERE NOT {eligible.CONVERSATION})
-           FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
-           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
+    """(conversations a question can reach, those with a summary, all there are), without those of a chat or person kept out.
+    A summary is reachable once the embedding model in place (alias, and the model behind it) has made a vector from it.
+    With 75,000 conversations it takes a tenth of a second, so a count as slow as that is kept for a minute."""
+    began = time.monotonic()
+    if alias in _kept and began < _kept[alias][0]:
+        return _kept[alias][1]
+    found = conn.execute(
+        f"""SELECT count(e.id), count(f.id), count(*)
+           FROM sessions s JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+           LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = s.id AND e.model = %s
                 AND e.finding_id = f.id AND e.embedding_model_id IS NOT DISTINCT FROM {embedding.CURRENT}
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL""", (alias,)).fetchone()
+           WHERE {eligible.CONVERSATION}""", (alias,)).fetchone()
+    _kept.pop(alias, None)
+    if (now := time.monotonic()) - began > SLOW:
+        _kept[alias] = now + KEPT, found
+    return found
 
 
 # A question's person and dates, for a query that names the conversation s and its chat ch.
@@ -154,6 +165,18 @@ FILTERS = """(%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR E
                       SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
                  AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
                  AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s)"""
+
+
+def allowed(conn, person_id: int | None, start, end, tz: str) -> dict[str, int]:
+    """How many conversations a question's filters allow, for its page: those with a summary, which it can read, and those
+    without, such as every group's. Those of a chat or person kept out are in neither."""
+    summarised, without = conn.execute(
+        f"""SELECT count(f.id), count(*) - count(f.id)
+           FROM sessions s JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+           WHERE {eligible.CONVERSATION} AND {FILTERS}""",
+        {"pid": person_id, "start": start, "end": end, "tz": tz}).fetchone()
+    return {"summarised": summarised, "without": without}
 
 
 def not_indexed(conn, alias: str, model: int, person_id: int | None, start, end, tz: str) -> int:
