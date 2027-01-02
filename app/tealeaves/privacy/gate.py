@@ -506,6 +506,23 @@ def why_stand_ins(c) -> str:
         "the app can't tell where your own model runs"
 
 
+_NOT_FOUND: dict[str, float] = {}  # a gateway's address that couldn't be looked up, and until when that is taken as known
+NOT_FOUND_SECONDS = 60
+
+
+def _gateway_said_outside(c) -> bool:
+    """gateway_outside, for what a page says and never for what is sent: a name that can't be looked up takes seconds each
+    time, as while the gateway is stopped, so that is remembered for a minute (#161)."""
+    url = str(os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or "")
+    if time.monotonic() < _NOT_FOUND.get(url, 0):
+        return False
+    place = gateway_place(c)
+    _NOT_FOUND.clear()
+    if place == "unknown":
+        _NOT_FOUND[url] = time.monotonic() + NOT_FOUND_SECONDS
+    return place == "outside"
+
+
 def were_outside(conn, c) -> str | None:
     """did when your own model runs at an outside address or did once, or the embedding model read text at one (#403).
     may while your own model is only treated as outside, because the gateway doesn't say where it runs. And when its place
@@ -514,7 +531,9 @@ def were_outside(conn, c) -> str | None:
     has looked yet, as in the demo. Or None."""
     from .. import config as cfg
 
-    if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(cfg.get_state(conn, PLACE_KEY) or {}) or gateway_outside(c):
+    if os.environ.get("TEALEAVES_DEMO") == "1":  # no model there, and looking for its gateway takes seconds
+        return None
+    if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(cfg.get_state(conn, PLACE_KEY) or {}) or _gateway_said_outside(c):
         return "did"
     return "may" if may_have_read(conn, c) else None
 
@@ -523,6 +542,8 @@ def may_have_read(conn, c) -> list[str]:
     """Which models may have read names at an outside address: own, your own model, and search, the embedding model."""
     from .. import config as cfg
 
+    if os.environ.get("TEALEAVES_DEMO") == "1":
+        return []
     rec = cfg.get_state(conn, PLACE_KEY) or {}
     own = rec.get("place") in OUTSIDE or bool(cfg.get_state(conn, MAYBE_OUTSIDE_KEY))
     if not own:

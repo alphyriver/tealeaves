@@ -7,6 +7,7 @@ from html import unescape
 import pytest
 from cryptography.fernet import Fernet
 
+from tealeaves import config as cfg, leftovers
 from test_cov_llm_jobs import _cfg
 from test_forget import _seed
 
@@ -386,3 +387,46 @@ def test_forgetting_says_both_and_opens_again_on_a_wrong_word(conn, ana, tmp_pat
     done = client.post(f"/people/{pid}/forget", data={"confirm": "forget"}).text
     said = unescape(re.search(r'<p class="ok">(.*?)</p>', done)[1])
     assert said.startswith("Forgotten. 5 messages") and "Left for you to do: If you restore a backup" in said
+
+
+# ---------------------------------------------------------------- looking for the gateway (#161)
+
+@pytest.fixture()
+def looked(monkeypatch):
+    """The addresses that are looked up, none of which is found."""
+    from tealeaves.privacy import gate
+    asked = []
+
+    def nowhere(host, *_):
+        asked.append(host)
+        raise OSError("no such name")
+    monkeypatch.setattr(gate.socket, "getaddrinfo", nowhere)
+    monkeypatch.setattr(gate, "_NOT_FOUND", {})
+    monkeypatch.setenv("LLM_BASE_URL", "http://nowhere:4000")
+    return asked
+
+
+def test_the_demo_looks_for_no_gateway(conn, looked, monkeypatch):
+    monkeypatch.setenv("TEALEAVES_DEMO", "1")
+    leftovers.can_stay(conn, cfg.Config.load(conn), person=True)
+    assert looked == []
+
+
+def test_a_gateway_that_cannot_be_found_is_looked_for_once_a_minute(conn, looked, monkeypatch):
+    from tealeaves.privacy import gate
+    c = cfg.Config.load(conn)
+    assert gate.were_outside(conn, c) is None and gate.were_outside(conn, c) is None and looked == ["nowhere"]
+    monkeypatch.setenv("LLM_BASE_URL", "http://elsewhere:4000")
+    gate.were_outside(conn, c)
+    assert looked == ["nowhere", "elsewhere"]
+    gate._NOT_FOUND["http://elsewhere:4000"] = 0  # the minute is over, and it is there now, outside
+    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("8.8.8.8", 0))])
+    assert gate.were_outside(conn, c) == "did"
+
+
+def test_what_is_sent_never_goes_by_the_remembered_answer(conn, looked, monkeypatch):
+    from tealeaves.privacy import gate
+    c = cfg.Config.load(conn)
+    gate.were_outside(conn, c)
+    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("8.8.8.8", 0))])
+    assert gate.gateway_place(c) == "outside" and gate.gateway_outside(c)
