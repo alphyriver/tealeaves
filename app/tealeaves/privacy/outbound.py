@@ -45,6 +45,9 @@ class SourceGone(Exception):
     """What this payload was made from was deleted or excluded while it was being made: nothing is held or sent."""
 
 
+REJECTED = "payload rejected by you"   # the error of a job that ended as you declined its request
+
+
 class Declined(PermissionError):
     """You said no to this payload. Unlike the other refusals here, a job may go on without what it was for."""
 

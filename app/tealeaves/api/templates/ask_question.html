@@ -17,29 +17,43 @@
 <p class="lede ask-q" data-key="question">{{ q.question }}</p>
 <p class="key" data-key="filters">Asked {{ q.asked.strftime('%-d %b %Y at %H:%M') }}, about {{ 'conversations with ' ~ q.person if q.person else 'all your conversations' }}{% if q.date_from and q.date_to %} from {{ q.date_from.strftime('%-d %b %Y') }} to {{ q.date_to.strftime('%-d %b %Y') }}{% elif q.date_from %} from {{ q.date_from.strftime('%-d %b %Y') }} on{% elif q.date_to %} up to {{ q.date_to.strftime('%-d %b %Y') }}{% endif %}.</p>
 
-{% if q.state in ('waiting', 'answering') %}
+{% if q.state == 'approval' %}
+<section class="wide" data-key="approval">
+<h2>Waiting for your OK</h2>
+{% if held %}<p class="prose">Nothing has left yet. This is what {{ held.to }} would get.</p>
+<p class="key">{% if held.what %}It holds {{ held.what }}, about{% else %}About{% endif %} {{ "{:,}".format(held.tokens) }} tokens. {% if held.as_written %}It goes with the real names and messages.{% else %}Names, numbers and places replaced: {{ "{:,}".format(held.replacements) }}.{% endif %}</p>
+{% for heading, text in held.texts|reverse %}{% if loop.first %}<pre class="payload" tabindex="0" role="region" aria-label="{{ heading }}">{{ text|highlight }}</pre>
+{% else %}<details class="folded" data-key="held-more"><summary>{{ heading }}</summary><pre class="payload" tabindex="0" role="region" aria-label="{{ heading }}">{{ text|highlight }}</pre></details>{% endif %}{% endfor %}
+<form method="post" action="/ask/{{ q.id }}/request" class="asks"><input type="hidden" name="request_id" value="{{ held.id }}">
+<p class="key" id="approve-means">{{ 'Approve sends this one only.' if always else 'Approve lets all your questions go for 30 days, without asking again.' }}</p>
+<div class="acts"><button name="action" value="reject">Decline</button> <button class="primary" name="action" value="approve" aria-describedby="approve-means">Approve</button></div></form>
+{% else %}<p class="prose"><a href="/requests#waiting">Requests</a> shows what waits.</p>{% endif %}
+</section>
+<p class="key live-note" data-key="live-note" data-live-every="60" hidden></p>
+{% elif q.state in ('waiting', 'answering') %}
 <section data-key="pending">
 <h2>Answer{{ example() }}</h2>
-<p class="prose">{% if is_demo() %}This question came with the demo to show one that waits. No model runs here, so it gets no answer.{% elif q.state == 'answering' %}Your model is reading the closest conversation summaries now.{% elif hold %}Waiting for {{ hold.by }} to end: jobs on the GPU, questions included, are paused until then, {{ hold.until }} at the latest. This question goes first once it ends.{% elif unchecked %}Waiting for the name check: {{ unchecked }}, so each text is read for names first, and that isn't possible now. This question goes on by itself once it is. <a href="/requests/checks">See the check</a>{% elif slow %}The model gateway is slow to answer, or answers with an error. This question goes on by itself.{% elif ahead %}Waiting for the model: {{ ahead }} job{{ 's' if ahead != 1 }} ahead of this question.{% else %}Next in line for the model.{% endif %}
+<p class="prose">{% if is_demo() %}This question came with the demo to show one that waits. No model runs here, so it gets no answer.{% elif q.state == 'answering' %}{{ 'The outside' if outside else 'Your' }} model is reading the closest conversation summaries now.{% elif stops %}It can't be answered with the settings of now. <a href="/ask">Ask</a> says why.{% elif q.held == 'checks' %}Waiting for the privacy checks. It goes on by itself once they let it. <a href="/requests/checks">See the checks</a>{% elif q.held == 'budget' %}Waiting for room in the monthly budget of the outside model. <a href="/settings/sharing#budget">See the budget</a>{% elif hold %}Waiting for {{ hold.by }} to end: jobs on the GPU, questions included, are paused until then, {{ hold.until }} at the latest. This question goes first once it ends.{% elif unchecked %}Waiting for the name check: {{ unchecked }}, so each text is read for names first, and that isn't possible now. This question goes on by itself once it is. <a href="/requests/checks">See the check</a>{% elif slow %}The model gateway is slow to answer, or answers with an error. This question goes on by itself.{% elif ahead %}Waiting for the model: {{ ahead }} job{{ 's' if ahead != 1 }} ahead of this question.{% else %}Next in line for the model.{% endif %}
 {%- if hours %} Questions are answered between {{ hours.start }} and {{ hours.end }}, {{ tz }} time.{% endif %}</p>
 </section>
 {% if not is_demo() %}<p class="key live-note" data-key="live-note" data-live-every="5">This page shows the answer when it is ready.</p>{% endif %}
 {% elif q.state == 'failed' %}
 <section data-key="failed">
 <h2>Answer</h2>
-<p class="bad">The question couldn't be answered{% if q.attempts %} after {{ q.attempts }} tr{{ 'y' if q.attempts == 1 else 'ies' }}{% endif %}.{% if q.error %} <span class="muted">{{ q.error }}</span>{% endif %}</p>
+{% if q.declined %}<p class="prose">You declined the request, so nothing was sent.</p>
+{% else %}<p class="bad">The question couldn't be answered{% if q.attempts %} after {{ q.attempts }} tr{{ 'y' if q.attempts == 1 else 'ies' }}{% endif %}.{% if q.error %} <span class="muted">{{ q.error }}</span>{% endif %}</p>{% endif %}
 {{ ask_again(q) }}
 </section>
 {% else %}
 <section data-key="answer">
 <h2>Answer</h2>
 {% if q.answer %}<p class="prose answer">{{ q.answer }}</p>
-{% elif q.read %}<p class="prose">Your model gave no answer.</p>
+{% elif q.read %}<p class="prose">{{ 'The outside' if q.outside else 'Your' }} model gave no answer.</p>
 {% elif q.fit.not_indexed %}<p class="prose">Nothing was read.</p>
 {% else %}<p class="prose">No summarised conversation matches, so nothing was read. Widen the dates or pick someone else, or wait until more conversations are summarised. Chats and people you keep out are never read.</p>{% endif %}
 {% if q.fit.not_indexed %}<p class="key" data-key="not-indexed">{{ "{:,}".format(q.fit.not_indexed) }} summarised conversation{{ 's' if q.fit.not_indexed != 1 }} that this question allows {{ 'were' if q.fit.not_indexed != 1 else 'was' }}n't indexed yet when it was answered, so it couldn't find {{ 'them' if q.fit.not_indexed != 1 else 'it' }}. {% if indexing and refused %}Nothing goes to the embedding model now, so {{ 'they' if q.fit.not_indexed != 1 else 'it' }} can't be indexed. <a href="/ask">Ask</a> says why.{% elif indexing %}Ask again once {{ 'they are' if q.fit.not_indexed != 1 else 'it is' }}.{% else %}Indexing is off (<code>TEALEAVES__ANALYSIS__EMBEDDINGS</code> on the server), so asking again wouldn't change that.{% endif %}</p>{% endif %}
-{% if not q.read %}<p class="key" data-key="made-by">Searched {{ q.answered.strftime('%-d %b %Y at %H:%M') }}{% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}. With nothing to read, your model wasn't asked.</p>
-{% else %}<p class="key" data-key="made-by">Answered {{ q.answered.strftime('%-d %b %Y at %H:%M') }} by {{ q.model }} ({{ q.prompt_version }}){% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}.{{ example() }} The answer comes from summaries, not from the messages themselves, so open a conversation to check it.</p>{% endif %}
+{% if not q.read %}<p class="key" data-key="made-by">Searched {{ q.answered.strftime('%-d %b %Y at %H:%M') }}{% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}. With nothing to read, {{ 'the outside' if q.outside else 'your' }} model wasn't asked.</p>
+{% else %}<p class="key" data-key="made-by">Answered {{ q.answered.strftime('%-d %b %Y at %H:%M') }} by {{ 'the outside model' if q.outside else q.model }} ({{ q.prompt_version }}){% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}.{{ example() }} The answer comes from summaries, not from the messages themselves, so open a conversation to check it.</p>{% endif %}
 {% if q.outdated %}<div class="outdated" data-key="outdated">
 <p class="key">{% if q.outdated == 1 %}This answer is based on an earlier version of one of the summaries it read. That summary has been written again since, so what it says below may differ from what the answer read.{% else %}This answer is based on earlier versions of {{ q.outdated }} of the summaries it read. Those summaries have been written again since, so what they say below may differ from what the answer read.{% endif %} {% if q.unindexed %}{% if q.outdated == 1 %}The new version isn't{% elif q.unindexed == 1 %}One of the new versions isn't{% else %}{{ q.unindexed }} of the new versions aren't{% endif %} indexed yet, so asking again would miss {{ 'it' if q.unindexed == 1 else 'them' }} for now.{% else %}Ask again for an answer from the current summaries.{% endif %}</p>
 {% if not q.unindexed %}{{ ask_again(q, primary=False) }}{% endif %}</div>{% endif %}

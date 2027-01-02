@@ -46,7 +46,7 @@ def _problems(conn, tz) -> list[dict]:
         out.append(hold)
     download = model_download.state(conn)
     if download:
-        alone = not models.has_reader(conn, c)
+        alone = bool(models.no_answers(conn, c))
         also = retrieval.on(c) and models.writes(conn, c, *retrieval.QUERIES)
 
         def reads(name):
@@ -68,7 +68,7 @@ def _problems(conn, tz) -> list[dict]:
     if reader and gate.unchecked(conn):
         out.append({"kind": "unchecked", "why": gate.why_stand_ins(c)})
     if c.get("analysis.embeddings", True) and models.has_search(conn, c) and (why := gate.embedding_refused(conn, c)):
-        out.append({"kind": "embedding", "why": why, "alone": not reader})
+        out.append({"kind": "embedding", "why": why, "alone": bool(models.no_answers(conn, c))})
     return out
 
 

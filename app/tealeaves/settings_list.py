@@ -185,7 +185,8 @@ SETTINGS = [
     S("analysis.routes.open_loops", "privacy", "The same for follow-ups", when=JOB),
     S("analysis.routes.topics", "privacy", "The same for topics", when=JOB),
     S("analysis.routes.self_profile", "privacy", "The same for your own profile", when=JOB),
-    S("analysis.routes.ask", "privacy", "Your own model answers the questions you ask, whatever this says", "Questions"),
+    S("analysis.routes.ask", "privacy", "Where the questions you ask are answered. Your own model does, whatever this "
+      "says, unless `LLM_READER=none` says that you have none", when=JOB),
     S("analysis.own_model_reads", "privacy", "What your own model reads: names, or stand_ins such as Person_001. It "
       "reads stand-ins anyway while it runs outside your network, or while the app can't tell where it runs", when=JOB,
       again="Every summary is written again.", later="Each chat's summaries are written again after its next import."),

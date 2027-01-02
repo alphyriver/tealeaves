@@ -99,13 +99,16 @@ Forget deletes everything about a person and keeps them out of later imports. It
 ## Asking about your chats
 
 The Ask page answers a question with your own model, from the conversation summaries closest to it (by their bge-m3 embeddings).
-Only your own model does this job, so neither the question nor the summaries go to an outside model. [Ask](../using/ask.md) says how
-to use it.
+Neither the question nor the summaries go to an outside model, unless you say that you have no model of your own and choose the
+outside one for questions. [Ask](../using/ask.md) says how to use it.
 
 - **Where it can go:** nowhere, with your own model on your network. Elsewhere, or while the app can't tell where it runs, that
     model reads the question and the summaries with stand-ins, and a name that the app doesn't know
-    [can be missed](how-names-are-replaced.md#known-limits). Ask never uses an outside model, whatever `analysis.routes.ask` says.
-    The log and Status say so when it asks for one.
+    [can be missed](how-names-are-replaced.md#known-limits). With a model of your own, Ask never uses an outside one, whatever
+    `analysis.routes.ask` says. The log and Status say so when it asks for one.
+- **Without one,** which `LLM_READER=none` says, `analysis.routes.ask: outside` sends the question and the summaries that fit it
+    to the outside model, like any other job: as its privacy level says, after your OK, and listed on Requests. The search for
+    those summaries stays on your network. Deleting a question deletes its request too, also while that waits.
 - **What is kept:** your questions, and each answer with the conversations it read and which version of their summaries. They stay
     until you delete them. The dashboards' role can't read them and no connected app gets them.
 - **What you type** is never put in a page's address, so it isn't in the browser's history or an access log.

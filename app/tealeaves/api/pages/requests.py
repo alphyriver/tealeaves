@@ -490,7 +490,7 @@ def _decide(pid: int, action: str) -> str:
             row = conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s
                                   RETURNING scope ? 'check'""", (job_id,)).fetchone()
             return "Declined. Nothing was sent." + ("" if row and row[0] else " The rest of the job goes on without it.")
-        jobs.finish(conn, job_id, "failed", "payload rejected by you")
+        jobs.finish(conn, job_id, "failed", outbound.REJECTED)
         return "Declined. Nothing was sent."
 
 

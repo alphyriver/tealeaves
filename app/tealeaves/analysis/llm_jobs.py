@@ -1748,7 +1748,7 @@ def ask_sessions(c) -> int:
 
 def _closest(ctx: Ctx, vector: list[float], model: int, person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
-    payload, summary id). Conversations that may not be analysed (eligible.py) and superseded summaries are left out,
+    payload, summary id, the person it is with). Conversations that may not be analysed (eligible.py) and superseded summaries are left out,
     and so is a vector made from an earlier version of a summary (#278), or by another embedding model than the
     question's (#390), until the indexer makes it again. With a
     person, only their direct chat and group chats they are in; with dates, only conversations started in them.
@@ -1760,7 +1760,7 @@ def _closest(ctx: Ctx, vector: list[float], model: int, person_id: int | None, s
     return ctx.conn.execute(
         f"""WITH candidates AS MATERIALIZED (
                SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat') AS who, f.payload,
-                      f.id AS summary_id, e.vector <=> %(v)s::vector AS distance
+                      f.id AS summary_id, p.id AS person_id, e.vector <=> %(v)s::vector AS distance
                FROM embeddings e
                JOIN sessions s ON s.id = e.ref_id
                JOIN chats ch ON ch.id = s.chat_id
@@ -1769,7 +1769,7 @@ def _closest(ctx: Ctx, vector: list[float], model: int, person_id: int | None, s
                     AND f.superseded_by IS NULL
                WHERE e.scope = 'session' AND e.model = %(alias)s AND e.embedding_model_id = %(model)s AND {eligible.CONVERSATION}
                  AND {ask_store.FILTERS})
-           SELECT id, started_at, who, payload, summary_id FROM candidates ORDER BY distance, id LIMIT %(n)s""",
+           SELECT id, started_at, who, payload, summary_id, person_id FROM candidates ORDER BY distance, id LIMIT %(n)s""",
         {"alias": ctx.llm.embed_alias, "model": model, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
          "v": json.dumps(vector), "n": limit}).fetchall()
 
@@ -1791,7 +1791,8 @@ def _index_newest(ctx: Ctx, model: int) -> None:
 
 
 def job_ask(ctx: Ctx, scope: dict) -> dict:
-    """Answer one question from the conversation summaries closest to it (#68), with your own model only. The
+    """Answer one question from the conversation summaries closest to it (#68), with your own model, or with the outside
+    one where that is chosen and you have none (#8). The
     question is embedded, the closest summaries that fit the budget are read in date order, and the answer cites
     the ones it used; a reference the model made up is dropped. The answer is stored as a finding of kind 'answer',
     and the question records every conversation it read."""
@@ -1801,7 +1802,8 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         return {"skipped": "the question was deleted"}
     question, pid, start, end = q
     version, template = load_prompt("ask")
-    system = fill(template, owner=ctx.owner(ctx.route("ask")))
+    route = ctx.route("ask")
+    system = fill(template, owner=ctx.owner(route))
     bud = ctx.budget("ask", system)
     model, (vector,) = embedding.vectors(ctx.conn, ctx.llm, [question])
     if ctx.c.get("analysis.embeddings", True):
@@ -1816,10 +1818,18 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         if not bud.fits(head + _ask_lines(ctx, trial)):
             break
         kept = trial
-    model = ctx.model_for("local")
+    model = ctx.model_for(route)
     payload: dict = {"answer": None, "cited": []}
     if kept:
-        res, _route, model = ctx.run("ask", system, head + _ask_lines(ctx, kept), [pid] if pid else [])
+        about = sorted({p for p in (pid, *(r[5] for r in kept)) if p})
+        try:
+            res, route, model = ctx.run("ask", system, head + _ask_lines(ctx, kept), about, session_ids=[r[0] for r in kept],
+                                        holds={"summaries": len(kept)})
+        except outbound.HeldForApproval:
+            if ask_store.still_asked(ctx.conn, scope["question_id"]):
+                raise
+            ctx.conn.rollback()  # a request about a question that you deleted meanwhile isn't kept
+            return {"skipped": "the question was deleted while it was being answered"}
         ref_map = {f"S{i}": r[0] for i, r in enumerate(kept, 1)}
         cited = list(dict.fromkeys(ref_map[r] for r in res.get("refs", []) if r in ref_map))
         said = "\n".join([question, *(f"{who} {p.get('summary', '')} {p.get('topics', '')}" for _s, _at, who, p, *_ in kept)])
@@ -1855,7 +1865,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                                                        version),
                  supersede_prefix=f"ask|question:{scope['question_id']}|",
                  rows=[{"person_id": pid, "window_start": min((r[1] for r in kept), default=None),
-                        "window_end": max((r[1] for r in kept), default=None), "route": "local", "model": model,
+                        "window_end": max((r[1] for r in kept), default=None), "route": route, "model": model,
                         "prompt_version": version, "payload": payload,
                         "input_ref": {"question_id": scope["question_id"], "session_ids": read,
                                       "summary_ids": summary_ids, "fit": fit}}])

@@ -120,7 +120,7 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `analysis.routes.open_loops` | `local` | The same for follow-ups. A change is used with the worker's next job. | Settings, Sharing |
 | `analysis.routes.topics` | `local` | The same for topics. A change is used with the worker's next job. | Settings, Sharing |
 | `analysis.routes.self_profile` | `local` | The same for your own profile. A change is used with the worker's next job. | Settings, Sharing |
-| `analysis.routes.ask` | `local` | Your own model answers the questions you ask, whatever this says. |  |
+| `analysis.routes.ask` | `local` | Where the questions you ask are answered. Your own model does, whatever this says, unless `LLM_READER=none` says that you have none. A change is used with the worker's next job. | Settings, Sharing |
 | `analysis.own_model_reads` | `names` | What your own model reads: names, or stand_ins such as Person_001. It reads stand-ins anyway while it runs outside your network, or while the app can't tell where it runs. A change is used with the worker's next job. Every summary is written again. | Settings, Sharing |
 | `anonymiser.presidio` | `true` | A second look for names, places and numbers in anything sent out (Presidio). The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. | Settings, Sharing |
 | `anonymiser.llm_sweep` | `true` | Your own model reads each request to the outside model again and replaces what was missed. While it is off, nothing is sent on the privacy level careful. | Settings, Sharing |
