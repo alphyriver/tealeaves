@@ -25,6 +25,7 @@ from .llm import LLM
 log = logging.getLogger(__name__)
 CHANNEL = "search_asks"
 WAIT = 1.5      # seconds that a search waits for the model before its page comes without it
+AT_ONCE = 8     # searches that wait like that. A thread of the web app goes with each, and pages need those too
 LOOK = 0.02     # seconds until the next look at the row, and each time longer than before, up to LOOK_AT_MOST
 LOOK_AT_MOST = 0.1
 PATIENCE = 30   # seconds that the model gets, as loading one can take a while. The page stops asking by then (search.js)
@@ -117,8 +118,21 @@ def waits(conn, made: str, account_id: int | None) -> bool:
                                           (made, account_id)).fetchone()[0]
 
 
+_waiting = threading.BoundedSemaphore(AT_ONCE)
+
+
 def wait(made: str, account_id: int | None, until: float):
-    """read(), until there is an answer or the time is over. No connection is held between two looks."""
+    """read(), until there is an answer or the time is over. No connection is held between two looks. WAITING at once where AT_ONCE
+    others wait: the page asks again (search.js)."""
+    if not _waiting.acquire(blocking=False):
+        return WAITING
+    try:
+        return _wait(made, account_id, until)
+    finally:
+        _waiting.release()
+
+
+def _wait(made: str, account_id: int | None, until: float):
     pause = LOOK
     while True:
         with db.connect(autocommit=True) as conn:

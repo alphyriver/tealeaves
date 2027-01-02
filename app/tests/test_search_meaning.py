@@ -689,6 +689,28 @@ def test_while_it_waits_others_have_the_places_and_the_connections(film, signed_
     assert sleeps and set(sleeps) == {(0, 0)} and turned
 
 
+def test_only_a_few_wait_at_once_and_the_others_go_straight_on(film, signed_in, conn, working, model, monkeypatch):  # noqa: F811
+    """With a model that hangs. One thread of the web app goes with each that waits."""
+    go = threading.Event()
+    model.meets = lambda texts: go.wait(20) and answer(texts)
+    monkeypatch.setattr(search_asks, "WAIT", 15)
+    web, first = signed_in(), []
+    waits = [threading.Thread(target=lambda: first.append(web.post("/search", data={"q": "film"}))) for _ in range(search_asks.AT_ONCE)]
+    for t in waits:
+        t.start()
+    until(lambda: not search_asks._waiting._value)
+    began = time.monotonic()
+    page = web.post("/search", data={"q": "film"})
+    assert time.monotonic() - began < 5 and given(page) and "Conversations" in page.text and not first
+    assert later(web, page).status_code == 202
+    go.set()
+    for t in waits:
+        t.join(20)
+    assert len(first) == search_asks.AT_ONCE == 8 and all("Close in meaning" in p.text for p in first)
+    filled = until(lambda: (r := later(web, page)).status_code != 202 and r)
+    assert filled.status_code == 200 and "Close in meaning" in filled.text and search_asks._waiting._value == 8
+
+
 @pytest.mark.parametrize("step", ["ask", "wait"])
 def test_an_error_there_leaves_the_words(film, talks, signed_in, conn, monkeypatch, caplog, step):  # noqa: F811
     talks.talk(talks.with_ben, "a film")

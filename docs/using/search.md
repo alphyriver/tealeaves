@@ -31,7 +31,7 @@ from the message, in one-to-one conversations.
 | A person's name and a word | Your one-to-one conversations with them, though the name is in no message |
 | 爬山, or another script without spaces | The letters inside a longer row |
 
-When no conversation has your words, the page says so and shows the closest ones it has.
+When no conversation has your words, the page says so and shows the closest ones it has, three at most.
 
 ## Find it in other words
 
