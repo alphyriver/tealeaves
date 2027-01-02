@@ -529,9 +529,9 @@ def were_outside(conn, c) -> str | None:
     isn't known, or once wasn't (MAYBE_OUTSIDE_KEY), and it wrote something from real names: until that model is found on
     your network. And the same for the embedding model, by what was embedded before #408 (#572). Without any record nobody
     has looked yet, as in the demo. Or None."""
-    from .. import config as cfg, readiness
+    from .. import config as cfg
 
-    if readiness.demo():  # no model there, and looking for its gateway takes seconds
+    if os.environ.get("TEALEAVES_DEMO") == "1":  # no model there, and looking for its gateway takes seconds
         return None
     if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(cfg.get_state(conn, PLACE_KEY) or {}) or _gateway_said_outside(c):
         return "did"
@@ -540,9 +540,9 @@ def were_outside(conn, c) -> str | None:
 
 def may_have_read(conn, c) -> list[str]:
     """Which models may have read names at an outside address: own, your own model, and search, the embedding model."""
-    from .. import config as cfg, readiness
+    from .. import config as cfg
 
-    if readiness.demo():
+    if os.environ.get("TEALEAVES_DEMO") == "1":
         return []
     rec = cfg.get_state(conn, PLACE_KEY) or {}
     own = rec.get("place") in OUTSIDE or bool(cfg.get_state(conn, MAYBE_OUTSIDE_KEY))
