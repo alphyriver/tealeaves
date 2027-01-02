@@ -29,7 +29,7 @@ SECRETS = {name: secrets | ({"llm_reader_api_key"} if "model_server_api_key" in 
            for name, secrets in EXPECTED.items()} | {"litellm": EXPECTED["litellm"] | MODEL_KEYS}
 PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES",
              "MCP_PUBLISH_PORT", "COMPOSE_PROFILES",   # the address on the Apps page, and whether the bundled Ollama runs (#586)
-             "LLM_READER"}  # the Models page shows the gateway's own lines, with the same meaning (#391)
+             "LLM_READER", "LLM_EMBED", "LLM_EMBED_API_BASE"}  # the Models page shows the gateway's own lines, with the same meaning (#391)
 
 
 def _doc() -> dict:

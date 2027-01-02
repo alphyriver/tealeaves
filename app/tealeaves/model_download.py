@@ -48,8 +48,8 @@ def _tag(name: str) -> str:
 
 def in_use(c) -> dict[str, str]:
     """The gateway's names for the models that download by themselves, and what each is used for. With analysis.embeddings
-    off, there is no search model."""
-    return {c.get("analysis.models.local") or "local-reader": "reading"} | (
+    off, there is no search model, and with LLM_READER=none no reading model."""
+    return ({} if cfg.reader_left_out() else {c.get("analysis.models.local") or "local-reader": "reading"}) | (
         {embed_alias(c): "search"} if c.get("analysis.embeddings", True) else {})
 
 

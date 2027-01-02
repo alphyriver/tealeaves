@@ -70,9 +70,9 @@ def test_an_install_without_a_model_says_so_calmly(conn):
     for path, page in pages.items():
         for wrong in ("outside your network", "outside it", "isn't answering", "can't tell where", "wait for the name check", "need a look"):
             assert wrong not in page, (path, wrong)
-    for path in ("/", "/status", "/ask", "/requests/checks"):
+    for path in ("/status", "/ask", "/requests/checks"):
         assert "No language model is set up" in pages[path], path
-    assert pages["/status"].count(CALM) == 1 and "ratings, search by meaning and Ask need one" in pages["/status"]
+    assert pages["/status"].count(CALM) == 1 and "suggested follow-ups, ratings and Ask need a large model" in pages["/status"]
     assert 'href="/settings/models">Add a model</a>' in c.get("/status").text
     # the app can't see a flag, so Status says what to do after one, and the other pages don't
     assert [path for path in pages if "--profile ollama" in pages[path]] == ["/status"]
@@ -80,7 +80,7 @@ def test_an_install_without_a_model_says_so_calmly(conn):
     parts = {p["key"]: p for p in readiness.parts(conn, cfg.Config.load(conn), NONE)}
     assert {k: parts[k]["word"] for k in ("readings", "search", "ask")} == dict.fromkeys(("readings", "search", "ask"), "Not set up")
     assert parts["outside"]["text"] == "Nothing goes to an outside model."
-    assert "See that the models answer Not set up" in pages["/"] and "Read a first summary Not set up" in pages["/"]
+    assert "If you add a large model later See that the models answer Summaries, topics, suggested follow-ups, ratings and Ask need one." in pages["/"] and "Read a first summary" in pages["/"]
     # the page of the models says what sets one up
     assert "COMPOSE_PROFILES=ollama" in pages["/settings/models"] and "LLM_API_BASE=http" in pages["/settings/models"]
     roles = {r.id: r for r in models.roles(conn, cfg.Config.load(conn))}
@@ -95,7 +95,7 @@ def test_an_install_without_a_model_says_so_calmly(conn):
 def test_only_the_words_change_and_never_what_may_be_sent(conn):
     _as_the_worker_finds_it(conn)
     c = cfg.Config.load(conn)
-    assert not models.set_up(conn, c)
+    assert not models.has_reader(conn, c)
     assert gate.embedding_refused(conn, c) == "unknown" and gate.unchecked(conn)
     with pytest.raises(ask.QuestionError):
         ask.ask(conn, "Where?")
@@ -114,7 +114,7 @@ def test_a_connected_app_reads_that_there_is_no_model(conn):
         _as_the_worker_finds_it(conn, place)
         gate._forget_place()
         before = gate.status(conn, c)
-        told, by_default = gate.reasons(before, models.set_up(conn, c)), gate.reasons(before)
+        told, by_default = gate.reasons(before, models.has_reader(conn, c)), gate.reasons(before)
         assert told.count(gate.NO_MODEL) == 1 and not any("own model" in why for why in told)
         assert gate.NO_MODEL not in by_default and any(says in why for why in by_default)
         assert set(told) - {gate.NO_MODEL} == {why for why in by_default if "own model" not in why}
@@ -182,12 +182,12 @@ SEEN = {
 @pytest.mark.parametrize("what", SEEN)
 def test_a_model_that_was_ever_seen_counts_though_no_line_names_it(conn, what):
     """As with `docker compose --profile ollama`, which no container can see."""
-    assert not models.set_up(conn, cfg.Config.load(conn))
+    assert not models.has_reader(conn, cfg.Config.load(conn))
     SEEN[what](conn)
-    assert models.set_up(conn, cfg.Config.load(conn))
+    assert models.has_reader(conn, cfg.Config.load(conn))
     if what in ("an answer", "an address on your network", "a request"):   # what the others leave comes with one of these
         _as_the_worker_finds_it(conn)   # it is gone again
-        assert models.set_up(conn, cfg.Config.load(conn))
+        assert models.has_reader(conn, cfg.Config.load(conn))
 
 
 def _a_tracked_chat(conn, body):
@@ -219,7 +219,7 @@ def test_a_job_that_asked_no_model_doesnt_say_that_one_answered(conn, fake_llm, 
     assert conn.execute("SELECT status FROM jobs WHERE type = 'session_summary'").fetchone()[0] == "done"
     assert any(llm.calls for llm in fake_llm) is asked
     assert (health.state(conn)["last_ok"] is not None) is asked
-    assert models.set_up(conn, cfg.Config.load(conn)) is asked
+    assert models.has_reader(conn, cfg.Config.load(conn)) is asked
     if not asked:
         assert CALM in _flat(_client().get("/status").text)
 
@@ -234,12 +234,12 @@ def test_the_steps_of_an_import_say_what_needs_a_model(conn, monkeypatch):
     conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 'k')")
     conn.commit()
     page = _flat(_client().get("/status").text)
-    assert page.count("Needs a language model") == 2 and "The worker is writing conversation summaries" not in page
+    assert page.count("Needs a large language model") == 2 and "The worker is writing conversation summaries" not in page
     assert "Not summarised yet" not in _flat(_client().get("/").text)
     monkeypatch.setenv("COMPOSE_PROFILES", "ollama")
     monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)
     page = _flat(_client().get("/status").text)
-    assert "Needs a language model" not in page and "The worker is writing conversation summaries" in page
+    assert "Needs a large language model" not in page and "The worker is writing conversation summaries" in page
     assert "Not summarised yet" in _flat(_client().get("/").text)
 
 

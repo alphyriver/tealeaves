@@ -41,7 +41,7 @@ def _settings(request: Request, section: str, index: bool):
                "unknown_sender": who_sent.unknown(conn) if section == "account" else 0,
                "who": not_me_page.reading(conn, c) if section == "account" else {},
                "at": _times(conn, c) if section == "schedules" else {},
-               "model": models.set_up(conn, c),
+               "model": models.has_reader(conn, c),
                "roles": models.roles(conn, c) if section == "models" else [],
                "meaning": passage_vectors.state(conn, c) if section == "models" and not readiness.demo() else None,
                "timeouts": models.timeouts(c) if section == "models" else None,

@@ -9,7 +9,7 @@
 {% else %}<p class="lede">Ask about your chats in your own words. Your own model answers{{ ' on your network' if place == 'lan' }} from the conversation
 summaries, and names the conversations it used. {% if place == 'lan' or is_demo() %}Nothing is sent to an outside model.{% else %}{{ 'It counts as outside your network' if place == 'outside' else "The app can't tell where it runs" }}, so it reads your question and the summaries with stand-ins for the names the app finds, but a name can be missed.{% endif %}</p>{% endif %}
 
-{% if not model %}{{ no_model() }}{% elif refused %}{{ embedding_refused("Questions can't be answered now.", refused) }}{% endif %}
+{% if not model %}{{ no_model(search=search_only) }}{% elif refused %}{{ embedding_refused("Questions can't be answered now.", refused) }}{% endif %}
 <h2 id="ask">Ask a question</h2>
 <form class="eventform askform" method="post" action="/ask">
 <label class="field span-all">Your question<textarea name="question" rows="2" maxlength="500" required{{ off('ask', 'demo-ask') }}

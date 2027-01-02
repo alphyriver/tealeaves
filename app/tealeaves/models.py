@@ -249,14 +249,54 @@ CHOSEN = ("llm.base_url", "llm.model_server.kind", "llm.model_server.url", "llm.
 SERVER_LINES = ("LLM_API_BASE", "LLM_BASE_URL", *(f"{line}_API_BASE" for line, _model in LINES.values()))
 
 
-def set_up(conn, c) -> bool:
+def has_reader(conn, c) -> bool:
+    """Whether this install has, or ever had, a reading model of its own: the large one, for Ask and the extra check, and for the
+    readings that no outside model makes."""
+    return not cfg.reader_left_out() and _any(conn, c)
+
+
+def has_search(conn, c) -> bool:
+    """The same for the search model, which runs without a graphics card too. With the reading model left out, what speaks for an
+    outside model says nothing of this one."""
+    if not cfg.reader_left_out():
+        return _any(conn, c)
+    if {"ollama", "*"} & _profiles() or any((os.environ.get(name) or "").strip() for name in ("LLM_API_BASE", "LLM_EMBED", "LLM_EMBED_API_BASE")):
+        return True
+    if any(c.get(key) not in (cfg.get_path(cfg.DEFAULTS, key), None, "") for key in CHOSEN if key not in ("analysis.models.local", "analysis.models.outside")):
+        return True
+    alias = _local(c)[1]
+    route = recorded(conn).get(alias)
+    if route and (not route.get("bundled") or route.get("model") != _shipped(alias) or route.get("has") is True):
+        return True
+    return gate.search_ever_at_home(conn) or "search" in {use for uses in (model_download.state(conn) or {"for": {}})["for"].values() for use in uses} \
+        or conn.execute("SELECT EXISTS (SELECT 1 FROM embeddings) OR EXISTS (SELECT 1 FROM passage_vectors)").fetchone()[0]
+
+
+def writes(conn, c, *types: str) -> bool:
+    """Whether something writes one of these here (summaries, ratings, topics or suggestions by default): your own model, or the
+    outside one without it."""
+    return has_reader(conn, c) or any(cfg.route(c, t) == "outside" and not _wants_reader(c, t) for t in types or cfg.JOB_TYPES_WITH_ROUTE)
+
+
+def _wants_reader(c, job_type: str) -> bool:
+    """Whether a job can't do without a reading model of your own. One for the outside model needs it for the extra check of what
+    it sends, unless the privacy level goes without that (#595), and so does what is made ready for connected apps."""
+    way = "apps" if job_type == "prepare_for_apps" else "outside" if cfg.route(c, job_type) == "outside" else None
+    if way is None:
+        return True
+    on = level.of(c, way)
+    return on < level.OWN_DECISION or on == level.OWN_DECISION and "extra_check" in gate.left_on(c, way)
+
+
+def _any(conn, c) -> bool:
     """Whether this install has, or ever had, a language model. Without one, only what is counted works, which is a normal
     way to run it (docs/install/setups.md), so the pages say that instead of what is wrong. Anything that was set for a
     model or seen of one counts: one that is down has to say so. For what the pages say, and so that the worker doesn't ask a
     model that isn't there. What may be sent never goes by it."""
     if os.environ.get("TEALEAVES_DEMO") == "1" or cfg.older_install():  # the second starts its Ollama by a flag, unseen here
         return True
-    if any((os.environ.get(name) or "").strip() for name in (*SERVER_LINES, *(line for line, _model in LINES.values()))):
+    if any((os.environ.get(name) or "").strip() for name in (*SERVER_LINES, *(line for line, _model in LINES.values()))
+           if not (name == LINES["local-reader"][0] and cfg.reader_left_out())):
         return True
     if {"ollama", "*"} & _profiles() or cfg.outside_enabled(c):
         return True
@@ -277,8 +317,14 @@ def _profiles() -> set[str]:
 def _not_set_up(role: Role) -> Role:
     """A row of the page on an install without a model: the reading model's says what sets one up, for all of them."""
     role.state = "unset"
+    if role.id == "reader" and cfg.reader_left_out():
+        role.note = "Left out by LLM_READER=none."
+        role.set_in({**_gateway_line("local-reader", ""), "line": f"LLM_READER={_shipped('local-reader')}"})
+        role.effect = "What was imported before is read then too, for the people you track."
+        return role
     if role.id == "embeddings":
-        role.note = "Optional. The lines for the reading model set this one up too."
+        role.note = "Optional. " + ("COMPOSE_PROFILES=ollama in .env runs it on the bundled Ollama." if cfg.reader_left_out() else
+                                    "The lines for the reading model set this one up too.")
     if role.id != "reader":
         return role
     role.note = "Optional. Everything that is counted works without one."
@@ -403,7 +449,7 @@ SERVER_DOWN = "The model server isn't answering. Its jobs wait, and carry on onc
 
 def _needed(c) -> list[tuple[str, str]]:
     """The models that jobs wait for: the gateway's name of each and its use, a key of model_download.NEEDED_BY."""
-    return list(zip(_local(c), ("reading", "search")))
+    return [(a, use) for a, use in zip(_local(c), ("reading", "search")) if not (use == "reading" and cfg.reader_left_out())]
 
 
 def _uses(c, job_type: str) -> set[str]:
@@ -415,11 +461,21 @@ def _uses(c, job_type: str) -> set[str]:
 
 def held(conn, c) -> set[str]:
     """The types of job that wait now, because a model they need isn't there or its server isn't answering."""
-    if not set_up(conn, c):
+    if not _any(conn, c):
         return set(jobs.MODEL_TYPES)
     away = {use for uses in (model_download.state(conn) or {"for": {}})["for"].values() for use in uses}
     away |= {use for alias, use in _needed(c) if health.waiting(conn, alias)}
-    return {t for t in jobs.CHAT_TYPES | model_download.NEEDED_BY["search"] if _uses(c, t) & away}
+    never = set()
+    if cfg.reader_left_out():
+        never = {t for t in model_download.NEEDED_BY["reading"] if _wants_reader(c, t)} | (
+            set() if has_search(conn, c) else {t for t in jobs.MODEL_TYPES | {jobs.GROUPING} if "search" in _uses(c, t)})
+        if _gateway_waits(conn, c):  # the outside model is behind it too
+            never |= jobs.CHAT_TYPES
+    return never | {t for t in jobs.CHAT_TYPES | model_download.NEEDED_BY["search"] if _uses(c, t) & away}
+
+
+def _gateway_waits(conn, c) -> bool:
+    return health.gateway_down(conn) and health.waiting(conn, _local(c)[1])
 
 
 def left(conn, c) -> dict[str, set[str]]:
@@ -476,30 +532,40 @@ def stops(conn, c) -> list[dict]:
     gateway or the one server is down. reads: whether it is the reading model. also: whether more than questions and
     search wait for the search model (retrieval)."""
     routes = _routes(conn)[0]
-    wanted = [(a, use == "reading") for a, use in _needed(c) if use == "reading" or _also_search(c)
-              or c.get("analysis.embeddings", True)]
+    wanted = [(a, use == "reading") for a, use in _needed(c) if use == "reading" or has_search(conn, c) and (
+        _also_search(c) or c.get("analysis.embeddings", True))]
+    alone = {} if has_reader(conn, c) else {"alone": True}   # no reading model of your own, so no questions wait either
+    if alone and writes(conn, c) and _gateway_waits(conn, c):  # what the outside model writes does
+        return [{"kind": "model", "last_ok": health.state(conn)["last_ok"], "model": "", "reads": True, "also": False}]
     apart = len({health.server_of(conn, a) for a, _reads in wanted}) > 1
     out = []
     for alias, reads in wanted:
-        also = not reads and _also_search(c)
+        also = not reads and _also_search(c) and writes(conn, c, *retrieval.QUERIES)
         if gone := lacking(conn, c, alias):
-            out.append({"kind": "missing", "reads": reads, "also": also, **gone})
+            out.append({"kind": "missing", "reads": reads, "also": also, **alone, **gone})
             continue
         s = health.state(conn, alias)
-        whole = not apart or health.server_down_for_all(conn)
+        whole = not alone and (not apart or health.server_down_for_all(conn))
         # Not while it is downloading: the server is up, and has no model to answer with yet
         if not s["down_since"] or model_download.held_by(conn, "session_summary" if reads or whole else "embed_sessions"):
             continue
         if whole and any(o["kind"] == "model" for o in out):  # said already
             continue
         model = "" if whole else short(str((routes.get(alias) or {}).get("model") or alias))
-        out.append({"kind": "model", "last_ok": s["last_ok"], "model": model, "reads": reads or whole, "also": also})
+        out.append({"kind": "model", "last_ok": s["last_ok"], "model": model, "reads": reads or whole, "also": also, **alone})
     return out
+
+
+SERVER_WAITS = "For the model server, which isn't answering. The worker tries it again every minute."
 
 
 def stopped(conn, c, job_type: str) -> str:
     """What this type of job waits for while a model it needs isn't there, in words for the parts list, or ""."""
     uses = _uses(c, job_type)
+    if cfg.reader_left_out() and "reading" in uses and _wants_reader(c, job_type):
+        return "For a large model of your own, which LLM_READER=none leaves out."
+    if cfg.reader_left_out() and _gateway_waits(conn, c):
+        return SERVER_WAITS
     for alias, use in _needed(c):
         if use not in uses:
             continue
@@ -507,7 +573,7 @@ def stopped(conn, c, job_type: str) -> str:
             return f"For the {'language' if use == 'reading' else 'search'} model {gone['model']}, which the model server " \
                    "doesn't have. The notice on Status says how it gets there."
         if health.state(conn, alias)["down_since"]:
-            return "For the model server, which isn't answering. The worker tries it again every minute."
+            return SERVER_WAITS
     return ""
 
 
@@ -628,7 +694,7 @@ def _reader(conn, c, routes, server, fresh) -> Role:
                 "can also check a request for names before it leaves.",
                 effect="Everything written from then on uses the new model. What is already written stays, and this page "
                        "then offers to make the summaries again and says how long that takes.")
-    if not set_up(conn, c):
+    if not has_reader(conn, c):
         return _not_set_up(role)
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type IS DISTINCT FROM 'embed'", alias)
     _through_gateway(role, conn, c, alias, routes, server, fresh)
@@ -682,7 +748,7 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
     role = Role("embeddings", "Search model", "Finds what fits a question, and reads your messages for "
                 "search by meaning. It has to be an embedding model with 1,024 dimensions.",
                 effect="The search index is made again in the background with the new model.")
-    if c.get("analysis.embeddings", True) and not set_up(conn, c):
+    if c.get("analysis.embeddings", True) and not has_search(conn, c):
         return _not_set_up(role)
     if not c.get("analysis.embeddings", True):
         role.state, role.note = "off", f"{cfg.env_name('analysis.embeddings')} is false, so questions find no conversations."
@@ -702,7 +768,7 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
 def _comparison(conn, c, routes, server, fresh) -> Role:
     role = Role("comparison", "Second reading model", "Used only while you compare two models.",
                 never="Not used yet: no comparison has run", effect="Only the next comparison uses it.")
-    if not set_up(conn, c):
+    if not has_reader(conn, c):
         return _not_set_up(role)
     role.last = conn.execute(  # model-bakeoff keeps no usage: its comparison is a batch on the Checks page
         """SELECT max(created_at) FROM check_batches WHERE purpose = 'model'
@@ -867,8 +933,8 @@ def needs_a_look(roles: list[Role]) -> str:
 
 def reader_words(conn, c) -> str:
     """The reader's model in a few words, for the list of sections."""
-    if not set_up(conn, c):
-        return "No model set up"
+    if not has_reader(conn, c):
+        return "Search model only" if cfg.reader_left_out() and has_search(conn, c) else "No model set up"
     alias = c.get("analysis.models.local") or "local-reader"
     routes, _server, _fresh = _routes(conn)
     model = (routes.get(alias) or {}).get("model") or (

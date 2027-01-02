@@ -484,6 +484,15 @@ def _on_your_network(command: str, c, *aliases: str) -> None:
             sys.exit(f"{command}: {e}. {NAMES_READ}")
 
 
+def _about_to_read(conn) -> None:
+    """Keep that a command gives conversations to a model of yours: no job counts that, and Delete and Forget ask whether one ever read (#296)."""
+    from . import config as cfg
+    from .privacy import gate
+
+    cfg.set_state(conn, gate.READ_BY_HAND_KEY, True)
+    conn.commit()
+
+
 def cmd_model_bakeoff(a):
     """#82: run the same conversations through two local models, put both summaries on the Checks page as a blind
     model comparison (#50), and score each model against the conversations the reviewing model labelled there. Conversations are
@@ -557,6 +566,7 @@ def cmd_model_bakeoff(a):
             sent, user = tb.keep_ends(rs, lambda x, sid=sid: llm_jobs.transcript(ctx, x, info[sid][1]), bud)
             trimmed += len(sent) < len(rs)
             prompts.append((sid, tb.shorten(user, bud)))
+        _about_to_read(conn)
         # One model at a time (#175): a GPU may hold only one of them, and switching on every conversation would
         # time a model load with each summary. Whatever the server has loaded is unloaded before each model, and
         # the first call, which loads it, is timed apart.
@@ -768,6 +778,8 @@ def cmd_slots_check(a):
                 _sent, user = tb.keep_ends(rs, lambda x, started=started: llm_jobs.transcript(ctx, x, started), bud)
                 prompts.append([{"role": "system", "content": system},
                                 {"role": "user", "content": tb.shorten(user, bud)}])
+        if prompts:
+            _about_to_read(conn)
     if not prompts:
         sys.exit("slots-check: no conversation of six messages or more to summarise yet")
     schema = llm_jobs.SCHEMAS["session_summary"]

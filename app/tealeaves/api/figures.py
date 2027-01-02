@@ -423,10 +423,10 @@ def pipeline(conn) -> dict:
            LEFT JOIN (SELECT DISTINCT message_id FROM message_scores) s ON s.message_id = m.id
            WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     from ..analysis.llm_jobs import current_models
-    from ..models import set_up
+    from ..models import writes
 
     c = cfg.Config.load(conn)
-    model = set_up(conn, c)
+    model, rated = writes(conn, c, "session_summary"), writes(conn, c, *PROFILES)
     models = current_models(c, "session_summary")
     # done: conversations whose summary is by the model in use now. older: those still showing a summary by an
     # earlier model (after a model change), which stays on the page until it is written again. Those without text or too
@@ -465,13 +465,13 @@ def pipeline(conn) -> dict:
     profiles = tuple(t for t in PROFILES if pending.get(t))
     # What holds the jobs of a step up, while they are (#602): then the step isn't running.
     summaries_held = readiness.readings_wait(conn, c, ("session_summary",)) if model and summaries else ""
-    profiles_held = readiness.readings_wait(conn, c, profiles) if model and profiles else ""
+    profiles_held = readiness.readings_wait(conn, c, profiles) if rated and profiles else ""
     # Those for the outside model can be set aside meanwhile, for your OK, the budget or the privacy checks.
     aside = {t: status for t, status in conn.execute("SELECT type, status FROM jobs WHERE status = ANY(%s) ORDER BY id DESC",
                                                      (list(readiness.HELD),))}
     if model and not summaries and (why := aside.get("session_summary")):
         summaries_held = f"for {readiness.HELD[why]}"
-    if model and not profiles and (why := next((aside[t] for t in PROFILES if t in aside), None)):
+    if rated and not profiles and (why := next((aside[t] for t in PROFILES if t in aside), None)):
         profiles_held = f"for {readiness.HELD[why]}"
     waits = ""
     if summaries_held and left > 0:
@@ -495,18 +495,18 @@ def pipeline(conn) -> dict:
                   + ("; the rest once the import ends" if importing else "")),
          "busy": bool(pending.get("classify"))},
         {"name": "Summarised", "pct": pct(done, want) if model else 0,
-         "note": "Needs a language model" if not model else ((f"{done:,} of {want:,}" if want else "Track someone to start")
+         "note": "Needs a large language model" if not model else ((f"{done:,} of {want:,}" if want else "Track someone to start")
                   + (f" by the current model; {older:,} by an earlier model show{'s' if older == 1 else ''} until each is written again"
                      if older else "")
                   + (f"; {none}" if (none := tiny.need_none(short, no_text)) else "")),
          "busy": model and not summaries_held and summaries},
         # Someone with too few words so far gets no profile, as is meant, so the step doesn't wait for theirs once it is
         # its turn.
-        {"name": "Profiles", "pct": pct(profiled, tracked if summaries else tracked - few_words) if model else 0,
-         "note": "Needs a language model" if not model else ("Waits for summaries" if tracked and summaries
+        {"name": "Profiles", "pct": pct(profiled, tracked if summaries else tracked - few_words) if rated else 0,
+         "note": "Needs a large language model" if not rated else ("Waits for summaries" if tracked and summaries
                   else f"{profiled} of {tracked} people" + (f"; {few_words} ha{'s' if few_words == 1 else 've'} too few words so far"
                                                             if few_words else "") if tracked else "Nobody tracked yet"),
-         "busy": model and not profiles_held and bool(profiles)},
+         "busy": rated and not profiles_held and bool(profiles)},
     ]
     eta = None
     if pending.get("session_summary") and left > 0 and per_hour > 0:

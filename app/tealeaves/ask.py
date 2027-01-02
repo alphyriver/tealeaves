@@ -43,8 +43,8 @@ def ask(conn, question: str, person_id: str | int | None = None, date_from: str 
     """Store a question and queue its job. Returns the question's id. Raises QuestionError for a question that is
     empty or too long, a person who can't be asked about, dates out of order, or an embedding model that isn't on your
     network."""
-    if not models.set_up(conn, cfg.Config.load(conn)):
-        raise QuestionError("Questions need a language model, and none is set up, so this one wasn't saved.")
+    if not models.has_reader(conn, cfg.Config.load(conn)):
+        raise QuestionError("Questions need a language model of your own, and none is set up, so this one wasn't saved.")
     if gate.embedding_refused(conn, cfg.Config.load(conn)):
         raise QuestionError("Questions can't be answered now, so this one wasn't saved. The notice below says why.")
     text = " ".join((question or "").split())

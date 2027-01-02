@@ -27,7 +27,8 @@ OWN_UNKNOWN = ("No job goes to the outside model. The app can't tell where your 
                "Settings, under Models, says what to check.")
 REFUSED = "The search model doesn't count as being on your network, so nothing is sent to it. The notice on Status says why."
 ADD_MODEL = ("/settings/models", "Add a model")
-NEEDS_MODEL = "This needs a language model, and none is set up."
+NEEDS_MODEL = "This needs a large language model, and none is set up."
+NEEDS_SEARCH = "This needs the search model, and none is set up."
 LEFT_OUT = "Left out of the demo on purpose: it shows invented data that was read beforehand."
 
 
@@ -181,7 +182,7 @@ def parts(conn, c, backup: dict) -> list[dict]:
                   EXISTS (SELECT 1 FROM embeddings), EXISTS (SELECT 1 FROM jobs WHERE type = 'ask' AND status = 'done'),
                   EXISTS (SELECT 1 FROM imports WHERE status = 'running')""").fetchone()
     away, every = demo(), not c.get("analysis.tracked_only_llm", True)
-    model = models.set_up(conn, c)
+    writes, reader, searches = models.writes(conn, c), models.has_reader(conn, c), models.has_search(conn, c)
     refused = c.get("analysis.embeddings", True) and gate.embedding_refused(conn, c)
     out = []
 
@@ -216,7 +217,7 @@ def parts(conn, c, backup: dict) -> list[dict]:
         add("mood", "Mood of each message", *_work(conn, c, (*NEW_CHATS, "classify"), "New messages are scored as they come in." if scored else None,
                                                    "For new messages." if messages else "For your first chats.", ()))
         add("readings", "Summaries, topics, follow-ups and profiles", *(
-            "unset", f"{NEEDS_MODEL} What you import now is read once there is one.", *ADD_MODEL) if not model else (*_work(
+            "unset", f"{NEEDS_MODEL} What you import now is read once there is one.", *ADD_MODEL) if not writes else (*_work(
             conn, c, (*NEW_CHATS, *READINGS), f"{_count(summaries, 'summary').replace('summarys', 'summaries')} written." if summaries else None,
             "For someone to track." if messages and not tracked and not every else "For your first chats." if not messages
             else "For the worker to start." if every else "For the worker to start on the people you track.",
@@ -224,19 +225,20 @@ def parts(conn, c, backup: dict) -> list[dict]:
             *(("/people", "Choose people to track") if messages and not tracked and not every else ())))
         if not c.get("analysis.embeddings", True):
             add("search", "Search by meaning", "off", "The server's settings turn it off (analysis.embeddings).")
-        elif not model:
-            add("search", "Search by meaning", "unset", NEEDS_MODEL, *ADD_MODEL)
+        elif not searches:
+            add("search", "Search by meaning", "unset", NEEDS_SEARCH, *ADD_MODEL)
         elif refused:
             add("search", "Search by meaning", "failed", REFUSED)
         else:
-            add("search", "Search by meaning", *_work(conn, c, ("embed_sessions",), "Summaries are indexed as they are written." if indexed else None,
-                                                      "For the first summaries.", ("embed_sessions",)))
+            if writes:  # of the summaries, which there are none of otherwise
+                add("search", "Search by meaning", *_work(conn, c, ("embed_sessions",), "Summaries are indexed as they are written." if indexed else None,
+                                                          "For the first summaries.", ("embed_sessions",)))
             add("meaning", MEANING, *_meaning(conn, c))
-        add("ask", "Answers to your questions", *(("unset", NEEDS_MODEL, *ADD_MODEL) if not model else ("failed", REFUSED) if refused else _work(
+        add("ask", "Answers to your questions", *(("unset", NEEDS_MODEL, *ADD_MODEL) if not reader else ("failed", REFUSED) if refused else _work(
             conn, c, ("ask",), "Ask reads the summaries that fit a question." if summaries or asked else None,
             "For the first summaries.", ("ask",), newest=True)))
     add("outside", "Outside model", *(("ready", "On for the jobs you chose. Each one still passes the privacy checks first.")
-                                      if cfg.outside_enabled(c) else ("off", "Nothing goes to an outside model." if away or not model or gate.reader_on_network(c) else
+                                      if cfg.outside_enabled(c) else ("off", "Nothing goes to an outside model." if away or not reader or gate.reader_on_network(c) else
                                             OWN_OUTSIDE if gate.reader_outside(c) else OWN_UNKNOWN)),
         "/settings/sharing", "See what may leave")
 
@@ -275,7 +277,7 @@ def setup(conn, c, found) -> dict | None:
     if stands == "closed" or (stands is None and conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]):
         return None
     by = {p["key"]: p for p in found()}
-    who, model = _known(conn, c), models.set_up(conn, c)
+    who, model = _known(conn, c), models.writes(conn, c, "session_summary")
     tracked, first = conn.execute(
         """SELECT EXISTS (SELECT 1 FROM persons p WHERE p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL
                             AND p.id IS DISTINCT FROM (SELECT (value #>> '{}')::bigint FROM settings WHERE key = 'state.me_person_id')),
@@ -284,10 +286,13 @@ def setup(conn, c, found) -> dict | None:
     every = not c.get("analysis.tracked_only_llm", True)
     chats, readings, backups = by["chats"], by["readings"], by["backups"]
     came_in = chats["state"] == "ready" or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-    answered = health.state(conn)["last_ok"] is not None or first is not None
+    # without a reading model of your own, the search model's answer isn't that of what writes the summaries
+    own = models.has_reader(conn, c)
+    answered = own and health.state(conn)["last_ok"] is not None or first is not None
 
     def step(key, name, done, part_state, text, href="", action=""):
-        return {**_part(key, name, "ready" if done else part_state, text, "" if done else href, "" if done else action), "done": done}
+        return {**_part(key, name, "ready" if done else part_state, text, "" if done else href, "" if done else action), "done": done,
+                "later": key in ("models", "summary") and not model and not done}  # an install without a large model is set up without them (#296)
 
     steps = [
         step("who", "Say who you are", who, "unset",
@@ -303,22 +308,23 @@ def setup(conn, c, found) -> dict | None:
              "The people you track are the ones a language model reads, once there is one." if tracked and not model else
              "Conversations with the people you track are summarised and described." if tracked else
              "Only people you track are read by a model. One person is enough to start with.", "/people", "Choose a person"),
-        step("models", "See that the models answer", answered, "unset", f"{models.NO_MODEL} Everything that is counted works "
-             "without one. Summaries, topics, suggested follow-ups, ratings, search by meaning and Ask need one.", *ADD_MODEL)
+        step("models", "See that the models answer", answered, "unset", "Summaries, topics, suggested follow-ups, ratings and Ask "
+             "need one.", *ADD_MODEL)
         if not model else
         step("models", "See that the models answer", answered, readings["state"] if readings["state"] in ("failed", "working") else "waiting",
-             "The local model has answered." if answered else readings["text"] if readings["state"] == "failed" else
+             f"The {'local' if own else 'outside'} model has answered." if answered else readings["text"] if readings["state"] == "failed" else
              _no_model(conn, c, "session_summary") or
              "For the first job. The worker calls the model once there is someone to describe.", "/status", "See Status"),
         step("summary", "Read a first summary", first is not None, readings["state"] if readings["state"] != "ready" else "waiting",
-             "Conversations are summarised as they come in." if first is not None else NEEDS_MODEL if not model else readings["text"],
+             "Conversations are summarised as they come in." if first is not None else "" if not model else readings["text"],
              *(("/status", "See Status") if model else ())),
         step("backups", "Set up backups", backups["state"] == "ready", backups["state"], backups["text"]),
     ]
-    if all(s["done"] for s in steps):
+    if all(s["done"] or s["later"] for s in steps):
         cfg.set_state(conn, LIST, "closed")  # done for good: untracking someone later doesn't bring it back
         return None
-    return {"steps": steps, "done": sum(s["done"] for s in steps), "first": first}
+    now = [s for s in steps if not s["later"]]
+    return {"steps": now, "later": [s for s in steps if s["later"]], "done": sum(s["done"] for s in now), "first": first}
 
 
 def close(conn) -> None:

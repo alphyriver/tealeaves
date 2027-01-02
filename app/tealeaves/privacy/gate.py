@@ -61,6 +61,7 @@ WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known t
 # read them until #408: there are embeddings, and its place wasn't known (#572).
 MAYBE_OUTSIDE_KEY = "own_model_maybe_outside"
 SEARCH_MAYBE_KEY = "search_model_maybe_outside"
+READ_BY_HAND_KEY = "own_model_read_by_hand"  # a command gave conversations to a model of yours, which no job counts (#296)
 MAYBE_KEYS = {PLACE_KEY: MAYBE_OUTSIDE_KEY, EMBED_KEY: SEARCH_MAYBE_KEY}  # by the record of the model's place
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
@@ -302,6 +303,13 @@ def ever_at_home(conn) -> bool:
     from .. import config as cfg
 
     return bool(_homes(cfg.get_state(conn, PLACE_KEY) or {})) or _was_lan(cfg.get_state(conn, EMBED_KEY) or {})
+
+
+def search_ever_at_home(conn) -> bool:
+    """The same for the embedding model alone (#296)."""
+    from .. import config as cfg
+
+    return _was_lan(cfg.get_state(conn, EMBED_KEY) or {})
 
 
 def _kept(conn, key: str, base: str, alias: str) -> str | None:
@@ -930,7 +938,7 @@ NO_MODEL = "no language model is set up, so the extra check can't run"
 
 def reasons(st: dict, model: bool = True) -> list[str]:
     """Why the gate is shut, in words with no names or numbers from the chats. model: False on an install that has none
-    (models.set_up), where it isn't at an outside address either (#587). It changes these words only, and never st."""
+    (models.has_reader), where it isn't at an outside address either (#587). It changes these words only, and never st."""
     return list(dict.fromkeys(
         NO_MODEL if not model and ch["key"] in ("extra_check", "reader") and ch["state"] != "off" else REASONS[(ch["key"], ch["state"])]
         for ch in st["checks"] if not ch["ok"]))

@@ -90,7 +90,7 @@ def to_follow_up(conn, today: date) -> dict:
 def recent(conn, c, tz) -> list[dict]:
     """The newest one-to-one conversation with each person you talked to last, summarised or not: "coming" when it is
     still to be, and "left_out" when it won't be because you don't track that person."""
-    only_tracked, model = bool(c.get("analysis.tracked_only_llm", True)), models.set_up(conn, c)
+    only_tracked, model = bool(c.get("analysis.tracked_only_llm", True)), models.writes(conn, c, "session_summary")
     rows = conn.execute(
         f"""SELECT * FROM (
                 SELECT DISTINCT ON (p.id) p.id, p.display_name, s.id AS sid, s.started_at, s.message_count,

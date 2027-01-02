@@ -53,7 +53,7 @@ def _joined(names: list[str]) -> str:
 def _own(conn, c, since) -> dict:
     """Your own reading model. The search model beside it is never asked at an address outside your network."""
     row = {"id": "own", "name": "Your own model", "at": "", "gets": "Nothing, as none is set up", "limit": "", "used": ""}
-    if not models.set_up(conn, c):
+    if not models.has_reader(conn, c):
         return row
     place = "lan" if os.environ.get("TEALEAVES_DEMO") == "1" else gate.reader_place(c)
     read = conn.execute("""SELECT coalesce(sum(coalesce(prompt_tokens, 0) + coalesce(completion_tokens, 0)), 0) FROM llm_usage

@@ -49,7 +49,7 @@ _HAS = "EXISTS (SELECT 1 FROM passage_vectors v WHERE v.passage_id = t.id AND v.
 
 def on(conn, c) -> bool:
     """Whether this install has a search model that may read messages now, by the worker's records."""
-    return bool(c.get("analysis.embeddings", True)) and models.set_up(conn, c) and not gate.embedding_refused(conn, c)
+    return bool(c.get("analysis.embeddings", True)) and models.has_search(conn, c) and not gate.embedding_refused(conn, c)
 
 
 def started(conn, model: int | None) -> bool:

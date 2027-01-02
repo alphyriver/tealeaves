@@ -825,7 +825,7 @@ def _gate(conn, c, most: int = level.AS_WRITTEN) -> int:
     st = level.status(conn, c, "apps", most)
     if not st["open"]:
         raise Refused(f"This tool answers only once {_checks(st)}, and now "
-                      + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in tealeaves shows the checks.")
+                      + "; ".join(gate.reasons(st, models.has_reader(conn, c))) + ". The Requests page in tealeaves shows the checks.")
     return st["level"]
 
 
@@ -840,7 +840,7 @@ def _withheld(conn, c) -> str | None:
     st = level.status(conn, c, "apps")
     if st["open"]:
         return None
-    return (f"Quotes, summaries, topic names and the words of open loops are left out until {_checks(st)}, and now " + "; ".join(gate.reasons(st, models.set_up(conn, c))) + ". The Requests page in "
+    return (f"Quotes, summaries, topic names and the words of open loops are left out until {_checks(st)}, and now " + "; ".join(gate.reasons(st, models.has_reader(conn, c))) + ". The Requests page in "
             "tealeaves shows the checks.")
 
 

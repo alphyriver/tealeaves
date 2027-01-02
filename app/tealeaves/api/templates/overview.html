@@ -33,6 +33,11 @@ Telegram, or by uploading an export of one chat.</p>
 {% for s in st.steps %}<li class="{{ 'done' if s.done else s.state }}"><p class="name">{{ s.name }} <span class="tag{{ ' failed' if s.state == 'failed' }}">{{ 'Done' if s.done else s.word }}</span></p>
 <p>{{ s.text }}{% if s.href and may_open(request, s.href) %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}{% if s.key == 'summary' and s.done %} <a href="/people/{{ st.first }}">Read the first one</a>{% endif %}</p></li>
 {% endfor %}</ol>
+{% if st.later %}<h3>If you add a large model later</h3>
+<ul class="later">
+{% for s in st.later %}<li><p class="name">{{ s.name }}</p>
+{% if s.text %}<p>{{ s.text }}{% if s.href and may_open(request, s.href) %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}</p>{% endif %}</li>
+{% endfor %}</ul>{% endif %}
 <form method="post" action="/setup/close" data-once><button>Close this list</button></form>
 </section>
 {% endif %}
