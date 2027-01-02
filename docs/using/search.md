@@ -6,7 +6,7 @@ How to find a conversation you only half remember, a person or a chat.
 
 | You look for | Go to | It looks at |
 |---|---|---|
-| Something that was written | **Search** in the menu, or the box on the **Overview** and on a person's page | The words of your messages, in one-to-one chats and groups |
+| Something that was written | **Search** in the menu, or the box on the **Overview** and on a person's page | The words of your messages and, with a search model, their meaning, in one-to-one chats and groups |
 | An answer from what you talked about | **Ask** | The meaning of the conversation summaries |
 | A person | **People**, "Find a person", under Everyone else | Names, and the nicknames you saved |
 | A chat | **Chats**, "Find a chat" | The chat's title |
@@ -31,7 +31,22 @@ from the message, in one-to-one conversations.
 | A person's name and a word | Your one-to-one conversations with them, though the name is in no message |
 | 爬山, or another script without spaces | The letters inside a longer row |
 
-When no conversation has your words, the page says so and shows the closest ones it has.
+When no conversation has your words, the page says so. Below that it shows those that are close in meaning or, without a search model,
+those that have some of them, or similar ones.
+
+## Find it in other words
+
+With a [search model](../install/local-models.md) on your own network, the page also has **Close in meaning**, under what has your words: `film` can
+find a message about a movie, also in another language. You do nothing for it.
+
+- It always shows the closest conversations there are, also when none is about what you typed. So look at them before you rely on one. Only the
+    lists above it say whether something has your words.
+- A line that stands in five or more conversations, such as "haha ok", doesn't count for it.
+- While the messages are still being read, the page says how far back it looks. The newest are read first.
+- If the model takes longer than a moment, what has your words comes first, and **Close in meaning** is filled in below it. That needs JavaScript.
+- For something in quotes it isn't used, as you asked for exactly those words.
+
+We tested it on invented messages only, and how well it does on yours can differ.
 
 ## Search for the same again
 
@@ -72,8 +87,11 @@ leaves your server when you do.
 
 ## What it needs
 
-Search, and finding people and chats, need only an [import](../guides/importing.md) and no language model. After a first import
+Search by words, and finding people and chats, need only an [import](../guides/importing.md) and no language model. After a first import
 the words are made ready in the background. Until then the Search page says how many messages are ready.
+
+**Close in meaning** needs a search model on your own network that has [read your messages](../install/requirements.md#indexing-by-meaning). It
+needs no other model. While the search model is outside your network, or can't be reached, you get what has your words.
 
 Ask needs a language model, a search model on your own network, and summaries. It finds only one-to-one conversations with people
 you track, unless you have everyone summarised. It is off while the search model is outside your network, or tealeaves can't
@@ -82,23 +100,26 @@ be searched so far.
 
 ## What happens to what you type
 
-Your words go to your own server only. They are not in the page's address, so your browser's history doesn't have them, and
-no log does, as long as you don't turn on Postgres' own log of slow queries. The server keeps your last 10 searches, without the
-person you chose, unless you switch that off. Forgetting a person or deleting a chat deletes the searches of every account, and no nightly
-backup has them. The tab keeps your last search until you close it, sign out or someone else signs in, so that **Back** brings the results again.
+Your words go to your own server, and from there only to the search model, if you have one: it has to be on your network, which is
+asked each time. For that they wait in the database until the model has answered, or a minute at most. They are not in the page's
+address, so your browser's history doesn't have them, and no log does, as long as you don't turn on Postgres' own log of slow
+queries. The server keeps your last 10 searches, without the person you chose, unless you switch that off. Forgetting a person or
+deleting a chat deletes the searches of every account, and no nightly backup has them. The tab keeps your last search until you
+close it, sign out or someone else signs in, so that **Back** brings the results again.
 
 ## How far to trust it
 
-The page says how many messages it looked at, unless counting them takes too long, and how many chats and people were left out because you keep them out or
-tealeaves doesn't read them. Nothing found means that nobody wrote these words in those messages. It doesn't mean that you never
-talked about it: they may have used other words, or a voice message or picture, which can't be searched.
+The page says how many messages it looked at, unless counting them takes too long, and how many chats and people were left out
+because you keep them out or tealeaves doesn't read them. Nothing found means that nobody wrote these words in those messages. It
+doesn't mean that you never talked about it: they may have used other words, or a voice message or picture, which can't be searched.
+**Close in meaning** may have it in other words, but it can't tell you that nothing is there.
 
 Ask looks at summaries, not at messages. A detail that the summary leaves out can't be found, and the closest match isn't always
 a good one.
 
 ## What it can't do yet
 
-Search goes by words and not by meaning: `film` doesn't find "movie". You can't limit it to some dates. Of a text with many
+Without a search model, search goes by words alone: `film` doesn't find "movie". You can't limit it to some dates. Of a text with many
 words, it uses the 12 rarest. A search that takes longer than 3 seconds is stopped.
 
 **Next:** [Ask](ask.md) in detail, or [how conversations are split](conversations.md#what-a-conversation-is).
