@@ -168,6 +168,8 @@ def test_the_jobs_that_read_conversations(conn, keys, model, monkeypatch, route)
     conn.commit()
     over = {}
     if route == "outside":
+        from conftest import goes_outside
+        goes_outside(conn, "session_summary", "open_loops")
         over = {"analysis__routes": {"session_summary": "outside", "open_loops": "outside"},
                 "analysis__outside": {"enabled": True, "require_preview": "never"}}
     else:
