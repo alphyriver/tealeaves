@@ -1,5 +1,5 @@
 """The browser checks run in parts, side by side, and one required check speaks for all of them (#461). The key that writes
-to the screenshots repository stays away from the packages the pages are taken with (#436)."""
+to the pictures' repository stays away from the packages the pages are taken with (#436)."""
 import json
 import os
 import re
@@ -18,7 +18,7 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "scre
 
 def test_only_a_job_that_installs_nothing_gets_the_key():
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
-    assert [name for name, job in jobs.items() if "SCREENSHOTS_DEPLOY_KEY" in str(job)] == ["save"]
+    assert [name for name, job in jobs.items() if "PICTURES_DEPLOY_KEY" in str(job)] == ["save"]
     save = jobs["save"]
     assert save["permissions"] == {} and save["needs"] == ["what", "parts"]
     assert [step["uses"].split("@")[0] for step in save["steps"] if "uses" in step] == ["actions/download-artifact"]
@@ -118,16 +118,19 @@ def test_every_browser_check_runs_in_a_part_that_exists():
 # ------------------------------------------------------------ only the pictures that changed (#442)
 
 SAVE = yaml.safe_load(WORKFLOW.read_text())["jobs"]["save"]["steps"][-1]["run"]
+PICTURES = yaml.safe_load(WORKFLOW.read_text())["env"]["PICTURES_REPOSITORY"]
 
 
 class Shots:
-    """The job that saves the pictures, run on a repository on this disk in place of tealeaves-screenshots."""
+    """The job that saves the pictures, run on a repository on this disk in place of GitHub's."""
 
-    def __init__(self, tmp: Path):
-        self.tmp, self.repo = tmp, tmp / "owner" / "tealeaves-screenshots.git"
+    def __init__(self, tmp: Path, started: bool = True):
+        self.tmp, self.repo = tmp, tmp / "owner" / f"{PICTURES}.git"
         self.git("init", "-q", "--bare", "-b", "main", str(self.repo))
         for allowed in ("allowFilter", "allowAnySHA1InWant"):  # as on GitHub
             self.git("-C", str(self.repo), "config", f"uploadpack.{allowed}", "true")
+        if not started:
+            return
         empty = self.git("-C", str(self.repo), "hash-object", "-t", "tree", "-w", "/dev/null")
         first = self.git("-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
                          "commit-tree", empty, "-m", "Start")
@@ -137,7 +140,8 @@ class Shots:
         return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
     def save(self, pictures: dict, pr: str = "", branch: str = "main", stopped: tuple = (), main: str = "",
-             lists: tuple = ("index-1-of-2", "index-2-of-2", "motion", "selection", "switches", "docs-site"), parts: str = "[]", got: str = "success") -> str:
+             lists: tuple = ("index-1-of-2", "index-2-of-2", "motion", "selection", "switches", "docs-site"), parts: str = "[]", got: str = "success",
+             path: str = "") -> str:
         """Runs the job on these pictures, without the lists of the checks that stopped early, and returns what it says in
         the run's summary."""
         run = Path(tempfile.mkdtemp(dir=self.tmp))
@@ -152,7 +156,7 @@ class Shots:
         summary.touch()
         done = subprocess.run(["bash", "-e", "-c", SAVE], cwd=run, capture_output=True, text=True, env={
             **os.environ, "DEPLOY_KEY": "none", "PR_NUMBER": pr, "BRANCH": branch, "GITHUB_SHA": "abc", "PARTS": parts, "GOT": got,
-            "GITHUB_REPOSITORY_OWNER": "owner", "GITHUB_STEP_SUMMARY": str(summary), "GIT_CONFIG_COUNT": "1",
+            "PATH": path + os.environ["PATH"], "PICTURES_REPOSITORY": PICTURES, "GITHUB_REPOSITORY_OWNER": "owner", "GITHUB_STEP_SUMMARY": str(summary), "GIT_CONFIG_COUNT": "1",
             "GIT_ALLOW_PROTOCOL": "file",
             "GIT_CONFIG_KEY_0": f"url.file://{self.tmp}/.insteadOf", "GIT_CONFIG_VALUE_0": "git@github.com:"})
         assert done.returncode == 0, done.stderr
@@ -196,7 +200,7 @@ def test_a_pull_request_saves_what_differs_beside_what_main_has(shots):
     assert '| events | new | <img src="events.png" width="400"> |' in readme
     assert '| you | <img src="../main/you.png" width="400"> | gone |' in readme and "chats" not in readme
     now, was = shots.git("-C", str(shots.repo), "rev-parse", "main"), shots.git("-C", str(shots.repo), "rev-parse", "main^")
-    at = "https://github.com/owner/tealeaves-screenshots/blob"
+    at = f"https://github.com/owner/{PICTURES}/blob"
     assert f"- people: [before]({at}/{was}/main/people.png), [after]({at}/{now}/pr-7/people.png)" in said
     assert "1 changed, 1 new, 1 gone" in said and "chats" not in said
 
@@ -392,6 +396,7 @@ def test_on_main_a_png_makes_way_and_elsewhere_it_comes_back(shots, tmp_path, mo
     monkeypatch.setattr(unchanged, "_git", lambda *a, **kw: git(*(str(shots.repo) if str(x).startswith("https://") else x for x in a), **kw))
     monkeypatch.setattr(unchanged, "alike", lambda was, now: True)
     monkeypatch.setenv("GITHUB_REF", ref)
+    monkeypatch.setenv("PICTURES_REPOSITORY", PICTURES)
     out.mkdir()
     (out / "people.webp").write_text("1, smaller")
     unchanged.main(["--out", str(out)])
@@ -412,3 +417,98 @@ def test_the_commit_of_main_is_written_before_any_picture_is_taken():
     steps = [(str(s.get("run")), s.get("if")) for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["parts"]["steps"]]
     [at] = [n for n, (run, _) in enumerate(steps) if "main-commit.txt" in run]
     assert steps[at][1] is None and at < min(n for n, (run, _) in enumerate(steps) if "python -m e2e." in run)
+
+
+# ------------------------------------------------------------ the pictures' own repository (#597)
+
+def test_the_repositorys_name_is_written_once():
+    """A new one takes its place when it has grown too big, and then no check may go on with the old one."""
+    root = WORKFLOW.parents[2]
+    code = [*WORKFLOW.parent.glob("*.yml"), *(root / "app").glob("e2e/*.py"), *(root / "app").glob("tools/*")]
+    lines = [(p.name, line) for p in code if p.is_file() for line in p.read_text().splitlines() if PICTURES in line]
+    assert [name for name, line in lines if "S3__BUCKET" not in line] == [WORKFLOW.name]  # a bucket on a demo page has that name too
+    for guide in ("AGENTS.md", ".github/pull_request_template.md", "docs/developer/releasing.md"):
+        assert PICTURES in (root / guide).read_text()
+
+
+def test_the_first_run_on_main_fills_an_empty_repository(tmp_path):
+    shots = Shots(tmp_path, started=False)
+    said = shots.save({"people.webp": "1", "readme-person": "1"})
+    assert "0 changed, 2 new, 0 gone" in said and shots.folder("main") == ["people.webp", "readme-person.png"]
+    assert "1 changed, 0 new, 0 gone" in shots.save({"people.webp": "2", "readme-person": "1"}, pr="7")
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_before_mains_first_run_a_pull_request_saves_nothing_and_says_why(tmp_path, started):
+    """All of its pictures would be listed as new, whatever it changed."""
+    shots = Shots(tmp_path, started)
+    said = shots.save({"people": "1"}, pr="7")
+    assert "no pictures of main to compare with yet" in said and "run the job Save the screenshots again" in said
+    assert shots.git("-C", str(shots.repo), "ls-tree", "main") == ""
+
+
+def _by_hand(shots, tmp: Path, name: str, what: str) -> None:
+    """Somebody pushes a file, as with the design pictures of an issue."""
+    at = Path(tempfile.mkdtemp(dir=tmp))
+    shots.git("clone", "-q", str(shots.repo), str(at))
+    (at / name).parent.mkdir(exist_ok=True)
+    (at / name).write_text(what)
+    shots.git("-C", str(at), "add", name)
+    shots.git("-C", str(at), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "By hand")
+    shots.git("-C", str(at), "push", "-q", "origin", "HEAD:main")
+
+
+def test_what_was_pushed_by_hand_between_two_runs_stays(shots, tmp_path):
+    _by_hand(shots, tmp_path, "design-631/card.webp", "drawn")
+    _by_hand(shots, tmp_path, "keep.txt", "design-631\n")
+    shots.save({"people": "2", "chats": "1", "you": "1"}, pr="7")
+    shots.save({"people": "2", "chats": "1"})
+    shots.save({"people": "2", "chats": "1"}, pr="7")
+    assert shots.folder("design-631") == ["card.webp"] and shots.folder("main") == ["chats.png", "people.png"]
+    assert shots.git("-C", str(shots.repo), "show", "main:design-631/card.webp") == "drawn"
+    assert shots.git("-C", str(shots.repo), "show", "main:keep.txt") == "design-631"
+
+
+@pytest.mark.parametrize("pr, folder", [("7", "pr-7"), ("", "main")])
+def test_a_push_by_hand_while_the_job_works_makes_it_start_again(shots, tmp_path, pr, folder):
+    """Here it comes at the worst moment: after the job has read the repository and just before it pushes."""
+    drawn = tmp_path / "drawn"
+    shots.git("clone", "-q", str(shots.repo), str(drawn))
+    (drawn / "design-631").mkdir()
+    (drawn / "design-631/card.webp").write_text("drawn")
+    shots.git("-C", str(drawn), "add", ".")
+    shots.git("-C", str(drawn), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "By hand")
+    (tools := tmp_path / "tools").mkdir()
+    real = subprocess.run(["which", "git"], capture_output=True, text=True, check=True).stdout.strip()
+    (tools / "git").write_text(f"""#!/bin/bash
+if [[ " $* " = *" push "* ]]; then
+  echo x >> "{tmp_path}/pushes"
+  [ -e "{tmp_path}/done" ] || {{ touch "{tmp_path}/done"; "{real}" -C "{drawn}" push -q origin HEAD:main; }}
+fi
+exec "{real}" "$@"
+""")
+    (tools / "sleep").write_text("#!/bin/bash\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    said = shots.save({"people": "2", "chats": "1", "you": "1"}, pr=pr, path=f"{tools}:")
+    assert (tmp_path / "pushes").read_text() == "x\nx\n" and said.count("1 changed, 0 new, 0 gone") == 1
+    assert shots.folder("design-631") == ["card.webp"] and "people.png" in shots.folder(folder)
+
+
+def test_the_comparison_reads_the_repository_the_workflow_names(tmp_path, monkeypatch, capsys):
+    asked, git = [], unchanged._git
+    empty = Shots(tmp_path, started=False)
+
+    def on_disk(*args, **kw):
+        asked.extend(a for a in args if str(a).startswith("https://"))
+        return git(*(str(empty.repo) if a in asked else a for a in args), **kw)
+
+    monkeypatch.setattr(unchanged, "_git", on_disk)
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "owner")
+    monkeypatch.setenv("PICTURES_REPOSITORY", PICTURES)
+    (tmp_path / "people.webp").write_text("1")
+    assert unchanged.main(["--out", str(tmp_path)]) == 0  # also of a repository without a commit
+    assert asked == [f"https://github.com/owner/{PICTURES}.git"] and "stays as it was taken" in capsys.readouterr().out
+    monkeypatch.delenv("PICTURES_REPOSITORY")
+    with pytest.raises(SystemExit):
+        unchanged.main(["--out", str(tmp_path)])

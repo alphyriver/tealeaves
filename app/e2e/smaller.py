@@ -2,7 +2,7 @@
 
     python -m e2e.smaller --out screenshots     # from the app folder, after the pictures are taken
 
-The repository tealeaves-screenshots keeps every picture for good, so its size is what they were when they were saved. The
+The pictures' repository keeps each one in its history for good, so its size is what they were when they were saved. The
 README's own pictures (readme-*) stay PNG, as they are copied from there into docs/assets.
 """
 from __future__ import annotations

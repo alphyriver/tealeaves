@@ -19,7 +19,8 @@ After: what they see or what happens now.
 ## Screenshots
 <!--
 Only for a PR that changes a page. From the demo seed (invented people), taken by the Screenshots workflow on this
-PR's latest commit (folder pr-N in kissahq/tealeaves-screenshots). Before is the same page from main's folder.
+PR's latest commit (folder pr-N in kissahq/tealeaves-pictures). Before is the same page from main's folder.
+Link to both by commit, as the run's summary does: those links go on working when the folder changes or goes.
 Delete this section if no page changed.
 -->
 
