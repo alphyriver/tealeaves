@@ -209,18 +209,24 @@ UI_KEYS = {
     "metrics.min_messages_for_series",
 }
 
-# Jobs that only your own model does, whatever their route says (#400): a question you ask never goes to another one.
-# Their keys stay, as config.yaml files hold them, and any other value is read as local (Config.load).
+# Jobs that only your own model does, whatever their route says (#400): a question you ask never goes to another one. The only
+# exception is an install that says it has none (reader_left_out), where the outside model may do them (#8). Their keys stay,
+# as config.yaml files hold them, and any other value is read as local (Config.load).
 OWN_MODEL_ONLY = {"analysis.routes.ask": "ask"}
 JOB_TYPES_WITH_ROUTE = tuple(k for k in DEFAULTS["analysis"]["routes"] if k not in OWN_MODEL_ONLY.values())
-UI_KEYS |= {f"analysis.routes.{k}" for k in JOB_TYPES_WITH_ROUTE}
+UI_KEYS |= {f"analysis.routes.{k}" for k in JOB_TYPES_WITH_ROUTE} | set(OWN_MODEL_ONLY)
+
+
+def outside_jobs() -> tuple[str, ...]:
+    """The jobs that may be set to the outside model here."""
+    return (*JOB_TYPES_WITH_ROUTE, *(OWN_MODEL_ONLY.values() if reader_left_out() else ()))
 
 
 def outside_enabled(c: "Config") -> bool:
     """Whether any job may use the outside model. Unset means yes only if some job is routed to the reviewing model."""
     on = c.get("analysis.outside.enabled")
     if on is None:
-        return any(c.get(f"analysis.routes.{j}") == "outside" for j in JOB_TYPES_WITH_ROUTE)
+        return any(c.get(f"analysis.routes.{j}") == "outside" for j in outside_jobs())
     return on is True  # as Config.load leaves it (CAREFUL)
 
 
@@ -250,7 +256,7 @@ def whole(c: "Config", key: str) -> int:
 
 def route(c: "Config", job_type: str) -> str:
     """Where a job runs: outside only when its route says so and sending to an outside model is on."""
-    wanted = c.get(f"analysis.routes.{job_type}") if job_type in JOB_TYPES_WITH_ROUTE else "local"
+    wanted = c.get(f"analysis.routes.{job_type}") if job_type in outside_jobs() else "local"
     return "outside" if wanted == "outside" and outside_enabled(c) else "local"
 
 
@@ -432,8 +438,8 @@ def has_yaml() -> bool:
 def older_install() -> bool:
     """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, and the model
     gateway's models are in a file of its own, so that pages can say where one goes. That file names a config.yaml,
-    whether or not there is one. So does the run that takes CI's screenshots, which sets TEALEAVES_DEMO to 0 for a real install's pages, or to 1."""
-    return "TEALEAVES_CONFIG" in os.environ and not os.environ.get("TEALEAVES_DEMO")
+    whether or not there is one. The demo isn't one, though its pictures are taken with a config.yaml."""
+    return "TEALEAVES_CONFIG" in os.environ and os.environ.get("TEALEAVES_DEMO") != "1"
 
 
 def reader_left_out() -> bool:
@@ -836,8 +842,11 @@ def _warn_env(env: EnvSettings) -> None:
 
 
 def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
-    """Set the routes of OWN_MODEL_ONLY to local, and say which asked for something else: {key: where}."""
+    """Set the routes of OWN_MODEL_ONLY to local, and say which asked for something else: {key: where}. None does where no model
+    of your own could do them."""
     out = {}
+    if reader_left_out():
+        return out
     for key, job in OWN_MODEL_ONLY.items():
         if get_path(data, key) in ("local", None):
             continue
@@ -846,7 +855,7 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
         if f"local:{key}:{out[key]}" not in _warned_env:
             _warned_env.add(f"local:{key}:{out[key]}")
             logging.getLogger(__name__).warning(
-                "%s (set in %s) asks for another model, but only your own model does this job, so it is read as local.",
+                "%s (set in %s) asks for another model, but your own model does this job, so it is read as local.",
                 key, out[key])
     return out
 
@@ -1362,7 +1371,7 @@ def _can_be_kept(conn, value: Any) -> bool:
 
 
 def set_ui_setting(conn, key: str, value: Any) -> None:
-    if key not in UI_KEYS:
+    if key not in UI_KEYS or key in OWN_MODEL_ONLY and not reader_left_out():
         raise ValueError(f"setting {key} cannot be changed from the web UI")
     if key in from_env().values:
         raise ValueError(f"setting {key} is set in the server's environment ({env_name(key)})")

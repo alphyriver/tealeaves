@@ -41,7 +41,7 @@ def _settings(request: Request, section: str, index: bool):
                "unknown_sender": who_sent.unknown(conn) if section == "account" else 0,
                "who": not_me_page.reading(conn, c) if section == "account" else {},
                "at": _times(conn, c) if section == "schedules" else {},
-               "model": models.has_reader(conn, c),
+               "model": models.has_reader(conn, c), "no_own": cfg.reader_left_out(),
                "roles": models.roles(conn, c) if section == "models" else [],
                "meaning": passage_vectors.state(conn, c) if section == "models" and not readiness.demo() else None,
                "timeouts": models.timeouts(c) if section == "models" else None,
@@ -215,7 +215,7 @@ async def save_settings(request: Request, section: str):
                 for f in row.fields:
                     now = settings_page.current(c, f)
                     # set in the server's environment, which wins, or switched off in the demo: its control is disabled
-                    if f.key in c.env or (f.key in settings_page.CONFIRM and demo_off.reason("rewrite")):
+                    if f.key in c.env or not settings_page.offered(f) or (f.key in settings_page.CONFIRM and demo_off.reason("rewrite")):
                         continue
                     if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
                         continue
@@ -303,7 +303,7 @@ async def reset_settings(request: Request, section: str, key: str = ""):
     drop what the page stored. It asks first where that writes summaries again, as saving the same value would, and where
     it clears any of your names (#623). Going back for every setting never switches sending to an outside model on: that
     takes its own button, or Yes on the page."""
-    if key in cfg.OWN_MODEL_ONLY:  # an old choice Settings no longer offers (#400): Status has the button
+    if key in cfg.OWN_MODEL_ONLY and not cfg.reader_left_out():  # a choice that Settings doesn't offer here (#400): Status has the button
         with db.tx() as conn:
             conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
             cfg.sync_yaml_to_settings(conn)

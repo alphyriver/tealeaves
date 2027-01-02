@@ -748,7 +748,7 @@ def test_another_model_for_questions_is_read_as_your_own_and_said(conn, chat, no
 
     assert says() == ""
     no_yaml.write_text("analysis: {routes: {ask: outside}}")
-    assert "in config.yaml, but only your own model answers questions" in says()
+    assert "in config.yaml, but that isn&#39;t used while you have a model of your own." in says()
     conn.execute("INSERT INTO settings (key, value, source) VALUES ('analysis.routes.ask', '\"outside\"', 'ui')")
     conn.commit()
     assert "Clear the old choice" in says()
@@ -780,7 +780,7 @@ def test_every_route_settings_offers_is_one_its_job_takes(conn, chat, monkeypatc
     chat_id, pid, _sids = chat
     scopes = {"session_summary": {"chat_id": chat_id}, "self_profile": {}}
     page = _client().get("/settings/sharing").text
-    offered = [f for r in settings_page.BY_ID["sharing"].rows if r.id == "routes" for f in r.fields]
+    offered = [f for r in settings_page.BY_ID["sharing"].rows if r.id == "routes" for f in r.fields if settings_page.offered(f)]
     assert len(offered) == 5 and "analysis.routes.ask" not in page
     assert "Questions you ask are always answered by your own model." in " ".join(page.split())
 

@@ -175,7 +175,7 @@ SETTINGS = [
       "but how many names they caught on your chats no longer decides. as_written: real names and messages go, and nothing is checked", "Privacy level of the outside model", when=NOW),
     S("mcp.privacy_level", "privacy", "The same for connected apps", "Privacy level of connected apps", when=NOW),
     S("analysis.outside.require_preview", "privacy", "Asking before a send: per_job_type approves a kind of request for 30 "
-      "days, always asks about each one, never sends without asking", when=NOW),
+      "days, always asks about each one, never sends without asking, but for the first question on Ask", when=NOW),
     S("analysis.outside.monthly_token_budget", "privacy", "The most tokens sent to the outside model in a month. Requests over "
       "it wait. 0 is No limit. Your own model at an outside address isn't counted", when=NOW),
     S("analysis.routes.session_summary", "privacy", "Where summaries are written: local or outside", when=JOB,
@@ -185,7 +185,8 @@ SETTINGS = [
     S("analysis.routes.open_loops", "privacy", "The same for follow-ups", when=JOB),
     S("analysis.routes.topics", "privacy", "The same for topics", when=JOB),
     S("analysis.routes.self_profile", "privacy", "The same for your own profile", when=JOB),
-    S("analysis.routes.ask", "privacy", "Your own model answers the questions you ask, whatever this says", "Questions"),
+    S("analysis.routes.ask", "privacy", "Where the questions you ask are answered. Your own model does, whatever this "
+      "says, unless `LLM_READER=none` says that you have none", when=JOB),
     S("analysis.own_model_reads", "privacy", "What your own model reads: names, or stand_ins such as Person_001. It "
       "reads stand-ins anyway while it runs outside your network, or while the app can't tell where it runs", when=JOB,
       again="Every summary is written again.", later="Each chat's summaries are written again after its next import."),

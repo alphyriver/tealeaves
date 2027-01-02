@@ -1,9 +1,10 @@
 """Questions about your chats (#68): what you asked, with its filters, and where its answer stands.
 
 Asking queues an `ask` job on the GPU queue, ahead of the background model jobs (PRIORITY); the job (analysis.llm_jobs.job_ask)
-finds the conversation summaries closest to the question and has your own model answer from them. The answer is a
-finding of kind 'answer'. Nothing here is sent out: the job runs on the local route only, and a question isn't taken
-while the embedding model, which reads it, isn't on your network (#408).
+finds the conversation summaries closest to the question and has a model answer from them. The answer is a finding of kind
+'answer'. Your own model answers. Only an install that says it has none (cfg.reader_left_out) can set questions to the outside
+model (#8), which then gets them as it gets every job's text: on the privacy level chosen, past its checks, and after your OK. A question
+isn't taken while the embedding model, which reads it, isn't on your network (#408).
 """
 from __future__ import annotations
 
@@ -14,13 +15,23 @@ from . import config as cfg
 from . import eligible, embedding, jobs, logs, models
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
 from .llm import embed_alias
-from .privacy import gate
+from .privacy import gate, outbound
 from .runs import short_model
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
 MESSAGES = 50          # messages to a page of one conversation
 PRIORITY = 25          # ahead of summaries (40), topics (60) and the other background model jobs: someone is waiting
+
+
+# What a question's job waits for besides its turn, by the job's status; Delete takes such a job too.
+HELD = {"awaiting_approval": "approval", "waiting_gate": "checks", "waiting_budget": "budget"}
+
+NOT_SAVED = {  # by models.no_answers
+    "model": "Questions need a language model of your own, and none is set up, so this one wasn't saved.",
+    "route": "Questions aren't set to the outside model, and you have no large one of your own, so this one wasn't saved.",
+    "checks": "The privacy checks of a question need a large model of your own, so this one wasn't saved.",
+    "search": "Questions need the search model, and none is set up, so this one wasn't saved."}
 
 
 class QuestionError(ValueError):
@@ -43,9 +54,10 @@ def ask(conn, question: str, person_id: str | int | None = None, date_from: str 
     """Store a question and queue its job. Returns the question's id. Raises QuestionError for a question that is
     empty or too long, a person who can't be asked about, dates out of order, or an embedding model that isn't on your
     network."""
-    if not models.has_reader(conn, cfg.Config.load(conn)):
-        raise QuestionError("Questions need a language model of your own, and none is set up, so this one wasn't saved.")
-    if gate.embedding_refused(conn, cfg.Config.load(conn)):
+    c = cfg.Config.load(conn)
+    if why := models.no_answers(conn, c):
+        raise QuestionError(NOT_SAVED[why])
+    if gate.embedding_refused(conn, c):
         raise QuestionError("Questions can't be answered now, so this one wasn't saved. The notice below says why.")
     text = " ".join((question or "").split())
     if not text:
@@ -74,22 +86,25 @@ def ask(conn, question: str, person_id: str | int | None = None, date_from: str 
 
 _SELECT = """SELECT q.id, q.question, q.person_id, p.display_name, q.date_from, q.date_to, q.asked_at,
                     j.status, j.last_error, j.attempts, f.payload, f.model, f.prompt_version, f.run_id, f.created_at,
-                    f.input_ref, q.read_session_ids, q.job_id
+                    f.input_ref, q.read_session_ids, q.job_id, f.route
              FROM questions q LEFT JOIN persons p ON p.id = q.person_id
              LEFT JOIN jobs j ON j.id = q.job_id LEFT JOIN findings f ON f.id = q.finding_id"""
 
 
 def _row(r) -> dict:
     (qid, text, pid, name, start, end, asked, job_status, error, attempts, payload, model, version, run_id,
-     answered, ref, read, job_id) = r
+     answered, ref, read, job_id, route) = r
     if payload is not None:
         state = "answered"
     elif job_status in ("pending", "running"):
         state = "waiting" if job_status == "pending" else "answering"
+    elif job_status in HELD:
+        state = "approval" if HELD[job_status] == "approval" else "waiting"
     else:
         state = "failed"  # the job failed, or is gone without an answer
     return {"id": qid, "question": text, "person_id": pid, "person": name, "date_from": start, "date_to": end,
-            "asked": asked, "state": state, "error": logs.clean_addresses(error) if error and state == "failed" else None, "attempts": attempts,
+            "asked": asked, "state": state, "held": HELD.get(job_status) if state != "answered" else None,
+            "declined": state == "failed" and outbound.declined("ask", error), "outside": route == "outside", "error": logs.clean_addresses(error) if error and state == "failed" else None, "attempts": attempts,
             "answer": (payload or {}).get("answer"), "cited": (payload or {}).get("cited", []),
             "model": model, "prompt_version": version, "run_id": run_id, "answered": answered,
             "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id,
@@ -178,6 +193,17 @@ def slow_gateway(conn, job_id: int | None) -> bool:
                         (job_id,)).fetchone()[0]
 
 
+def still_asked(conn, qid: int) -> bool:
+    """Whether a question is still there. It stays until the transaction ends, so a Delete waits for what its job stores or sends."""
+    return conn.execute("SELECT 1 FROM questions WHERE id = %s FOR KEY SHARE", (qid,)).fetchone() is not None
+
+
+def request_held(conn, job_id: int | None) -> int | None:
+    """The request of a question's job that waits for your OK."""
+    row = conn.execute("SELECT id FROM outbound_pending WHERE job_id = %s AND status = 'pending' ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    return row and row[0]
+
+
 def delete(conn, qid: int) -> bool:
     """Delete a question with its answer and, if it hasn't run yet, its job. Returns whether it existed."""
     return bool(_delete(conn, "WHERE id = %s", (qid,)))
@@ -201,13 +227,16 @@ def forget_person(conn, pid: int, session_ids: list[int]) -> int:
 
 
 def _delete(conn, where: str, params: tuple) -> int:
-    rows = conn.execute(f"DELETE FROM questions {where} RETURNING finding_id, job_id", params).fetchall()
-    findings = [f for f, _j in rows if f is not None]
-    waiting = [j for _f, j in rows if j is not None]
+    rows = conn.execute(f"DELETE FROM questions {where} RETURNING id, finding_id", params).fetchall()
+    findings = [f for _q, f in rows if f is not None]
+    keys = [jobs.dedupe_key("ask", {"question_id": q}) for q, _f in rows]  # every job it had: it is asked again when a summary changes
+    asked = [r[0] for r in conn.execute("SELECT id FROM jobs WHERE dedupe_key = ANY(%s)", (keys,))] if keys else []
     if findings:
         conn.execute("DELETE FROM findings WHERE id = ANY(%s) AND kind = 'answer'", (findings,))
-    if waiting:
-        conn.execute("DELETE FROM jobs WHERE id = ANY(%s) AND status = 'pending'", (waiting,))
+    if asked:  # with what was held or kept of its request (#8), also of one that runs now or ran
+        for table in ("outbound_pending", "outside_answers"):
+            conn.execute(f"DELETE FROM {table} WHERE job_id = ANY(%s)", (asked,))
+        conn.execute("DELETE FROM jobs WHERE id = ANY(%s) AND status = ANY(%s)", (asked, ["pending", "failed", *HELD]))
     return len(rows)
 
 
