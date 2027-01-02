@@ -304,7 +304,7 @@ def test_classify_pending_scores_text_and_clears_messages_with_nothing_to_score(
     # media and service messages never need a score; excluded and skipped chats keep waiting
     assert _needs(conn) == {ids["hidden"], ids["big"]}
     assert classifier.classify_pending(conn, c) == 0
-    assert classifier.active_model(conn) == ("lexicon", "1")
+    assert classifier.active_model(conn, _cfg(backend="lexicon")) == ("lexicon", "1")
 
 
 @needs_db
@@ -322,12 +322,12 @@ def test_classify_pending_works_in_batches_and_rescores_in_place(conn):
 
 @needs_db
 def test_active_model_is_the_one_with_the_most_scores(conn):
-    assert classifier.active_model(conn) is None
+    assert classifier.active_model(conn, _cfg(backend="lexicon")) is None
     ids = _seed(conn)
     for i, mid in enumerate(ids.values()):
         conn.execute("INSERT INTO message_scores (message_id, model, model_version) VALUES (%s, %s, '1')",
                      (mid, "xlm-t" if i < 4 else "lexicon"))
-    assert classifier.active_model(conn) == ("xlm-t", "1")
+    assert classifier.active_model(conn, _cfg(backend="lexicon")) == ("xlm-t", "1")
 
 
 # ---------- sentiment-check (#88) ----------
@@ -442,3 +442,62 @@ def test_new_and_edited_messages_wait_for_a_score_and_text_less_ones_never_do(co
     assert ids["happy"] in _needs(conn)
     conn.execute("DELETE FROM messages WHERE id = %s", (ids["happy"],))
     assert ids["happy"] not in _needs(conn)   # gone with its message
+
+
+@needs_db
+def test_the_figures_use_the_model_that_is_set_once_it_has_caught_up(conn, monkeypatch):
+    """#458. Until then those of the one before, and the Models page says so."""
+    from tealeaves import db, models, runs
+    from tealeaves.analysis import stats
+
+    def score(model, *names):
+        for name in names:
+            conn.execute("INSERT INTO message_scores (message_id, model, model_version, sentiment) VALUES (%s, %s, '1', 0) ON CONFLICT DO NOTHING",
+                         (ids[name], model))
+
+    def counted():
+        run = runs.start(conn, "rollups", c, models={"sentiment": "@".join(classifier.active_model(conn, c) or ()) or None})
+        stats.rebuild_rollups(conn, c, db.ensure_me(conn, c), run_id=run)
+        runs.finish(conn, run, "done")
+        conn.commit()
+        return next(r for r in models.roles(conn, c) if r.id == "sentiment").note
+
+    ids = _seed(conn)
+    c = _cfg(backend="transformers", sentiment_model="maker/second")
+    assert classifier.active_model(conn, c) is None and "still use" not in counted()
+    score("maker/first", "happy", "sad", "hidden", "big", "pinned")  # three of them nothing scores again: a chat kept out, one too big, a service message
+    score("maker/second", "sad")
+    assert classifier.active_model(conn, c) == ("maker/first", "1")
+    assert ("The figures still use the scores of first. This one takes over once it has scored your earlier messages too, "
+            "which the last command starts.") in counted()
+    score("maker/second", "happy")
+    assert classifier.active_model(conn, c) == ("maker/second", "1") and "still use" not in counted()
+    assert classifier.active_model(conn, _cfg(backend="transformers", sentiment_model="maker/first")) == ("maker/first", "1")
+    # the word list, and back: a worker without PyTorch stores its scores under its own name, whatever is set
+    c = _cfg(backend="lexicon", sentiment_model="maker/second")
+    score("lexicon", "sad")
+    assert classifier.active_model(conn, c)[0] != "lexicon" and "still use the scores of" in counted()
+    score("lexicon", "happy")
+    assert classifier.active_model(conn, c) == ("lexicon", "1") and "still use" not in counted()
+
+
+@needs_db
+def test_new_messages_dont_make_a_model_catch_up(conn):
+    """Those are scored by the one that is set alone. The history would lose its mood while most of it has only the other's."""
+    c = _cfg(backend="transformers", sentiment_model="second")
+    chat = conn.execute("INSERT INTO chats (platform, platform_chat_id, kind) VALUES ('telegram', '1', 'direct') RETURNING id").fetchone()[0]
+
+    def score(model, first, last):
+        conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sent_at, body) SELECT %s, g, now(), 'hi' FROM generate_series(%s::int, %s::int) g
+                        ON CONFLICT DO NOTHING""", (chat, first, last))
+        conn.execute("""INSERT INTO message_scores (message_id, model, model_version) SELECT id, %s, '1' FROM messages
+                        WHERE platform_message_id::int BETWEEN %s AND %s""", (model, first, last))
+        return classifier.active_model(conn, c)[0]
+    assert score("first", 1, 200) == "first"
+    assert score("second", 201, 400) == "first"  # as many, and none that the other has
+    assert score("second", 1, 197) == "second"  # the rest was scored again, but for a few
+    conn.execute("DELETE FROM message_scores WHERE model = 'second' AND message_id IN (SELECT id FROM messages WHERE platform_message_id::int <= 200)")
+    assert score("second", 1, 190) == "second"  # by now it has scored the most
+    conn.execute("DELETE FROM message_scores WHERE model = 'second' AND message_id IN (SELECT id FROM messages WHERE platform_message_id::int > 200)")
+    assert classifier.active_model(conn, c)[0] == "first"  # 190 of 200 aren't enough
+    assert score("second", 191, 198) == "second"  # all but a few are
