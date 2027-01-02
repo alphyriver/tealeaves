@@ -485,6 +485,7 @@ def _decide(pid: int, action: str) -> str:
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
             if action == "approve_type":
                 outbound.approve_type(conn, job_type, on)
+                conn.execute("""UPDATE outbound_pending SET payload = payload || '{"kind": true}' WHERE id = %s""", (pid,))  # said of its job too
                 # the other requests of this kind that were waiting go too
                 held = [r[0] for r in conn.execute(
                     """UPDATE outbound_pending SET status = 'approved_by_type', decided_at = now()

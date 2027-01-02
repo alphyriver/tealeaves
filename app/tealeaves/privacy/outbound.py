@@ -248,6 +248,13 @@ def _may_leave(conn, clean: CleanPayload | AsWritten, opened: int) -> int:
         raise GateShut(f"waits for a moment: {e}") from e
 
 
+def _still_goes_outside(conn, c: cfg.Config, job_type: str) -> None:
+    """A job keeps the settings that it began with. Set back to your own model since, or with sending switched off, it waits and is
+    made again with those of now."""
+    if cfg.route(c, job_type) == "outside" != cfg.route(cfg.Config.load(conn), job_type):
+        raise GateShut("waits for a moment: this isn't set to the outside model any more")
+
+
 def release_questions(conn, c: cfg.Config) -> int:
     """Questions whose request waited for your OK go back in the queue once your own model answers them, and the request goes:
     nobody has to approve what won't be sent (#8). Returns how many."""
@@ -332,6 +339,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         return kept[0]
 
     on = _may_leave(conn, clean, opened)  # again, as the locks can be waited for
+    _still_goes_outside(conn, c, job_type)
     est_tokens = len(clean.json()) // 3 + 1500
     # Once you declined what a job can go on without, it isn't asked for again in that job, whatever is in it by then.
     if (optional or job_type in YOUR_WORD) and conn.execute(
@@ -346,6 +354,10 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         else c.get("analysis.outside.require_preview") or "per_job_type"  # chosen since the job began, it holds for this one too
     if mode == "never" and job_type in YOUR_WORD:
         mode = "per_job_type"
+    if conn.execute("""SELECT 1 FROM outbound_pending no WHERE job_id = %s AND status = 'rejected' AND NOT coalesce((payload->>'optional')::boolean, false)
+                         AND NOT EXISTS (SELECT 1 FROM outbound_pending yes WHERE yes.job_id = no.job_id AND yes.id > no.id
+                                                    AND (yes.status = 'approved_by_type' OR yes.payload ? 'kind'))""", (job_id,)).fetchone():
+        mode = "always"  # you declined one of this job: with another text it asks again, until you approve its kind there
     preview_shown = False
     approved_by = "job_type_approval"
     if conn.execute(
@@ -388,6 +400,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
 
     def still() -> None:
         _may_leave(conn, clean, on)
+        _still_goes_outside(conn, c, job_type)
         if wanted and not wanted():
             raise SourceGone(UNWANTED)
         conn.commit()  # nothing stays open while the model reads
