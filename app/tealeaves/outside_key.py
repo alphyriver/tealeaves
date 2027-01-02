@@ -277,7 +277,7 @@ def settle(conn, c: cfg.Config, new: bool = False) -> Target:
     stale = [r[0] for r in conn.execute("""SELECT id FROM outbound_pending WHERE status = 'pending' AND destination = 'outside'
                                              AND target IS DISTINCT FROM %s ORDER BY id FOR UPDATE""", (now.mark,))]
     held = [r[0] for r in conn.execute("DELETE FROM outbound_pending WHERE id = ANY(%s) RETURNING job_id", (stale,))]
-    for kind in sorted({k for k, _on in outbound.approvals_by_level(conn)} - set(cfg.CHECK_JOB_TYPES)):  # those go to connected apps
+    for kind in sorted({k for k, _on in outbound.approvals_by_level(conn)} - outbound.TO_APPS):  # those go to connected apps
         outbound.revoke_type(conn, kind)
     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", ([j for j in held if j],))

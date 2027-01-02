@@ -8,9 +8,10 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import app_index, check_jobs, config as cfg, db
+from ... import app_index, app_messages, check_jobs, config as cfg, db
 from ...mcp_server import tokens
 from ...privacy import level
+from .privacy_level import _caught
 from .shared import _paged, render
 
 router = APIRouter()
@@ -104,17 +105,46 @@ def _call_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
 
 def _token_rows(conn, tz) -> list[dict]:
     rows = conn.execute(
-        """SELECT id, name, last4, scope, created_at, last_used_at, expires_at, prev_valid_until
+        """SELECT id, name, last4, scope, created_at, last_used_at, expires_at, prev_valid_until, message_search
            FROM mcp_tokens WHERE revoked_at IS NULL ORDER BY lower(name)""").fetchall()
     now = datetime.now(tz)
     out = []
-    for tid, name, last4, scope, created, used, expires, grace in rows:
+    for tid, name, last4, scope, created, used, expires, grace, messages in rows:
         out.append({"id": tid, "name": name, "last4": last4, "scope": tokens.current_names(scope),
-                    "can": tokens.scope_label(scope), "created": created.astimezone(tz),
+                    "can": tokens.scope_label(scope), "messages": tokens.choice(messages), "created": created.astimezone(tz),
                     "used": _since_words(used.astimezone(tz) if used else None, now),
                     "expired": bool(expires and expires.astimezone(tz) <= now),
                     "expires": expires.astimezone(tz) if expires else None,
                     "grace": grace.astimezone(tz) if grace and grace.astimezone(tz) > now else None})
+    return out
+
+
+# What each answer to "Search your messages" does, in one line beside it
+MESSAGE_SEARCH = {tokens.OFF: "No", tokens.OWN: "Yes, and its model runs on my own network",
+                  tokens.OUTSIDE: "Yes, and its model runs outside, such as in a web or phone app"}
+BYTES_A_MESSAGE = 320  # what an app's search takes on the disk, measured with 1.5 million invented messages
+
+
+def _size(n: int) -> str:
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{max(1, round(n / 1e6)):,} MB"
+
+
+def _message_search(conn, c, tz, rows: list[dict]) -> dict:
+    """What the page says about searching messages: how far it is, or what it takes before the first token has it."""
+    using = [t for t in rows if t["messages"] != tokens.OFF and not t["expired"]]
+    written = app_messages.as_written(c)
+    out = {"choices": MESSAGE_SEARCH, "using": len(using), "only": using[0]["id"] if len(using) == 1 else None, "reads": app_messages.reads_with_own_model(c),
+           "as_written": written, "size": "", "far": ""}
+    if not using:
+        n = conn.execute("SELECT count(*) FROM messages WHERE body <> ''").fetchone()[0]
+        return out | {"size": _size(n * BYTES_A_MESSAGE)}
+    far = app_messages.progress(conn)
+    if far.done >= far.of:
+        out["far"] = "All conversations are prepared."
+    elif far.back_to:
+        out["far"] = f"Prepared back to {far.back_to.astimezone(tz):%B %Y}."
+    else:
+        out["far"] = "Nothing is prepared yet, so an app finds nothing."
     return out
 
 
@@ -123,6 +153,7 @@ def _apps(request: Request, created: dict | None = None, error: str | None = Non
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
         rows = _token_rows(conn, tz)
+        messages = _message_search(conn, c, tz, rows)
         total, bad = conn.execute("SELECT count(*), count(*) FILTER (WHERE status <> 'ok') FROM mcp_calls").fetchone()
         last = conn.execute("SELECT max(at) FROM mcp_calls WHERE status = 'ok'").fetchone()[0]
         server_used = conn.execute("SELECT max(at) FROM mcp_calls WHERE token_id IS NULL").fetchone()[0]
@@ -138,7 +169,7 @@ def _apps(request: Request, created: dict | None = None, error: str | None = Non
     down = bool(c.get("mcp.enabled", True)) and (
         not live["ok"] if live else (beat is None or now - beat > MCP_SILENT))
     address, guessed = _mcp_address(request, c)
-    response = render(request, "apps.html", tokens=rows, calls_total=total, calls_bad=bad,
+    response = render(request, "apps.html", tokens=rows, messages=messages, calls_total=total, calls_bad=bad,
                       last_call=_since_words(last.astimezone(tz), now).lower() if last else None,
                       address=address, guessed=guessed, as_written=level.of(c, "apps") >= level.AS_WRITTEN, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
@@ -173,7 +204,8 @@ async def apps_new_token(request: Request):
     name = tokens.clean_name(form.get("name") or "")
     scope = _scope_from(form)
     days = form.get("expires") or ""
-    keep = {"name": name, "preset": form.get("preset") or "all", "expires": days}
+    keep = {"name": name, "preset": form.get("preset") or "all", "expires": days,
+            "message_search": tokens.choice(form.get("message_search"))}
     if not name:
         return _apps(request, error="Give the token a name, such as the app or computer that will use it.",
                              form=keep)
@@ -187,7 +219,9 @@ async def apps_new_token(request: Request):
         if taken:
             return _apps(request, error=f'A token called "{name}" already exists. Pick another name, or '
                                                 f'rotate that one.', form=keep)
-        tid, value = tokens.create(conn, name, scope, int(days) if days else None)
+        if keep["message_search"] == tokens.OUTSIDE and form.get("sure") != tokens.OUTSIDE:
+            return _ask_outside(request, conn, name, "/apps/tokens", [(k, v) for k, v in form.multi_items() if k != "sure"])
+        tid, value = tokens.create(conn, name, scope, int(days) if days else None, keep["message_search"])
         app_index.queue(conn, cfg.Config.load(conn))
     return _apps(request, created={"id": tid, "name": name, "value": value, "rotated": False})
 
@@ -236,6 +270,29 @@ async def apps_scope(request: Request, tid: int):
     with db.tx() as conn:
         ok = tokens.set_scope(conn, tid, scope)
     msg = f"Saved. The token can now use: {tokens.scope_label(scope)}." if ok else "That token was revoked."
+    return RedirectResponse("/apps?msg=" + quote_plus(msg) + "#tokens", status_code=303)
+
+
+def _ask_outside(request: Request, conn, name: str, action: str, fields: list[tuple[str, str]]):
+    """The page that asks before messages can go to a model outside your network. fields: the form that it goes on with."""
+    c = cfg.Config.load(conn)
+    on = level.of(c, "apps")
+    return render(request, "apps_outside.html", who=name, action=action, fields=fields, level=level.NAMES[on], as_written=on >= level.AS_WRITTEN,
+                  caught=_caught(conn, c) if on < level.AS_WRITTEN else None, asks=(c.get("analysis.outside.require_preview") or "per_job_type") != "never")
+
+
+@router.post("/apps/tokens/{tid}/messages", response_class=HTMLResponse)
+async def apps_messages(request: Request, tid: int):
+    """Whether an app with this token may search your messages, and where its model runs."""
+    form = await request.form()
+    to = tokens.choice(form.get("message_search"))
+    with db.tx() as conn:
+        row = conn.execute("SELECT name, message_search FROM mcp_tokens WHERE id = %s AND revoked_at IS NULL", (tid,)).fetchone()
+        if row and to == tokens.OUTSIDE != row[1] and form.get("sure") != tokens.OUTSIDE:
+            return _ask_outside(request, conn, row[0], f"/apps/tokens/{tid}/messages", [("message_search", tokens.OUTSIDE)])
+        ok = bool(row) and tokens.set_message_search(conn, tid, to)
+    msg = ("That token was revoked." if not ok else f"Saved. {row[0]} can't search your messages." if to == tokens.OFF else
+           f"Saved. {row[0]} can search your messages once they are prepared.")
     return RedirectResponse("/apps?msg=" + quote_plus(msg) + "#tokens", status_code=303)
 
 

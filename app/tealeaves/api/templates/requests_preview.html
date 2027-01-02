@@ -2,7 +2,7 @@
 {% block crumb %}<p class="crumb"><a href="/requests{{ '?' ~ keep|urlencode if keep }}#waiting">Requests</a></p>{% endblock %}
 {% block body %}
 <p class="lede">Exactly what would be sent to {{ w.to }}, once, if you approve it.</p>
-<p class="key">Asked {{ w.asked.strftime('%-d %b at %H:%M') }}. {% if w.what %}It holds {{ w.what }}, about{% else %}About{% endif %} {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}. {% if w.as_written %}It goes with the real names and messages{% if w.replacements %}. Names left out, of people you forgot or keep out: {{ "{:,}".format(w.replacements) }}{% endif %}.{% else %}Names, numbers and places replaced: {{ "{:,}".format(w.replacements) }}.{% endif %}{{ ' It was made on ' ~ w.level ~ '.' if w.level }}</p>
+<p class="key">Asked {{ w.asked.strftime('%-d %b at %H:%M') }}. {% if w.what %}It holds {{ w.what }}, about{% else %}About{% endif %} {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}. {% if w.as_written %}It goes with the real names and messages{% if w.replacements %}. Names left out, of people you forgot or keep out: {{ "{:,}".format(w.replacements) }}{% endif %}.{% elif w.messages %}The names that were found have stand-ins.{% else %}Names, numbers and places replaced: {{ "{:,}".format(w.replacements) }}.{% endif %}{{ ' It was made on ' ~ w.level ~ '.' if w.level }}</p>
 {% for heading, text in w.texts %}<h2 id="text-{{ loop.index }}">{{ heading }}</h2>
 <pre class="payload" tabindex="0" role="region" aria-labelledby="text-{{ loop.index }}">{{ text|highlight }}</pre>
 {% else %}<pre class="payload" tabindex="0" role="region" aria-label="What would be sent">{{ (w.body|pretty)|highlight }}</pre>

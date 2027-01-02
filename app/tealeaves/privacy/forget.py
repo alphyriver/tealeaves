@@ -305,7 +305,7 @@ def forget(conn, pid: int) -> dict:
     changed, without the key that the ids of those forgotten before are under: no single key could read them all then. The caller removes their VictoriaMetrics
     series after commit (metrics.push.forget_people) and shows what it returns: what is left to do where that failed.
     """
-    from .. import app_index, config as cfg, own_accounts, people_merge  # here: it reads this module while it loads
+    from .. import app_index, app_messages, config as cfg, own_accounts, people_merge  # here: it reads this module while it loads
 
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
@@ -318,6 +318,7 @@ def forget(conn, pid: int) -> dict:
         chats.hold(conn, platform, cid, wait_s=chats.PAGE_WAITS_S)  # a delete in the middle of one is waited for
     chats.hold_words(conn)
     app_index.forget_people(conn, [pid])
+    app_messages.forget_people(conn, [pid])
     own_accounts.give_back(conn, pid)
     search_history.clear_all(conn)  # also where they had no chat of their own: a name can stand there in any spelling (#295)
     own, own_ids = _own_chats(conn, pid)

@@ -263,7 +263,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     VictoriaMetrics series are the caller's to remove, after commit) and counts for the message shown
     afterwards. Raises LookupError if the chat does not exist, and Busy when an import doesn't let go of it.
     """
-    from . import app_index
+    from . import app_index, app_messages
     from .privacy import forget, own_names
 
     hold_people(conn, alone=True, wait_s=PAGE_WAITS_S)
@@ -279,6 +279,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
                       (SELECT split_part(platform_chat_id, '@', 1) FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
     people = [p[0] for p in _people_only_here(conn, chat_id, db.me_person_id(conn))] if delete_people else []
     app_index.forget_people(conn, people)
+    app_messages.forget_people(conn, people)
     import_ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT import_id FROM messages WHERE chat_id = %s AND import_id IS NOT NULL", (chat_id,))]
     messages = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (chat_id,)).fetchone()[0]

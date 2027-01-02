@@ -92,7 +92,8 @@ Ask goes by meaning, so your words don't have to be the ones in the chat.
 A connected AI client has a search tool that lists the closest conversation summaries, with stand-ins for the names the app finds, but a name
 [can be missed](../reference/how-names-are-replaced.md#known-limits). It asks about a person by their
 stand-in: a name finds nothing by itself. A summary that is still being prepared for it can't be found yet. Its token
-needs "Summaries and search", and the privacy checks have to pass. It can't search the words of your messages.
+needs "Summaries and search", and the privacy checks have to pass. It searches the words of your messages only if you
+[let it](../guides/outside-models-and-mcp.md#let-an-app-search-your-messages).
 [Outside models and AI clients](../guides/outside-models-and-mcp.md#connect-an-ai-client) explains how to connect one, and what
 leaves your server when you do.
 

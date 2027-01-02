@@ -86,7 +86,7 @@ def _page(request: Request, covered: search.Covered | None, typed: str | None = 
         name = dict(people).get(chosen)  # nobody, for someone who is kept out or forgotten since the page was opened
         if typed is not None and not problem:
             try:
-                lists = search.find(conn, typed, chosen if name else None, year=within, tz=tz.key)
+                lists = search.find(search.PAGE, conn, typed, chosen if name else None, year=within, tz=tz.key)
             except search.NothingTyped as e:
                 problem, status = str(e), 422
             except search.TooLong:

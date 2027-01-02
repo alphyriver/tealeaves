@@ -14,6 +14,15 @@
   "headers": {"Authorization": "Bearer {{ value }}"}
 }}}
 {%- endmacro %}
+{% macro may_search(id, now, last=false) %}
+<fieldset class="reach"><legend>Search your messages</legend>
+{% for value, label in messages.choices.items() %}<label><input type="radio" name="message_search" value="{{ value }}"{{ ' checked' if value == now }} aria-describedby="{{ id }}-{{ value }}"> <span>{{ label }}<br><span class="muted" id="{{ id }}-{{ value }}">
+{%- if value == 'off' %}{{ "What was prepared is deleted." if last else "The app can't read them." }}
+{%- elif value == 'own' %}Answers go to addresses on your network only.
+{%- else %}What other people wrote to you leaves your network, {{ 'with the real names' if messages.as_written else 'with stand-ins' }}.{% endif %}</span></span></label>{% endfor %}
+<p class="muted">tealeaves can't see where an app's model runs, so it goes by what you say here. If you aren't sure, choose outside.</p>
+</fieldset>
+{% endmacro %}
 
 <section class="wide" aria-labelledby="tokens">
 <h2 id="tokens">Tokens</h2>
@@ -37,7 +46,11 @@
 <details class="scope"><summary>Change</summary>
 <form method="post" action="/apps/tokens/{{ t.id }}/scope"><input type="hidden" name="preset" value="custom">
 {% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name in t.scope %} checked{% endif %}> {{ label }}</label>{% endfor %}
-<button>Save</button></form></details></td>
+<button>Save</button></form></details>
+{% if t.messages != 'off' %}<p>Searches your messages, {{ 'on your network, as you said' if t.messages == 'own' else 'outside' }}.</p>{% endif %}
+<details class="scope"><summary aria-label="Search your messages with {{ t.name }}">Search your messages</summary>
+<form method="post" action="/apps/tokens/{{ t.id }}/messages">{{ may_search('may-' ~ t.id, t.messages, messages.only == t.id) }}
+<button{{ off('apps', 'demo-apps') }}>Save</button></form></details></td>
 <td class="acts"><form class="inline" method="post" action="/apps/tokens/{{ t.id }}/rotate"><button{{ off('apps', 'demo-apps') }}>Rotate</button></form>
 <details class="revoke"><summary class="danger" aria-label="Revoke {{ t.name }}">Revoke</summary>
 <form method="post" action="/apps/tokens/{{ t.id }}/revoke"><p>Every app using {{ t.name }} is refused from its next call{{ ', and it was last used ' ~ t.used|lower if t.used != 'Never' else '; none has used it yet' }}. It can't be undone: to connect again, make a new token.</p>
@@ -53,6 +66,7 @@
 {% else %}<form class="inline" method="post" action="/apps/server-token"><input type="hidden" name="on" value="1"><button aria-label="Turn on the server token"{{ off('apps', 'demo-apps') }}>Turn on</button></form>{% endif %}</td>
 </tr>{% endif %}
 </table>
+{% if messages.using %}<p class="key" data-key="messages-far">Messages for apps to search: {{ messages.far }}{% if messages.far != 'All conversations are prepared.' %} The newest come first{{ ', and your own model reads each before, which can take days' if messages.reads }}.{% endif %}</p>{% endif %}
 <p class="key">Rotating makes a new value and stops the old one after 10 minutes. Only a fingerprint of each token is kept, so a lost one can't be shown again.</p>
 {% if server_token and server_token_on %}<p class="muted">Installs made before version 0.13.0 have a server token. Once every app has a token of its own, turn the server token off.</p>{% endif %}
 {% else %}
@@ -71,6 +85,8 @@
 <option value="custom"{% if form.preset == 'custom' %} selected{% endif %}>The tools ticked below</option></select></label>
 <label class="appfield">Stops working<select name="expires">
 {% for key, label in expiry.items() %}<option value="{{ key }}"{% if (form.expires or '') == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+{{ may_search('new', form.message_search or 'off') }}
+{% if messages.size %}<p class="muted" data-key="messages-takes">Before an app can search them, messages are prepared{{ ' by your own model, which can take days, the newest first' if messages.reads else ', which takes minutes' }}. That needs about {{ messages.size }} on the disk.</p>{% endif %}
 <button class="primary"{{ off('apps', 'demo-new-token') }}>New token</button>
 <details class="scope pick"><summary>Pick tools one by one</summary>
 {% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name not in check_tools %} checked{% endif %}> {{ label }}</label>{% endfor %}

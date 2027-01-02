@@ -449,4 +449,4 @@ def test_the_demo_keeps_nothing_and_shows_examples(own, conn, monkeypatch):
 
 def test_each_example_finds_something_in_the_demo(seeded, conn):
     for typed in history.EXAMPLES:
-        assert any(c.fits for c in search.find(conn, typed)["others"].conversations), typed
+        assert any(c.fits for c in search.find(search.PAGE, conn, typed)["others"].conversations), typed

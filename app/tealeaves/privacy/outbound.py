@@ -102,7 +102,13 @@ PURPOSES = {
     "check_pairs": "The reviewing model's pick between two summaries",
     "check_traits": "The reviewing model's trait ratings for a person, from summaries",
     "check_politeness": "The reviewing model's politeness ratings for a conversation",
+    "messages_own": "Messages an app found, for a model on your network, as you said",
+    "messages_outside": "Messages an app found, for a model outside",
 }
+# The kind that waits for your approval, for each answer the purpose of it in the log (mcp_server/server.py)
+MESSAGES = {"mcp:search_messages_own": "messages_own", "mcp:search_messages_outside": "messages_outside"}
+TO_APPS = frozenset({*cfg.CHECK_JOB_TYPES, *MESSAGES.values()})  # the kinds that go to a connected app, not to the outside model
+MOST_WAITING = 10  # answers of one of those kinds that wait at once: an app can ask for any number
 
 
 # In front of the purpose of a request to the outside model in the log, as it is now and as it was up to 0.10.1.
@@ -111,6 +117,8 @@ LOGGED_FOR = r"^(outside|claude):"
 
 def purpose_label(purpose: str | None) -> str:
     purpose = re.sub(LOGGED_FOR, "", purpose or "")
+    if purpose in MESSAGES:
+        return "MCP search messages, " + ("on your network, as you said" if MESSAGES[purpose] == "messages_own" else "outside")
     if purpose.startswith("mcp:"):
         return "MCP " + purpose[4:].replace("_", " ")
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")
@@ -135,10 +143,18 @@ def _one(key: str) -> str:
     return " ".join([first, *rest])
 
 
+def _found(payload) -> dict[str, int] | None:
+    """What an answer to a search of messages holds."""
+    if isinstance(payload, dict) and isinstance(found := payload.get("conversations"), list):
+        return {"conversations": len(found), "messages": sum(len(x["messages"]) for x in found)}
+    return None
+
+
 def counts(payload, holds: dict[str, int] | None = None) -> str:
     """What a payload holds, as counts of its parts: "42 messages, 3 summaries". holds gives them for one that is all
     text, as a request to the outside model is: the job that wrote it knows them (#451)."""
     parts = []
+    holds = holds or _found(payload)
     if holds is None and isinstance(payload, dict):
         holds = {key: len(value) for key, value in payload.items() if isinstance(value, (list, dict))}
     if holds:
@@ -558,21 +574,23 @@ def lock_sources(conn, session_ids) -> bool:
                                        (ids,)).fetchall()) == len(ids)
 
 
-def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_item_id: int | None = None,
-                 person_ids=(), session_ids=()) -> str:
+def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload | AsWritten, check_item_id: int | None = None,
+                 person_ids=(), session_ids=(), same: str | None = None, most: int | None = None) -> str:
     """Whether an MCP item that carries conversation text may go: "go", "held" (it waits for your approval on
     the Requests page, which it is put on now), "rejected" (you declined it) or "gone" (its check item or a conversation
     it was made from was deleted, by Forget perhaps, before it could be held). The same approval as the outside route: approving the kind lasts
     APPROVAL_DAYS; with "Ask about every request", every item waits. The held row names what it was made from (the
-    check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
-    if not isinstance(clean, CleanPayload) or not clean._minted:
-        raise NotAllowed("only a pseudonymised payload can be served over MCP")
+    check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275).
+    same: what an approval of this one holds for, where something in it changes by itself, as how many days ago it was; its hash
+    otherwise. most: "full" when so many of the kind wait already."""
+    if not _minted(clean) or isinstance(clean, AsWritten) and job_type not in MESSAGES.values():
+        raise NotAllowed("only a pseudonymised payload can be served over MCP, but for messages on the level As written")
     if not _made_for_leaving(clean, "apps"):
         raise NotAllowed("this item didn't get every check that the measurement counts")
     on = level.fits(conn, clean, "apps")
     row = conn.execute(
         """SELECT status FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND payload->>'hash' = %s
-             AND (status <> 'approved_by_type' OR coalesce(level, 1) = %s) ORDER BY id DESC LIMIT 1""", (job_type, clean.hash(), on)).fetchone()
+             AND (status <> 'approved_by_type' OR coalesce(level, 1) = %s) ORDER BY id DESC LIMIT 1""", (job_type, same or clean.hash(), on)).fetchone()
     if row and row[0] == "rejected":
         return "rejected"
     if row and row[0] in ("approved", "approved_by_type"):
@@ -581,6 +599,9 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     if mode == "never" or (mode == "per_job_type" and job_type in approved_types(conn, on)):
         return "go"
     if not row:
+        if most is not None and conn.execute("SELECT count(*) FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND status = 'pending'",
+                                             (job_type,)).fetchone()[0] >= most:
+            return "full"
         # Lock the item while the preview is stored: a Forget deleting it right now finishes first, and then there is
         # nothing to hold. The same for its conversations.
         if not lock_sources(conn, session_ids):
@@ -592,7 +613,7 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
             """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, check_item_id,
                                              person_ids, session_ids, level)
                VALUES (NULL, %s, 'mcp', %s, %s, %s, %s, %s, %s)""",
-            (job_type, Jsonb({"hash": clean.hash(), "body": clean.payload}), Jsonb(clean.replacements), check_item_id,
+            (job_type, Jsonb({"hash": same or clean.hash(), "body": clean.payload}), Jsonb(clean.replacements), check_item_id,
              [int(p) for p in person_ids or ()], [int(x) for x in session_ids or ()], on))
     return "held"
 

@@ -134,7 +134,7 @@ Decrypt the backup on the computer that has the private key, and restore it with
 The service runs `pg_dump` from the same Postgres image as the server, so the versions match, and encrypts the dump with age to
 your public key as it is written. The index of the words in your messages is left out and made again after a restore.
 So is their index by meaning, which takes longer: [how long](../install/requirements.md#indexing-by-meaning). Without a graphics card, press **Start** in Settings, Models.
-Each account's searches are left out too. A dump you make with `pg_dump` yourself has all of these, unless you leave them out.
+Each account's searches and [what connected apps may search](../reference/what-is-kept.md#what-connected-apps-may-search) are left out too. A dump you make with `pg_dump` yourself has all of these, unless you leave them out.
 
 It runs as the image's `postgres` user (uid 999), not root, and reads only two secrets: `postgres_password` and
 `backup_age_recipient`. It can't read `pseudonym.key`, `session.key` or `sealing.key`. Two backups never run at once, and a backup stopped

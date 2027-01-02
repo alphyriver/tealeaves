@@ -71,9 +71,14 @@ def narrow(st: dict, level: int) -> dict:
     return {"open": st["open"] if level < OWN_DECISION else not stopping, "checks": stopping, "level": level}
 
 
-def status(conn, c: cfg.Config, way: str, most: int = AS_WRITTEN) -> dict:
-    """gate.status on the level that this way out has now, or on most, for what gets stand-ins on a higher one too."""
-    return narrow(gate.status(conn, c), min(now(conn, way), most))
+def status(conn, c: cfg.Config, way: str, most: int = AS_WRITTEN, without: frozenset[str] = frozenset()) -> dict:
+    """gate.status on the level that this way out has now, or on most, for what gets stand-ins on a higher one too. without: checks that
+    aren't asked for, as the measurement for what stays on your network (app_messages.py)."""
+    st = gate.status(conn, c)
+    if without:
+        checks = [ch for ch in st["checks"] if ch["key"] not in without]
+        st = {**st, "checks": checks, "open": all(ch["ok"] for ch in checks)}
+    return narrow(st, min(now(conn, way), most))
 
 
 def fits(conn, clean, way: str, opened: int | None = None) -> int:
@@ -118,5 +123,10 @@ def choose(conn, way: str, value: str, who: str | int = "") -> None:
     """Set a level. Who may raise one is the page's to ask. who: the account that does it, for the log."""
     if value not in LEVELS:
         raise ValueError("no such level")
+    before = of(cfg.Config.load(conn), way)
     cfg.set_ui_setting(conn, WAYS[way], value)
+    if way == "apps" and (before >= AS_WRITTEN) != (LEVELS[value] >= AS_WRITTEN):  # what apps search was made for the other one
+        from .. import app_messages  # here: it reads this module while it loads
+        app_messages.clear(conn)
+        app_messages.queue(conn)
     log.warning("the privacy level for %s is %s now, set by account %s", TITLES[way], NAMES[LEVELS[value]], who or "unknown")

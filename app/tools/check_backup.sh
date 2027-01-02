@@ -87,9 +87,18 @@ psql_db tealeaves "WITH m AS (INSERT INTO embedding_models (name) VALUES ('check
 psql_db tealeaves "WITH a AS (INSERT INTO accounts (provider, subject, username, access, keep_searches) VALUES ('oidc', 'check', 'check', 'user', false) RETURNING id)
   INSERT INTO recent_searches (account_id, typed) SELECT id, 'kayak' FROM a" >/dev/null
 psql_db tealeaves "INSERT INTO search_asks (typed) VALUES ('kayak')" >/dev/null   # a search that waits for the search model
+# What a connected app may search (#295): left out too. Only the tables are checked, as reading the messages needs a model.
+psql_db tealeaves "WITH t AS (INSERT INTO app_texts (session_id, chat_id, messages, texts, whole) SELECT session_id, 1, '{1}', '{kayak}', true FROM passage_sessions LIMIT 1 RETURNING session_id),
+  p AS (INSERT INTO app_passages (session_id, chat_id, first, last, words) SELECT session_id, 1, 1, 1, 'kayak' FROM t)
+  INSERT INTO app_names (form, how, stand_in) VALUES ('a', 'a', 'Person_001')" >/dev/null
+for_apps() {  # $1: a command that runs SQL, $2: database
+  "$1" "$2" "SELECT (SELECT count(*) FROM app_texts) + (SELECT count(*) FROM app_passages) + (SELECT count(*) FROM app_words) + (SELECT count(*) FROM app_words_due) + (SELECT count(*) FROM app_names)"
+}
+[ "$(for_apps psql_db tealeaves)" = 4 ] || { echo "nothing was stored for connected apps to search"; exit 1; }
 no_searches() {  # $1: a command that runs SQL, $2: database. What was searched for isn't in the backup, and the account's choice is (#295)
   [ "$("$1" "$2" "SELECT (SELECT count(*) FROM recent_searches) + (SELECT count(*) FROM search_asks), (SELECT keep_searches FROM accounts WHERE subject = 'check')")" = "0|f" ] \
     || { echo "the backup holds recent searches, or not the choice to keep none"; exit 1; }
+  [ "$(for_apps "$1" "$2")" = 0 ] || { echo "the backup holds the messages that connected apps may search"; exit 1; }
 }
 WORDS=$(words psql_db tealeaves); echo "$WORDS"
 [ "${WORDS%%|*}" -gt 0 ] || { echo "the index of words wasn't made"; exit 1; }
@@ -185,6 +194,8 @@ SEEN=$(as_grafana "SELECT count(*) FROM persons" || true)   # the view grafana.p
   || { echo "the dashboards' role can read message text on the new server"; exit 1; }
 [ "$(as_grafana "SELECT count(*) FROM public.search_words")" = refused ] \
   || { echo "the dashboards' role can read the index of words on the new server"; exit 1; }
+[ "$(as_grafana "SELECT count(*) FROM public.app_texts")" = refused ] \
+  || { echo "the dashboards' role can read the messages for connected apps on the new server"; exit 1; }
 DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets MESSAGES=$(psql_new tealeaves "SELECT max(n) FROM (SELECT count(*) AS n FROM messages GROUP BY chat_id) c") python3 - <<'PY'
 import os
 from fastapi.testclient import TestClient

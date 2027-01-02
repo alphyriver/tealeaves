@@ -87,6 +87,8 @@ connected apps, and that includes what other people wrote to you. Raise it only 
         and a name that only their chat had
 - **The first request of each kind** still asks, and shows the text with its names.
 - **Connected apps** still ask with stand-ins such as `Person_017`, and each answer says whose they are.
+- **An app that you let [search your messages](../guides/outside-models-and-mcp.md#let-an-app-search-your-messages)** gets them as written, and finds
+    someone by their name too. What was prepared on this level is deleted when you leave it, and no search reads it from that moment.
 - **The reviewing model's label tasks** keep the stand-ins and their checks.
 - **Forget and delete** say that text left as written, as they can't take it back.
 

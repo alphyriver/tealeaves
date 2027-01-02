@@ -9,6 +9,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 | Message text, and the summaries, topics, follow-ups and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
 | The index of the words in your messages | Postgres; not in the nightly backups | worker |
 | The index of your messages by meaning, made from real names | Postgres; not in the nightly backups | api, worker, and the search model on your network |
+| The messages that connected apps may search, and the index of their words: with stand-ins, or as written on that privacy level. Only while you let an app search them | Postgres; not in the nightly backups | worker, mcp |
 | The last 10 searches of each account | Postgres; not in the nightly backups | api |
 | A search that waits for the search model, for a minute at most | Postgres; not in the nightly backups. The dashboards' role can see that there is one, and not what it says | api, worker, and the search model on your network |
 | Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
@@ -59,6 +60,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
     - `MCP_TRUSTED_PROXIES` makes that address the client's behind a proxy.
 - **Records.** Every call is recorded with its token, refused and failed calls too. Its record has stand-ins, small numbers and fixed words, and of any other text only the length. The log has no text that an app sent.
 - **Searches.** An app's search compares with summaries that have stand-ins, and its answer rests on that text alone. What is left to you: what the summaries say, and a name that every check missed ([details](name-checks.md#what-a-connected-apps-search-compares-with)). Give a token "Summaries and search" only to an app that you trust with them.
+- **Searching messages.** Off for every token until you [turn it on](../guides/outside-models-and-mcp.md#let-an-app-search-your-messages), and never for the server token. The search reads texts and an index of their own, never your own index. So an answer, a refusal and the time it takes rest on text that the app may read. What is left to you: where the app's model runs, as tealeaves goes by what you say. For one on your own network the measured share of names that the checks catch isn't asked for, and a call from an address outside is refused, as far as the connection and the proxy's headers show it. That is no protection: a proxy that says nothing makes every call look like one from home.
 - **What it sends:** the names and identifiers the app finds become stand-ins, and every response is written to the outbound log.
 
 ### Grafana

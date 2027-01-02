@@ -283,7 +283,7 @@ def writes(conn, c, *types: str) -> bool:
 def _wants_reader(c, job_type: str) -> bool:
     """Whether a job can't do without a reading model of your own. One for the outside model needs it for the extra check of what
     it sends, unless the privacy level goes without that (#595), and so does what is made ready for connected apps."""
-    way = "apps" if job_type == "prepare_for_apps" else "outside" if cfg.route(c, job_type) == "outside" else None
+    way = "apps" if job_type in ("prepare_for_apps", "app_messages_read") else "outside" if cfg.route(c, job_type) == "outside" else None
     if way is None:
         return True
     if cfg.without_own_model(c):  # the checks go without it then (#8)
@@ -497,7 +497,7 @@ def held(conn, c) -> set[str]:
             set() if has_search(conn, c) else {t for t in jobs.MODEL_TYPES | {jobs.GROUPING} if "search" in _uses(c, t)})
         if _gateway_waits(conn, c):  # the outside model is behind it too
             never |= jobs.CHAT_TYPES
-    return never | {t for t in jobs.CHAT_TYPES | model_download.NEEDED_BY["search"] if _uses(c, t) & away}
+    return never | {t for t in model_download.NEEDED_BY["reading"] | model_download.NEEDED_BY["search"] if _uses(c, t) & away}
 
 
 def _gateway_waits(conn, c) -> bool:

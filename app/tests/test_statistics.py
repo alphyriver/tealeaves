@@ -17,12 +17,13 @@ jobs.budget_tokens messages.sent_as metric_rollups_history.replaced_by metric_st
 outbound_pending.person_ids outbound_pending.session_ids outside_answers.person_ids outside_answers.session_ids
 passage_sessions.next_message_id passages.first_message_id passages.last_message_id questions.read_session_ids
 regression_reports.baseline_runs regression_reports.candidate_runs search_words.passages search_words_due.counts
+app_passages.chat_id app_texts.chat_id app_words.passages app_words_due.counts
 sessions.first_message_id sessions.last_message_id
 """.split())
 PLAIN = set("""
 accounts.access accounts.provider analysis_runs.code_version analysis_runs.kind
 analysis_runs.models analysis_runs.reader_model analysis_runs.reader_revision analysis_runs.status analysis_runs.versions
-annotations.kind app_summaries.model auth_config.allow_kind auth_sessions.token_hash backups.file backups.status chats.kind
+annotations.kind app_summaries.model app_texts.checks mcp_tokens.message_search auth_config.allow_kind auth_sessions.token_hash backups.file backups.status chats.kind
 chats.member_count_source chats.platform chats.skipped_reason check_batches.kind check_batches.purpose check_items.label_model
 check_items.language check_items.prompt_version edges.kind embedding_models.alias embedding_models.name embedding_models.revision
 embeddings.model embeddings.scope findings.job_key findings.kind findings.model findings.prompt_version findings.route

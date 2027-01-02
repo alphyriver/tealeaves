@@ -158,7 +158,7 @@ def test_the_page_lists_every_mcp_tool_with_its_parameters():
 
 def test_every_tool_on_the_page_is_one_a_token_can_be_given():
     from tealeaves.mcp_server import tokens
-    assert set(_tools()) == set(tokens.TOOLS)
+    assert set(_tools()) == {*tokens.TOOLS, tokens.MESSAGES_TOOL}
     assert set(tokens.REMOVED_TOOLS.values()) <= set(tokens.TOOLS) and not set(tokens.REMOVED_TOOLS) & set(tokens.TOOLS)
 
 
@@ -232,7 +232,7 @@ def test_a_change_to_an_answer_is_noticed():
 def test_every_tool_has_a_recorded_answer():
     from tealeaves.mcp_server import tokens
     recorded = json.loads(ANSWERS.read_text(encoding="utf-8"))
-    assert {name.split(" (")[0] for name in recorded} == set(tokens.TOOLS)
+    assert {name.split(" (")[0] for name in recorded} == {*tokens.TOOLS, tokens.MESSAGES_TOOL}
 
 
 @needs_db
@@ -294,6 +294,21 @@ def test_the_check_tools_answer_with_the_recorded_fields(conn, keys, gate_open):
     got["check_next (nothing waiting)"] = _as(caller, s.check_next, batch=404)
     task = got["check_next (conversation labels)"]["tasks"][0]
     got["check_submit"] = _as(caller, s.check_submit, task["task"], _reply(task), "a model")
+    _check_answers(got)
+
+
+@needs_db
+def test_the_search_of_messages_answers_with_the_recorded_fields(conn, keys, gate_open, no_presidio):
+    from test_app_messages import Apps
+    apps = Apps(conn)
+    apps.never_ask()
+    apps.talk(apps.with_ada, "a dinner")
+    apps.talk(apps.group, (apps.ada, "dinner for all"))
+    apps.ready()
+    got = {"search_messages": apps.ask("dinner")}
+    apps.level("as_written")
+    apps.ready()
+    got["search_messages (as written)"] = apps.ask("dinner")
     _check_answers(got)
 
 
