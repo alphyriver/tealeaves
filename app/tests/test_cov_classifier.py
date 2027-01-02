@@ -72,19 +72,27 @@ def test_lexicon_is_case_insensitive_and_names_itself():
 
 # ---------- transformers (fake pipeline) ----------
 
-def _fake_ml(monkeypatch, cuda=False, sentiment=None, emotion=None):
-    """Install stand-ins for torch and transformers. Returns the list of pipelines built (kwargs)."""
-    built = []
+LABELS = {"emo": ("joy", "anger"), "emo-model": ("Joy", "love", "ANGER", "fear")}  # the others: what the mood model has
+
+
+def _fake_ml(monkeypatch, cuda=False, sentiment=None, emotion=None, labels=None, cards=2):
+    """Install stand-ins for torch and transformers. Returns the list of pipelines built (kwargs). labels: {model: its labels}."""
+    built, labels = [], {**LABELS, **(labels or {})}
+
+    def has_labels(answer, model):
+        named = labels.get(model, ("negative", "neutral", "positive"))
+        answer.model = types.SimpleNamespace(config=types.SimpleNamespace(id2label=dict(enumerate(named))))
+        return answer
 
     def pipeline(task, model, device, **kw):
         built.append({"task": task, "model": model, "device": device, **kw})
         answers = sentiment if len(built) == 1 else emotion
         if isinstance(answers, dict):  # keyed by text, so the order texts arrive in doesn't matter
-            return lambda texts, batch_size: [answers[t] for t in texts]
-        return lambda texts, batch_size: answers[:len(texts)]
+            return has_labels(lambda texts, batch_size: [answers[t] for t in texts], model)
+        return has_labels(lambda texts, batch_size: answers[:len(texts)], model)
 
     torch = types.ModuleType("torch")
-    torch.cuda = types.SimpleNamespace(is_available=lambda: cuda)
+    torch.cuda = types.SimpleNamespace(is_available=lambda: cuda, device_count=lambda: cards)
     torch.float16 = "float16"
     tf = types.ModuleType("transformers")
     tf.pipeline = pipeline
@@ -150,11 +158,75 @@ def test_half_precision_only_on_the_gpu(monkeypatch, cuda, half):
     assert all(("torch_dtype" in b) is half for b in built)
 
 
-@pytest.mark.parametrize("device,cuda,expected", [("auto", False, -1), ("1", True, 1), ("cpu", True, -1)])
+@pytest.mark.parametrize("device,cuda,expected", [
+    ("auto", False, -1), ("auto", True, 0), ("1", True, 1), ("cpu", True, -1), ("-1", True, -1), ("cuda", True, 0), ("cuda:0", True, 0),
+    ("cuda:1", True, 1), (" CUDA ", True, 0)])
 def test_transformers_backend_picks_the_device(monkeypatch, device, cuda, expected):
     built = _fake_ml(monkeypatch, cuda=cuda, sentiment=[])
     classifier.TransformersClassifier("m", None, device=device)
     assert built[0]["device"] == expected
+
+
+@pytest.mark.parametrize("device,cuda,says", [
+    ("cuda", False, "the worker sees no NVIDIA graphics card."), ("0", False, "sees no NVIDIA"), ("cuda:2", True, "sees only 2 NVIDIA graphics cards."),
+    ("gpu", True, "it can be auto, cpu, cuda"), ("cuda:", True, "it can be auto"), ("mps", False, "it can be auto"), (" ", True, "it can be auto")])
+def test_a_device_it_cant_use_is_refused_before_a_model_is_loaded(monkeypatch, device, cuda, says):
+    built = _fake_ml(monkeypatch, cuda=cuda)
+    with pytest.raises(classifier.CannotUse, match=says) as e:
+        classifier.get_classifier(_cfg(backend="transformers", device=device))
+    assert built == [] and "TEALEAVES__ANALYSIS__CLASSIFIER__DEVICE in .env" in str(e.value)
+    assert classifier._cached is None  # the next job looks again
+
+
+def test_the_number_of_the_first_card_isnt_taken_for_no_setting(monkeypatch):
+    _fake_ml(monkeypatch, cuda=False)
+    with pytest.raises(classifier.CannotUse, match="sees no NVIDIA"):
+        classifier.get_classifier(_cfg(backend="transformers", device=0))
+    assert [classifier.set_device(_cfg(device=d)) for d in (None, "", "auto", 1)] == ["auto", "auto", "auto", "1"]
+
+
+def _numbers(n):
+    return tuple(f"LABEL_{i}" for i in range(n))
+
+
+@pytest.mark.parametrize("key,labels,fits", [
+    ("sentiment_model", ("negative", "neutral", "positive"), True), ("sentiment_model", ("NEGATIVE", "POSITIVE"), True),
+    ("sentiment_model", _numbers(3), True), ("sentiment_model", ("NEG", "NEU", "POS"), False), ("sentiment_model", _numbers(2), False),
+    ("sentiment_model", ("very negative", "negative", "neutral", "positive", "very positive"), False),
+    ("sentiment_model", tuple(f"{n} stars" for n in range(1, 8)), False), ("emotion_model", ("joy", "anger"), True),
+    ("emotion_model", _numbers(6), False), ("formality_model", ("formal", "informal"), True), ("formality_model", _numbers(2), True),
+    ("formality_model", ("casual", "polite"), False), ("formality_model", ("formal",), False), ("formality_model", _numbers(3), False)])
+def test_a_model_whose_labels_it_cant_read_is_refused(monkeypatch, key, labels, fits):
+    _fake_ml(monkeypatch, labels={"another": labels})
+    c = _cfg(**{"backend": "transformers", key: "another"})
+    if fits:
+        assert classifier.get_classifier(c)
+        return
+    with pytest.raises(classifier.CannotUse, match=f"another can't be used, as its labels are .*{key.upper()} in .env") as e:
+        classifier.get_classifier(c)
+    assert labels[0].lower() in str(e.value) and len(str(e.value)) < 330 and classifier._cached is None
+
+
+@needs_db
+def test_nothing_is_scored_by_a_model_it_cant_read_and_the_page_says_why(conn, monkeypatch):
+    from tealeaves import jobs, models, worker
+    _seed(conn)
+    _fake_ml(monkeypatch, labels={"another": ("NEG", "POS")})
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND", "transformers")
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__CLASSIFIER__SENTIMENT_MODEL", "another")
+    waits = _needs(conn)
+    jobs.enqueue(conn, "classify", {})
+    conn.commit()
+    for _ in range(9):  # as often as it is tried again
+        conn.execute("UPDATE jobs SET run_after = now() - interval '1 day'")
+        if (job := jobs.claim(conn, "gpu")) is None:
+            break
+        conn.commit()
+        worker._run("gpu", conn, cfg.Config.load(conn), *job)
+    assert _scores(conn) == {} and _needs(conn) == waits
+    role = next(r for r in models.roles(conn, cfg.Config.load(conn)) if r.id == "sentiment")
+    assert role.state == "failing" and role.note.startswith("The mood model another can't be used, as its labels are neg, pos.")
+    assert role.note.endswith("TEALEAVES__ANALYSIS__CLASSIFIER__SENTIMENT_MODEL in .env.")
 
 
 # ---------- choosing a backend ----------

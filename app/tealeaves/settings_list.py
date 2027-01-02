@@ -148,7 +148,7 @@ SETTINGS = [
       again=RESCORE),
     S("analysis.classifier.formality_model", "models", "A model for how formal English messages are", "Formality model",
       again=RESCORE),
-    S("analysis.classifier.device", "models", "Where the mood model runs: auto, cpu or cuda", "Mood model's device"),
+    S("analysis.classifier.device", "models", "Where the mood model runs: auto, cpu, cuda, or cuda:1 for the second graphics card", "Mood model's device"),
     S("analysis.classifier.batch_size", "models", "How many messages the mood model scores at once",
       "Messages scored at once"),
     S("analysis.classifier.half_precision", "models", "Score faster on a graphics card, once `python -m tealeaves "

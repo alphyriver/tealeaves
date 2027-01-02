@@ -426,6 +426,8 @@ def _mood(t: Test, c) -> None:
     try:
         scorer = classifier.get_classifier(c)
         good, bad = scorer.score(["What a lovely day, thank you so much!", "That was awful, I am really upset."])
+    except classifier.CannotUse as e:
+        t.add("answers", False, str(e))
     except Exception as e:
         t.add("answers", False, f"The models couldn't be loaded or used ({type(e).__name__}). The worker's log says more: "
                                 "docker compose logs worker")
