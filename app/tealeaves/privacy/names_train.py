@@ -663,6 +663,7 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
     only lower the share caught. Counts only; nothing found is kept."""
     out = {"mentions": 0, "missed": 0, "without_extra_check": 0}
     pattern = measured_pattern(set().union(*(g.names for g in groups)))
+    every = gate.every_check(c)
     read = 0
     for g in groups:
         anon = an.Anonymiser(conn, c, keyring=keys, llm=llm, name_detector=g, saves=False)
@@ -673,14 +674,14 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
             read += 1
             before = [f.lower() for f in pattern.findall(body)]
             anon.sweep_down = None
-            cleaned, _ = anon.clean_text(body, **gate.EVERY_CHECK)
+            cleaned, _ = anon.clean_text(body, **every)
             anon.stop_without_presidio()
             out["mentions"] += sum(1 for f in before if f in g.names)
             here = Counter(f for f in before if f in g.names)
             # A name that wasn't there before is what is left of a longer one replaced by half: missed too.
             missed = sum(f in here or f not in before for f in map(str.lower, names_left(pattern, before, cleaned)))
             out["missed"] += min(missed, here.total())
-            out["without_extra_check"] += bool(anon.sweep_down) or not anon.swept
+            out["without_extra_check"] += every["sweep"] and (bool(anon.sweep_down) or not anon.swept)
         conn.rollback()
     return out
 
@@ -855,13 +856,14 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
     if st.groups:  # whatever the measurement needs is checked now, not after hours of training
         from ..llm import LLM
 
-        extra = gate._extra_check(conn, c, gate.reader_place(c))
+        without = cfg.without_own_model(c)  # then the measurement goes without the extra check, as the text that leaves does (#8)
+        extra = {"ok": True} if without else gate._extra_check(conn, c, gate.reader_place(c))
         if not extra["ok"]:
-            raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
+            raise SystemExit(f"measuring in groups needs the extra check: {'; '.join(gate.reasons({'checks': [extra]}))}")
         if c.get("anonymiser.presidio", True) and not an.presidio_works():
             raise SystemExit("measuring in groups needs the name finder: Presidio is on, and it isn't working")
         keys, passes = an.Keyring.load(), gate.passes(c)
-        if not (reader_known := bool(gate.reader_model(c))):
+        if not (reader_known := not without and bool(gate.reader_model(c))) and not without:
             printer(gate.UNKNOWN_READER)
         # each message has at least one name, so this many messages hold the mentions the gate needs, if any do
         least = int(c.get("anonymiser.gate.min_mentions") or 100)
@@ -944,7 +946,7 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
         def keep_figure():
             with db.tx() as tc:
                 cfg.set_state(tc, gate.GROUPS_KEY, {
-                    "at": measured_at, "sweep": True, "held_out_mentions": result["mentions"],
+                    "at": measured_at, "sweep": not without, "held_out_mentions": result["mentions"],
                     "held_out_missed": result["missed"], "model": names.trained_identity(meta, threshold),
                     "passes": passes, "made_with": made_with})
 

@@ -149,7 +149,8 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     def held(f: str) -> bool:
         return split(f.lower(), owners[f.lower()])
 
-    every = {**gate.EVERY_CHECK, "sweep": gate.EVERY_CHECK["sweep"] and bool(c.get("anonymiser.llm_sweep")) and llm is not None}
+    every = gate.every_check(c)
+    every["sweep"] = every["sweep"] and bool(c.get("anonymiser.llm_sweep")) and llm is not None
     for k, body in enumerate(rows):
         if keep and k % 50 == 0:
             keep()
@@ -272,7 +273,8 @@ def _eval_by_language(a):
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
-        own = c.data["anonymiser"] = {**c.data.get("anonymiser", {}), "llm_sweep": not a.no_sweep,
+        no_sweep = a.no_sweep or cfg.without_own_model(c)
+        own = c.data["anonymiser"] = {**c.data.get("anonymiser", {}), "llm_sweep": not no_sweep,
                                       "regions": []}  # the same for everyone who runs it
         kind = _name_model_kind(c, a.name_model)
         if a.archive or a.model and kind not in ("gliner", "gliner2"):
@@ -286,9 +288,9 @@ def _eval_by_language(a):
                 model = names.identity(detector)
             else:
                 detector, _split, model = _name_detector(conn, c, kind)
-            anon = Anonymiser(conn, c, llm=None if a.no_sweep else LLM(c, conn), name_detector=detector, saves=False)
-            counts, missed, seconds = names_by_language.measure(anon, rows, sweep=not a.no_sweep)
-            words = names_by_language.only_words(anon, sweep=not a.no_sweep)
+            anon = Anonymiser(conn, c, llm=None if no_sweep else LLM(c, conn), name_detector=detector, saves=False)
+            counts, missed, seconds = names_by_language.measure(anon, rows, sweep=not no_sweep)
+            words = names_by_language.only_words(anon, sweep=not no_sweep)
         except ImportError as e:
             sys.exit(f"anonymiser-eval: {kind} can't be loaded here: {e}")
         except (names.NameModelUnavailable, PresidioUnavailable, OSError, ValueError) as e:
@@ -297,7 +299,7 @@ def _eval_by_language(a):
             conn.rollback()
     ran = ["Presidio" if c.get("anonymiser.presidio", True) else "no Presidio", "the capitalised words",
            ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in model.items() if v) if model else "no name finder",
-           "no model of your own" if a.no_sweep else "your own model"]
+           "no model of your own" if no_sweep else "your own model"]
     print(f"{names_by_language.table(counts, detector is not None)}\n\nWith {'; '.join(ran)}. {len(rows)} short messages, read one "
           f"after the other. 1,000 like these take about {seconds:.0f} s.")
     print(f"Words that are names too, such as grace, mark and will, in messages where they are only words: {words['gone']} of "
@@ -327,7 +329,9 @@ def cmd_anonymiser_eval(a):
     if a.archive:
         with _stopping_cleanly(), db.connect() as conn:
             c = cfg.Config.load(conn)
-            if a.no_sweep:
+            without = cfg.without_own_model(c)  # the text that leaves gets no extra check either then (#8)
+            no_sweep = a.no_sweep or without
+            if no_sweep:
                 c.data.setdefault("anonymiser", {})["llm_sweep"] = False
             kind = _name_model_kind(c, a.name_model)
             on_gpu = kind in ("trained", *names.READY_MADE) and str(c.get("anonymiser.name_model.device") or "cpu") != "cpu"
@@ -337,11 +341,11 @@ def cmd_anonymiser_eval(a):
             passes = gate.passes(c)
             with hold as keep:
                 made_with = gate.made_with(c, fresh=True)  # now, as the wait for the GPU can be long
-                if not a.no_sweep and not made_with["reader"]:
-                    print(gate.UNKNOWN_READER)
+                if not no_sweep and not made_with["reader"]:
+                    print(gate.UNKNOWN_READER_LEFT_OUT if cfg.reader_left_out() else gate.UNKNOWN_READER)
                 detector, split, model = _name_detector(conn, c, kind)
                 try:
-                    r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
+                    r = _archive_recall(conn, c, None if no_sweep else LLM(c, conn), a.n, detector=detector,
                                         split=split, keep=keep)
                 except names.NameModelUnavailable as e:
                     sys.exit(f"anonymiser-eval: stopped, and nothing was saved: {e}. Run it again once the name model "
@@ -351,12 +355,12 @@ def cmd_anonymiser_eval(a):
                              "switch it off in Settings, under Privacy checks")
                 problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
-            if not a.no_sweep and gate.made_with(c, fresh=True) != made_with:
+            if not no_sweep and gate.made_with(c, fresh=True) != made_with:
                 sys.exit("anonymiser-eval: stopped, and nothing was saved: another model was put behind your own model's "
                          "name while it ran, or which one it is couldn't be told. Run it again")
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
-                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes,
+                              {**r, "at": time.time(), "sweep": not no_sweep, "model": model, "passes": passes,
                                "made_with": made_with})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
@@ -373,7 +377,7 @@ def cmd_anonymiser_eval(a):
         if r["without_extra_check"]:
             print(f"  {r['without_extra_check']} messages were measured without the extra check, as your model didn't "
                   f"answer or isn't known to be on your network; the shares caught may be higher than these")
-        print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
+        print(f"  Presidio{'' if without else ' and the sweep'}: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
               f"({r['missed_capitalised']} of them capitalised)")
         print(f"  with the capitalised-word pass: {r['mentions'] - r['missed_with_caps']} "
               f"caught ({rec_caps:.1%}), {r['missed_with_caps']} missed")
@@ -384,7 +388,7 @@ def cmd_anonymiser_eval(a):
         print(f"  the name model alone ({detector.kind}, {detector.name}): {r['model_caught']} caught "
               f"({r['model_caught'] / r['mentions']:.1%}); written in lower case "
               f"{share(r['model_caught_lower'], lower)}")
-        print(f"  with the name model, Presidio and the sweep: {r['mentions'] - r['missed_with_model']} caught "
+        print(f"  with the name model{' and Presidio' if without else ', Presidio and the sweep'}: {r['mentions'] - r['missed_with_model']} caught "
               f"({rec_model:.1%}), {r['missed_with_model']} missed ({r['missed_with_model_capitalised']} of them "
               f"capitalised)")
         print(f"  with the name model and the capitalised-word pass, as everything that leaves with text in it: "
@@ -425,7 +429,7 @@ def cmd_anonymiser_eval(a):
         conn.rollback()  # the test set's pseudonyms are not kept
         with db.tx() as c2:
             cfg.set_state(c2, "anonymiser_recall", {"recall": recall, "at": time.time(), "file": path.name,
-                                                    "sweep": not a.no_sweep})
+                                                    "sweep": not a.no_sweep and not cfg.without_own_model(c)})
     print(f"recall {recall:.1%} on {sum(len(r['must_remove']) for r in rows)} identifying strings")
     for m in misses:
         print(f"  missed {m['left']!r} in {m['text']!r} -> {m['output']!r}")

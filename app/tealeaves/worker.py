@@ -289,6 +289,8 @@ def _look_at_reader(conn, c) -> None:
     conn.commit()  # the servers can take a while to answer the next question
     gate.record_reader(conn, c)
     conn.commit()
+    gate.record_listed(conn, c)  # (#8)
+    conn.commit()
 
 
 def watch_reader(stop: threading.Event) -> None:

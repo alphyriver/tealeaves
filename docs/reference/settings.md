@@ -125,6 +125,7 @@ What may be sent to an outside model or a connected app, and what checks it firs
 | `anonymiser.presidio` | `true` | A second look for names, places and numbers in anything sent out (Presidio). The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. | Settings, Sharing |
 | `anonymiser.llm_sweep` | `true` | Your own model reads each request to the outside model again and replaces what was missed. While it is off, nothing is sent on the privacy level careful. | Settings, Sharing |
 | `anonymiser.llm_sweep_mcp` | `false` | The same for answers to connected apps, which then take longer. | Settings, Sharing |
+| `anonymiser.without_own_model` | `false` | With `LLM_READER=none`, the other checks are enough, as no model of yours can make the extra one. They have to catch as many names on your own chats as with it. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. | Settings, Sharing |
 | `anonymiser.dates` | `relative` | Dates in anything sent out: relative (3 days ago) or exact. | Settings, Sharing |
 | `analysis.routes.check_labels` | `none` | The reviewing model labels 50 conversations: mcp, or none for off. A change is used with the next import. | Settings, Sharing |
 | `analysis.routes.check_short` | `none` | The same for short conversations. A change is used with the next import. | Settings, Sharing |

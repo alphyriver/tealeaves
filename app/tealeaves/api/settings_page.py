@@ -160,6 +160,7 @@ SECTIONS = [
             "Anything sent to an outside model or a connected app goes through these. The extra check has your own model "
             "reread it: slower, catches more. On the level Careful, text is sent only while it is on.",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
+             Field(cfg.WITHOUT_OWN_MODEL, "bool", "I have no model of my own: go without the extra check"),
              Field("anonymiser.llm_sweep", "bool", "Extra check"),
              Field("anonymiser.llm_sweep_mcp", "bool", "Extra check of figures too, for connected apps"),
              Field("anonymiser.dates", "tick", "Dates as \"3 days ago\"",
@@ -286,9 +287,12 @@ def current(c: cfg.Config, f: Field) -> Any:
     return v
 
 
-def offered(f: Field) -> bool:
-    """Whether the control means anything here. Where questions are answered is a choice only without a model of your own (#8)."""
-    return f.key not in cfg.OWN_MODEL_ONLY or cfg.reader_left_out()
+def offered(f: Field, c: cfg.Config) -> bool:
+    """Whether the control means anything here. Where questions are answered is a choice only without a model of your own, and so is
+    going without the extra check, whose own switches change nothing while that is on (#8)."""
+    if f.key in ("anonymiser.llm_sweep", "anonymiser.llm_sweep_mcp"):
+        return not cfg.without_own_model(c)
+    return f.key not in (*cfg.OWN_MODEL_ONLY, cfg.WITHOUT_OWN_MODEL) or cfg.reader_left_out()
 
 
 def unread(c: cfg.Config, f: Field) -> cfg.Unread | None:
@@ -435,7 +439,7 @@ def details(c: cfg.Config, ui: set[str], section: Section) -> dict[str, dict]:
     .env, and what follows a change}."""
     yaml, out = set(cfg.flatten(cfg.own_yaml())), {}
     for row in section.rows:
-        here = [f for f in row.fields if offered(f)]
+        here = [f for f in row.fields if offered(f, c)]
         fields, after, locked = [], [], all(f.key in c.env for f in here)
         for f in here:
             unless = settings_list.BY_KEY[f.key].unless

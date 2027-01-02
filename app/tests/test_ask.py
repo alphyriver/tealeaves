@@ -780,7 +780,7 @@ def test_every_route_settings_offers_is_one_its_job_takes(conn, chat, monkeypatc
     chat_id, pid, _sids = chat
     scopes = {"session_summary": {"chat_id": chat_id}, "self_profile": {}}
     page = _client().get("/settings/sharing").text
-    offered = [f for r in settings_page.BY_ID["sharing"].rows if r.id == "routes" for f in r.fields if settings_page.offered(f)]
+    offered = [f for r in settings_page.BY_ID["sharing"].rows if r.id == "routes" for f in r.fields if settings_page.offered(f, cfg.Config.load(conn))]
     assert len(offered) == 5 and "analysis.routes.ask" not in page
     assert "Questions you ask are always answered by your own model." in " ".join(page.split())
 

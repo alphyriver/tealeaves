@@ -393,22 +393,26 @@ def test_server_shows_where_the_figures_go_after_an_update(conn, monkeypatch):
 @needs_db
 def test_every_value_in_a_row_of_several_has_a_visible_label(conn, monkeypatch):
     """A row with several values names each one beside its control (#220): no bare "On", no bare number."""
-    from tealeaves.api.settings_page import SECTIONS
-    monkeypatch.setenv("LLM_READER", "none")  # where questions are answered is a choice only then (#8)
+    from tealeaves import config as cfg
+    from tealeaves.api.settings_page import SECTIONS, offered
     client = _client()
-    for sec in SECTIONS:
+    shown = set()
+    for reader, sec in [(r, s) for r in ("", "none") for s in SECTIONS]:  # without a model of your own, others are offered (#8)
+        monkeypatch.setenv("LLM_READER", reader)
         multi = [r for r in sec.rows if len(r.fields) > 1]
         if not multi:
             continue
         html = client.get(f"/settings/{sec.id}").text
         for r in multi:
-            for f in r.fields:
+            for f in (f for f in r.fields if offered(f, cfg.Config(cfg.DEFAULTS))):
+                shown.add(f.key)
                 fid = "f-" + f.key.replace(".", "-")
                 if f.kind in ("bool", "tick", "radio"):
                     assert f.label in unescape(html), (sec.id, f.key)
                     continue
                 assert re.search(rf'<label for="{fid}">{re.escape(f.label)}</label>', html), (sec.id, f.key)
                 assert re.search(rf'<(select|input)[^>]*id="{fid}"', html), (sec.id, f.key)
+    assert shown == {f.key for s in SECTIONS for r in s.rows if len(r.fields) > 1 for f in r.fields}
     # The reviewing model's kinds were five bare selects before: each now has its own name beside it.
     html = client.get("/settings/sharing").text
     for name in ("Conversation labels", "Short conversations", "Model comparison pairs", "Trait ratings",

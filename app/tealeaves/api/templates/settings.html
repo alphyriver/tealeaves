@@ -33,7 +33,7 @@
 {% macro control(f) -%}
 {% set v = values[f.key] %}{% set locked = f.key in rewrites and demo_off('rewrite') %}{% set off %}{% if f.key in env or locked %} disabled{% endif %}{% if locked %} aria-describedby="demo-{{ fid(f) }}"{% endif %}{% endset %}
 {%- if f.kind in ('bool', 'tick') -%}
-<label class="tick">{% if f.key in sp.cfg.KEEPS_OUT %}<input type="hidden" name="{{ f.key }}.shown" value="{{ 'unread' if f.key in unread else 'on' if v else 'off' }}">{% endif %}<input type="checkbox" name="{{ f.key }}"{{ ' checked' if (v == f.choices[0][0] if f.kind == 'tick' else v) }}{{ off }}> {{ f.label }}{{ chip(f) }}</label>
+<label class="tick">{% if f.key in sp.cfg.KEEPS_OUT %}<input type="hidden" name="{{ f.key }}.shown" value="{{ 'unread' if f.key in unread else 'on' if v else 'off' }}">{% endif %}<input type="checkbox" name="{{ f.key }}"{{ ' checked' if (v == f.choices[0][0] if f.kind == 'tick' else v) }}{{ off }}> <span>{{ f.label }}{{ chip(f) }}</span></label>
 {%- elif f.kind == 'radio' -%}
 <fieldset class="radios"><legend class="visually-hidden">{{ f.label }}</legend>
 {% for val, w in f.choices %}<label class="tick"><input type="radio" name="{{ f.key }}" value="{{ val }}"{{ ' checked' if val == v }}{{ off }}> {{ w }}</label>{% endfor %}
@@ -74,10 +74,11 @@
 <div class="set" id="{{ r.id }}">
 <div class="what">
 <h3>{{ r.title }}{% if one %}{{ chip(r.fields[0]) }}{% endif %}</h3>
-<p>{{ r.explain }}
+<p>{{ r.explain if not (r.id == 'checks' and no_own) else "Anything sent to an outside model or a connected app goes through these. The extra check needs a model of your own." }}
 {%- if r.id == 'asking' %} <a href="/requests#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
 {%- elif r.id == 'budget' %} Used this month: {{ '{:,}'.format(used) }} tokens.
 {%- elif r.id == 'routes' and not no_own %} Questions you ask are always answered by your own model.
+{%- elif r.id == 'checks' and no_own %} <a href="/requests/checks">See what they catch</a>
 {%- elif r.id == 'length' and short_effect %} {{ short_effect }}
 {%- elif r.id == 'timeout' %} <a href="/settings/models#timeout">How the two limits work</a>{% endif %}</p>
 {% if r.id == 'names' and known_names %}<p>Used too, from your Telegram account or an export: {{ known_names|join(', ') }}.</p>{% endif %}
@@ -86,7 +87,7 @@
 {% for f in r.fields if f.key in unread %}{% set u = unread[f.key] %}<p>{% if u.looks_like %}<code>{{ u.set_as }}</code> looks like a misspelled <code>{{ f.key }}</code>, so nothing is imported. Correct it{{ '' if f.key in env else ', or save the box unticked' if u.in_env else ', or save the box' }}.
 {%- else %}{{ f.label }}: <code>{{ u.keys[f.key] }}</code> in {{ "the server's environment" if u.in_env else 'config.yaml' }} can't be read, so nothing is imported. {% if f.key in env %}<a href="/status">Status</a> has the line to correct.{% else %}Save the box as you want it, or correct the file.{% endif %}{% endif %}</p>
 {% endfor %}{% if r.id == 'outside' and model and place != 'lan' and not is_demo() %}<p>No doesn't keep text on your network now: {{ 'your own model counts as outside it' if place == 'outside' else "the app can't tell where your own model runs" }}. It still reads your chats, with stand-ins for the names the app finds, but a name can be missed. <a href="{{ docs('reference/privacy.md#known-limits') }}" rel="noreferrer">See what can be missed</a>.</p>{% endif %}
-{% for f in r.fields if f.key in env and sp.offered(f) %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
+{% for f in r.fields if f.key in env and offered(f) %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
 {% for f in r.fields if f.key in rewrites and demo_off('rewrite') %}<p id="demo-{{ fid(f) }}">{{ demo_off('rewrite') }}</p>{% endfor %}
 {% if r.id in details %}{% set d = details[r.id] %}<details class="facts"><summary aria-label="Details of {{ r.title }}">Details</summary><dl>
 {% if one %}{% set f = d.fields[0] %}<dt>Default</dt><dd>{{ f.default }}</dd>
@@ -140,7 +141,7 @@
 <label class="tick off"><input type="checkbox" disabled> Available after the test</label>
 {%- elif not one -%}
 {# Several values in one row: each has its own visible label (#220). #}
-<div class="kv">{% for f in r.fields if sp.offered(f) %}{% if f.kind in ('bool', 'tick') %}<div class="whole">{{ control(f) }}</div>{% else %}<label for="{{ fid(f) }}">{{ f.label }}{{ chip(f) }}</label>{{ control(f) }}{% endif %}{% endfor %}</div>
+{% for f in r.fields if f.kind == 'bool' and not offered(f) %}<input type="hidden" name="not_offered" value="{{ f.key }}">{% endfor %}<div class="kv">{% for f in r.fields if offered(f) %}{% if f.kind in ('bool', 'tick') %}<div class="whole">{{ control(f) }}</div>{% else %}<label for="{{ fid(f) }}">{{ f.label }}{{ chip(f) }}</label>{{ control(f) }}{% endif %}{% endfor %}</div>
 {%- else -%}
 {{ control(r.fields[0]) }}
 {%- if is_demo() %}{% elif r.id == 'pull_time' %}<p class="note">{{ tz }} time. {% if not at.pull %}The schedule {{ at.pull_schedule }} can't be read, so no pull runs by itself. Choose a time.{% elif nightly and not telegram %}Pulls wait until Telegram is connected. <a href="/import#telegram">Connect Telegram</a>{% elif nightly %}Next: {{ at.pull }}.{% else %}Nightly pulls are off. <a href="/import#telegram">Turn nightly pulls on</a>{% endif %}</p>

@@ -428,6 +428,25 @@ def test_the_extra_check_alone_stops_questions_too_and_ask_says_so(conn, outside
     assert "The extra check of what leaves needs a large model of your own" in page and not works
 
 
+def test_on_careful_questions_go_once_you_said_that_the_other_checks_are_enough(conn, outside, monkeypatch):
+    from test_without_own_model import Service
+
+    from tealeaves.privacy import names
+    monkeypatch.setattr(names, "for_anonymiser", lambda c: Service())
+    _set(conn, analysis__outside__privacy_level="careful", anonymiser__llm_sweep=True)
+    page, works = _ask_page()
+    assert "The privacy checks stop questions here." in page and "Settings can go without it." in page and not works
+    with pytest.raises(ask.QuestionError, match="privacy checks"):
+        _asked(conn)
+    conn.rollback()
+    _set(conn, anonymiser__without_own_model=True)
+    assert _ask_page()[1]
+    _ok(conn)
+    qid = _asked(conn)
+    _work(conn)
+    assert ask.get(conn, qid)["state"] == "answered" and not re.search("Ana|Zorbina", _sent(outside))
+
+
 def test_where_questions_are_answered_is_offered_only_without_a_model_of_your_own(conn, outside, monkeypatch):
     client = _client()
     page = client.get("/settings/sharing").text

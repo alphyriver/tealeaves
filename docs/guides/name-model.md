@@ -93,7 +93,8 @@ decides nothing about what may be sent.
     what is missing.
 
 The measurement counts for 30 days. Measure again after that, and after you train again, switch models, or change the
-threshold, Presidio, the regions or your own model.
+threshold, Presidio, the regions or your own model. The same when you say that you
+[have no model of your own](../reference/how-names-are-replaced.md#without-a-model-of-your-own), or have one again.
 
 ## With few chats
 
@@ -105,7 +106,7 @@ docker compose --profile train run --rm names-job names-train --groups
 
 It splits the people your messages name into 5 groups, trains one model without each group, trains the model that is
 served on everyone, and adds up what each one found of the people it never saw. That is 6 runs in place of 1, so it
-takes about 6 times as long. It needs the extra check on, your own model answering, and at least 100 mentions of people
+takes about 6 times as long. It needs the extra check on and your own model answering, unless you go without one, and at least 100 mentions of people
 in your chats (`anonymiser.gate.min_mentions`), and stops before training without them. Restart the names service
 afterwards; step 5 isn't needed. After 30 days, or one of the changes above, train again with `--replace --groups`. If
 your chats name people fewer than 100 times in all, requests stay on hold.

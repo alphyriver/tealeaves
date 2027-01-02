@@ -195,6 +195,8 @@ SETTINGS = [
     S("anonymiser.llm_sweep", "privacy", "Your own model reads each request to the outside model again and replaces what was "
       "missed. While it is off, nothing is sent on the privacy level careful", when=NOW),
     S("anonymiser.llm_sweep_mcp", "privacy", "The same for answers to connected apps, which then take longer", when=NOW),
+    S("anonymiser.without_own_model", "privacy", "With `LLM_READER=none`, the other checks are enough, as no model of yours can make the "
+      "extra one. They have to catch as many names on your own chats as with it", when=NOW, again=MEASURE),
     S("anonymiser.dates", "privacy", "Dates in anything sent out: relative (3 days ago) or exact", when=NOW),
     S("analysis.routes.check_labels", "privacy", "The reviewing model labels 50 conversations: mcp, or none for off", when=IMPORT),
     S("analysis.routes.check_short", "privacy", "The same for short conversations", when=IMPORT),

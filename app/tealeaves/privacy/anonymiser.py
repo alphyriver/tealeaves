@@ -2688,7 +2688,7 @@ class Anonymiser:
         everyday word can't alter them (#56). The caller checks those values hold no names.
 
         every_check: for text that the privacy gate lets out, such as conversations and what was written from them. It
-        gets every check that the measurement behind the gate counts, whatever the settings say (gate.EVERY_CHECK, #453):
+        gets every check that the measurement behind the gate counts, whatever the settings say (gate.every_check, #453, #8):
         the extra check, and capitalised words that aren't known ordinary words become [NAME] (#60). When one of them
         can't run, nothing is made. own_decision: the way out (level.WAYS) that is on that privacy level (level.py, #595):
         the same, but without a check that is switched off in the settings. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
@@ -2707,17 +2707,18 @@ class Anonymiser:
 
         wanted = None  # what own_decision asks for
         if every_check:
-            sweep, caps = gate.EVERY_CHECK["sweep"], gate.EVERY_CHECK["caps"]
+            every = gate.every_check(self.c)
+            sweep, caps = every["sweep"], every["caps"]
             if own_decision:
                 wanted = gate.left_on(self.c, own_decision)
-                every_check, sweep = wanted >= gate.ALL_OF_THEM, "extra_check" in wanted
+                every_check, sweep = wanted >= gate.all_of_them(self.c), "extra_check" in wanted
             if self.name_detector is None and (wanted is None or "name_model" in wanted):
                 raise name_model.NameModelUnavailable("the name model is off")
             if sweep and (self.llm is None or not self._reader_here()):
                 raise ExtraCheckNotRun(self._why_not_swept(wanted is None, wanted is not None))
         elif sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
-                                    else "anonymiser.llm_sweep"))
+                                    else "anonymiser.llm_sweep")) and not cfg.without_own_model(self.c)
         reps: list[Replacement] = []
 
         payload = _without_headers(payload, keep | transcripts, keep)
@@ -2767,7 +2768,7 @@ class Anonymiser:
         if self.gone is not None and self.gone.waiting and leaves:
             raise ForgottenUnknown("tealeaves can't look for every name with the pseudonym.key that it has now. Privacy checks says more")
         if every_check and wanted is None:  # the two others read it whether they are switched on or not
-            wanted = gate.ALL_OF_THEM | gate.left_on(self.c, "outside")
+            wanted = gate.all_of_them(self.c) | gate.left_on(self.c, "outside")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check, left_on=wanted,
                             names=words, _minted=True)
 
@@ -2844,6 +2845,9 @@ class Anonymiser:
         if self.llm is None:
             return "The extra check was asked for, but no model was given to run it."
         from . import gate
+        if cfg.reader_left_out():
+            return ("The extra check needs a model of your own, and LLM_READER=none says that you have none. Under Settings, Sharing, "
+                    "you can say that the other checks are enough.")
         return (f"The extra check is on but can't run, as {gate.why_stand_ins(self.c)}. List that model in the model "
                 "gateway with an address on your network"
                 + ("." if always else f", or switch off the extra check{'' if of_text else ' of figures'} under Settings, Sharing."))
