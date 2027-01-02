@@ -71,10 +71,12 @@ def test_a_value_the_key_cant_take_is_reported_and_left_out():
     env = cfg.from_env({"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "six",
                         "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "maybe",
                         "TEALEAVES__ANONYMISER__REGIONS": "[sg",
+                        "TEALEAVES__ANONYMISER__NAME_MODEL__THRESHOLD": "low",  # not set unless you set it, and then a number
                         "TEALEAVES__ANALYSIS__TOPICS_GROUP_DISTANCE": "0.3"})
     assert env.values == {"analysis.topics_group_distance": 0.3}
     assert sorted(env.problems) == ["TEALEAVES__ANALYSIS__SESSION_GAP_HOURS takes a whole number",
                                     "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM takes true or false",
+                                    "TEALEAVES__ANONYMISER__NAME_MODEL__THRESHOLD takes a number",
                                     "TEALEAVES__ANONYMISER__REGIONS isn't valid YAML"]
 
 

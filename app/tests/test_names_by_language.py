@@ -1,8 +1,8 @@
 """The invented chats in several languages (#8), and what anonymiser-eval --by-language counts on them."""
 import json
+import re
 import sys
 from collections import Counter
-from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
@@ -163,37 +163,46 @@ def test_what_it_doesnt_go_with(conn, secrets, chats, args):
         _run("anonymiser-eval", "--by-language", str(chats), *args)
 
 
-@pytest.mark.parametrize("args", [["--name-model", "gliner2"], ["--archive", "--name-model", "gliner2"], ["--model", "x"],
-                                  ["--archive", "--missed"]])
+@pytest.mark.parametrize("args", [["--model", "x"], ["--archive", "--missed"]])
 def test_what_is_only_for_this_measurement(conn, secrets, args):
     with pytest.raises(SystemExit, match="go with --by-language"):
         _run("anonymiser-eval", *args)
 
 
-def test_gliner_2_isnt_in_any_image(conn, secrets, chats, monkeypatch):
+def test_a_name_model_needs_something_to_read(conn, secrets):
+    with pytest.raises(SystemExit, match="goes with --archive or --by-language"):
+        _run("anonymiser-eval", "--name-model", "gliner2")
+
+
+def test_gliner_2_needs_the_gpu_image(conn, secrets, chats, monkeypatch):
     monkeypatch.setitem(sys.modules, "gliner2", None)
-    with pytest.raises(SystemExit, match="gliner2 can't be loaded here"):
-        _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2")
+    for args, said in ([], "needs the GPU image"), (["--model", "x/y"], "gliner2 can't be loaded here"):
+        with pytest.raises(SystemExit, match=said):
+            _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2", *args)
 
 
-def test_gliner_2_reads_chinese_by_the_letter_and_the_rest_by_words(monkeypatch):
+def test_another_gliner_2_model_is_measured_with_the_same_thresholds(conn, secrets, chats, monkeypatch):
+    from tealeaves.privacy import names
     asked = []
 
-    class Model:
-        def eval(self):
-            pass
+    def made(thresholds, model):
+        asked.append((thresholds, model))
+        raise OSError("not here")
+    monkeypatch.setattr(names, "Gliner2Detector", made)
+    with pytest.raises(SystemExit, match="not here"):
+        _run("anonymiser-eval", "--by-language", str(chats), "--no-sweep", "--name-model", "gliner2", "--model", "x/y")
+    assert asked == [((0.35, 0.2), "x/y")]
 
-        def set_word_splitter(self, splitter):
-            self.splitter = splitter
 
-        def batch_extract_entities(self, texts, labels, **how):
-            asked.append((self.splitter, texts, labels, how["threshold"]))
-            return [{"entities": {"person": [{"text": "x", "confidence": 0.8, "start": s, "end": s + 2}
-                                             for w in ("mei", "文斌") if (s := t.find(w)) >= 0]}} for t in texts]
+def test_words_that_are_names_too_are_counted_where_they_are_only_words(conn, secrets, no_presidio, chats, monkeypatch, capsys):
+    _code, out = _measured(conn, chats, monkeypatch, capsys)
+    assert re.search(r"only words: \d+ of 113 replaced \(\d+%\)\.", out)
+    _code, out = _measured(conn, chats, monkeypatch, capsys, Finds("grace"))
+    assert ", 6 of them found by the name finder." in out
 
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
-    monkeypatch.setitem(sys.modules, "gliner2", SimpleNamespace(AutoExtractor=SimpleNamespace(
-        from_pretrained=lambda name, map_location: Model())))
-    found = by.Gliner2Detector("invented", 0.4).find(["ask mei", "告诉文斌", " "])
-    assert found == [[(4, 7, 0.8)], [(2, 4, 0.8)], []]  # to the end of the word
-    assert asked == [("whitespace", ["ask mei"], ["person"], 0.4), ("char", ["告诉文斌"], ["person"], 0.4)]
+
+def test_the_messages_with_only_words_have_no_name():
+    lines = by.ONLY_WORDS.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == len(set(lines)) >= 100
+    for line in lines:
+        assert any(w in anonymiser.NAMED_LIKE_WORDS for w in re.findall(r"[^\W\d_]+", line.lower())), line

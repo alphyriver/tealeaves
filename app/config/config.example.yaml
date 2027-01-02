@@ -68,10 +68,12 @@ anonymiser:
   # is sent.
   # name_model:
   #   enabled: true
-  #   kind: trained                 # trained (weights from `tealeaves names-train`) or gliner (off-the-shelf baseline)
+  #   kind: trained                 # trained (weights from `tealeaves names-train`), gliner2 (off-the-shelf) or gliner (the one before it)
   #   path: /models/names/v1        # where names-train writes the weights, once
-  #   threshold: 0.5                # lower finds more names and replaces more ordinary words
   #   device: cpu                   # cpu leaves the GPU to the local language model; cuda to use the GPU
+  # Lower finds more names and replaces more ordinary words. Without this line it is 0.5, and for gliner2 0.35, or 0.2 in text with
+  # Chinese, Japanese, Korean or Thai. One set here holds for all text.
+  #   threshold: 0.4
   # The gate before the reviewing model's label tasks go out: the latest `anonymiser-eval --archive` with the extra check and
   # the name model on must have caught min_recall of at least min_mentions names, in the last max_age_days.
   # gate:

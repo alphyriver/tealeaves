@@ -260,6 +260,15 @@ def test_a_gliner_measurement_counts_every_name(conn, monkeypatch):
     assert rec["lower_recall"] == pytest.approx(0.98)
 
 
+def test_both_thresholds_of_gliner_2_tell_one_model_from_another(conn, monkeypatch):
+    """One for text with spaces and one for text without (#8): a measurement counts only with the two that are served."""
+    model = {"kind": "gliner2", "model": "fastino/gliner2-multi-v1", "threshold": 0.35, "threshold_unspaced": 0.2}
+    for serving, state in ((model, "ok"), ({**model, "threshold_unspaced": 0.35}, "other_model"), ({**model, "threshold": 0.2}, "other_model")):
+        c = _all_good(monkeypatch, serving)
+        _measured(conn, model=model)
+        assert _by_key(gate.status(conn, c))["recall"]["state"] == state
+
+
 def test_a_trained_models_names_it_learned_dont_open_the_gate(conn, monkeypatch):
     """98% over every name, but only 90% on the people it never saw: shut."""
     c = _all_good(monkeypatch)
@@ -320,7 +329,7 @@ def test_weights_of_another_archive_keep_the_gate_shut(conn, monkeypatch, traine
     assert [r.split(",")[0] for r in gate.reasons(st)] == [reason]
     assert _by_key(st)["name_model"]["ok"]  # it still answers, and still replaces the names it finds
     detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
-    assert "%" not in detail and "names-train --replace" in detail and "NAME_MODEL__KIND=gliner in .env" in detail
+    assert "%" not in detail and "names-train --replace" in detail and "NAME_MODEL__KIND=gliner2 in .env" in detail
     assert "restart the names service" in detail and "anonymiser-eval --archive" in detail
     # the same before anything is measured, and from the last measurement while the service doesn't answer
     cfg.clear_state(conn, "anonymiser_archive_recall")
@@ -340,7 +349,7 @@ def test_a_database_without_an_archive_id_matches_no_trained_weights(conn, monke
 
 def test_only_gliner_needs_no_archive(conn):
     cfg.set_state(conn, "archive_id", "archive-a")
-    assert gate.archive_problem(conn, GLINER) is None and gate.archive_problem(conn, TRAINED) is None
+    assert gate.archive_problem(conn, GLINER) is None and gate.archive_problem(conn, GLINER | {"kind": "gliner2"}) is None and gate.archive_problem(conn, TRAINED) is None
     assert gate.archive_problem(conn, {"model": "v1"}) == "unknown_archive"  # a service that doesn't say its kind
 
 
@@ -644,7 +653,7 @@ def test_gate_rows_say_each_state():
     # what is to be set is a line in .env: a new install has no config.yaml (#587)
     assert details[8].endswith("Set TEALEAVES__ANONYMISER__NAME_MODEL__URL in .env to one on your network and run docker compose up -d.")
     for detail in details[9:]:
-        assert "or set TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner in .env and run docker compose --profile names up -d." in detail
+        assert "or set TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner2 in .env and run docker compose --profile names up -d." in detail
         assert "config.yaml" not in detail   # nor a restart alone, which keeps the settings the service had
 
 

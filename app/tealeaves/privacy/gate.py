@@ -654,10 +654,11 @@ def archive_problem(conn, model: dict) -> str | None:
     """Why no held-out figure of this model (names.identity) can count here (#231): other_archive when it was trained
     on another archive, unknown_archive when its weights don't say on which. The people a trained model held out are
     picked by their ids, and after a wipe the same ids are other people. None when it was trained on this one, and
-    for GLiNER, which was trained on none."""
+    for a ready-made one, which was trained on none."""
     from .. import config as cfg
+    from .names import READY_MADE
 
-    if model.get("kind") == "gliner":
+    if model.get("kind") in READY_MADE:
         return None
     if not model.get("archive_id"):
         return "unknown_archive"

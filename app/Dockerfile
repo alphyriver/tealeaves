@@ -40,7 +40,7 @@ FROM deps AS base
 ARG SOURCE_DATE_EPOCH
 COPY LICENSE THIRD_PARTY.md /usr/share/licenses/tealeaves/
 COPY pyproject.toml ./
-COPY tests/anonymiser_testset.jsonl tests/names_by_language.jsonl ./tests/
+COPY tests/anonymiser_testset.jsonl tests/names_by_language.jsonl tests/names_that_are_words.txt ./tests/
 COPY tealeaves ./tealeaves
 RUN pip install --no-deps .
 # The git commit the image is built from, recorded on every analysis run. Build with
@@ -53,7 +53,7 @@ FROM gpu-deps AS gpu
 ARG SOURCE_DATE_EPOCH
 COPY LICENSE THIRD_PARTY.md /usr/share/licenses/tealeaves/
 COPY pyproject.toml ./
-COPY tests/anonymiser_testset.jsonl tests/names_by_language.jsonl ./tests/
+COPY tests/anonymiser_testset.jsonl tests/names_by_language.jsonl tests/names_that_are_words.txt ./tests/
 COPY tealeaves ./tealeaves
 RUN pip install --no-deps .
 ARG TEALEAVES_COMMIT=unknown
