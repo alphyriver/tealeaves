@@ -502,11 +502,13 @@ def test_all_is_never_said_while_some_is_missing(talks, conn):
 
 
 def test_what_someone_kept_out_wrote_is_counted_once(talks, conn):
-    """Not again for each conversation: 12,000 messages by someone kept out, in 4,000 conversations."""
+    """Not again for each conversation: 24,000 messages by someone kept out, in 8,000 conversations. Postgres last counted its rows
+    when there were a few, as on a server where an import has just ended (#739)."""
+    conn.execute("ANALYZE")
     conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body)
                     SELECT %s, 'many' || n || '-' || k, CASE WHEN k = 0 THEN %s ELSE %s END, false,
                            '2001-01-01'::timestamptz + n * interval '1 day' + k * interval '1 minute', 'hello'
-                    FROM generate_series(1, 4000) n, generate_series(0, 3) k""", (talks.group, talks.ben, talks.ada))
+                    FROM generate_series(1, 8000) n, generate_series(0, 3) k""", (talks.group, talks.ben, talks.ada))
     build_sessions(conn, talks.group, 3)
     conn.commit()
     before = search.covered(conn)
@@ -515,10 +517,10 @@ def test_what_someone_kept_out_wrote_is_counted_once(talks, conn):
     in_hers = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (talks.with_ada,)).fetchone()[0]
     started = time.monotonic()
     now = search.covered(conn)
-    assert now and by_ada > 12_000 and now.messages == before.messages - by_ada - in_hers
+    assert now and by_ada > 24_000 and now.messages == before.messages - by_ada - in_hers
     assert time.monotonic() - started < search.COUNTING
     # one that is in no conversation yet isn't taken off
-    conn.execute("INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body) VALUES (%s, 'new', %s, false, '2013-06-01', 'x')",
+    conn.execute("INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body) VALUES (%s, 'new', %s, false, '2023-12-01', 'x')",
                  (talks.group, talks.ada))
     assert search.covered(conn).messages == now.messages
 
