@@ -104,8 +104,8 @@ def test_migrations_apply_once(conn):
     assert db.migrate() == []  # conftest already migrated
     names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY name")]
     assert names[0] == "001_init.sql" and len(names) == len(set(names))
-    # yaml settings are mirrored into the settings table
-    assert conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()[0] == "UTC"
+    # of config.yaml, only the chats to leave out are kept in the settings table
+    assert [r[0] for r in conn.execute("SELECT key FROM settings WHERE source = 'yaml'")] == ["filters.exclude"]
 
 
 def test_migrate_sets_the_grafana_password_from_secrets(conn, tmp_path, monkeypatch):

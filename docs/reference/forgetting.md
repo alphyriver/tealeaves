@@ -101,7 +101,7 @@ Telegram's ids are numbers, so a plain hash could be checked by trying all of th
 from `pseudonym.key`, which is in no backup (#596). Whoever has only the database or a backup can't tell whom you forgot. Whoever
 has `pseudonym.key` as well can still check an id. The first start of 0.14.0 puts the hashes of everyone you forgot earlier under
 the key too. Backups made before that still hold the plain ones until they are gone. So can a copy of the database's volume:
-Postgres leaves what a row held before in the table's file until it writes that file anew (`VACUUM FULL`). A `pg_dump` doesn't
+Postgres leaves what a row held before in the files of the table and its indexes until it writes them anew (`VACUUM FULL`). A `pg_dump` doesn't
 have it.
 
 Without the key, or with another one, nobody you forgot can be recognised, and an import would bring them back. So exports and

@@ -66,14 +66,14 @@ def _person(conn, name, nicknames=()):
 
 @needs_db
 def test_the_word_unknown_and_a_bare_id_are_not_names(conn):
-    _person(conn, "Unknown 8123")
+    one = _person(conn, "Unknown 8123")
     _person(conn, "Unknown")
     nameless = _person(conn, "Unknown 8124", nicknames=["Big Kev"])
     a = _anon(conn)
     out, reps = a.clean_text("The cause is unknown; Unknown 8123 joined, ticket 8123. Big Kev came.", False)
-    tok = a.person_token(nameless)
-    assert out == f"The cause is unknown; Unknown 8123 joined, ticket 8123. {tok} came."
-    assert [r.token for r in reps] == [tok]
+    toks = [a.person_token(one), a.person_token(nameless)]
+    assert out == f"The cause is unknown; {toks[0]} joined, ticket 8123. {toks[1]} came."
+    assert [r.token for r in reps] == toks
 
 
 class FlakyModel:
@@ -177,7 +177,7 @@ def test_nothing_runs_before_the_owner_is_known(conn, monkeypatch, capsys):
 def test_a_declined_payload_stays_declined_after_its_kind_is_approved_or_previews_go_off(conn, gate_open):
     from tealeaves.privacy import outbound
     from tealeaves.privacy.outbound import CleanPayload
-    clean = CleanPayload({"messages": ["Person_001: hi"]}, [], "session_summary", every_check=True, _minted=True)
+    clean = CleanPayload({"messages": ["Person_001: hi"]}, [], "session_summary", every_check=True, left_on=frozenset({"presidio", "name_model", "extra_check"}), _minted=True)
     job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 'k') "
                        "RETURNING id").fetchone()[0]
 

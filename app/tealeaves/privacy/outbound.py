@@ -292,7 +292,7 @@ def _log(conn, destination: str, clean: CleanPayload | AsWritten, job_id, approv
 def _made_for_leaving(clean, way: str) -> bool:
     """Whether a payload got the checks for text that leaves at all, or was made to go as written by this way. level.fits says
     whether that is enough now."""
-    return clean.way == way if isinstance(clean, AsWritten) else clean.every_check or clean.left_on is not None
+    return clean.way == way if isinstance(clean, AsWritten) else clean.left_on is not None
 
 
 def _minted(clean) -> bool:
@@ -337,7 +337,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     if budget and (used := month_tokens(conn)) + est_tokens > budget:
         raise OverBudget(est_tokens, used, budget)
 
-    mode = c.get("analysis.outside.require_preview") or "per_job_type"
+    mode = "always" if cfg.Config.load(conn).get("analysis.outside.require_preview") == "always" \
+        else c.get("analysis.outside.require_preview") or "per_job_type"  # chosen since the job began, it holds for this one too
     preview_shown = False
     approved_by = "job_type_approval"
     if conn.execute(
