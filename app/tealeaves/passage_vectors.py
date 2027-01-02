@@ -35,6 +35,7 @@ REPEATED = 5       # conversations with the very same message, from which on it 
 SHORT = 80         # letters of a message that can be such a one: the index messages_same_words (076) has no longer ones
 LOOKED = 500       # messages with the same words that are looked at, as "ok" can be there 50,000 times
 NEAREST = 5        # of the ordinary questions: the mean of so many is the closeness
+LARGEST, SMALLEST = 65_504, 1e-7  # of the numbers that halfvec has: a smaller one can become 0
 SENT = 4_000       # characters of a passage that are sent, as a long message can have more than a search model takes in
 REQUEST = 32_000   # characters in a request, about
 ESTIMATE = 50      # passages read before the pages say how long the rest takes
@@ -154,14 +155,14 @@ def job(ctx, scope: dict) -> dict:
         if ids and not _ordinary(ctx, model):  # another model is there now
             jobs.enqueue(conn, JOB, {}, priority=PRIORITY, delay_seconds=embedding.CHECK_SECONDS)
             return {"embedded": 0}
-        more, at = len(ids) == PART, 0
+        more, at, looked_up = len(ids) == PART, 0, {}
         try:
             while at < len(ids):
                 if at and (first := ctx.goes_first()):
                     raise jobs.GaveWay(first, {})
                 if not (started(conn, model) or cfg.get_state(conn, CARD)):
                     return {"embedded": done, "skipped": "it was stopped"}
-                looked, stored, seconds = _request(ctx, model, ids[at:at + BATCH])
+                looked, stored, seconds = _request(ctx, model, ids[at:at + BATCH], looked_up)
                 if stored is None:  # another model is there now, and everything is to be read by that one
                     more = True
                     break
@@ -180,12 +181,12 @@ def job(ctx, scope: dict) -> dict:
     return {"embedded": done}
 
 
-def _request(ctx, model: int, ids: list[int]) -> tuple[int, int | None, float]:
+def _request(ctx, model: int, ids: list[int], looked_up: dict[str, bool]) -> tuple[int, int | None, float]:
     """One request: (how many of these passages are seen to, how many vectors were stored, the seconds it took). None
     stored when another model answered: its vectors are for none of these."""
     conn = ctx.conn
     ctx.llm.embed_on_your_network()  # before the text is read, as the answer can take a while; embed() asks again
-    texts = _texts(conn, ids)
+    texts = _texts(conn, ids, looked_up)
     conn.commit()
     took, size = [], 0
     for i in ids:
@@ -195,7 +196,7 @@ def _request(ctx, model: int, ids: list[int]) -> tuple[int, int | None, float]:
         took.append(i)
     there = {i: texts[i] for i in took if texts.get(i)}
     began = time.monotonic()
-    made = {i: None for i in took if texts.get(i) == ""} | (_vectors(ctx, there) if there else {})
+    made = {i: None for i in took if texts.get(i) == ""} | (_vectors(ctx, there, looked_up) if there else {})
     seconds = time.monotonic() - began
     if embedding.resolve(conn, ctx.llm, queue=False) != model:
         conn.commit()
@@ -227,9 +228,11 @@ def store_ordinary(conn, model: int, made: list[list[float]]) -> None:
                     ON CONFLICT (embedding_model_id, place) DO UPDATE SET vector = EXCLUDED.vector""", (model, [json.dumps(v) for v in made]))
 
 
-def _texts(conn, ids: list[int]) -> dict[int, str]:
+def _texts(conn, ids: list[int], looked_up: dict[str, bool] | None = None) -> dict[int, str]:
     """What each of these passages says now, as it may be searched now; "" where nothing is left of it. The messages only: no name,
-    date or chat goes with them."""
+    date or chat goes with them. looked_up: which lines are said again and again, kept from one request of a part to the next, as
+    looking takes a while. The messages themselves are read each time."""
+    looked_up = {} if looked_up is None else looked_up
     said = conn.execute(
         f"""SELECT t.id, ARRAY(SELECT left(m.body, %(sent)s) FROM messages m
                                WHERE m.chat_id = t.chat_id AND m.sent_at BETWEEN t.started_at AND t.ended_at
@@ -239,8 +242,10 @@ def _texts(conn, ids: list[int]) -> dict[int, str]:
                                                    AND (w.excluded OR w.forgotten_at IS NOT NULL))
                                ORDER BY m.sent_at, m.id) AS said
             {_FROM} AND t.id = ANY(%(ids)s)""", {"sent": SENT, "ids": ids}).fetchall()
-    again = repeated(conn, {body for _, bodies in said for body in bodies})
-    return {i: "\n".join(body for body in bodies if body not in again and body.strip())[:SENT] for i, bodies in said}
+    new = {body for _, bodies in said for body in bodies if len(body) <= SHORT} - looked_up.keys()
+    again = repeated(conn, new)
+    looked_up.update((body, body in again) for body in new)
+    return {i: "\n".join(body for body in bodies if not looked_up.get(body) and body.strip())[:SENT] for i, bodies in said}
 
 
 def repeated(conn, bodies) -> set[str]:
@@ -258,7 +263,7 @@ def repeated(conn, bodies) -> set[str]:
             WHERE c.n >= %s""", (short, LOOKED, REPEATED))} if short else set()
 
 
-def _vectors(ctx, texts: dict[int, str]) -> dict[int, list[float] | None]:
+def _vectors(ctx, texts: dict[int, str], looked_up: dict[str, bool]) -> dict[int, list[float] | None]:
     """A vector for each passage, or None for one that the model can't take. bge-m3 on an Ollama gives an error for a few
     texts, and another server for one that is long: one such message must not hold up all the others. Those without a
     vector are asked for alone, and once more at the end, as an error can pass. Each is read again before that, and left for
@@ -269,17 +274,17 @@ def _vectors(ctx, texts: dict[int, str]) -> dict[int, list[float] | None]:
     except LLMError as e:
         if _not_the_text(e):
             raise
-        _alone(ctx, list(texts), out)
-    _alone(ctx, [i for i, v in out.items() if v is None], out)
+        _alone(ctx, list(texts), out, looked_up)
+    _alone(ctx, [i for i, v in out.items() if v is None], out, looked_up)
     if out and not any(out.values()) and whole(ctx.llm.embed([WORD])[0]) is None:  # raises too when the model doesn't work
         raise OddAnswer(model_errors.SEARCH_MODEL + model_errors.ODD_ANSWER)
     return out
 
 
-def _alone(ctx, ids: list[int], out: dict[int, list[float] | None]) -> None:
+def _alone(ctx, ids: list[int], out: dict[int, list[float] | None], looked_up: dict[str, bool]) -> None:
     """Ask for each of these in a request of its own, into out."""
     for i in ids:
-        now = _texts(ctx.conn, [i])
+        now = _texts(ctx.conn, [i], looked_up)
         ctx.conn.commit()
         out.pop(i, None)
         try:
@@ -298,8 +303,11 @@ def _not_the_text(e: LLMError) -> bool:
 
 
 def whole(vector) -> list[float] | None:
-    """None too for one that is all zero, which is close to nothing and would sort as if it was closest."""
-    return vector if isinstance(vector, list) and all(isinstance(x, (int, float)) and math.isfinite(x) for x in vector) and any(vector) else None
+    """None for one that can't be stored as it is: with something that is no number or is too large for halfvec, or all zero there, which is
+    close to nothing and would sort as if it was closest."""
+    if not isinstance(vector, list) or not all(isinstance(x, (int, float)) and math.isfinite(x) and abs(x) < LARGEST for x in vector):
+        return None
+    return vector if any(abs(x) > SMALLEST for x in vector) else None
 
 
 def _store(conn, model: int, made: dict[int, list[float] | None]) -> int:
