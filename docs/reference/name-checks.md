@@ -14,8 +14,9 @@ Every text bound for an outside model or a connected app passes `privacy/anonymi
     you forgot are found too, [by their hashes](forgetting.md#their-name-in-other-peoples-messages), and become `[NAME]` (#598).
 2. **Patterns and NER**: emails, URLs, international phone numbers, street addresses, booking-style codes and dates; the
     [patterns of each country](how-names-are-replaced.md#patterns-for-a-country) you list in `anonymiser.regions` (none by default);
-    then Presidio with spaCy for names, places and organisations; then, once you turn it on (`anonymiser.name_model.enabled`), the
-    name-detection model, which finds names written in lower case too.
+    then Presidio with spaCy for names, places and organisations. Since 0.14.0 two models read
+    any text but Chinese, one for English and one for many languages (#8). Then, once you turn it on
+    (`anonymiser.name_model.enabled`), the name-detection model, which finds names written in lower case too.
 3. **Local LLM sweep**: the local model lists anything still identifying, and its finds are saved so pass 1 catches them next time.
     Saved finds from Presidio, the name model and the sweep are counted by source on the Requests page, under Review the names
     found. If a batch of them starts replacing ordinary words, retire the finds from one check saved on or after a day there: they
