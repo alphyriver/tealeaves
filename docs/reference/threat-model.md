@@ -10,7 +10,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 | The index of the words in your messages | Postgres; not in the nightly backups | worker |
 | The index of your messages by meaning, made from real names | Postgres; not in the nightly backups | api, worker, and the search model on your network |
 | The last 10 searches of each account | Postgres; not in the nightly backups | api |
-| A search that waits for the search model, for a minute at most | Postgres; not in the nightly backups. Every database role can see that there is one, and not what it says | api, worker, and the search model on your network |
+| A search that waits for the search model, for a minute at most | Postgres; not in the nightly backups. The dashboards' role can see that there is one, and not what it says | api, worker, and the search model on your network |
 | Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, importer, api, mcp |

@@ -1,7 +1,8 @@
 """Search (#295): find a conversation by the words that were in it, and those that are close in meaning. The search itself is in search.py.
 
-What is close in meaning needs the search model, which the worker asks (search_asks.py). The page waits for it a moment. When that
-takes longer, the page comes with what the words found, and search.js asks for the rest (close_in_meaning) and puts it below.
+What is close in meaning needs the search model, which the worker asks (search_asks.py). The page waits for it a moment, and only then
+looks anything up, so that it shows what may be shown after the wait. When the model takes longer, the page comes with what the words
+found, and search.js asks for the rest (close_in_meaning) and puts it below.
 
 What was typed comes with a form and is never in an address, which a browser's history and access logs keep (#280). The page that
 shows what was found is kept by no cache, and search.js searches again when someone comes back to it.
@@ -10,17 +11,19 @@ The account's recent searches (search_history.py) are in no page's source: recen
 where no script runs are they a part of the page, when asked for with a link."""
 from __future__ import annotations
 
+import logging
 import time
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from ... import config as cfg, db, eligible, models, passage_vectors, readiness, search, search_asks, search_history
+from ... import config as cfg, db, eligible, logs, models, passage_vectors, readiness, search, search_asks, search_history
 from .. import demo_off
 from .shared import _go, _int_or_none, _tz_name, may_open, render, templates
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 def _people(conn, chosen: int | None) -> list[tuple[int, str]]:
@@ -68,10 +71,11 @@ def _close(conn, answer: tuple, person: int | None, shown: list[int], tz: ZoneIn
 
 
 def _page(request: Request, covered: search.Covered | None, typed: str | None = None, person: str = "", problem: str | None = None,
-          status: int = 200, keep_for: int | None = None, show_recent: bool = False, ask: str | None = None, until: float = 0):
+          status: int = 200, keep_for: int | None = None, show_recent: bool = False, ask: str | None = None, answer=None):
     """covered: None when it isn't known, and then the page doesn't say what was searched. keep_for: the account whose recent
-    searches this one goes to. ask: what the search model was asked for it, and until: how long to wait for that."""
-    lists = recent = close = later = None
+    searches this one goes to. ask: what the search model was asked for it, and answer: what came of that (search_asks.wait)."""
+    lists = recent = close = None
+    later = ask if answer is search_asks.WAITING else None
     no_model, began = False, time.monotonic()
     with db.tx() as conn:
         may_keep = keep_for is not None and search_history.may_keep(conn)  # first, as a Forget may begin while it searches
@@ -88,16 +92,8 @@ def _page(request: Request, covered: search.Covered | None, typed: str | None = 
                 problem, status = TOO_LONG, 503
             if may_keep and status != 422:
                 search_history.keep(conn, keep_for, typed)
-        if lists and ask:
-            answer = search_asks.wait(ask, _account(request), until)
-            if answer is search_asks.WAITING:
-                later = ask
-            elif answer:
-                fit = [c.id for found in lists.values() for c in found.conversations if c.fits]
-                close = _close(conn, answer, chosen if name else None, fit, tz, began)
-                for key in close["lists"] if close else ():
-                    if close["lists"][key]:  # in place of those that have only some of the words, or none
-                        lists[key].conversations = [c for c in lists[key].conversations if c.fits]
+        if lists and isinstance(answer, tuple):
+            close = _close(conn, answer, chosen if name else None, [c.id for found in lists.values() for c in found.conversations], tz, began)
         if lists and not ask:
             no_model = not readiness.demo() and may_open(request, MODELS) and not models.has_search(conn, cfg.Config.load(conn))
         if show_recent:
@@ -122,12 +118,25 @@ def search_now(request: Request, q: str = Form(""), person: str = Form(""), acco
     """again: search.js repeats the last search for someone who came back, who may have removed it from the list meanwhile."""
     q = q[:search.LONGEST]
     keep_for = request.state.account["id"] if _theirs(request, account) and not again else None
-    ask, until = search_asks.ask(q, _account(request)), time.monotonic() + search_asks.WAIT  # the model reads while the words are looked up
+    ask, answer = _asked(q, _account(request))  # before a turn and a connection are taken, which others can use meanwhile
+    if answer is search_asks.GONE:  # a Forget took it, say, and then it isn't to be kept either
+        keep_for = None
     try:
         with search.turn(_covered) as covered:  # before a connection is taken
-            return _page(request, covered, q, person, keep_for=keep_for, ask=ask, until=until)
+            return _page(request, covered, q, person, keep_for=keep_for, ask=ask, answer=answer)
     except search.Busy:
         return _page(request, None, q, person, BUSY, 503)
+
+
+def _asked(typed: str, account: int | None) -> tuple:
+    """(the ask, the answer) for what was typed, or (None, None) where the search model isn't asked: for a phrase in quotes, which
+    wants exactly these words, or where there is no word. Whatever goes wrong with it, the search by words goes on."""
+    try:
+        if not search.has_phrase(typed) and search.has_words(typed) and (ask := search_asks.ask(typed, account)):
+            return ask, search_asks.wait(ask, account, time.monotonic() + search_asks.WAIT)
+    except Exception as e:  # its kind only: an error can quote what was typed
+        log.warning("a search went without its meaning: %s", logs.what(e))
+    return None, None
 
 
 def _account(request: Request) -> int | None:
@@ -149,7 +158,7 @@ def close_in_meaning(request: Request, ask: str = Form(""), person: str = Form("
             name = dict(_people(conn, chosen)).get(chosen)
             answer = search_asks.read(conn, ask, account)
             on_page = [n for s in shown.split(",")[:200] if (n := _int_or_none(s)) is not None]
-            close = _close(conn, answer, chosen if name else None, on_page, ZoneInfo(_tz_name(conn))) if answer else None
+            close = _close(conn, answer, chosen if name else None, on_page, ZoneInfo(_tz_name(conn))) if isinstance(answer, tuple) else None
     except search.Busy:  # the row is still there
         return Response(status_code=202, headers=nothing)
     if not close:

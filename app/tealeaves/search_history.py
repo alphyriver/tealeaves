@@ -75,6 +75,12 @@ def clear(conn, *account_ids: int) -> None:
     conn.execute("DELETE FROM recent_searches WHERE account_id = ANY(%s)", (list(account_ids),))
 
 
+def signed_out(conn, *account_ids: int) -> None:
+    """What these accounts typed doesn't wait for the search model any more (search_asks.py). It doesn't wait for a Forget, which takes it too."""
+    conn.execute("""DELETE FROM search_asks WHERE id IN (
+                        SELECT id FROM search_asks WHERE account_id = ANY(%s) FOR UPDATE SKIP LOCKED)""", (list(account_ids),))
+
+
 def switch(conn, account_id: int, on: bool) -> None:
     """Whether the account's searches are kept from now on. Off deletes those there are."""
     conn.execute("UPDATE accounts SET keep_searches = %s WHERE id = %s", (on, account_id))

@@ -31,16 +31,16 @@ from the message, in one-to-one conversations.
 | A person's name and a word | Your one-to-one conversations with them, though the name is in no message |
 | 爬山, or another script without spaces | The letters inside a longer row |
 
-When no conversation has your words, the page says so. Below that it shows those that are close in meaning or, without a search model,
-those that have some of them, or similar ones.
+When no conversation has your words, the page says so and shows the closest ones it has.
 
 ## Find it in other words
 
 With a [search model](../install/local-models.md) on your own network, the page also has **Close in meaning**, under what has your words: `film` can
 find a message about a movie, also in another language. You do nothing for it.
 
-- It always shows the closest conversations there are, also when none is about what you typed. So look at them before you rely on one. Only the
-    lists above it say whether something has your words.
+- It always shows the five closest conversations there are, also when none is about what you typed. So look at them before you rely on
+    one. Only the lists above it say whether something has your words.
+- It leaves the lists above it as they are, and has nothing that is in them already.
 - A line that stands in five or more conversations, such as "haha ok", doesn't count for it.
 - While the messages are still being read, the page says how far back it looks. The newest are read first.
 - If the model takes longer than a moment, what has your words comes first, and **Close in meaning** is filled in below it. That needs JavaScript.
@@ -101,7 +101,7 @@ be searched so far.
 ## What happens to what you type
 
 Your words go to your own server, and from there only to the search model, if you have one: it has to be on your network, which is
-asked each time. For that they wait in the database until the model has answered, or a minute at most. They are not in the page's
+asked each time. For that they wait in the database until the model has answered, [for a minute at most](../reference/what-is-kept.md). They are not in the page's
 address, so your browser's history doesn't have them, and no log does, as long as you don't turn on Postgres' own log of slow
 queries. The server keeps your last 10 searches, without the person you chose, unless you switch that off. Forgetting a person or
 deleting a chat deletes the searches of every account, and no nightly backup has them. The tab keeps your last search until you

@@ -181,6 +181,27 @@ def test_a_vector_of_zeros_counts_as_none(talks, conn, model):  # noqa: F811
     assert stored(conn) == passages(conn) - 1
 
 
+def test_a_line_is_looked_up_once_in_a_part_and_the_messages_each_time(talks, conn, model, monkeypatch):  # noqa: F811
+    for n in range(6):
+        talks.talk(talks.with_ada, "see you", f"about {n}")
+    gone, = talks.talk(talks.with_ben, "only here")
+    conn.commit()
+    monkeypatch.setattr(pv, "BATCH", 2)
+    asked, real = [], pv.repeated
+    monkeypatch.setattr(pv, "repeated", lambda c, bodies: (asked.extend(bodies), real(c, bodies))[1])
+
+    def deletes(texts):
+        with db.tx() as c:
+            c.execute("UPDATE messages SET body = 'another text' WHERE id = %s", (gone,))
+    model.meets = lambda texts: deletes(texts) or answer(texts)
+    order = pv._missing
+    monkeypatch.setattr(pv, "_missing", lambda c, model, n: sorted(order(c, model, n)))  # that one last
+    run(conn)
+    assert asked.count("see you") == 1 and len(asked) == len(set(asked))
+    sent = "\n".join(model.asked)
+    assert "see you" not in sent and "about 5" in sent and "only here" not in sent  # its text changed since, and it waits for the index of words
+
+
 # ---------------------------------------------------------------- what is found
 
 def test_a_match_by_meaning_alone(film, talks, conn):  # noqa: F811
@@ -208,7 +229,7 @@ def test_the_lists_are_short_and_leave_out_what_is_shown(talks, conn, model):  #
     index(conn)
     found = close(conn, "film", talks.ada)
     of = lambda ids: {c for (c,) in conn.execute("SELECT DISTINCT chat_id FROM messages WHERE id = ANY(%s)", (ids,))}  # noqa: E731
-    assert len(found["theirs"]) == len(found["others"]) == 10 and talks.with_ada in of(found["theirs"]) and talks.with_ada not in of(found["others"])
+    assert len(found["theirs"]) == len(found["others"]) == 5 and talks.with_ada in of(found["theirs"]) and talks.with_ada not in of(found["others"])
     shown = [i for (i,) in conn.execute("SELECT id FROM sessions WHERE first_message_id = ANY(%s)", (found["theirs"],))]
     assert not set(close(conn, "film", talks.ada, without=shown)["theirs"]) & set(found["theirs"])
 
@@ -295,13 +316,18 @@ def test_the_words_go_with_the_answer_and_the_row_once_it_is_read(film, conn, wo
     conn.rollback()
     model_id, vector = search_asks.wait(made, 7, time.monotonic() + 5)
     assert model_id == embedding.current(conn) and vector == pytest.approx(means("a film"), abs=0.001) and asks(conn) == 0
-    assert search_asks.wait(made, 7, time.monotonic() + 5) is None
+    assert search_asks.wait(made, 7, time.monotonic() + 5) is search_asks.GONE
 
 
 @pytest.mark.parametrize("typed", ['"a film"', 'old "a film"', "?! …", ""])
-def test_a_phrase_or_no_word_asks_nothing(film, conn, typed, monkeypatch):
+def test_a_phrase_or_no_word_asks_nothing(film, conn, typed, signed_in, monkeypatch):  # noqa: F811
     monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)
-    assert search_asks.ask(typed, 7) is None and asks(conn) == 0
+    monkeypatch.setattr(search_asks, "WAIT", 0)
+    web = signed_in()
+    assert not given(web.post("/search", data={"q": typed})) and asks(conn) == 0
+    assert given(web.post("/search", data={"q": "film"})) and asks(conn) == 1
+    conn.execute("DELETE FROM search_asks")
+    conn.commit()
     assert search_asks.ask("a \x00film\ud800", 7) and one(conn, "SELECT typed FROM search_asks") == "a film"
 
 
@@ -332,17 +358,22 @@ def test_another_account_gets_nothing_and_takes_nothing(film, conn, working):
     made = search_asks.ask("a film", 7)
     until(lambda: one(conn, "SELECT answered_at IS NOT NULL FROM search_asks") or conn.rollback())
     for other in (8, None):
-        assert search_asks.read(conn, made, other) is None and not search_asks.waits(conn, made, other)
+        assert search_asks.read(conn, made, other) is search_asks.GONE and not search_asks.waits(conn, made, other)
     conn.rollback()
-    assert search_asks.read(conn, "nonsense", 7) is None and not search_asks.waits(conn, "nonsense", 7)
+    assert search_asks.read(conn, "nonsense", 7) is search_asks.GONE and not search_asks.waits(conn, "nonsense", 7)
     assert search_asks.read(conn, made, 7)
     conn.commit()
 
 
 @pytest.mark.parametrize("bad", [httpx.Response(500, json={"error": "can't read: zanzibarian"}), httpx.Response(200, text="zanzibarian"),
                                  httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.0] * 1024}]}),
+                                 httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0] * 1023 + [70_000.0]}]}),
+                                 httpx.Response(200, json={"data": [{"index": 0, "embedding": [1e-9] * 1024}]}),
                                  httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0] * 7}]}), "outside"])
-def test_a_refusal_or_an_error_is_an_answer_without_a_vector_and_keeps_no_word(film, conn, working, model, bad, caplog):
+def test_a_refusal_or_an_error_is_an_answer_without_a_vector_and_keeps_no_word(film, conn, working, model, bad, caplog, monkeypatch):
+    connected = []
+    real = db.connect
+    monkeypatch.setattr(search_asks.db, "connect", lambda **kw: (connected.append(threading.current_thread() is working), real(**kw))[1])
     caplog.set_level(logging.DEBUG)
     if bad == "outside":
         model.at["local-embed"] = AWAY
@@ -352,7 +383,10 @@ def test_a_refusal_or_an_error_is_an_answer_without_a_vector_and_keeps_no_word(f
     before = one(conn, "SELECT count(*) FROM jobs")
     made = search_asks.ask("zanzibarian", 7)
     assert search_asks.wait(made, 7, time.monotonic() + 10) is None and asks(conn) == 0
-    assert (not model.asked) == (bad == "outside") and working.is_alive()
+    assert len(model.asked) == (bad != "outside") and working.is_alive()
+    time.sleep(0.3)  # longer than AGAIN and IDLE
+    # Each ask has one connection of its own (db.tx). Another one would be the thread's, connecting again
+    assert sum(connected) <= 1 and len(model.asked) == (bad != "outside")
     assert "zanzibarian" not in "\n".join(logging.Formatter().format(r) for r in caplog.records)
     assert one(conn, "SELECT count(*) FROM jobs") == before
     model.at["local-embed"], model.meets = HOME, answer
@@ -389,11 +423,101 @@ def test_the_worker_goes_on_without_the_thread(conn, monkeypatch):
 
 
 def test_what_nobody_reads_goes_after_a_minute(film, conn):
-    conn.execute("INSERT INTO search_asks (typed, asked_at) VALUES ('old', now() - interval '61 seconds'), ('late', now() - interval '40 seconds')")
-    conn.commit()
+    OLD(conn)
     with db.connect(autocommit=True) as c:
         search_asks.answer_all(c)
     assert conn.execute("SELECT typed, answered_at FROM search_asks").fetchall() == [("late", None)]  # which no page waits for any more
+
+
+def OLD(conn):
+    conn.execute("INSERT INTO search_asks (typed, asked_at) VALUES ('old', now() - interval '56 seconds'), ('late', now() - interval '40 seconds')")
+    conn.commit()
+
+
+def typed(conn) -> list[str]:
+    conn.rollback()
+    return [t for (t,) in conn.execute("SELECT typed FROM search_asks ORDER BY asked_at")]
+
+
+def test_a_search_deletes_old_ones_too_while_no_worker_runs(film, conn):
+    OLD(conn)
+    assert search_asks.ask("a film", 7) is None and typed(conn) == ["late"]
+
+
+def test_the_web_app_deletes_each_in_its_time_without_a_worker_or_another_search(film, conn, monkeypatch):
+    monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)  # one that is stuck
+    monkeypatch.setattr(search_asks, "_clears", threading.Lock())  # the thread of another test can still wait
+    monkeypatch.setattr(search_asks, "KEPT", 0.5)
+    assert search_asks.ask("a film", 7) and asks(conn) == 1
+    until(lambda: asks(conn) == 0, 3)
+    until(lambda: not search_asks._clears.locked())  # and the thread ends
+    monkeypatch.setattr(search_asks, "KEPT", 55)
+    OLD(conn)
+    conn.execute("DELETE FROM search_asks WHERE typed = 'late'")
+    conn.commit()
+    search_asks.clear_in_time()  # as the web app starts
+    until(lambda: asks(conn) == 0, 3)
+
+
+def test_the_web_app_looks_as_it_starts(monkeypatch):
+    from tealeaves.api import app
+    began = []
+    monkeypatch.setattr(app.db, "migrate", lambda: None)
+    monkeypatch.setattr(app.search_asks, "clear_in_time", lambda: began.append(1))
+    app.startup()
+    assert began == [1]
+
+
+def test_one_that_waited_behind_a_slow_one_is_looked_at_again(film, conn, model):
+    """Neither asked once no page waits for it, nor there any longer than it may be."""
+    for name in ("first", "second", "third"):
+        conn.execute("INSERT INTO search_asks (typed, asked_at) VALUES (%s, now())", (name,))
+        conn.commit()
+
+    def slow(texts):  # as long as this, for the two behind it
+        with db.tx() as c:
+            c.execute("UPDATE search_asks SET asked_at = now() - CASE typed WHEN 'second' THEN interval '56 seconds' ELSE interval '31 seconds' END WHERE typed <> 'first'")
+        return answer(texts)
+    model.meets = slow
+    model.asked.clear()
+    with db.connect(autocommit=True) as c:
+        search_asks.answer_all(c)
+    assert model.asked == ["first"]
+    assert conn.execute("SELECT typed, vector IS NOT NULL FROM search_asks ORDER BY asked_at").fetchall() == [(None, False), (None, True)]
+
+
+def test_an_answer_that_comes_too_late_isnt_written(film, conn, model):
+    conn.execute("INSERT INTO search_asks (typed) VALUES ('slow')")
+    conn.commit()
+    written = []
+
+    def slow(texts):
+        with db.tx() as c:
+            c.execute("UPDATE search_asks SET asked_at = now() - interval '56 seconds'")
+        return answer(texts)
+    model.meets = slow
+
+    class Seen:
+        def __init__(self, c):
+            self.c = c
+
+        def execute(self, q, *a):
+            r = self.c.execute(q, *a)
+            if q.startswith("UPDATE"):
+                written.append(r.rowcount)
+            return r
+    with db.connect(autocommit=True) as c:
+        search_asks.answer_all(Seen(c))
+    assert written == [0] and asks(conn) == 0
+
+
+def test_signing_out_takes_the_accounts_own(film, conn, signed_in):  # noqa: F811
+    web = signed_in()
+    me = one(conn, "SELECT min(id) FROM accounts")
+    conn.execute("INSERT INTO search_asks (typed, account_id) VALUES ('mine', %s), ('theirs', %s)", (me, me + 1000))
+    conn.commit()
+    web.post("/sign-out", follow_redirects=False)
+    assert typed(conn) == ["theirs"]
 
 
 @pytest.mark.parametrize("does", [lambda t: forget.forget(t.conn, t.ben), lambda t: chats.delete(t.conn, t.with_ben)])
@@ -414,7 +538,7 @@ def test_one_that_a_forget_took_while_the_model_read_it_stays_gone(film, talks, 
             forget.forget(c, talks.ben)
         return answer(texts)
     model.meets = meets
-    assert search_asks.wait(search_asks.ask("film", 7), 7, time.monotonic() + 10) is None and asks(conn) == 0
+    assert search_asks.wait(search_asks.ask("film", 7), 7, time.monotonic() + 10) is search_asks.GONE and asks(conn) == 0
 
 
 def test_the_dashboards_and_a_role_for_every_table_cant_read_them(conn):
@@ -442,16 +566,141 @@ def test_the_page_has_both_at_once(film, talks, signed_in, conn, working):  # no
     assert f'href="/follow-ups/new?message={film}"' in near and "Read the conversation" in near and "<mark>" not in near
 
 
-def test_where_nothing_has_the_words_it_takes_the_place_of_the_closest(film, talks, signed_in, conn, working):  # noqa: F811
-    talks.talk(talks.with_ben, "a submarine")
+LINE = "The closest your search model found. They may not fit."
+
+
+@pytest.mark.parametrize("q,says", [("film submarine canal", "Nothing has these words. The closest are:"), ("the big submarine", "These have only some of the words:")])
+def test_what_the_words_found_is_the_same_with_it_and_without(film, talks, signed_in, conn, working, model, monkeypatch, q, says):  # noqa: F811
+    talks.talk(talks.with_ben, "a submarine movie")
+    talks.talk(talks.with_ada, "the big submarine")
+    talks.talk(talks.with_ben, "big")
     index(conn)
     web = signed_in()
-    said = flat(web.post("/search", data={"q": "film submarine canal"}).text)
-    assert "Nothing has these words. Close in meaning" in said and "closest are" not in said
-    conn.execute("DELETE FROM passage_vectors")  # where there is no search by meaning they stay
+
+    def words(page):
+        return page.text[page.text.index('<section aria-labelledby="with-anyone"'):].partition("</section>")[0]
+    quick = web.post("/search", data={"q": q})
+    assert says in flat(quick.text) and flat(quick.text).count(LINE) == 1
+    shown = re.findall(r'data-conversation="(\d+)"', quick.text)
+    assert len(shown) == len(set(shown)) > words(quick).count("data-conversation") > 0
+    with monkeypatch.context() as m:
+        m.setattr(search_asks, "WAIT", 0)
+        model.meets = lambda texts: time.sleep(0.5) or answer(texts)
+        late = web.post("/search", data={"q": q})
+        assert given(late) and words(late) == words(quick) and LINE not in late.text
+        filled = until(lambda: (r := later(web, late)).status_code == 200 and r)
+        assert filled.text.count(LINE) == 1
+        assert not set(re.findall(r'data-conversation="(\d+)"', filled.text)) & set(re.findall(r'data-conversation="(\d+)"', late.text))
+    conn.execute("DELETE FROM passage_vectors")
     conn.commit()
-    said = flat(web.post("/search", data={"q": "film submarine canal"}).text)
-    assert "Nothing has these words. The closest are:" in said and "Close in meaning" not in said
+    without = web.post("/search", data={"q": q})
+    assert words(without) == words(quick) and "Close in meaning" not in without.text
+
+
+OUT = [lambda t, c: people_actions.act(c, "exclude", [t.ada]), lambda t, c: chats.keep_out(c, t.with_ada),
+       lambda t, c: forget.forget(c, t.ada), lambda t, c: chats.delete(c, t.with_ada)]
+
+
+@pytest.mark.parametrize("again", ["", "1"])
+@pytest.mark.parametrize("does", OUT)
+def test_what_is_kept_out_or_deleted_during_the_wait_isnt_shown(film, talks, signed_in, conn, working, model, does, again):  # noqa: F811
+    """Neither by its words nor by its meaning, in a search and in its repeat after Back."""
+    talks.talk(talks.with_ada, "a film in Lisbon")
+    talks.talk(talks.with_ben, "no film for me")
+    index(conn)
+    web = signed_in()
+    before = web.post("/search", data={"q": "film", "person": str(talks.ada)}).text
+    assert "Lisbon" in before and "old cinema" in before
+
+    def meets(texts):
+        with db.tx() as c:
+            does(talks, c)
+        return answer(texts)
+    model.meets = meets
+    after = web.post("/search", data={"q": "film", "person": str(talks.ada), "again": again})
+    assert after.status_code == 200 and "Lisbon" not in after.text and "old cinema" not in after.text
+    assert "me" in after.text and not given(after)
+
+
+@pytest.mark.parametrize("does", OUT)
+def test_nor_when_it_is_filled_in_later(film, talks, signed_in, conn, working, model, monkeypatch, does):  # noqa: F811
+    monkeypatch.setattr(search_asks, "WAIT", 0)
+    web = signed_in()
+
+    def meets(texts):
+        time.sleep(0.3)
+        with db.tx() as c:
+            does(talks, c)
+        return answer(texts)
+    model.meets = meets
+    page = web.post("/search", data={"q": "film"})
+    got = until(lambda: (r := later(web, page)).status_code != 202 and r)
+    assert given(page) and "old cinema" not in got.text
+
+
+def test_a_search_that_a_forget_met_isnt_kept(film, talks, signed_in, conn, working, model):  # noqa: F811
+    def meets(texts):
+        with db.tx() as c:
+            forget.forget(c, talks.ada)
+        return answer(texts)
+    web = signed_in()
+    account = str(one(conn, "SELECT min(id) FROM accounts"))
+    web.post("/search", data={"q": "film", "account": account})
+    conn.rollback()
+    assert one(conn, "SELECT count(*) FROM recent_searches") == 1
+    conn.rollback()
+    model.meets = meets
+    web.post("/search", data={"q": "ada", "account": account})
+    conn.rollback()
+    assert one(conn, "SELECT count(*) FROM recent_searches") == 0
+
+
+def test_while_it_waits_others_have_the_places_and_the_connections(film, signed_in, conn, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)  # which never answers
+    monkeypatch.setattr(search_asks, "WAIT", 0.6)
+    open_now, real, turned = [0], db.connect, []
+
+    def connect(**kw):
+        c = real(**kw)
+        open_now[0] += 1
+        close = c.close
+
+        def closes():
+            open_now[0] -= not c.closed
+            close()
+        c.close = closes
+        return c
+    real_turn, sleeps = search.turn, []
+    web = signed_in()
+    monkeypatch.setattr(db, "connect", connect)
+    monkeypatch.setattr(search, "turn", lambda *a: (turned.append(1), real_turn(*a))[1])
+    sleep = time.sleep
+
+    class Clock:
+        monotonic = staticmethod(time.monotonic)
+
+        @staticmethod
+        def sleep(s):
+            if threading.current_thread().name != "searches":
+                sleeps.append((open_now[0], len(turned)))
+            sleep(s)
+    monkeypatch.setattr(search_asks, "time", Clock)
+    assert given(web.post("/search", data={"q": "film"}))
+    assert sleeps and set(sleeps) == {(0, 0)} and turned
+
+
+@pytest.mark.parametrize("step", ["ask", "wait"])
+def test_an_error_there_leaves_the_words(film, talks, signed_in, conn, monkeypatch, caplog, step):  # noqa: F811
+    talks.talk(talks.with_ben, "a film")
+    monkeypatch.setattr(search_asks, "ask", lambda *a: "x")
+
+    def breaks(*a):
+        raise RuntimeError("film")
+    monkeypatch.setattr(search_asks, step, breaks)
+    page = signed_in().post("/search", data={"q": "film"})
+    assert page.status_code == 200 and "<mark>film</mark>" in page.text and not given(page)
+    said, = (r.getMessage() for r in caplog.records if "without its meaning" in r.getMessage())
+    assert said == "a search went without its meaning: RuntimeError"
 
 
 def test_with_a_person_there_are_two_lists(film, talks, signed_in, conn, working):  # noqa: F811
@@ -547,7 +796,7 @@ def test_how_far_back_it_looks_while_it_is_being_made(film, talks, signed_in, co
     conn.commit()
     first = one(conn, "SELECT min(t.started_at) FROM passages t JOIN passage_vectors v ON v.passage_id = t.id")
     said = flat(web.post("/search", data={"q": "film"}).text)
-    assert f"Close in meaning Looks back to {first:%-d %b %Y} so far." in said
+    assert f"Close in meaning {LINE} Looks back to {first:%-d %b %Y} so far." in said
     # Not for a new message that isn't in it yet, as everything older is
     index(conn)
     assert pv.reach(conn, embedding.current(conn)) == first  # for a minute, as it takes a while with many messages

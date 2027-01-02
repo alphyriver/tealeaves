@@ -50,7 +50,8 @@ role can't read them. Only the Search page uses them, for **Close in meaning**. 
 the model gets. Beside them are the numbers for 20 ordinary questions, such as "plans for the weekend", which are the same for everyone.
 
 What you type on the Search page goes to the search model too. The web app writes it to the database, the worker asks the model and puts
-numbers in place of the words, and the web app deletes the row as it reads it. One that nobody reads is deleted after a minute, and a Forget
+numbers in place of the words, and the web app deletes the row as it reads it. One that nobody reads is deleted within a minute, by the web
+app or the worker. If both stop before that, it is deleted when one of them starts again. Signing out takes the account's own, and a Forget
 or a deleted chat takes all of them. They are in no nightly backup, log or error, and the message to the worker has only the row's id.
 
 ## Recent searches

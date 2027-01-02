@@ -13,6 +13,7 @@
 
 {# The conversations close in meaning, which are never said to fit. close: {"lists", "since"}, as _close() in api/pages/search.py gives it. #}
 {% macro close_ones(close, their_name) %}<section aria-labelledby="close-in-meaning"><h2 id="close-in-meaning">Close in meaning</h2>
+<p class="key">The closest your search model found. They may not fit.</p>
 {% if close.since %}<p class="key">Looks back to {{ close.since.strftime('%-d %b %Y') }} so far.</p>{% endif %}
 {% for key in ('theirs', 'others') if close.lists.get(key) %}
 {% if 'theirs' in close.lists %}<p class="only-some" id="close-{{ key }}">With {{ their_name if key == 'theirs' else 'other people' }}:</p>{% endif %}

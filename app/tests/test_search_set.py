@@ -33,9 +33,11 @@ def test_the_set_is_found_by_words_and_by_meaning_together(seeded, conn):
         if q["by"] == "nothing":
             nothing.append(not fits)
             continue
+        shown = [c.id for c in words]
         close = lambda without: [c.id for c in search.close(conn, search_vectors.vector(typed), model, person, without)["others"]]  # noqa: E731
         right = ids[q["expected"]]
-        together[typed] = _place(fits + (close(fits) if not search.has_phrase(typed) else []), right)  # as the page has them
+        # As the page has them: two lists, and the second without what is in the first
+        together[typed] = min(_place(shown, right), _place(close(shown) if not search.has_phrase(typed) else [], right))
         if q["by"] == "meaning":
             alone[typed] = _place(close([]), right)
         else:

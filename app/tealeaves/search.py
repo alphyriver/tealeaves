@@ -44,6 +44,7 @@ MANY = 200      # words of a term
 LOOKED = 50     # conversations of a list whose messages are read, to put those first that have the words in one message
 CANDIDATES = 4_000  # passages that are closest by the signs of their numbers alone, of which the whole vectors are then compared
 COMMONPLACE = 0.5   # of a passage's closeness to ordinary questions, which is taken off: some are a little close to anything
+NEAR = 5        # conversations of a list by meaning: fewer than MOST, as none of them is known to fit
 CUT = 280       # characters of a long message that are shown, about
 
 # How well another word stands for the one that was typed
@@ -790,7 +791,7 @@ def _close(conn, vector, model: int, person_id: int | None, first: bool, without
             best AS (SELECT DISTINCT ON (session_id) session_id, passage_id, score FROM rated ORDER BY session_id, score DESC, passage_id)
             SELECT session_id, passage_id FROM best ORDER BY score DESC, session_id LIMIT %(most)s""",
         {"model": model, "person": person_id, "first": first, "without": without, "typed": json.dumps(vector), "off": COMMONPLACE,
-         "candidates": CANDIDATES, "most": MOST}).fetchall()
+         "candidates": CANDIDATES, "most": NEAR}).fetchall()
     clock()
     texts = _messages(conn, [passage for _, passage in best])
     about = _about(conn, [sid for sid, _ in best])
