@@ -20,7 +20,7 @@ EXPECTED = {
     "backup": {"postgres_password", "backup_age_recipient"},
     "importer": {"postgres_password", "pseudonym.key", "session.key", "telegram_api_id", "telegram_api_hash", "s3_access_key",
                  "s3_secret_key"},
-    "worker": {"postgres_password", "pseudonym.key", "litellm_master_key", "model_server_api_key"},
+    "worker": {"postgres_password", "pseudonym.key", "session.key", "litellm_master_key", "model_server_api_key"},
     "names": set(),
     "names-job": {"postgres_password", "pseudonym.key", "litellm_master_key", "model_server_api_key"},
     "api": {"postgres_password", "grafana_db_password", "admin_password", "session.key", "oidc_client_secret",

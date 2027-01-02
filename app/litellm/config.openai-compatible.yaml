@@ -36,11 +36,25 @@ model_list:
       model: anthropic/claude-sonnet-5-5    # one example, as provider/model
       api_key: os.environ/OUTSIDE_MODEL_API_KEY
       max_tokens: 4096
+    model_info:
+      key_given: os.environ/OUTSIDE_KEY_GIVEN    # yes or no, so that the app knows whether there is one
+  # For a key that an admin adds in Settings: it comes with each request, and only the anonymising module asks for these
+  - model_name: outside-anthropic/*
+    litellm_params:
+      model: anthropic/*
+      max_tokens: 4096
+      max_retries: 0
+  - model_name: outside-openai/*
+    litellm_params:
+      model: openai/*
+      max_tokens: 4096
+      max_retries: 0
 
 litellm_settings:
   drop_params: true
   request_timeout: 600
   telemetry: false
+  callbacks: [quiet_errors.handler]    # quiet_errors.py beside this file: no key in the gateway's log
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

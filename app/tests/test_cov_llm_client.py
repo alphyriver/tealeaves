@@ -154,7 +154,7 @@ def test_a_real_server_error_is_an_error_not_a_wait(make):
 def test_outside_unreachable_is_an_error_not_a_wait(make):
     client = make(Gateway(*[httpx.Response(503, text="down")] * 3))
     with pytest.raises(llm_mod.LLMError) as e:
-        client.chat("outside-reader", [])
+        client.chat("outside-reader", [], gate=outbound.GATE)
     assert not isinstance(e.value, llm_mod.ModelServerDown)
 
 

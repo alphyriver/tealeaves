@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups, jobs, models, not_me, own_accounts, readiness, words as vocab
+from .. import config as cfg
+from .. import check_status, db, eligible, follow_ups, jobs, models, not_me, outside_key, own_accounts, readiness, words as vocab
 from .. import telegram_account as tg
 from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
@@ -261,9 +262,10 @@ def system_line(conn, now: datetime, budget: int) -> dict:
     if held.get("waiting_budget") or held.get("too_large"):
         line["links"].append(("/settings/sharing#budget", "Raise the budget"))
     if n := held.get("waiting_gate"):
-        line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting for the "
-                         f"privacy checks.")
-        line["links"].append(("/requests/checks", "See the checks"))
+        to = outside_key.target(conn, cfg.Config.load(conn))
+        line["text"] += (f" {_plural(n, 'job')} for {outside_key.words(to.provider)} {'is' if n == 1 else 'are'} waiting"
+                         + (f", because {to.why}." if to.why else " for the privacy checks."))
+        line["links"].append(("/settings/models#outside", "See the outside model") if to.why else ("/requests/checks", "See the checks"))
     return line
 
 

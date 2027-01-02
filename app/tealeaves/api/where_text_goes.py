@@ -10,7 +10,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from .. import config as cfg
-from .. import models
+from .. import models, outside_key
 from ..privacy import gate, level, outbound
 from . import settings_page
 
@@ -67,7 +67,7 @@ def _own(conn, c, since) -> dict:
 
 def _outside(conn, c) -> dict:
     theirs = [words for job, words in settings_page.ROUTE_ROWS if cfg.route(c, job) == "outside"]
-    row = {"id": "outside", "name": "Outside model", "at": "", "limit": "", "used": _tokens(outbound.month_tokens(conn))}
+    row = {"id": "outside", "name": "Outside model" + (f" ({to.name})" if (to := outside_key.target(conn, c)).name else ""), "at": "", "limit": "", "used": _tokens(outbound.month_tokens(conn))}
     if not cfg.outside_enabled(c):
         return row | {"gets": "Nothing, as sending is off"}
     row["limit"] = limit(int(c.get("analysis.outside.monthly_token_budget") or 0))

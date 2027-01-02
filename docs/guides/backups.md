@@ -101,7 +101,7 @@ Keep these somewhere other than the server and its backups, such as in a passwor
 | The private key that opens the backups | Yes, two copies, one of them where you can reach it without the server | No backup made so far can be opened |
 | `pseudonym.key` | Yes | The stand-ins made so far can't be turned back into names, and nothing goes to the reviewing model or a connected app while saved finds can't be read. If you forgot anyone, nothing is imported and nothing is sent, as nobody you forgot can be recognised, until you [go on without it](../reference/threat-model.md#when-pseudonymkey-is-gone-for-good) |
 | **Saves setting up again** | | |
-| `session.key` | If you like | Log in to Telegram again, enter a single sign-on secret that you typed in Settings again, and the address of your [reminder](reminder.md)'s service on its page |
+| `session.key` | If you like | Log in to Telegram again, enter a single sign-on secret and an outside model's key that you typed in Settings again, and the address of your [reminder](reminder.md)'s service on its page |
 | `mcp_token`, where an install from before 0.13.0 uses it | If you like | Apps that use it can't connect. Give each a token of its own on the Apps page |
 | Keys from other services, such as `OIDC_CLIENT_SECRET`, `OUTSIDE_MODEL_API_KEY`, `TELEGRAM_API_HASH` and the S3 keys | If you like | Get a new one from the service |
 | **No copy needed** | | |

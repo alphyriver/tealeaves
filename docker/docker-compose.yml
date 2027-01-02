@@ -330,6 +330,7 @@ services:
       - models:/models
       - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
       - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/session.key, volume: { subpath: session.key } }   # opens the key for an outside model added in Settings
       - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
       - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
       - { <<: *key, target: /run/secrets/tealeaves/llm_reader_api_key, volume: { subpath: llm_reader_api_key } }
@@ -438,7 +439,7 @@ services:
       LITELLM_OFFLINE_MODE: "true"   # its built-in model prices and other lists, not fresh ones from the internet
     restart: unless-stopped
     group_add: ["10001"]
-    configs: [{ source: litellm, target: /app/proxy.yaml }]
+    configs: [{ source: litellm, target: /app/proxy.yaml }, { source: quiet_errors, target: /app/quiet_errors.py }]
     labels:   # a changed model, address or limit makes a new container; a change in configs alone doesn't (#375)
       tealeaves.models: "${LLM_READER:-} ${LLM_READER_ALT:-} ${LLM_EMBED:-} ${LLM_OUTSIDE:-} ${LLM_API_BASE:-}
         ${LLM_REQUEST_TIMEOUT:-}"
@@ -455,6 +456,7 @@ services:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
         [ -s /run/secrets/tealeaves/outside_model_api_key ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/outside_model_api_key)";
+        export OUTSIDE_KEY_GIVEN=no; [ -z "$$OUTSIDE_MODEL_API_KEY" ] || export OUTSIDE_KEY_GIVEN=yes;
         export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
         [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
         key() { k="$$(cat /run/secrets/tealeaves/$$1)"; [ -n "$$k$$2" ] || k="$$MODEL_SERVER_API_KEY"; echo "$${k:-no-key}"; };
@@ -478,6 +480,51 @@ services:
     ports: ["127.0.0.1:8428:8428"]
 
 configs:
+  quiet_errors:   # app/litellm/quiet_errors.py
+    content: |
+      """Keeps what a provider says out of the model gateway's log, because an error can quote the key that came with the request (#8).
+
+      LiteLLM loads this file as it reads its config (litellm_settings.callbacks), and it changes only what is logged. Of a line of its own
+      loggers the words of the gateway stay, with the file and the line they come from; whatever it filled in is left out. An error
+      is logged as its class and its HTTP status, without its message and without a traceback, which repeats the message.
+      """
+      import logging
+      import re
+      import sys
+
+      from litellm.integrations.custom_logger import CustomLogger
+
+      _made = logging.getLogRecordFactory()
+      _FILLED_IN = re.compile(r"%[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]")
+
+
+      def _kinds(error: BaseException | None) -> str:
+          """The classes of an error and of those behind it: "RateLimitError 429"."""
+          out: list[str] = []
+          seen: set[int] = set()
+          while error is not None and id(error) not in seen and len(out) < 4:
+              seen.add(id(error))
+              status = getattr(error, "status_code", None)
+              out.append(type(error).__name__ + (f" {status}" if isinstance(status, int) else ""))
+              error = error.__cause__ or error.__context__
+          return ", from ".join(out)
+
+
+      def _record(*args, **kwargs) -> logging.LogRecord:
+          r = _made(*args, **kwargs)
+          ours = r.name.startswith("LiteLLM")
+          if not ours and not r.exc_info:
+              return r
+          error = (r.exc_info[1] if isinstance(r.exc_info, tuple) else None) or sys.exc_info()[1]
+          # Without arguments the line was put together before it came here, so none of it can be told apart
+          said = _FILLED_IN.sub("(left out)", str(r.msg)) if r.args else "the message is left out, as it can quote a key"
+          r.msg = f"{said} [{r.filename}:{r.lineno}]" + (f" {kinds}" if (kinds := _kinds(error)) else "")
+          r.args, r.exc_info, r.exc_text, r.stack_info = (), None, None, None
+          return r
+
+
+      logging.setLogRecordFactory(_record)
+      handler = CustomLogger()  # LiteLLM wants one; it does nothing
   litellm:
     content: |
       model_list:
@@ -501,10 +548,24 @@ configs:
             model: ${LLM_OUTSIDE:-anthropic/claude-sonnet-5-5}
             api_key: os.environ/OUTSIDE_MODEL_API_KEY
             max_tokens: 4096
+          model_info:
+            key_given: os.environ/OUTSIDE_KEY_GIVEN    # yes or no, so that the app knows whether there is one
+        # For a key that an admin adds in Settings: it comes with each request, and only the anonymising module asks for these
+        - model_name: outside-anthropic/*
+          litellm_params:
+            model: anthropic/*
+            max_tokens: 4096
+            max_retries: 0
+        - model_name: outside-openai/*
+          litellm_params:
+            model: openai/*
+            max_tokens: 4096
+            max_retries: 0
       litellm_settings:
         drop_params: true
         request_timeout: ${LLM_REQUEST_TIMEOUT:-600}
         telemetry: false
+        callbacks: [quiet_errors.handler]    # quiet_errors.py beside this file: no key in the gateway's log
       general_settings:
         master_key: os.environ/LITELLM_MASTER_KEY
 

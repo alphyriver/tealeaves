@@ -150,6 +150,9 @@ jobs:
       - name: Back up synthetic data, restore it into a new database, and check it
         run: bash tools/check_backup.sh
 
+      - name: The model gateway passes a key on and keeps it out of its log
+        run: python tools/check_gateway_key.py
+
   image:
     name: Base image builds
     if: ${{ toJSON(inputs.build-image) != 'false' }}   # inputs is empty on pull_request and push

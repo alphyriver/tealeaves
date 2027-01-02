@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import config as cfg, health, jobs, model_download, model_errors, rebuild, runs
+from . import config as cfg, health, jobs, model_download, model_errors, outside_key, rebuild, runs
 from .analysis import retrieval
 from .privacy import gate, level
 
@@ -129,7 +129,7 @@ def described(c, routes: list[dict]) -> list[dict]:
     whether that is the bundled Ollama."""
     at = gate.gateway_place(c)
     return [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, at), "server": server_mark(r),
-             "at": address_mark(r), "bundled": on_bundled(r)} for r in routes]
+             "at": address_mark(r), "bundled": on_bundled(r), **({"key_given": r["key_given"]} if "key_given" in r else {})} for r in routes]
 
 
 def on_bundled(route: dict) -> bool:
@@ -699,7 +699,7 @@ def _tests(conn, c, out: list[Role], routes: dict) -> None:
         last = done.get(role.id)
         if not role.can_test or not last:
             continue
-        if last["of"] and last["of"] != model_test.about(c, role.id, routes):
+        if last["of"] and last["of"] != (role.id == "outside" and model_test.about_key(conn, c) or model_test.about(c, role.id, routes)):
             continue
         if not last["server"] and role.last and role.last.timestamp() > last["at"]:
             continue
@@ -810,12 +810,22 @@ def _outside(conn, c, routes, server, fresh) -> Role:
                        + ("app/secrets/outside_model_api_key." if cfg.older_install() else
                           ".env, as OUTSIDE_MODEL_API_KEY."))
     theirs = [j for j in cfg.outside_jobs() if cfg.route(c, j) == "outside"]
+    to = outside_key.target(conn, c)
     if not cfg.outside_enabled(c):
         role.state, role.note = "off", "Nothing is sent to an outside model."
     elif not theirs:
         role.state, role.note = "off", "Sending is allowed, but no job is set to use it."
     role.last = _last_call(conn, "route = 'outside'")
-    _through_gateway(role, conn, c, alias, routes, server, fresh)
+    if outside_key.kept(conn) and to.kind != "env":
+        role.model, role.where = to.model, f"{to.name}, with the key added in Settings"
+        if to.why and role.state == "ready":
+            role.state, role.note = "failing", f"Nothing is sent, because {to.why}."
+    else:
+        _through_gateway(role, conn, c, alias, routes, server, fresh)
+        if to.name and role.where:
+            role.where = f"{to.name}, through the model gateway"
+        if to.why and role.state == "ready":
+            role.state, role.note = "unset", f"Nothing is sent, because {to.why}."
     if role.state == "ready" and (why := _failed(conn, theirs, role.last, sent=True)):
         role.state, role.note = "failing", why
     return role

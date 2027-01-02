@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_index
+from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, outside_key, passage_vectors, rebuild, runs, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -372,6 +372,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if (n := rebuild.write_from_names(conn, c)):
             log.info("summaries in %s chats are written again from names", n)
         models.record(conn, c)  # which model each name goes to, for the Models page (#391)
+        outside_key.look(conn, c)  # whether the outside model is another one since, and its key can be read (#8)
         conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own
         model_test.after_change(conn, c)  # a new or changed model is tested once (#392)
         conn.commit()  # the gateway can take a while to answer the next question

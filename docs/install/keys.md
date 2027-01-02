@@ -11,7 +11,7 @@ is needed only for what it names. [Settings](settings.md) are lines there too. W
 | `LLM_READER_API_KEY`, `LLM_READER_ALT_API_KEY`, `LLM_EMBED_API_KEY` | The key of one model's server, in place of the shared one. A model with an address of its own only ever gets its own key |
 | `BACKUP_AGE_RECIPIENT` | The public key that nightly backups are encrypted to ([backups](../guides/backups.md)). Not a secret |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | The Telegram app's id and hash from <https://my.telegram.org>, for the [Telegram pull](../guides/importing.md#pull-straight-from-telegram) |
-| `OUTSIDE_MODEL_API_KEY` | The outside model's key, if you route any job to it |
+| `OUTSIDE_MODEL_API_KEY` | The outside model's key, if you route any job to it. A key for Anthropic or OpenAI can be [added in Settings](../guides/outside-models-and-mcp.md#add-a-key-in-settings) instead; this line wins |
 | `OIDC_CLIENT_SECRET` | The client secret from your sign-in provider, if it gives one |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3 keys, if profile pictures are kept in S3 |
 | `MCP_TOKEN` | One token for every AI client. Tokens made on the Apps page are better: one for each app |

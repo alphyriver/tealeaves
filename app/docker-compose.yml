@@ -133,6 +133,7 @@ services:
       - models:/models
       - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
       - { <<: *secret, source: ./secrets/pseudonym.key, target: /run/secrets/tealeaves/pseudonym.key }
+      - { <<: *secret, source: ./secrets/session.key, target: /run/secrets/tealeaves/session.key }   # opens the key for an outside model added in Settings
       - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
       - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
 
@@ -260,6 +261,7 @@ services:
     group_add: ["10001"]
     volumes:
       - ${LITELLM_CONFIG:-./litellm/config.yaml}:/app/proxy.yaml:ro
+      - ./litellm/quiet_errors.py:/app/quiet_errors.py:ro
       - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
       - { <<: *secret, source: ./secrets/outside_model_api_key, target: /run/secrets/tealeaves/outside_model_api_key }
       - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
@@ -268,6 +270,7 @@ services:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
         [ -s /run/secrets/tealeaves/outside_model_api_key ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/outside_model_api_key)";
+        export OUTSIDE_KEY_GIVEN=no; [ -z "$$OUTSIDE_MODEL_API_KEY" ] || export OUTSIDE_KEY_GIVEN=yes;
         export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
         [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
         exec litellm --config /app/proxy.yaml --port 4000

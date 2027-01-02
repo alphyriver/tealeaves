@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import (config as cfg, db, jobs, model_switch, model_test, models, not_me, own_accounts, passage_vectors, photos, readiness,
+from ... import (config as cfg, db, jobs, model_switch, model_test, models, not_me, outside_key, own_accounts, passage_vectors, photos, readiness,
                  rebuild, reminder, schedules, search_history, who_sent)
 from ... import telegram_account as tg
 from ...analysis import tiny
@@ -43,6 +43,7 @@ def _settings(request: Request, section: str, index: bool):
                "at": _times(conn, c) if section == "schedules" else {},
                "model": models.has_reader(conn, c), "no_own": cfg.reader_left_out(),
                "roles": models.roles(conn, c) if section == "models" else [],
+               "outside_key": outside_key.page(conn, c) if section == "models" else None,
                "meaning": passage_vectors.state(conn, c) if section == "models" and not readiness.demo() else None,
                "timeouts": models.timeouts(c) if section == "models" else None,
                "switched": {"reader": model_switch.reading(conn, c), "embeddings": model_switch.search(conn, c)}

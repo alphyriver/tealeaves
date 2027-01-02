@@ -175,7 +175,7 @@ SECTIONS = [
             [Field(f"analysis.routes.{j}", "choice", words, choices=CHECK_CHOICES) for j, words in CHECK_ROWS]),
     ]),
     Section("models", "Models", "Which model does what, where it runs, and the line that changes it. Models are set on "
-            "the server, in files or by the tool that deploys it, so nothing changes on this page.", []),
+            "the server, in files or by the tool that deploys it, but for a key for an outside model.", []),
     Section("server", "Server", "How the server runs. Most of it is set in files and read at start-up.", [
         Row("timeout", "Model timeout",
             "How long to wait for one answer. A job that runs out of time three times fails, and the others go on. The "

@@ -1,0 +1,7 @@
+{# The key for an outside model that an admin added (#8), on Models and on its own page. now: outside_key.page. #}
+{% macro kept_line(now) %}<p data-key="outside-key">{{ now.name }}, {{ now.kept.model }}. {% if now.last %}Key ending in <code>{{ now.last }}</code>, added{% else %}Key added{% endif %} {{ now.added.strftime('%-d %b %Y') }}.</p>
+{% if now.unread %}<p class="bad">The key can't be read any more, as session.key is gone or another one. Nothing is sent. Enter the key again.</p>{% endif %}
+{% if now.env %}<p>It isn't used, as the server's environment sets the outside model.</p>{% endif %}{% endmacro %}
+{% macro remove() %}<form class="inline" method="post" action="/settings/models/outside-key/remove"><button>Remove the key</button></form>{% endmacro %}
+{% macro missing_list(rows) %}{% if rows %}<p>Before anything can be sent:</p>
+<ul>{% for said, link, to in rows %}<li>{{ said }} <a href="{{ to }}">{{ link }}</a></li>{% endfor %}</ul>{% endif %}{% endmacro %}

@@ -1,0 +1,282 @@
+"""The key for an outside model that an admin adds on the Settings page (#8), and which outside model a request goes to.
+
+There are two ways to have one. The model and the key that the server's environment gives the model gateway come first, and then
+nothing here is used. Without those, an admin can add a key for one of PROVIDERS. It is kept encrypted with session.key, a file
+outside the database, and goes with each request to the gateway's route for that provider, which has no key of its own.
+
+What may leave, and when, is decided in privacy/outbound.py alone: it asks here where a request goes, and no other code may use
+the routes (llm.LLM.chat). Each payload is made for one outside model (mark) and goes to no other. Adding a provider, or changing
+to another one, makes a new mark, so that every OK starts anew; another key or model of the same provider keeps it.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from urllib.parse import quote, quote_plus
+
+from cryptography.fernet import Fernet, InvalidToken
+
+from . import config as cfg
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Provider:
+    """models: what the page offers, the first one chosen, as the provider's own list of models has them (January 2027).
+    shape: how its keys begin, to notice one that was put under the other provider."""
+    name: str
+    models: tuple[str, ...]
+    shape: str
+
+
+PROVIDERS = {
+    "anthropic": Provider("Anthropic", ("claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2"), "sk-ant-"),
+    "openai": Provider("OpenAI", ("gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"), "sk-proj-"),
+}
+ROUTES = tuple(f"outside-{p}/" for p in PROVIDERS)  # the gateway's names for them, each followed by the model
+ELSEWHERE = " elsewhere"  # in the record: such a name that goes somewhere else than to the provider itself
+TARGET = "outside_target"        # in app state: the mark that the OKs of now were given for
+UNREAD = "outside_key_unread"    # in app state: whether the worker can't read the key that is kept
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")
+KEY = re.compile(r"[!-~]{16,400}")
+PART = 8  # so many characters of a key in a row count as a part of it
+
+
+class Invalid(ValueError):
+    """What was entered can't be kept. The message is for the page, and never has the key in it."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """The outside model as it is set now. kind: env (the model gateway's own), page (the key added here), none, or unknown while the
+    gateway hasn't said whether it has a key. why: what stops every request, or ""."""
+    kind: str
+    provider: str = ""
+    model: str = ""
+    mark: str = ""
+    why: str = ""
+
+    @property
+    def name(self) -> str:
+        """The provider, as the pages call it. "" when it can't be told."""
+        return named(self.provider)
+
+    @property
+    def alias(self) -> str | None:
+        return f"outside-{self.provider}/{self.model}" if self.kind == "page" else None
+
+
+def named(provider: str | None) -> str:
+    return PROVIDERS[provider].name if provider in PROVIDERS else provider or ""
+
+
+def words(provider: str | None, start: bool = False) -> str:
+    """The outside model with its provider, for a page."""
+    return ("The" if start else "the") + " outside model" + (f" ({named(provider)})" if provider else "")
+
+
+# ---------------------------------------------------------------- what is kept
+
+def _fernet() -> Fernet | None:
+    try:
+        return Fernet((cfg.read_secret("session.key", required=False) or "").encode())
+    except ValueError:  # none, or something else than a key
+        return None
+
+
+def kept(conn) -> dict | None:
+    """The key that was added, without the key: provider, model, added, grant. None without one."""
+    row = conn.execute("SELECT provider, model, added_at, grant_no FROM outside_key WHERE id = 1 AND key_enc IS NOT NULL").fetchone()
+    return dict(zip(("provider", "model", "added", "grant"), row)) if row else None
+
+
+def read(conn) -> str | None:
+    """The key itself: None without one, and when the session.key here can't open it. The provider is inside what is encrypted, so that a
+    row which was changed in the database can't send the key to the other one."""
+    row = conn.execute("SELECT provider, key_enc FROM outside_key WHERE id = 1 AND key_enc IS NOT NULL").fetchone()
+    if not row or (box := _fernet()) is None:
+        return None
+    try:
+        held = json.loads(box.decrypt(row[1].encode()))
+        return held["key"] if held["provider"] == row[0] else None
+    except (InvalidToken, ValueError, KeyError, TypeError):
+        return None
+
+
+def last_four(conn) -> str:
+    return (read(conn) or "")[-4:]
+
+
+def save(conn, c: cfg.Config, provider: str, model: str, key: str) -> None:
+    """Keep a key. key: "" keeps the one of the same provider, for another model. Who may do this is the page's to ask."""
+    if provider not in PROVIDERS:
+        raise Invalid("Choose a model first.")
+    model, key = model.strip(), key.strip()
+    if not MODEL.fullmatch(model):
+        raise Invalid("That isn't the name of a model. It has letters, digits, dots and dashes only.")
+    if env_has(conn, c):
+        raise Invalid("The server's environment sets the outside model, so no key is used from here.")
+    conn.execute("INSERT INTO outside_key DEFAULT VALUES ON CONFLICT DO NOTHING")
+    conn.execute("SELECT 1 FROM outside_key WHERE id = 1 FOR UPDATE")  # a request that is being held or sent now finishes that first
+    old = kept(conn)
+    same = bool(old) and old["provider"] == provider
+    if not key:
+        if not same:
+            raise Invalid(f"Enter the key from {named(provider)}.")
+        conn.execute("UPDATE outside_key SET model = %s WHERE id = 1", (model,))
+        return
+    if not KEY.fullmatch(key):
+        raise Invalid("That isn't a key. Copy the whole key, without spaces.")
+    if other := next((p.name for name, p in PROVIDERS.items() if name != provider and key.startswith(p.shape)), ""):
+        raise Invalid(f"That looks like a key from {other}. Choose one of its models, or enter a key from {named(provider)}.")
+    if (box := _fernet()) is None:
+        raise Invalid("The key can't be kept, as there is no session.key that works here.")
+    conn.execute("""UPDATE outside_key SET provider = %s, model = %s, key_enc = %s, added_at = now(), grant_no = grant_no + %s WHERE id = 1""",
+                 (provider, model, box.encrypt(json.dumps({"provider": provider, "key": key}).encode()).decode(), 0 if same else 1))
+    cfg.set_state(conn, UNREAD, False)
+    settle(conn, c)
+
+
+def remove(conn, c: cfg.Config) -> bool:
+    """Forget the key. What hasn't gone yet stays here. Returns whether there was one."""
+    conn.execute("SELECT 1 FROM outside_key WHERE id = 1 FOR UPDATE")
+    gone = conn.execute("""UPDATE outside_key SET provider = NULL, model = NULL, key_enc = NULL, added_at = NULL
+                           WHERE id = 1 AND key_enc IS NOT NULL""").rowcount
+    settle(conn, c)
+    return bool(gone)
+
+
+# ---------------------------------------------------------------- which outside model is in use
+
+def _gateway(conn) -> dict[str, dict]:
+    from . import models
+    return models.recorded(conn)
+
+
+def env_has(conn, c: cfg.Config) -> bool | None:
+    """Whether the server's environment, or the gateway's own file, sets an outside model: then that one is used, and no key from
+    here. None while that can't be told, as with a gateway file from before this, which doesn't say whether it has a key."""
+    from . import models
+    alias = c.get("analysis.models.outside") or "outside-reader"
+    if alias != "outside-reader" or (os.environ.get("LLM_OUTSIDE") or "").strip():
+        return True
+    route = _gateway(conn).get(alias)
+    if not route:
+        return None
+    if route.get("model") != models.LINES["outside-reader"][1]:
+        return True
+    return {"yes": True, "no": False}.get(route.get("key_given"))
+
+
+def routes_there(conn) -> bool:
+    """Whether the gateway has the routes that take a key with the request."""
+    there = _gateway(conn)
+    return all(r + "*" in there and r + ELSEWHERE not in there for r in ROUTES)
+
+
+def _env_target(conn, c: cfg.Config) -> Target:
+    from . import models
+    alias = c.get("analysis.models.outside") or "outside-reader"
+    route = _gateway(conn).get(alias) or {}
+    model = str((os.environ.get("LLM_OUTSIDE") or "").strip() or route.get("model") or "")
+    provider = model.partition("/")[0] if "/" in model and " and " not in model and not route.get("at") else ""
+    which = provider or (f"{route.get('at')} {model}".strip() if route else "")  # one at an address of its own has no provider to name
+    bare = route.get("key_given") == "no" and provider in PROVIDERS
+    return Target("env", provider, models.short(model) if model else "", f"env:{which}",
+                  "no key for an outside model is set" if bare else "")
+
+
+def target(conn, c: cfg.Config) -> Target:
+    """The outside model that requests go to now."""
+    has, page = env_has(conn, c), kept(conn)
+    if has is False and not page:
+        return Target("none", mark="none", why="no key for an outside model is set")
+    if has or not page:
+        return _env_target(conn, c)
+    mark = f"{page['provider']}:{page['grant']}"
+    if has is None:
+        return Target("unknown", page["provider"], page["model"], mark, "the model gateway hasn't said whether it has a key of its own")
+    return Target("page", page["provider"], page["model"], mark,
+                  "" if routes_there(conn) and read(conn) else
+                  "the key for the outside model can't be read any more" if routes_there(conn) else
+                  "the model gateway has no route for the key that was added in Settings")
+
+
+def made_for(made: str | None, now: Target) -> bool:
+    """Whether what was made for one outside model may go to the one of now. None was made before this was kept, for the gateway's own, whose
+    provider isn't known ("env:") before the gateway has said it once."""
+    return made == now.mark or now.kind == "env" and (made in (None, "env:") or now.mark == "env:" and made.startswith("env:"))
+
+
+def settle(conn, c: cfg.Config) -> Target:
+    """Start every OK anew when the outside model goes to another provider than before: the kinds approved as a whole are
+    forgotten, and what waits for your OK is made again. Returns the outside model of now."""
+    now = target(conn, c)
+    before = cfg.get_state(conn, TARGET)
+    if now.kind == "unknown" or before == now.mark or now.mark == "env:" and str(before).startswith("env:"):
+        return now
+    if before in (None, "env:") and now.kind == "env":  # an install from before: what was approved was approved for this one
+        conn.execute("UPDATE outbound_pending SET target = %s WHERE coalesce(target, 'env:') = 'env:' AND destination = 'outside'", (now.mark,))
+        cfg.set_state(conn, TARGET, now.mark)
+        return now
+    from .privacy import outbound
+    held = [r[0] for r in conn.execute("""DELETE FROM outbound_pending WHERE status = 'pending' AND destination = 'outside'
+                                            AND target IS DISTINCT FROM %s RETURNING job_id""", (now.mark,))]
+    conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
+                    WHERE id = ANY(%s) AND status = 'awaiting_approval'""", ([j for j in held if j],))
+    for kind in {k for k, _on in outbound.approvals_by_level(conn)} - set(cfg.CHECK_JOB_TYPES):  # those go to connected apps
+        outbound.revoke_type(conn, kind)
+    cfg.set_state(conn, TARGET, now.mark)
+    log.info("the outside model is another one now: every kind of request asks again, and %s that waited are made again", len(held))
+    return now
+
+
+def look(conn, c: cfg.Config) -> Target:
+    """The worker's part, once a minute: settle, and say whether it can read the key."""
+    now = settle(conn, c)
+    cfg.set_state(conn, UNREAD, bool(kept(conn)) and read(conn) is None)
+    return now
+
+
+# ---------------------------------------------------------------- the key in an answer
+
+def without(text: str, key: str | None) -> str:
+    """A text from the gateway without the key: as it is, url-encoded, or any part of it of PART characters or more."""
+    if not key or not text:
+        return text
+    hit = bytearray(len(text))
+    ways = {key, quote(key, safe=""), quote_plus(key), json.dumps(key)[1:-1]}
+    for piece in {way[i:i + PART] for way in ways for i in range(len(way) - PART + 1)}:
+        at = -1
+        while (at := text.find(piece, at + 1)) >= 0:
+            hit[at:at + PART] = b"\1" * PART
+    return re.sub("\0+", "[key]", "".join("\0" if h else ch for ch, h in zip(text, hit))) if any(hit) else text
+
+
+def missing(conn, c: cfg.Config) -> list[tuple[str, str, str]]:
+    """What still has to be set before anything can go to the outside model, as (words, what the link says, its address)."""
+    from .privacy import gate, level
+    out = []
+    if not cfg.outside_enabled(c):
+        out.append(("Sending to an outside model is off.", "Allow it", "/settings/sharing#outside"))
+    if not any(c.get(f"analysis.routes.{j}") == "outside" for j in cfg.outside_jobs()):
+        out.append(("No job is set to use it.", "Choose jobs", "/settings/sharing#routes"))
+    if not (st := level.status(conn, c, "outside"))["open"]:
+        out.append((f"The privacy checks don't all pass: {'; '.join(gate.reasons(st))}.", "See the checks", "/requests/checks"))
+    return out
+
+
+def page(conn, c: cfg.Config) -> dict:
+    """What the page shows of it. The last four characters are for an admin alone, and only Settings asks for this."""
+    has, got = env_has(conn, c), kept(conn)
+    added: datetime | None = got["added"].astimezone(cfg.tz(c)) if got else None
+    last = last_four(conn)
+    return {"env": has, "routes": routes_there(conn), "heard": bool(_gateway(conn)), "kept": got, "added": added, "last": last,
+            "name": named(got["provider"]) if got else "", "older": cfg.older_install(),
+            "unread": bool(got) and (not last or bool(cfg.get_state(conn, UNREAD))), "target": target(conn, c),
+            "missing": missing(conn, c) if got and has is False else []}

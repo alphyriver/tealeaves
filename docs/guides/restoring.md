@@ -80,7 +80,7 @@ You need the backup, [decrypted](#decrypt-the-backup), and your copies of two ke
     and volumes.
 
 3. **Put your keys in, before the first start:** set your copies of `pseudonym.key` and `session.key` as `PSEUDONYM_KEY` and
-    `SESSION_KEY` in `.env`. With another `pseudonym.key`, imports pause if you ever forgot anyone, and nothing goes to an outside model or a connected app. Also set
+    `SESSION_KEY` in `.env`. With another `session.key`, an outside model's key from Settings can't be read, and nothing is sent until you enter it again. With another `pseudonym.key`, imports pause if you ever forgot anyone, and nothing goes to an outside model or a connected app. Also set
     `GRAFANA_DB_PASSWORD` if your Grafana should keep the password it has, and `MCP_TOKEN` if apps still use the server token. The
     other keys can be new, as the backup doesn't hold the database passwords.
 

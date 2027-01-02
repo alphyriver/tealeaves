@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import config as cfg, health, jobs, logs, model_download, models, rebuild, runs
+from . import config as cfg, health, jobs, logs, model_download, models, outside_key, rebuild, runs
 from .llm import DEFAULT_CONTEXT_TOKENS, LLM, LLMError, ModelMissing, ModelServerDown, ModelTooSlow, OddAnswer, PromptTooLong
 from .privacy import gate, names, outbound
 
@@ -95,13 +95,15 @@ def run(conn, c, role: str, job_id: int = 0, auto: bool = False) -> dict:
             _names(t, c)
         elif role == "sentiment":
             _mood(t, c)
+        elif role == "outside" and outside_key.target(conn, c).kind not in ("env", "none"):
+            _added_key(t, conn, c, job_id)
         else:
             _gateway_model(t, conn, c, role, job_id, auto)
     except _Stop:
         pass
     if t.missing and role in AUTO and not t.missing.comes:  # its jobs wait for it, and Status says so (#428)
         health.mark_missing(conn, alias(c, role), t.missing.model)
-    return t.result(about(c, role, t.routes))
+    return t.result(role == "outside" and about_key(conn, c) or about(c, role, t.routes))
 
 
 def alias(c, role: str) -> str:
@@ -123,6 +125,44 @@ def about(c, role: str, routes: dict[str, dict]) -> str:
             f" on {device}" if (device := str(c.get("analysis.classifier.device") or "auto")) != "auto" else "")
     route = routes.get(alias(c, role))
     return f"{route.get('model')} {route.get('server')}" if route else ""
+
+
+def about_key(conn, c) -> str:
+    """about, for an outside model whose key was added in Settings (#8): another key is another one to test. "" for any other."""
+    to, key = outside_key.target(conn, c), outside_key.kept(conn)
+    return f"{to.mark} {to.model} {key['added'].isoformat()}" if key and to.kind != "env" else ""
+
+
+def _added_key(t: Test, conn, c, job_id: int) -> None:
+    """The steps for a key that was added in Settings: one invented sentence, sent once, and what came back."""
+    to = outside_key.target(conn, c)
+    llm, started = LLM(c, conn), time.monotonic()
+    asked = [{"role": "user", "content": f'Answer with {{"ok": true}} as JSON. An invented sentence: {SAID}'}]
+    try:
+        outbound.send_test(conn, c, llm, job_id, asked, {"type": "object"})
+    except (outbound.OverBudget, outbound.GateShut, outbound.NotAllowed) as e:
+        t.add("answers", False, f"Nothing was sent: it {e}." if isinstance(e, outbound.OverBudget) else f"Nothing was sent: {e}.")
+    except OddAnswer:
+        t.add("answers", False, f"Something answered, but not as {to.name} does.")
+    except ModelTooSlow:
+        t.add("answers", False, f"{to.name} didn't answer in time.")
+    except ModelServerDown:
+        t.add("address", False, "The model gateway isn't answering. Check that its container runs: docker compose ps litellm")
+    except LLMError as e:
+        if e.status in (401, 403):
+            t.add("key", False, f"{to.name} refused the key ({e.status}). Replace it, or check there what it may do.")
+        if e.status == 429:
+            t.add("answers", False, f"{to.name} refused the request because of a limit (429). Check the credit and the limits of the "
+                                    "account there, or try again later.")
+        if e.status in (400, 404):
+            t.add("model", False, f"{to.name} refused the request for {to.model} ({e.status}). Check the name of the model.")
+        if e.status is not None:
+            t.add("answers", False, f"{to.name} had an error ({e.status}). Try again later.")
+        t.add("answers", True, f"{to.name} accepted the key and answered.")
+        t.add("job", False, "The answer wasn't in the form that was asked for. Another model may do better.")
+    finally:
+        llm.http.close()
+    t.add("answers", True, f"{to.name} accepted the key, and {to.model} answered in {_seconds(time.monotonic() - started)}.")
 
 
 def _gateway_model(t: Test, conn, c, role: str, job_id: int, auto: bool) -> None:
