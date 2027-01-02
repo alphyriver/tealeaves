@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from datetime import date
 
-from . import auth, config as cfg, keys, photos, schedules, telegram_account as tg
+from . import auth, config as cfg, keys, outside_key, photos, schedules, telegram_account as tg
 from .privacy import names_train
 
 KEY = "restore_tried"      # in app state: the day a restore was last tried, as the owner recorded it
@@ -58,6 +58,10 @@ def items(conn, c) -> list[Item]:
         out.append(_key("session.key", "The key to saved logins", older,
                         f"The backup has {' and '.join(saved)}, encrypted with this key. Without it, set "
                         f"{'them' if len(saved) > 1 else 'it'} up again."))
+    if outside_key.kept(conn):
+        out.append(_key("sealing.key", "The key to the outside model's key", older,
+                        "The backup has the outside model's key that was added in Settings, encrypted with this key. Without it, "
+                        "enter that one again."))
     if c.get("mcp.server_token", True) and cfg.read_secret("mcp_token", required=False):
         # tealeaves made it on installs from before 0.13.0 (#372), so no service can give it again
         out.append(_key("mcp_token", "The server token", older,

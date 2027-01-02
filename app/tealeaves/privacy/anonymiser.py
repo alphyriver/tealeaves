@@ -1004,6 +1004,7 @@ class CleanPayload:
     # The checks that can be switched off and read it (gate.left_on), for text that got every check or was made ready on the privacy
     # level "My own decision" (level.py, #595). None for any other payload.
     left_on: frozenset[str] | None = None
+    target: str | None = None  # the outside model it was made for (outside_key.Target.mark), and the only one it goes to (#8)
     names: dict[str, str] = field(default_factory=dict, repr=False)  # what each [NAME_1] stands for; it never leaves
     _minted: bool = field(default=False, repr=False)
 
@@ -2711,6 +2712,7 @@ class Anonymiser:
         without it; local uses (the text you try on Privacy checks, your own model on your network) go on without it."""
         from . import gate
 
+        target = self._outside_now() if purpose.startswith("outside:") else None
         wanted = None  # what own_decision asks for
         if every_check:
             every = gate.every_check(self.c)
@@ -2776,7 +2778,7 @@ class Anonymiser:
         if every_check and wanted is None:  # the two others read it whether they are switched on or not
             wanted = gate.all_of_them(self.c) | gate.left_on(self.c, "outside")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check, left_on=wanted,
-                            names=words, _minted=True)
+                            target=target, names=words, _minted=True)
 
     def as_written(self, payload, purpose: str, way: str, keep: frozenset[str] = frozenset(), own: frozenset[str] = frozenset(),
                    transcripts: frozenset[str] = frozenset()) -> AsWritten:
@@ -2789,6 +2791,7 @@ class Anonymiser:
 
         if level.now(self.conn, way) < level.AS_WRITTEN:
             raise level.Changed("the privacy level was changed while this was made ready")
+        target = self._outside_now() if way == "outside" else None
         stamp = left_out_now(self.conn)  # before the names, so that someone who is forgotten in between is noticed at the door
         payload = _without_headers(payload, keep | transcripts, keep)
         fixed, reps = keep | own, []
@@ -2817,7 +2820,12 @@ class Anonymiser:
             return out_
 
         cleaned = _map_strings(payload, text, fixed)
-        return AsWritten(cleaned, [r.as_dict() for r in reps], purpose, way, stamp, _minted=True)
+        return AsWritten(cleaned, [r.as_dict() for r in reps], purpose, way, stamp, target, _minted=True)
+
+    def _outside_now(self) -> str:
+        """The outside model that a payload is made for, read before its text is."""
+        from .. import outside_key
+        return outside_key.target(self.conn, cfg.Config.load(self.conn)).mark
 
     def _only_names_of(self, people: set[int] | None, titles: bool = False) -> Anonymiser:
         """Another one that finds these people's names alone, or everybody's for None, as they are now, and no saved find. titles: and

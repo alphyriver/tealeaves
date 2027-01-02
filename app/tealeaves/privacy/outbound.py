@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
+from .. import outside_key
 from .. import words as vocab
 from ..llm import LLMError
 from . import gate, level
@@ -33,10 +34,16 @@ log = logging.getLogger(__name__)
 
 class Gate:
     """What the LLM client asks for before it calls the outside model. Made only here. still: raises when what is sent may not
-    leave any more, asked again before each further try (#595)."""
+    leave any more, asked again before each further try (#595). It may return the alias and the key that an admin added in Settings,
+    which then go with the next try (#8). once: no second try."""
 
-    def __init__(self, still=None):
-        self.still = still or (lambda: None)
+    def __init__(self, still=None, once: bool = False):
+        self._still, self.once = still or (lambda: None), once
+        self.alias: str | None = None
+        self.key: str | None = None
+
+    def still(self) -> None:
+        self.alias, self.key = self._still() or (None, None)
 
 
 GATE = Gate()  # for the app's own test, which has no text from your conversations
@@ -100,6 +107,7 @@ PURPOSES = {
 }
 # The kind that waits for your approval, for each answer the purpose of it in the log (mcp_server/server.py)
 MESSAGES = {"mcp:search_messages_own": "messages_own", "mcp:search_messages_outside": "messages_outside"}
+TO_APPS = frozenset({*cfg.CHECK_JOB_TYPES, *MESSAGES.values()})  # the kinds that go to a connected app, not to the outside model
 MOST_WAITING = 10  # answers of one of those kinds that wait at once: an app can ask for any number
 
 
@@ -275,7 +283,8 @@ def release_questions(conn, c: cfg.Config) -> int:
     nobody has to approve what won't be sent (#8). Returns how many."""
     if cfg.reader_left_out() or cfg.route(c, "ask") == "outside":
         return 0
-    held = [r[0] for r in conn.execute("DELETE FROM outbound_pending WHERE job_type = 'ask' AND status = 'pending' RETURNING job_id")]
+    theirs = [r[0] for r in conn.execute("SELECT id FROM outbound_pending WHERE job_type = 'ask' AND status = 'pending' ORDER BY id FOR UPDATE")]
+    held = [r[0] for r in conn.execute("DELETE FROM outbound_pending WHERE id = ANY(%s) RETURNING job_id", (theirs,))]
     return conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                            WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,)).rowcount if held else 0
 
@@ -284,7 +293,7 @@ def release_gate_waits(conn, c: cfg.Config) -> int:
     """Requests that waited for the privacy checks go back in the queue once those no longer stop them. A job that no
     longer goes to the outside model goes back at once. Returns how many."""
     types = [r[0] for r in conn.execute("SELECT DISTINCT type FROM jobs WHERE status = 'waiting_gate'").fetchall()]
-    if types and not level.status(conn, c, "outside")["open"]:
+    if types and (outside_key.target(conn, c).why or not level.status(conn, c, "outside")["open"]):
         types = [t for t in types if cfg.route(c, t) != "outside"]
     if not types:
         return 0
@@ -303,15 +312,15 @@ def caught(clean: CleanPayload | AsWritten) -> int:
 
 
 def _log(conn, destination: str, clean: CleanPayload | AsWritten, job_id, approved_by, preview_shown, tokens=None,
-         token_id=None, holds=None, on: int | None = None) -> int:
-    """on: the privacy level it left on. None for what has no text from your conversations."""
+         token_id=None, holds=None, on: int | None = None, provider: str | None = None) -> int:
+    """on: the privacy level it left on. None for what has no text from your conversations. provider: whose outside model it went to."""
     return conn.execute(
         """INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, token_count, replacements,
-                                     approved_by, preview_shown, what, size_bytes, token_id, caught, level)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                                     approved_by, preview_shown, what, size_bytes, token_id, caught, level, provider)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
         (destination, clean.purpose, job_id, clean.hash(), tokens, len(clean.replacements), approved_by,
          preview_shown, describe(clean.purpose, clean.payload, holds), len(clean.json().encode()), token_id,
-         caught(clean), on),
+         caught(clean), on, provider or None),
     ).fetchone()[0]
 
 
@@ -319,6 +328,53 @@ def _made_for_leaving(clean, way: str) -> bool:
     """Whether a payload got the checks for text that leaves at all, or was made to go as written by this way. level.fits says
     whether that is enough now."""
     return clean.way == way if isinstance(clean, AsWritten) else clean.left_on is not None
+
+
+def _model_of_now(conn, c: cfg.Config, made: str | None) -> outside_key.Target:
+    """The outside model that a payload goes to: the one that it was made for, or none (#8). GateShut, so that it is made again, when that
+    is another one now, and while there is none that a request could go to."""
+    conn.execute("SELECT 1 FROM outside_key WHERE id = 1 FOR SHARE")  # it can't be changed or removed until this commits
+    now = outside_key.settle(conn, cfg.Config.load(conn))
+    if now.why:
+        raise GateShut(f"waits until there is an outside model to ask: {now.why}")
+    if not outside_key.made_for(made, now):
+        raise GateShut("waits for a moment: the outside model was changed while this was made ready")
+    return now
+
+
+def _ask_gateway(conn, c: cfg.Config) -> bool:
+    """For a key from Settings: the gateway says now that it has the routes, that its log can't hold a key, and that it has no outside
+    model of its own. The worker's record of that can be a minute old. False where no such key is used, and then nothing is asked.
+    Asked before any lock, as it can take a while. No answer, or another one, and the request waits."""
+    import httpx
+
+    from .. import models, runs
+    from ..llm import ModelServerDown, ROUTES_TIMEOUT
+    to = outside_key.target(conn, cfg.Config.load(conn))
+    if to.kind != "page" or to.why:
+        return False
+    try:
+        there = models.by_name(models.described(c, runs.read_routes(c, timeout=ROUTES_TIMEOUT) or []))
+    except httpx.TransportError as e:
+        raise ModelServerDown(f"nothing was sent, because the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
+    except (httpx.HTTPError, ValueError):  # another answer than its list of models says nothing
+        there = {}
+    if not (outside_key.routes_there(conn, there) and outside_key.log_is_quiet(conn, there)):
+        raise GateShut(f"waits until there is an outside model to ask: {outside_key.LOUD}")
+    if outside_key.env_has(conn, c, there) is not False:
+        raise GateShut("waits for a moment: the model gateway was changed")
+    return True
+
+
+def _way(conn, now: outside_key.Target, asked: bool) -> tuple[str, str] | None:
+    """The gateway's name and the key for a request with a key from Settings. None for the gateway's own. asked: what _ask_gateway said."""
+    if now.kind != "page":
+        return None
+    if not asked:
+        raise GateShut("waits for a moment: the outside model was changed while this was made ready")
+    if not (key := outside_key.read(conn)):
+        raise GateShut("waits until there is an outside model to ask: the key can't be read")
+    return now.alias, key
 
 
 def _minted(clean) -> bool:
@@ -338,6 +394,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     if not _made_for_leaving(clean, "outside"):
         raise NotAllowed("this payload didn't get every check that the measurement counts")
     opened = check_gate(conn, c)  # before any lock: it asks the names service
+    _ask_gateway(conn, c)
     _may_leave(conn, clean, opened)
     if _kept_out(conn, person_ids):
         raise NotAllowed("job involves an excluded person; it never goes to the outside model")
@@ -345,9 +402,10 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
     if wanted and not wanted():
         raise SourceGone(UNWANTED)
+    to = _model_of_now(conn, c, clean.target)
 
     # This job had it answered already, and stopped at a later call (#477). A summary is stored as it comes instead.
-    key = None if job_type == "session_summary" else _answer_key(conn, c, clean, schema)
+    key = None if job_type == "session_summary" else _answer_key(conn, c, clean, schema, to)
     if key and (kept := conn.execute("SELECT answer FROM outside_answers WHERE job_id = %s AND key = %s",
                                      (job_id, key)).fetchone()):
         conn.commit()  # let go of the locks: the job's next steps can take long
@@ -381,26 +439,27 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         # A payload you declined never goes out, even after its kind is approved or previews are switched off.
         raise Declined("you rejected this payload")
     seen = conn.execute(
-        """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'approved'""",
-        (job_id, clean.hash())).fetchone()
+        """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'approved'
+             AND (target = %s OR %s AND coalesce(target, 'env:') = 'env:')""",
+        (job_id, clean.hash(), to.mark, to.kind == "env")).fetchone()
     if seen:  # you looked at this exact payload and said send
         preview_shown, approved_by = True, "preview"
     elif mode == "always" or (mode == "per_job_type" and job_type not in approved_types(conn, on)):
         row = conn.execute(
             """SELECT id, status FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s
-                 AND (status <> 'approved_by_type' OR coalesce(level, 1) = %s) ORDER BY id DESC LIMIT 1""",
-            (job_id, clean.hash(), on),
+                 AND (status <> 'approved_by_type' OR coalesce(level, 1) = %s) AND (target = %s OR %s AND coalesce(target, 'env:') = 'env:') ORDER BY id DESC LIMIT 1""",
+            (job_id, clean.hash(), on, to.mark, to.kind == "env"),
         ).fetchone()
         if not row or row[1] == "pending":
             if not row:
                 conn.execute(
                     """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, person_ids,
-                                                         session_ids, level)
-                       VALUES (%s, %s, 'outside', %s, %s, %s, %s, %s)""",
+                                                         session_ids, level, target)
+                       VALUES (%s, %s, 'outside', %s, %s, %s, %s, %s, %s)""",
                     (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages,
                            **({"optional": True} if optional else {}), **({"holds": holds} if holds else {})}),
                      Jsonb(clean.replacements), [int(p) for p in person_ids or ()],
-                     sorted({int(x) for x in session_ids or ()}), on),
+                     sorted({int(x) for x in session_ids or ()}), on, to.mark),
                 )
             raise HeldForApproval(f"{job_type} payload waits for your approval in the web UI")
         if row[1] == "rejected":
@@ -410,18 +469,22 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     elif mode == "never":
         approved_by = "preview_off"
 
-    _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens, holds=holds, on=on)
+    _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens, holds=holds, on=on, provider=to.provider)
     conn.commit()
 
-    def still() -> None:
+    def still() -> tuple[str, str] | None:
+        asked = _ask_gateway(conn, c)
         _may_leave(conn, clean, on)
         _still_goes_outside(conn, c, job_type)
         if wanted and not wanted():
             raise SourceGone(UNWANTED)
+        way = _way(conn, _model_of_now(conn, c, to.mark), asked)
         conn.commit()  # nothing stays open while the model reads
-    still()  # the log and the locks can have been waited for
+        return way
+    gate_of_it = Gate(still)
+    gate_of_it.still()  # the log and the locks can have been waited for
     try:
-        answer = llm.complete_json(job_type, messages, schema, route="outside", gate=Gate(still))
+        answer = llm.complete_json(job_type, messages, schema, route="outside", gate=gate_of_it)
     except (LLMError, GateShut, SourceGone):
         conn.commit()  # what the answers cost counts towards the month's budget, also when the job fails on them
         raise
@@ -443,12 +506,14 @@ def _kept_out(conn, person_ids) -> bool:
         (list(person_ids),)).fetchall())
 
 
-def _answer_key(conn, c: cfg.Config, clean: CleanPayload | AsWritten, schema: dict) -> str:
+def _answer_key(conn, c: cfg.Config, clean: CleanPayload | AsWritten, schema: dict, to: outside_key.Target) -> str:
     """What an answer is kept under: any other text, form of answer or model behind the gateway's name is another request."""
     from .. import models
 
     alias = c.get("analysis.models.outside") or "outside-reader"
     model = (models.recorded(conn).get(alias) or {}).get("model")
+    if to.kind == "page":
+        alias, model = to.alias, to.mark
     return hashlib.sha256(json.dumps([clean.hash(), schema, alias, model], sort_keys=True).encode()).hexdigest()
 
 
@@ -470,12 +535,15 @@ def _keep_answer(conn, job_id: int, key: str, answer: dict, person_ids, session_
     conn.commit()
 
 
-def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schema: dict) -> dict:
+def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schema: dict, made: str | None = None) -> dict:
     """Send the outside model the app's own test (#392): fixed, invented text, with nothing read from the database, so
     the privacy gate and the preview have nothing to check. It goes only while sending is allowed, counts towards the
-    month's budget and is in the log like every request."""
+    month's budget and is in the log like every request. With a key from Settings it is asked once, whatever comes back (#8).
+    made: the mark of the outside model to test. Another one by now isn't sent anything."""
     if not cfg.outside_enabled(c):
         raise NotAllowed("nothing is sent to an outside model while that is off")
+    _ask_gateway(conn, c)
+    to = _model_of_now(conn, c, made or outside_key.target(conn, cfg.Config.load(conn)).mark)
     # keep: the app's own fixed text, which has no names in it
     clean = Anonymiser(conn, c, name_detector=None).pseudonymise(
         {"messages": messages}, purpose="outside:model_test", sweep=False, keep=frozenset({"messages"}))
@@ -483,9 +551,19 @@ def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schem
     budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
     if budget and (used := month_tokens(conn)) + est_tokens > budget:
         raise OverBudget(est_tokens, used, budget)
-    _log(conn, "outside", clean, job_id, "test", False, est_tokens)
+    _log(conn, "outside", clean, job_id, "test", False, est_tokens, provider=to.provider)
     conn.commit()
-    return llm.complete_json("model_test", clean.payload["messages"], schema, route="outside", gate=GATE)
+
+    def still() -> tuple[str, str] | None:
+        if not cfg.outside_enabled(cfg.Config.load(conn)):
+            raise NotAllowed("nothing is sent to an outside model while that is off")
+        asked = _ask_gateway(conn, c)
+        way = _way(conn, _model_of_now(conn, c, to.mark), asked)
+        conn.commit()
+        return way
+    gate_of_it = Gate(still, once=True) if to.kind == "page" else GATE
+    gate_of_it.still()
+    return llm.complete_json("model_test", clean.payload["messages"], schema, route="outside", gate=gate_of_it)
 
 
 def lock_sources(conn, session_ids) -> bool:

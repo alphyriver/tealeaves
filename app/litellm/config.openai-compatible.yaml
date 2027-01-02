@@ -36,6 +36,23 @@ model_list:
       model: anthropic/claude-sonnet-5-5    # one example, as provider/model
       api_key: os.environ/OUTSIDE_MODEL_API_KEY
       max_tokens: 4096
+    model_info:
+      key_given: os.environ/OUTSIDE_KEY_GIVEN    # yes or no, for a hint on the page Models
+  # For a key that an admin adds in Settings: it comes with each request, and only the anonymising module asks for these
+  - model_name: outside-anthropic/*
+    litellm_params:
+      model: anthropic/*
+      max_tokens: 4096
+      max_retries: 0
+    model_info:
+      quiet_log: os.environ/QUIET_LOG    # quiet_errors.py sets it. The app sends no key from Settings without it
+  - model_name: outside-openai/*
+    litellm_params:
+      model: openai/*
+      max_tokens: 4096
+      max_retries: 0
+    model_info:
+      quiet_log: os.environ/QUIET_LOG    # quiet_errors.py sets it. The app sends no key from Settings without it
 
 litellm_settings:
   drop_params: true

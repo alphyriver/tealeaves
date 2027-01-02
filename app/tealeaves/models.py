@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import config as cfg, health, jobs, model_download, model_errors, rebuild, runs
+from . import config as cfg, health, jobs, model_download, model_errors, outside_key, rebuild, runs
 from .analysis import retrieval
 from .privacy import gate, level
 
@@ -129,7 +129,7 @@ def described(c, routes: list[dict]) -> list[dict]:
     whether that is the bundled Ollama."""
     at = gate.gateway_place(c)
     return [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, at), "server": server_mark(r),
-             "at": address_mark(r), "bundled": on_bundled(r)} for r in routes]
+             "at": address_mark(r), "bundled": on_bundled(r), **{k: r[k] for k in ("key_given", "quiet_log") if k in r}} for r in routes]
 
 
 def on_bundled(route: dict) -> bool:
@@ -237,6 +237,8 @@ def by_name(records: list[dict]) -> dict[str, dict]:
         one["at"] = " ".join(sorted({*str(one.get("at") or "").split(), *str(r.get("at") or "").split()})) \
             if one.get("at") and r.get("at") else ""
         one["bundled"] = one.get("bundled") and r.get("bundled")
+        if "quiet_log" in one:  # only if each of them says so (#8)
+            one["quiet_log"] = min(one["quiet_log"], r.get("quiet_log") or "no")
         one["has"] = next((h for h in (DOWN, False, None) if h in (one.get("has"), r.get("has"))), True)
     return out
 
@@ -438,16 +440,20 @@ def _search_failed(c) -> str:
     return rf"^({model_errors.ABOUT_SEARCH}|nothing was sent, because.*{re.escape(_local(c)[1])})"
 
 
-def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, like: str = "", unlike: str = "") -> str | None:
+def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, like: str = "", unlike: str = "",
+            provider: str = "") -> str | None:
     """Why the newest job of these types failed for good, when nothing has worked since: the first line. One that you
     declined, that a newer copy replaced or whose work was done since says nothing about the model. sent: whether it
-    had been sent to the outside model, whatever its route is by now. like, unlike: patterns for the error."""
+    had been sent to the outside model, whatever its route is by now. like, unlike: patterns for the error.
+    provider: only where the last request went to this one, or to one that isn't known."""
     row = conn.execute(
         f"""SELECT last_error FROM ({jobs.NOT_REDONE} OFFSET 0) r, LATERAL (SELECT * FROM jobs j WHERE j.id = r.id OFFSET 0) f
            WHERE r.type = ANY(%s) AND finished_at > coalesce(%s::timestamptz, '-infinity') AND coalesce(last_error, '') !~ %s
              AND EXISTS (SELECT 1 FROM outbound_log o WHERE o.job_id = f.id AND o.destination = 'outside') = %s
+             AND (%s = '' OR coalesce((SELECT provider FROM outbound_log o WHERE o.job_id = f.id AND o.destination = 'outside'
+                                       ORDER BY id DESC LIMIT 1), %s) = %s)
              AND coalesce(last_error, '') ~* %s AND (%s = '' OR coalesce(last_error, '') !~* %s)
-           ORDER BY finished_at DESC LIMIT 1""", (types, since, NO_FAILURE, sent, like, unlike, unlike)).fetchone()
+           ORDER BY finished_at DESC LIMIT 1""", (types, since, NO_FAILURE, sent, provider, provider, provider, like, unlike, unlike)).fetchone()
     return ((row[0] or "").strip().splitlines() or ["The last job failed."])[0][:240] if row else None
 
 
@@ -699,7 +705,7 @@ def _tests(conn, c, out: list[Role], routes: dict) -> None:
         last = done.get(role.id)
         if not role.can_test or not last:
             continue
-        if last["of"] and last["of"] != model_test.about(c, role.id, routes):
+        if last["of"] and last["of"] != (role.id == "outside" and model_test.about_key(conn, c) or model_test.about(c, role.id, routes)):
             continue
         if not last["server"] and role.last and role.last.timestamp() > last["at"]:
             continue
@@ -810,13 +816,29 @@ def _outside(conn, c, routes, server, fresh) -> Role:
                        + ("app/secrets/outside_model_api_key." if cfg.older_install() else
                           ".env, as OUTSIDE_MODEL_API_KEY."))
     theirs = [j for j in cfg.outside_jobs() if cfg.route(c, j) == "outside"]
+    to = outside_key.target(conn, c)
     if not cfg.outside_enabled(c):
         role.state, role.note = "off", "Nothing is sent to an outside model."
     elif not theirs:
         role.state, role.note = "off", "Sending is allowed, but no job is set to use it."
-    role.last = _last_call(conn, "route = 'outside'")
-    _through_gateway(role, conn, c, alias, routes, server, fresh)
-    if role.state == "ready" and (why := _failed(conn, theirs, role.last, sent=True)):
+    added = outside_key.kept(conn) if to.kind != "env" else None
+    # of the one that the row names: a request to another provider says nothing about it
+    role.last = _last_call(conn, "route = 'outside' AND model LIKE %s", f"outside-{to.provider}/%") if added else \
+        _last_call(conn, "route = 'outside' AND NOT coalesce(model, '') LIKE ANY(%s)", [r + "%" for r in outside_key.ROUTES])
+    if added:
+        role.model, role.where = to.model, f"{to.name}, with the key added in Settings"
+        if to.why and role.state == "ready":
+            role.state, role.note = "failing", f"Nothing is sent, because {to.why}."
+    else:
+        _through_gateway(role, conn, c, alias, routes, server, fresh)
+        if to.name and role.where:
+            role.where = f"{to.name}, through the model gateway"
+        if to.why and role.state == "ready":
+            role.state, role.note = "unset", f"Nothing is sent, because {to.why}."
+        elif role.state == "ready" and not role.note and (routes.get(alias) or {}).get("key_given") == "no":
+            role.note = "The model gateway has no key from OUTSIDE_MODEL_API_KEY. Add one, unless it gets a key in another way."
+    if role.state == "ready" and (why := _failed(
+            conn, theirs, max(filter(None, (role.last, added and added["added"])), default=None), sent=True, provider=to.provider)):
         role.state, role.note = "failing", why
     return role
 

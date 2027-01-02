@@ -65,7 +65,7 @@ def _levels(conn, table="outbound_log"):
 
 def test_an_install_starts_on_careful_for_both_ways_out(conn):
     c = cfg.Config.load(conn)
-    assert [level.of(c, way) for way in level.WAYS] == [level.CAREFUL] * 2 and level.raised(c) == []
+    assert [level.of(c, way) for way in level.WAYS] == [level.CAREFUL] * 2 and level.raised(conn, c) == []
 
 
 def test_careful_stops_at_every_check_and_my_own_decision_at_what_should_work():

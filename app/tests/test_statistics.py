@@ -28,7 +28,7 @@ chats.member_count_source chats.platform chats.skipped_reason check_batches.kind
 check_items.language check_items.prompt_version edges.kind embedding_models.alias embedding_models.name embedding_models.revision
 embeddings.model embeddings.scope findings.job_key findings.kind findings.model findings.prompt_version findings.route
 follow_up_messages.model follow_up_messages.prompt_version follow_up_messages.role follow_up_rejections.text_hash
-follow_ups.found_by follow_ups.kind follow_ups.model follow_ups.prompt_version follow_ups.state forgotten_name_hashes.hash
+outbound_log.provider outbound_pending.target outside_key.model outside_key.provider follow_ups.found_by follow_ups.kind follow_ups.model follow_ups.prompt_version follow_ups.state forgotten_name_hashes.hash
 forgotten_name_hashes.key_mark handles.platform handles.yours imports.file_hash imports.platform imports.started_by imports.status
 jobs.queue jobs.status jobs.type llm_usage.job_type llm_usage.model llm_usage.route mcp_calls.status mcp_calls.tool
 mcp_tokens.last4 mcp_tokens.prev_hash mcp_tokens.scope mcp_tokens.token_hash message_scores.emotion message_scores.language

@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% from "_demo.html" import off, why %}{% from "_outside_key.html" import goes_on, kept_line, remove %}{% block title %}Key for an outside model{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/settings/models#outside">Models</a></p>{% endblock %}
+{% block body %}
+{% set error = request.query_params.get("error") %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+{% if now.kept %}{{ kept_line(now) }}<div class="inline-form">{{ remove() }}</div>{{ goes_on(now) }}{% endif %}
+{% if not offered %}
+<p class="prose">{% if now.env %}The server's environment sets the outside model, so that one is used. To use a key from here, take <code>LLM_OUTSIDE</code> and its key out there first.
+{%- elif not now.heard %}The worker hasn't heard from the model gateway yet. Try again in a minute.
+{%- else %}{{ "The model gateway here doesn't say whether it has a key of its own." if now.routes and now.quiet else "The model gateway here may write a key in its log, so it gets none." if now.routes else "The model gateway here is from before this release, so it can't take a key from this page." }} {% if now.older %}Take <code>docker-compose.yml</code> and the <code>litellm</code> folder of this release, or add its lines to your own gateway file.{% else %}Take the <code>docker-compose.yml</code> of this release.{% endif %} Then run <code>docker compose up -d</code>. <a href="{{ docs('guides/outside-models-and-mcp.md') }}" rel="noreferrer">See how</a>.{% endif %}</p>
+{% else %}
+<form method="post" action="/settings/models/outside-key" class="choice" data-once autocomplete="off">
+{% for id, p in providers.items() %}<fieldset><legend>{{ p.name }}</legend>
+{% for m in p.models %}<label><input type="radio" name="choice" value="{{ id }}:{{ m }}"{{ ' checked' if chosen == id ~ ':' ~ m }}{{ off('model', 'demo-key') }}> {{ m }}</label>
+{% endfor %}<label><input type="radio" name="choice" value="{{ id }}:{{ OTHER }}"{{ ' checked' if chosen == id ~ ':' ~ OTHER }}{{ off('model', 'demo-key') }}> Another model from {{ p.name }}</label>
+</fieldset>
+{% endfor %}
+<p><label for="name">Name of the other model</label><br><input type="text" id="name" name="name" value="{{ other }}" maxlength="100" autocapitalize="off" spellcheck="false"{{ off('model', 'demo-key') }}></p>
+<p><label for="key">Key</label><br><input type="password" id="key" name="key" maxlength="400" autocomplete="off"{{ ' required' if not now.kept }}{{ off('model', 'demo-key') }}></p>
+{% if now.kept %}<p class="key">Leave it empty to keep the key from {{ now.name }}.</p>{% endif %}
+{% if password %}<p><label for="password">Your password</label><br><input type="password" id="password" name="password" autocomplete="current-password" required{{ off('model', 'demo-key') }}></p>
+{% elif confirmed %}<p class="key">You signed in again just now.</p>
+{% else %}<p class="key">You sign in again first. That counts for 10 minutes.</p>{% endif %}
+<p class="controls">{% if password or confirmed %}<button class="primary"{{ off('model', 'demo-key') }}>{{ 'Save' if now.kept else 'Add the key' }}</button>{% else %}<a class="button-link primary-link" href="/settings/models/outside-key/sign-in">Sign in again</a>{% endif %}</p>{{ why('model', 'demo-key') }}
+</form>
+<p class="prose">Adding a key sends nothing by itself. Another provider asks for your OK again.</p>
+{% endif %}
+{% endblock %}

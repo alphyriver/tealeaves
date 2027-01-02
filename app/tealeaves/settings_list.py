@@ -111,7 +111,7 @@ SETTINGS = [
     S("LLM_READER_ALT_API_BASE", "models", "The second reading model's"),
     S("LLM_EMBED_API_BASE", "models", "The search model's"),
     S("LLM_OUTSIDE", "models", "The outside model, used only by jobs you route to it. Any model LiteLLM supports, as "
-      "`provider/model`"),
+      "`provider/model`. Once set, no key from Settings is used"),
     S("LLM_REQUEST_TIMEOUT", "models", "Seconds the model gateway waits for one answer. The app has a limit of its own, "
       "`llm.timeout_seconds`"),
     S("WORKER_RUNTIME", "models", "`runc` runs the worker alone on the processor. Set "

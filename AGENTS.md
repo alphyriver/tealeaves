@@ -69,8 +69,9 @@ comment "Ready for review" again with the new commit. If you're blocked, comment
 - Real names from the owner's chats must never reach Claude or any outside LLM. Only the local model may see
   them, and only when the owner has allowed it, or an outside one on the level As written, which the owner sets in the app.
 - Claude reaches tealeaves only through the tealeaves MCP server, whose responses all pass through
-  `Anonymiser.pseudonymise` (or `as_written`, on that level) and the outbound log. Never add a path around that. There is no Anthropic API key, and the
-  app's Claude API route stays off.
+  `Anonymiser.pseudonymise` (or `as_written`, on that level) and the outbound log. Never add a path around that. There is no API key for
+  Anthropic or another provider unless an admin adds one (#8), and everything for an outside model goes through the one door,
+  `outbound.send_to_outside`.
 - Report a security weakness on main or in a release [privately](SECURITY.md), never in an issue or a PR. A scanner's
   thread about code that your PR adds is answered there.
 - Tests and screenshots use synthetic data and the demo seed (`app/tealeaves/demo.py`), never real chats.

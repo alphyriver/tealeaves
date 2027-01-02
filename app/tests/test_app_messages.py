@@ -328,7 +328,7 @@ def test_a_name_finds_what_an_app_may_read(apps, on):
         with contextlib.suppress(server.Refused):
             out = apps.ask(typed)
             if on == "as_written" and typed != "adaa":
-                assert out["total"] == 2 and "Ada Example" in json.dumps(out) and out["names"][apps.name(apps.ada if False else apps.ben)] == "Ben Example"
+                assert out["total"] == 2 and "Ada Example" in json.dumps(out) and out["names"][apps.name(apps.ben)] == "Ben Example"
             elif on != "as_written":
                 assert out["total"] == 0, typed
     assert ("Ada Example" in json.dumps(apps.ask("soup"))) == (on == "as_written")
@@ -834,3 +834,179 @@ def test_requests_shows_the_answer_and_where_it_goes(apps, page):
     assert said(apps.ask("soup")) == ["my soup"]
     text = flat(page.get("/requests").text)
     assert "MCP search messages, on your network, as you said" in text and "my soup" not in text and "to a connected app, until" in text
+
+
+# ---------------------------------------------------------------- a whole archive, several at once, the jobs
+
+@pytest.mark.parametrize("on", ("careful", "own_decision"))
+def test_no_name_of_a_whole_archive_is_in_an_answer_or_finds_one(seeded, conn, gate_open, no_presidio, monkeypatch, on):  # noqa: F811
+    """Every name of the demo's people, one-to-one and in groups, typed as it is and misspelt."""
+    import tealeaves.llm
+    from tealeaves.privacy import anonymiser
+    monkeypatch.setattr(tealeaves.llm, "LLM", Model)
+    anonymiser._sweep_cache_clear()
+    demo = Apps.__new__(Apps)
+    demo.conn = conn
+    am.search_index.build(conn)
+    demo.make("outside")
+    demo.level(on)
+    demo.ready()
+    demo.never_ask()
+    texts = demo.texts()
+    assert len(texts) > 300
+    names = [n for n, in conn.execute("SELECT DISTINCT display_name FROM persons WHERE NOT is_me AND display_name ~ '[[:alpha:]]{3}'")]
+    conn.commit()
+    assert len(names) > 5
+    together = "\n".join(texts)
+    for name in names:
+        assert not re.search(rf"(?i)\b{re.escape(name)}\b", together), name
+        for typed in (name, name.split()[0], f'"{name}"', name[0] + name[2] + name[1] + name[3:], name + name[-1]):
+            with contextlib.suppress(server.Refused):
+                out = demo.ask(typed)
+                assert name.lower() not in json.dumps(out, ensure_ascii=False).lower(), typed
+                if typed.strip('"') == name:
+                    assert out["total"] == 0, typed
+    conn.execute("UPDATE app_texts SET failed_at = NULL")
+    conn.rollback()
+
+
+def test_several_searches_at_once_and_a_change_among_them(apps):
+    """None waits for another for good, and none gives what has gone."""
+    for n in range(6):
+        apps.talk(apps.with_ada, f"my kayak {n}")
+        apps.talk(apps.with_ben, f"a kayak of Ada Example {n}")
+    apps.ready()
+    apps.never_ask()
+    gone, out, wrong = threading.Event(), [], []
+
+    def asks():
+        with db.connect() as own:
+            for _ in range(8):
+                before = gone.is_set()
+                mark = tokens.CURRENT.set(tokens.Caller(apps.token, "app", ("list_people",), "outside"))
+                try:
+                    found = json.dumps(server.search_messages("kayak"))
+                    out.append(1)
+                    if "Ada" in found or before and "my kayak" in found:
+                        wrong.append(found)
+                except server.Refused:
+                    pass
+                except Exception as e:  # noqa: BLE001 - told to the test
+                    wrong.append(repr(e))
+                finally:
+                    tokens.CURRENT.reset(mark)
+            own.rollback()
+    threads = [threading.Thread(target=asks) for _ in range(5)]
+    for t in threads:
+        t.start()
+    with db.connect() as other:
+        change(apps, "forget", other)
+        gone.set()
+        for _ in range(3):
+            am.work(other, cfg.Config.load(other), Model())
+            other.commit()
+            am.work(other, cfg.Config.load(other), Model(), with_model=True)
+            other.commit()
+    for t in threads:
+        t.join(60)
+        assert not t.is_alive()
+    assert not wrong
+    assert "my kayak" not in json.dumps(apps.ask("kayak")) and out is not None
+
+
+def queued(apps) -> list[str]:
+    out = [t for t, in apps.conn.execute("SELECT type FROM jobs WHERE type IN ('app_messages', 'app_messages_read') AND status = 'pending' ORDER BY type")]
+    apps.conn.execute("DELETE FROM jobs")
+    apps.conn.commit()
+    return out
+
+
+def test_the_jobs_call_each_other(apps, monkeypatch):
+    from types import SimpleNamespace
+    from tealeaves import worker
+    from tealeaves.analysis import llm_jobs
+    apps.talk(apps.with_ben, "soup")
+    queued(apps)
+    assert worker.h_app_messages(apps.conn, apps.c, 0, {}) == {} and queued(apps) == ["app_messages_read"]
+    ctx = SimpleNamespace(conn=apps.conn, c=apps.c, llm=Model(), goes_first=lambda: None)
+    assert llm_jobs.job_app_messages_read(ctx, {}) == {} and "soup" in apps.texts() and not queued(apps)
+    with monkeypatch.context() as m:   # its time is over
+        m.setattr(am, "work", lambda *a, **kw: True)
+        apps.talk(apps.with_ben, "stew")
+        queued(apps)
+        llm_jobs.job_app_messages_read(ctx, {})
+        assert queued(apps) == ["app_messages_read"]
+        worker.h_app_messages(apps.conn, apps.c, 0, {})
+        assert queued(apps) == ["app_messages"]
+    apps.level("as_written")
+    assert queued(apps) == ["app_messages"]
+    worker.h_app_messages(apps.conn, apps.c, 0, {})
+    assert {"soup", "stew"} <= set(apps.texts()) and not queued(apps)
+
+
+def test_it_gives_way_between_two_portions_and_goes_on_where_it_was(apps, monkeypatch):
+    from tealeaves import jobs
+    apps.ready()
+    monkeypatch.setattr(am, "PORTION", 10)
+    apps.talk(apps.with_ben, "a long tale of soup", "and of stew", "and the end")
+    with pytest.raises(jobs.GaveWay):
+        am.work(apps.conn, apps.c, Model(), lambda: "another job", with_model=True)
+    apps.conn.rollback()
+    assert "a long tale of soup" not in apps.texts()   # only its start is there, and that isn't found
+    apps.never_ask()
+    assert apps.ask("tale")["total"] == 0
+    monkeypatch.setattr(am, "JOB_SECONDS", -1)
+    assert am.work(apps.conn, apps.c, Model(), with_model=True)
+    monkeypatch.undo()
+    apps.ready()
+    true_to_now(apps)
+    assert "a long tale of soup" in apps.texts()
+
+
+def test_one_that_cannot_be_read_does_not_hold_up_the_others(apps, monkeypatch):
+    from tealeaves.privacy import anonymiser as an
+    real = am.Reader.pseudonymise
+
+    def reads(self, texts, **kw):
+        if "odd" in str(texts):
+            raise an.PresidioFailed("x")
+        return real(self, texts, **kw)
+    for text in ("one soup", "an odd soup", "a third soup"):
+        apps.talk(apps.with_ben, text)
+    with monkeypatch.context() as m:
+        m.setattr(am.Reader, "pseudonymise", reads)
+        apps.ready()
+        assert {"one soup", "a third soup"} <= set(apps.texts()) and "an odd soup" not in apps.texts()
+        assert not am._any_due(apps.conn)
+    apps.conn.execute("UPDATE app_texts SET failed_at = now() - interval '2 hours' WHERE failed_at IS NOT NULL")
+    apps.ready()
+    assert "an odd soup" in apps.texts()
+
+
+def test_without_its_model_the_job_ends_and_nothing_is_kept_of_it(apps, monkeypatch):
+    from tealeaves.privacy import anonymiser as an
+
+    def fails(self, *a, **kw):
+        raise an.ExtraCheckUnavailable("x")
+    monkeypatch.setattr(am.Reader, "pseudonymise", fails)
+    assert am.work(apps.conn, apps.c, Model(), with_model=True) is False
+    assert not apps.texts()
+
+
+def test_an_ok_for_apps_goes_by_their_level_and_not_by_the_outside_model(apps, page):
+    from tealeaves import outside_key
+    from tealeaves.api.pages import requests
+    apps.level("as_written")
+    apps.talk(apps.with_ben, "soup")
+    apps.ready()
+    with pytest.raises(server.Refused, match="waits"):
+        apps.ask("soup")
+    rid, = apps.conn.execute("SELECT id FROM outbound_pending").fetchone()
+    apps.conn.commit()
+    assert "off now" not in requests._decide(rid, "approve_type")
+    text = flat(page.get("/requests").text)
+    assert "to a connected app, until" in text and "off now" not in text
+    cfg.set_state(apps.conn, outside_key.TARGET, "another")   # the outside model goes to another provider
+    outside_key.settle(apps.conn, apps.c, new=True)
+    apps.conn.commit()
+    assert said(apps.ask("soup")) == ["soup"]

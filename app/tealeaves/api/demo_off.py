@@ -32,6 +32,7 @@ POSTS = [(re.compile(pattern), key) for pattern, key in (
     (r"/ask", "ask"),
     (r"/settings/models/test", "model"),
     (r"/settings/models/again", "rewrite"),
+    (r"/settings/models/outside-key(/remove)?", "model"),
     (r"/model-server/check", "model"),
     (r"/follow-ups/reminder(/\w+)?", "reminder"),
     (r"/search/recent/\w+", "searches"),

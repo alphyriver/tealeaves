@@ -46,7 +46,8 @@ one to see only that year, in **Close in meaning** too, and **All years** to go 
 ## Find it in other words
 
 With a [search model](../install/local-models.md) on your own network, the page also has **Close in meaning**, under what has your words: `film` can
-find a message about a movie, also in another language. You do nothing for it.
+find a message about a movie, also in another language. Without a graphics card, press **Start**
+in Settings, Models first.
 
 - It always shows the five closest conversations there are, also when none is about what you typed. So look at them before you rely on
     one. Only the lists above it say whether something has your words.
@@ -102,11 +103,12 @@ Search by words, and finding people and chats, need only an [import](../guides/i
 the words are made ready in the background. Until then the Search page says how many messages are ready.
 
 **Close in meaning** needs a search model on your own network that has [read your messages](../install/requirements.md#indexing-by-meaning). It
-needs no other model. While the search model is outside your network, or can't be reached, you get what has your words.
+needs no other model, and [no graphics card](../install/setups.md#search-without-a-graphics-card).
+While the search model is outside your network, or can't be reached, you get what has your words.
 
 Ask needs a language model, a search model on your own network, and summaries. It finds only one-to-one conversations with people
 you track, unless you have everyone summarised. It is off while the search model is outside your network, or tealeaves can't
-tell where it runs. [Three ways to set up](../install/setups.md) has both models. The Ask page says how many conversations can
+tell where it runs. [Four ways to set up](../install/setups.md) says where both can run. The Ask page says how many conversations can
 be searched so far.
 
 ## What happens to what you type

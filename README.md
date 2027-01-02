@@ -118,15 +118,21 @@ You need a machine with Docker and Compose. No graphics card is needed to start.
 |---|---|---|
 | **After an import** | Who you talk to, when, who starts, how fast each of you answers, and how that changes over the years | Nothing extra |
 | **For the people you track** | Summaries of conversations, what you talk about, follow-ups (what one of you still has to do), and how each of you comes across, with the quotes behind it | A [language model](docs/install/local-models.md) on your own hardware. A graphics card makes it fast enough for a long history |
-| **When you ask** | Answers to questions about your chats, from their summaries | The same model |
-| **In other apps** | [Grafana dashboards](docs/guides/dashboards.md), and an [MCP server](docs/guides/outside-models-and-mcp.md) that lets an AI client ask about your chats, with stand-ins for the names the app finds | Grafana, or an AI client |
+| **When you search** | Conversations with everyone, by their words or their meaning | Words: nothing. Meaning: a [small model](docs/install/setups.md#search-without-a-graphics-card), no graphics card |
+| **When you ask** | Answers to questions about your chats, from their summaries | Both models |
+| **In other apps** | [Grafana dashboards](docs/guides/dashboards.md), and an [MCP server](docs/guides/outside-models-and-mcp.md) that lets an AI client ask about your chats | Grafana, or an AI client |
 
 Readings of a person come from a model and can be wrong. Each one shows its evidence, and the [metrics reference](docs/reference/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says how far to trust it.
 
 ## Privacy
 
-- **Your messages are kept on your server.** Only the code there and a model on your own network read them as written, real names included. There is no telemetry.
-- **If you connect an outside model or an AI client, text can leave.** What it gets is conversation text or summaries with names, numbers and places replaced by stand-ins. That can miss one, and [you can choose](docs/reference/how-names-are-replaced.md#as-written) to send the real ones, so look at what each connection may receive before you switch it on. By default, an outside model's first request of each kind waits for your approval, and everything that leaves is listed. If you point your own model at an address outside your network, it gets such text too, [without that switch, approval or list](docs/reference/privacy.md#who-can-read-your-chats).
+- **Your messages are kept on your server.** Only the code there and a model on your own network read them as written, unless you choose As written below. There is no telemetry.
+- **If you connect an outside model or an AI client, text can leave.** Choose the [privacy level](docs/reference/how-names-are-replaced.md#when-text-has-to-wait):
+    - **Careful** (default): names, numbers and places become stand-ins, which can miss one. Text leaves only while every privacy check passes.
+    - **My own decision**: the same, also while the checks catch too few names.
+    - **As written**: real names, numbers and messages.
+
+    By default, an outside model's first request of each kind waits for approval, and everything that leaves is listed. Your own model at an address outside your network always gets stand-ins, [without approval or list](docs/reference/privacy.md#who-can-read-your-chats).
 - **You can make tealeaves forget someone.** Their messages and what was made from them are deleted from the database, and hashes stay so that later imports can recognise them. It doesn't reach earlier backups, export files you uploaded, other people's messages that mention them, or what was already sent. [What stays](docs/reference/forgetting.md#what-neither-can-reach).
 - **No guesses about sensitive matters.** For summaries and ratings, the model is told never to guess at anyone's health, sexuality, religion or politics. Word counts do include words about health and religion.
 

@@ -1,5 +1,5 @@
-{# The Models section of Settings (#391): one row for each thing a model does. Nothing is changed here; the only form asks for a test (#392). #}
-{% from "_notice.html" import notice %}{% from "_switch.html" import details %}{% from "_demo.html" import example, examples, off, why %}
+{# The Models section of Settings (#391): one row for each thing a model does. Only the key for an outside model is changed here (#8). #}
+{% from "_notice.html" import notice %}{% from "_outside_key.html" import goes_on, kept_line, missing_list, remove %}{% from "_switch.html" import details %}{% from "_demo.html" import example, examples, off, why %}
 {{ examples("No model runs in the demo. The names and states below are examples.") }}
 {% if wrong %}{{ notice(wrong, "The reason is given below.", 'bad', 'models-wrong') }}{% endif %}
 {% set testing = roles|selectattr('testing')|list %}
@@ -16,6 +16,12 @@
 {% elif meaning.done < meaning.total %}<p>{{ '{:,}'.format(meaning.done) }} of {{ '{:,}'.format(meaning.total) }} conversations so far{% if meaning.takes %}, {{ meaning.takes }} to go{% endif %}.</p>
 {% else %}<p>{{ 'All {:,} conversations are indexed.'.format(meaning.total) if meaning.total != 1 else 'The one conversation is indexed.' }}</p>{% endif %}
 {% if meaning.asks or meaning.stops %}<form method="post" action="/settings/models/meaning"><input type="hidden" name="on" value="{{ 1 if meaning.asks else 0 }}"><button>{{ 'Start' if meaning.asks else 'Stop' }}</button></form>{% endif %}
+</div>{% endif %}
+{% if r.id == 'outside' and outside_key %}<div data-key="outside-key-row">
+{% if outside_key.kept %}{{ kept_line(outside_key) }}{{ missing_list(outside_key.missing) }}
+<div class="inline-form">{% if not outside_key.env %}<a class="button-link" href="/settings/models/outside-key">Replace the key</a>{% endif %}{{ remove() }}</div>{{ goes_on(outside_key) }}
+{% elif outside_key.env %}<p>The server's environment sets it{{ ', for ' ~ outside_key.target.name if outside_key.target.name }}.</p>
+{% else %}<p class="controls"><a class="button-link" href="/settings/models/outside-key">Add a key</a></p>{% endif %}
 </div>{% endif %}
 {% if r.id == 'reviewing' %}<p>{{ r.source }} {{ r.effect }}</p>
 {% elif r.line %}<details class="change"{% if r.id == 'reader' or r.state in ('failing', 'restart') %} open{% endif %}><summary>{{ 'Set one up' if r.state == 'unset' else 'Change it' }}</summary>
@@ -43,7 +49,7 @@
 {% endfor %}</ul></details></div>{% endif %}
 {% if r.can_test and not r.testing %}<form method="post" action="/settings/models/test"><input type="hidden" name="role" value="{{ r.id }}">
 <button{{ off('model', 'demo-test-' ~ r.id) }}>Test {{ 'the outside model' if r.id == 'outside' else 'this model' }}</button></form>{{ why('model', 'demo-test-' ~ r.id) }}
-{% if r.id == 'outside' %}<p class="default">The test sends it one invented conversation, and nothing of yours.</p>{% endif %}{% endif %}
+{% if r.id == 'outside' %}<p class="default">The test sends it one invented {{ 'sentence' if outside_key and outside_key.kept and not outside_key.env else 'conversation' }}, and nothing of yours.</p>{% endif %}{% endif %}
 </div>
 </div>
 {% endfor %}

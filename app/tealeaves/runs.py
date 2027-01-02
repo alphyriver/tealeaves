@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 
 from . import __version__
 from . import config as cfg
-from . import logs, model_errors
+from . import logs, model_errors, outside_key
 from . import words as vocab
 
 # Settings that change what the analysis produces. Connection details, secrets and UI-only keys stay out.
@@ -270,6 +270,17 @@ def read_routes(c, timeout: float = 3) -> list[dict[str, Any]] | None:
         if params.get("silent_model") or any("fallback" in k and v and isinstance(v, (list, dict))
                                              for k, v in params.items()):
             route["also"] = True
+        if (given := (d.get("model_info") or {}).get("key_given") if isinstance(d.get("model_info"), dict) else None) in ("yes", "no"):
+            route["key_given"] = given  # whether the gateway has a key of its own for an outside model (outside_key.py)
+        if prefix := next((p for p in outside_key.ROUTES if str(route["alias"]).startswith(p)), None):
+            # The gateway lists each model that it knows of it. One with an address, or anything else of its own, would take the key elsewhere
+            theirs = prefix.removeprefix("outside-")
+            plain = str(route["model"]).startswith(theirs) and not {"api_base", "base_url", "credential", "also"} & {*route} \
+                and route.get("provider") in (None, theirs[:-1])
+            quiet = isinstance(d.get("model_info"), dict) and d["model_info"].get("quiet_log") == "yes"  # as quiet_errors.py sets it
+            route = {"alias": prefix + ("*" if plain else outside_key.ELSEWHERE), "model": theirs + "*", "quiet_log": "yes" if quiet else "no"}
+            if route in routes:
+                continue
         routes.append(route)
     return sorted(routes, key=lambda x: (str(x["alias"]), str(x["model"])))
 

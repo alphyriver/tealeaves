@@ -68,7 +68,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `LLM_READER_API_BASE` | `LLM_API_BASE` | The reading model's own address, when it runs on [another server](../install/local-models.md#each-model-on-its-own-server). The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |
 | `LLM_READER_ALT_API_BASE` | `LLM_API_BASE` | The second reading model's. |  |
 | `LLM_EMBED_API_BASE` | `LLM_API_BASE` | The search model's. |  |
-| `LLM_OUTSIDE` | `anthropic/claude-sonnet-5-5` | The outside model, used only by jobs you route to it. Any model LiteLLM supports, as `provider/model`. |  |
+| `LLM_OUTSIDE` | `anthropic/claude-sonnet-5-5` | The outside model, used only by jobs you route to it. Any model LiteLLM supports, as `provider/model`. Once set, no key from Settings is used. |  |
 | `LLM_REQUEST_TIMEOUT` | `600` | Seconds the model gateway waits for one answer. The app has a limit of its own, `llm.timeout_seconds`. |  |
 | `WORKER_RUNTIME` | as GPU | `runc` runs the worker alone on the processor. Set `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon` with it, or the mood model runs there too, which takes days for a long history. |  |
 | `OLLAMA_RUNTIME` | as GPU | `runc` runs the bundled Ollama alone on the processor, slowly. |  |
