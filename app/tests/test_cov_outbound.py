@@ -34,7 +34,7 @@ def _cfg(mode="per_job_type", budget=2_000_000):
 
 def _clean(body=None, purpose="session_summary"):
     body = body if body is not None else {"messages": ["Person_001: see you Saturday", "Self: ok"]}
-    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, every_check=True, _minted=True)
+    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, every_check=True, left_on=frozenset({"presidio", "name_model", "extra_check"}), _minted=True)
 
 
 class Model:
@@ -66,12 +66,12 @@ def _log_rows(conn):
 def test_only_a_pseudonymised_payload_can_go(conn):
     model = Model()
     job = _job(conn)
-    with pytest.raises(PermissionError, match="pseudonymised"):
+    with pytest.raises(PermissionError, match="that the anonymiser made"):
         outbound.send_to_outside(conn, _cfg(), model, job, "t", {"messages": ["Ana"]}, MESSAGES, SCHEMA, [])
     forged = CleanPayload({"messages": ["Ana"]}, [], "t")  # made by hand, not by pseudonymise()
     with pytest.raises(PermissionError):
         _send(conn, _cfg(), model, job, forged)
-    with pytest.raises(PermissionError, match="MCP results must be pseudonymised"):
+    with pytest.raises(PermissionError, match="MCP results must come from the anonymiser"):
         outbound.log_mcp(conn, forged, "person_profile")
     assert model.calls == [] and _log_rows(conn) == []
 

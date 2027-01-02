@@ -325,6 +325,8 @@ def test_group_chat_summary_queues_no_reduce_steps_for_a_person(conn):
 @needs_db
 def test_outside_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "anonymiser.presidio", False)  # also for what is read when it is sent
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     chat_id, pid = _seed(conn, sessions=1)

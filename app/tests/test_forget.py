@@ -179,7 +179,7 @@ def test_forget_keeps_hashes_of_their_name_forms_and_never_the_names(conn):
     conn.execute("UPDATE handles SET username = '@ann_ex' WHERE person_id = %s", (s["ana"],))
     res = forget(conn, s["ana"])
     conn.commit()
-    forms = forgotten_names.person_forms("Ann Example", ["annie"], ["@ann_ex"])
+    forms = forgotten_names.person_forms("Ann Example", ["annie"], ["@ann_ex"]) | {"ana"}  # also what their chat was called
     assert {"ann example", "annie", "ann_ex"} <= forms  # the full name, the nickname and the username
     assert res["name_hashes"] == len(forms)
     stored = {bytes(r[0]) for r in conn.execute("SELECT hash FROM forgotten_name_hashes")}

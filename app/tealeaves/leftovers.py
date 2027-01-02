@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import config as cfg, schedules
-from .privacy import gate, names_train
+from .privacy import gate, level, names_train
 
 
 @dataclass(frozen=True)
@@ -97,10 +97,13 @@ def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[st
         out.append(Left("own_outside", "What your own models read at an outside address, which can include names. It can't "
                                        "be called back from here." if been == "did" else
                         _may_have_read(gate.may_have_read(conn, c))))
-    if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
+    for to, who in (("outside", "What was already sent to an outside model"), ("mcp", "What a connected AI client already read")):
+        if _any(conn, f"SELECT 1 FROM outbound_log WHERE destination = '{to}' AND level >= {level.AS_WRITTEN}"):
+            out.append(Left(f"as_written_{to}", f"{who} as written, with the real names and messages. It can't be called back from here."))
+    if _any(conn, f"SELECT 1 FROM outbound_log WHERE destination = 'outside' AND coalesce(level, 1) < {level.AS_WRITTEN}"):
         out.append(Left("outside", "What was already sent to an outside model, with stand-ins for the names the app found. It "
                                    "can't be called back from here."))
-    if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'mcp'"):
+    if _any(conn, f"SELECT 1 FROM outbound_log WHERE destination = 'mcp' AND coalesce(level, 1) < {level.AS_WRITTEN}"):
         out.append(Left("apps", "What a connected AI client already read, with stand-ins for the names the app found. It "
                                 "can't be called back from here."))
     if person or people:

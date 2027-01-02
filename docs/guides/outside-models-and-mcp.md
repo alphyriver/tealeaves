@@ -7,10 +7,11 @@ Everything runs on your own hardware until you set up one of the ways out on thi
 3. **A reviewing model checks your local model's work**, also through the MCP server.
 
 In all three, the names and identifiers that the app finds are replaced by stand-ins such as `Person_017` before anything leaves,
-and what left is listed on the Requests page. A name [can be missed](../reference/how-names-are-replaced.md#known-limits). A stand-in hides who, not what: a detailed enough story can still point to a person. Read
+and what left is listed on the Requests page. A name [can be missed](../reference/how-names-are-replaced.md#known-limits). A stand-in hides who, not what: a detailed enough story can still point to a person. Only on the
+privacy level [As written](../reference/how-names-are-replaced.md#as-written) do the real names go. Read
 [privacy](../reference/privacy.md) before you turn one on.
 
-Free text, such as a conversation or a summary, goes out only while every privacy check passes. That needs the
+On the level Careful, free text such as a conversation or a summary goes out only while every privacy check passes. That needs the
 [name-detection model](name-model.md). **Test the checks** on the Requests page lists what is missing. You can also
 [let text go without that](../reference/how-names-are-replaced.md#my-own-decision), and more names are missed then.
 
@@ -48,7 +49,7 @@ Any client that speaks MCP over HTTP with a bearer token can ask about people, m
 
 From another device, put the MCP server [behind your reverse proxy](reverse-proxy.md#the-mcp-server).
 
-- Every answer uses stand-ins, for every token, and every call is listed under Apps, with what it returned under Requests.
+- Every answer uses stand-ins, for every token, unless the privacy level of connected apps is As written. Every call is listed under Apps, with what it returned under Requests.
 - The list of calls has no words that an app sent, such as what it searched for, only how long they were.
 - A search is compared with summaries that have stand-ins, so a name finds nothing by itself. An AI client asks about someone by
     their stand-in.

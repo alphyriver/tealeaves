@@ -258,6 +258,33 @@ def test_a_text_that_was_made_before_a_change_is_made_again(conn, archive, check
     assert SENT == [] and _levels(conn) == [] and _levels(conn, "outbound_pending") == []
 
 
+def test_presidio_switched_on_while_a_job_runs_holds_for_it_on_careful_too(conn, archive, checks):
+    from tealeaves.privacy.anonymiser import Anonymiser
+    _on(conn)
+    _switch(conn, presidio=False, name_model__enabled=True, llm_sweep=True)
+    c = cfg.Config.load(conn)             # which the job has held since it started
+    clean = Anonymiser(conn, c, llm=Model()).pseudonymise(TEXT, purpose="outside:topics", every_check=True)
+    assert level.fits(conn, clean, "outside") == level.fits(conn, clean, "apps") == level.CAREFUL
+    _switch(conn, presidio=True)
+    for way in ("outside", "apps"):
+        with pytest.raises(level.Changed):
+            level.fits(conn, clean, way)
+
+
+def test_asking_about_every_request_holds_for_a_job_that_runs(conn, archive, checks):
+    from tealeaves.privacy.anonymiser import Anonymiser
+    _on(conn)
+    _switch(conn, name_model__enabled=True, llm_sweep=True)
+    _set(conn, analysis__outside__enabled=True, analysis__outside__require_preview="never")
+    job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', 'topics', 't', 'running') RETURNING id").fetchone()[0]
+    c = cfg.Config.load(conn)             # which the job has held since it started
+    clean = Anonymiser(conn, c, llm=Model()).pseudonymise(TEXT, purpose="outside:topics", every_check=True)
+    _set(conn, analysis__outside__require_preview="always")
+    with pytest.raises(outbound.HeldForApproval):
+        outbound.send_to_outside(conn, c, Model(), job, "topics", clean, [], {}, [])
+    assert SENT == []
+
+
 def test_going_back_holds_for_an_answer_that_is_being_made(conn, everywhere, checks, monkeypatch):
     from tealeaves.mcp_server import server
     from tealeaves.privacy.anonymiser import Anonymiser

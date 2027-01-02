@@ -4,6 +4,15 @@
 <form class="inline" method="post" action="/settings/privacy-level/{{ l.way }}/careful"><input type="hidden" name="page" value="{{ page }}"><button{{ ' class="primary"'|safe if primary }}{{ off('level', 'demo-level-' ~ l.way) }} aria-label="Back to Careful for {{ l.to }}">Back to Careful</button></form>{{ why('level', 'demo-level-' ~ l.way) }}
 {%- endmacro %}
 {% macro raised(levels, page, can_edit=true) -%}
-{% for l in levels %}{% call notice(l.name ~ " is on for " ~ l.to ~ ".", "Text leaves also when the checks catch too few names, or weren't tested on your chats." ~ (" It is set by " ~ l.line ~ " in .env: set it to careful there and run docker compose up -d to go back to Careful." if l.line), '', 'level-' ~ l.way) %}{% if can_edit and not l.line %}{{ back(l, page) }}{% endif %}{% endcall %}
+{% for l in levels %}{% call notice(l.name ~ " is on for " ~ l.to ~ ".", ("Real names and messages leave as they are." if l.as_written else "Text leaves also when the checks catch too few names, or weren't tested on your chats.") ~ (" It is set by " ~ l.line ~ " in .env: set it to careful there and run docker compose up -d to go back to Careful." if l.line), '', 'level-' ~ l.way) %}{% if can_edit and not l.line %}{{ back(l, page) }}{% endif %}{% endcall %}
 {% endfor %}
+{%- endmacro %}
+{# Who raises a level proves who they are. to: the level as the setting has it, and name as the pages call it. #}
+{% macro prove(way, to, name, on, password, confirmed) -%}
+<form method="post" action="/settings/privacy-level/{{ way }}" data-once><input type="hidden" name="to" value="{{ to }}">
+{% if password %}<p><label for="password">Your password</label><br><input type="password" id="password" name="password" autocomplete="current-password" required{{ off('level', 'demo-level') }}></p>
+{% elif confirmed %}<p class="key">You signed in again just now.</p>
+{% else %}<p class="key">You sign in again first. That counts for 10 minutes.</p>{% endif %}
+<p class="controls">{% if password or confirmed %}<button class="primary"{{ off('level', 'demo-level') }}>Switch to {{ name }}</button>{% else %}<a class="button-link primary-link" href="/settings/privacy-level/{{ way }}/sign-in?to={{ to }}">Sign in again</a>{% endif %}
+<a href="/settings/sharing#level">Stay on {{ on }}</a></p>{{ why('level', 'demo-level') }}</form>
 {%- endmacro %}

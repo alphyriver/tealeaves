@@ -45,7 +45,7 @@ from psycopg.types.json import Jsonb
 from .. import ask, chats, checks, db, jobs, photos, runs, search_history
 from ..mcp_server import tokens
 from ..model_errors import ERRORS
-from . import id_key, outbound, own_names
+from . import as_written, id_key, outbound, own_names
 from .anonymiser import UNSPACED
 from .id_key import PREFIX
 
@@ -323,6 +323,7 @@ def forget(conn, pid: int) -> dict:
     own, own_ids = _own_chats(conn, pid)
     names, every_name = (_all_names(conn, pid, [r[0] for r in own], short) for short in (False, True))
     merged = [name for p, name in people_merge.other_names(conn) if p == pid]  # what they were called before they were merged
+    called = [name for _p, name, whole in as_written.names_of(conn, [pid]) if not whole]  # all of those, for the hashes: also what a chat was called
     exported = [(kind, value) for p, kind, value in own_names.of_others(conn) if p == pid]  # from an export of their account (#550)
     from_theirs = [r[0] for r in accounts_chats(conn, pid) if r[0] not in {r[0] for r in own}]
     direct = [chat_id for chat_id, _, _, deleted in own if not deleted] + from_theirs
@@ -390,7 +391,7 @@ def forget(conn, pid: int) -> dict:
     usernames = [r[0] for r in conn.execute(
         "SELECT username FROM handles WHERE person_id = %s AND username IS NOT NULL", (pid,))]
     names_kept = 0 if gone else forget_names(conn, display, nicks, usernames + [v for k, v in exported if k == "username"],
-                                             also=merged + [v for k, v in exported if k == "name"])
+                                             also=called + merged + [v for k, v in exported if k == "name"])
 
     # Handles become hashes: enough to recognise them in a later import, not enough to name them.
     for hid, platform, uid in conn.execute(

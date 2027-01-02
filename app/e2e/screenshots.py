@@ -873,6 +873,7 @@ READER_AT = {"READER_API_BASE": "http://192.168.1.21:8080/v1", "READER_MODEL": "
 ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 OWN_DECISION = {"TEALEAVES__MCP__PRIVACY_LEVEL": "own_decision"}  # (#595)
+AS_WRITTEN = {"TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL": "as_written"}
 NO_SUCH_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berln"}  # (#625)
 CANT_BE_READ = {"TEALEAVES__FILTERS__EXCLUDE": "chats:[1234]", "TEALEAVES__FILTERS__HISTORY_FROM": "01.01.2020"}  # (#639, #640)
 
@@ -1265,6 +1266,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-sharing-dark", "/settings/sharing", {"dark": True}),
         ("settings-privacy-level", "/settings/privacy-level/outside", {}),  # (#595)
         ("settings-privacy-level-dark", "/settings/privacy-level/outside", {"dark": True}),
+        ("settings-as-written", "/settings/privacy-level/outside/as-written", {}),
+        ("settings-as-written-dark", "/settings/privacy-level/outside/as-written", {"dark": True}),
+        ("settings-sharing-as-written", "/settings/sharing", {"env": AS_WRITTEN}),
         ("settings-privacy-level-env", "/settings/privacy-level/apps", {"env": OWN_DECISION}),
         ("settings-sharing-own-decision", "/settings/sharing", {"env": OWN_DECISION}),
         ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),

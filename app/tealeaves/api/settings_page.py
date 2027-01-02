@@ -136,7 +136,7 @@ SECTIONS = [
             less=True),
     ]),
     Section("sharing", "Sharing", "What may be sent to an outside model or a connected app. Anything sent there uses "
-            "stand-ins such as Person_001 for the names tealeaves finds, but a name can be missed.", [
+            "stand-ins such as Person_001 for the names tealeaves finds, but a name can be missed. Only the privacy level As written sends the real ones.", [
         Row("level", "Privacy level", "What has to hold before text from your chats leaves."),
         Row("outside", "Sending to an outside model",
             "With No, every job runs on your own model. With Yes, only the jobs you choose are sent to an outside "
