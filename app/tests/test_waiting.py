@@ -87,7 +87,8 @@ def test_main_keeps_its_lock_while_it_runs(conn, monkeypatch):
     monkeypatch.setattr(worker.time, "sleep", sleep)
     real, held = jobs.take_worker_lock, []
     monkeypatch.setattr(jobs, "take_worker_lock", lambda: held.append(real()) or held[-1])
-    monkeypatch.setattr(worker, "watch_reader", lambda stop: stop.wait(10))
+    for name in ("watch_reader", "watch_gateway"):
+        monkeypatch.setattr(worker, name, lambda stop: stop.wait(10))
     worker.main()
     held[-1].close()
     assert stopped.is_set() and len(set(seen)) == 3

@@ -17,7 +17,7 @@ from test_cov_llm_jobs import _cfg, _ctx, _seed, _summarise, needs_db
 from tealeaves import config as cfg
 from tealeaves import llm as llm_mod
 from tealeaves import runs
-from tealeaves.privacy import gate
+from tealeaves.privacy import gate, outbound
 
 pytestmark = pytest.mark.real_reader_place
 HOME, AWAY = "http://192.168.1.20:8080/v1", "https://8.8.8.8/v1"
@@ -142,7 +142,7 @@ def test_the_gateway_is_told_never_to_fall_back_to_another_model(wire):
     client = llm_mod.LLM(_cfg())
     client.embed([SECRET])
     client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
-    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False)
+    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False, gate=outbound.GATE)
     asked = [json.loads(body) for method, _url, body in wire.sent if method == "POST"]
     assert [a.get("disable_fallbacks") for a in asked] == [True, True, True]
 
@@ -351,7 +351,7 @@ def test_text_with_names_waits_when_only_the_proxy_could_find_the_gateway(proxie
     with pytest.raises(llm_mod.PlaceUnknown, match="nothing was sent, because the address of the model gateway"):
         client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
     assert way == {"straight": ["/model/info"], "by proxy": []}  # nor is the gateway's key sent by the proxy
-    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False)
+    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False, gate=outbound.GATE)
     assert way == {"straight": ["/model/info", "/v1/chat/completions"], "by proxy": []}  # a real one isn't found that way
 
 
@@ -361,7 +361,7 @@ def test_the_gateways_way_can_change_while_it_is_used(proxied, monkeypatch):
     monkeypatch.setattr(gate, "gateway_place", lambda c: place[0])
     client = llm_mod.LLM(_cfg())
     for place[0] in ("lan", "outside", "unknown"):
-        client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False)
+        client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}], with_names=False, gate=outbound.GATE)
     assert way == {"straight": ["/v1/chat/completions"] * 2, "by proxy": ["/v1/chat/completions"]}
 
 
@@ -1265,7 +1265,7 @@ def test_a_caller_that_says_nothing_of_names_is_checked_before_each_request(wire
     assert [httpx.URL(url).path for _m, url, _b in wire.sent] == ["/model/info", ASK]
     wire.at["local-reader"] = AWAY
     wire.sent.clear()
-    for call in (lambda: client.chat(client.local_alias, said), lambda: client.chat(client.outside_alias, said),
+    for call in (lambda: client.chat(client.local_alias, said), lambda: client.chat(client.outside_alias, said, gate=outbound.GATE),
                  lambda: client.complete_json("session_summary", said, {"type": "object"})):
         with pytest.raises(llm_mod.NotOnYourNetwork, match="nothing was sent"):
             call()

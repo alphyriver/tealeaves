@@ -133,6 +133,7 @@ services:
       - models:/models
       - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
       - { <<: *secret, source: ./secrets/pseudonym.key, target: /run/secrets/tealeaves/pseudonym.key }
+      - { <<: *secret, source: ./secrets/sealing.key, target: /run/secrets/tealeaves/sealing.key }   # opens the outside model's key from Settings
       - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
       - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
 
@@ -202,6 +203,7 @@ services:
       - { <<: *secret, source: ./secrets/grafana_db_password, target: /run/secrets/tealeaves/grafana_db_password }
       - { <<: *secret, source: ./secrets/admin_password, target: /run/secrets/tealeaves/admin_password }
       - { <<: *secret, source: ./secrets/session.key, target: /run/secrets/tealeaves/session.key }
+      - { <<: *secret, source: ./secrets/sealing.key, target: /run/secrets/tealeaves/sealing.key }
       - { <<: *secret, source: ./secrets/oidc_client_secret, target: /run/secrets/tealeaves/oidc_client_secret }
       - { <<: *secret, source: ./secrets/telegram_api_id, target: /run/secrets/tealeaves/telegram_api_id }
       - { <<: *secret, source: ./secrets/telegram_api_hash, target: /run/secrets/tealeaves/telegram_api_hash }
@@ -260,6 +262,7 @@ services:
     group_add: ["10001"]
     volumes:
       - ${LITELLM_CONFIG:-./litellm/config.yaml}:/app/proxy.yaml:ro
+      - ./litellm/quiet_errors.py:/app/quiet_errors.py:ro
       - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
       - { <<: *secret, source: ./secrets/outside_model_api_key, target: /run/secrets/tealeaves/outside_model_api_key }
       - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
@@ -268,9 +271,10 @@ services:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
         [ -s /run/secrets/tealeaves/outside_model_api_key ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/outside_model_api_key)";
+        export OUTSIDE_KEY_GIVEN=no; [ -z "$$OUTSIDE_MODEL_API_KEY" ] || export OUTSIDE_KEY_GIVEN=yes;
         export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
         [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
-        exec litellm --config /app/proxy.yaml --port 4000
+        exec python -P /app/quiet_errors.py --config /app/proxy.yaml --port 4000
     depends_on:
       ollama: { condition: service_started, required: false }   # absent when you bring your own model server
 

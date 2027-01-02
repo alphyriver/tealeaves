@@ -407,7 +407,7 @@ def test_the_worker_goes_on_without_the_thread(conn, monkeypatch):
     """One that ends is not among those the worker ends without."""
     ended, looked = threading.Event(), []
     monkeypatch.setattr(search_asks, "watch", lambda stop: ended.set())
-    for name in ("loop", "watch_reader"):
+    for name in ("loop", "watch_reader", "watch_gateway"):
         monkeypatch.setattr(worker, name, lambda *a, **kw: a[-1].wait() if isinstance(a[-1], threading.Event) else None)
     monkeypatch.setattr(worker.model_download, "watch", lambda stop: stop.wait())
 

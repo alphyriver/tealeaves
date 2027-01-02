@@ -17,6 +17,28 @@ On the level Careful, free text such as a conversation or a summary goes out onl
 
 ## Send a job to an outside model
 
+There are two ways to set one up: a key that an admin adds in Settings, for Anthropic or OpenAI, or lines in `.env`, for any provider.
+The lines in `.env` win, and Settings says so. Either way nothing is sent until you allow it under Sharing.
+
+### Add a key in Settings
+
+1. In Settings, Models, under Outside model, choose **Add a key**. Pick a model, or name another one, and enter the key. You prove who
+    you are with your password, or by signing in again with single sign-on.
+2. The page then lists what is still missing before anything can be sent, with a link to each.
+3. **Test the outside model** sends one invented sentence. It counts in the budget and is listed under Sent, like any other request.
+
+- **Another provider starts every OK anew.** What was waiting is made again and asks again. Another key or model of the same provider
+    keeps your OK.
+- **Removing takes one press.** What hasn't been sent yet then stays here. Also end the key at the provider: a backup from before has it still, encrypted.
+- **The budget counts tokens.** tealeaves knows no prices, so set a spending limit with the provider too.
+- **On an install from before this release**, the model gateway needs new lines first. Take the new `docker-compose.yml` and run
+    `docker compose up -d`. With `app/docker-compose.yml`, take its `litellm` folder too and run
+    `sudo bash tools/make_secrets.sh` first. If you have a LiteLLM file of your own, copy into it what `app/litellm/config.yaml` has
+    from `outside-reader` to `litellm_settings`.
+- **The gateway's log** then says only where an error was and what kind it is. Without that, the app sends it no key from Settings.
+
+### Set it in `.env`
+
 1. Choose the model with `LLM_OUTSIDE` in `.env`. Any model LiteLLM supports works, written as its
     [provider and model](https://docs.litellm.ai/docs/providers), such as `openai/<model>`, `anthropic/<model>` or
     `mistral/<model>`. With `app/docker-compose.yml`, change the `outside-reader` lines in LiteLLM's file instead.

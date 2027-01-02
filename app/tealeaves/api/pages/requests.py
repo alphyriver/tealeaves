@@ -9,7 +9,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, eligible, jobs, models
+from ... import config as cfg, db, eligible, jobs, models, outside_key
 from ...privacy import gate, level, outbound
 from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
@@ -28,19 +28,19 @@ def _raised_name(on: int | None) -> str:
 def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
     """What left this server, the newest first: requests to the outside model and answers to connected apps alike."""
     rows = conn.execute(
-        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, o.caught, t.name, o.level
+        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, o.caught, t.name, o.level, o.provider
            FROM outbound_log o LEFT JOIN mcp_tokens t ON t.id = o.token_id
            ORDER BY o.at DESC, o.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
     now = datetime.now(tz)
     out = []
-    for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name, on in rows:
+    for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name, on, provider in rows:
         local = at.astimezone(tz)
         if what and re.match(outbound.LOGGED_FOR, what, re.I):  # named wrongly when it was logged, before #438
             what = "".join([outbound.purpose_label(purpose), *what.partition(": ")[1:]])
         day = ("Today" if local.date() == now.date() else "Yesterday" if (now.date() - local.date()).days == 1
                else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
         out.append({"when": f"{day} {local:%H:%M}",
-                    "to": "Outside model" if dest == "outside" else "Connected app", "token": token_name,
+                    "to": "Outside model" if dest == "outside" else "Connected app", "token": token_name or outside_key.named(provider),
                     "what": what or outbound.purpose_label(purpose),
                     "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days",
                            "test": "You asked for the test"}.get(approved_by or "", ""),
@@ -62,15 +62,17 @@ def _texts(body) -> list[tuple[str, str]]:
 def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) -> list[dict]:
     """Some of the requests waiting for your OK, the oldest first, or just the one with this id."""
     rows = conn.execute(
-        """SELECT id, job_type, destination, payload, replacements, created_at, level FROM outbound_pending
+        """SELECT id, job_type, destination, payload, replacements, created_at, level, target FROM outbound_pending
            WHERE status = 'pending' AND (%s::bigint IS NULL OR id = %s) ORDER BY id LIMIT %s OFFSET %s""",
         (pid, pid, limit, offset)).fetchall()
     out = []
-    for pid, job_type, dest, payload, reps, created, on in rows:
+    now = outside_key.target(conn, cfg.Config.load(conn)) if rows else None
+    for pid, job_type, dest, payload, reps, created, on, made in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
         holds = payload.get("holds") if isinstance(payload, dict) else None
         out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
-                    "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
+                    "to": "the reviewing model, through a connected app" if dest == "mcp" else
+                    outside_key.words(now.provider if outside_key.made_for(made, now) else ""),
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
                     "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": len(reps or []), "as_written": (on or 1) >= level.AS_WRITTEN, "body": body,
                     "texts": _texts(body)})
@@ -278,11 +280,11 @@ def _checks_now(c, st: dict, tz) -> str:
     return test + (" Your own model doesn't look for missed names here." if cfg.without_own_model(c) else f" The extra check is {where}.")
 
 
-def _held_back(all_checks: dict, st: dict) -> str:
+def _held_back(all_checks: dict, st: dict, to: str) -> str:
     """What stays here because of the checks, by the level of each way out."""
     if all_checks["open"]:
         return ""
-    outside = "requests to the outside model wait"
+    outside = f"requests to {to} wait"
     apps = "conversations and summaries don't go to the reviewing model or a connected app"
     shut = [words for way, words in (("outside", outside), ("apps", apps)) if not st[way]["open"]]
     return (f" Not every check passes yet, so {', and '.join(shut)}." if shut else
@@ -309,12 +311,13 @@ def requests_page(request: Request):
                             for (k, was), at in sorted(outbound.approvals_by_level(conn).items(), key=lambda kv: kv[1])],
                "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
                "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
-               "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
+               "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"],
+               "outside": (to := outside_key.target(conn, c)), "oks_for": outside_key.name_of_the_oks(conn, to), "levels": level.raised(conn, c)}
     return render(request, "requests.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
                   asks_outside=cfg.route(c, "ask") == "outside", outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
                   shut={way: not s["open"] for way, s in st.items()}, gate_reasons=gate.reasons(st["outside"]),
                   until="every check passes" if on["outside"] == level.CAREFUL else "those checks work",
-                  levels=level.raised(c), checks_now=_checks_now(c, gate_st, tz) + _held_back(gate_st, st),
+                  checks_now=_checks_now(c, gate_st, tz) + _held_back(gate_st, st, ctx["outside"].name or "the outside model"),
                   replaced=sum(f["active"] for f in finds), retired=sum(f["retired"] for f in finds), **ctx)
 
 
@@ -344,12 +347,13 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         example, model = _sample(conn, c, text) if asked else None, models.has_reader(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
         # where text leaves without the extra check: on As written, and on My own decision while it is off for that way out
+        raised, goes_to = level.raised(conn, c), outside_key.in_use(conn, c)
         unread = [level.TITLES[way] for way in level.WAYS if level.of(c, way) >= level.AS_WRITTEN
                   or "extra_check" not in (gate.all_of_them(c) if level.of(c, way) == level.CAREFUL else gate.left_on(c, way))]
     return render(request, "requests_checks.html", unread=unread, gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   forgotten=any(ch["key"] == "forgotten_names" for ch in gate_st["checks"]), sample=example, asked=asked, has_messages=has_messages, text=text,
                   own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c),
-                  levels=level.raised(c))
+                  levels=raised, goes_to=goes_to)
 
 
 @router.get("/requests/names", response_class=HTMLResponse)
@@ -474,12 +478,18 @@ def requests_sent(request: Request):
 def _decide(pid: int, action: str) -> str:
     """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
     with db.tx() as conn:
+        conn.execute("SELECT 1 FROM outside_key WHERE id = 1 FOR SHARE")  # first, as a change of provider has it before the requests
+        if action == "approve_type":  # all that it approves, in the order that the change takes them
+            conn.execute("""SELECT 1 FROM outbound_pending p WHERE status = 'pending' AND (job_type, coalesce(level, 1)) =
+                              (SELECT job_type, coalesce(level, 1) FROM outbound_pending WHERE id = %s) ORDER BY id FOR UPDATE OF p""", (pid,))
         # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
-        row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false), coalesce(level, 1) FROM outbound_pending WHERE id = %s AND status = 'pending'
+        row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false), coalesce(level, 1), target, destination FROM outbound_pending WHERE id = %s AND status = 'pending'
                               FOR UPDATE""", (pid,)).fetchone()
         if not row:  # decided already, or deleted with what it was made from
             return "That request is no longer waiting."
-        job_id, job_type, optional, on = row
+        job_id, job_type, optional, on, made, dest = row
+        if action != "reject" and dest == "outside" and not outside_key.made_for(made, outside_key.target(conn, cfg.Config.load(conn))):
+            return "Not approved: the outside model was changed meanwhile. The request is made again, and asks again."
         label, too = outbound.purpose_label(job_type), ""
         if action in ("approve", "approve_type"):
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))

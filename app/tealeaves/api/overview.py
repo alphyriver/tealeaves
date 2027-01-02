@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups, jobs, models, not_me, own_accounts, readiness, words as vocab
+from .. import config as cfg
+from .. import check_status, db, eligible, follow_ups, jobs, models, not_me, outside_key, own_accounts, readiness, words as vocab
 from .. import telegram_account as tg
 from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
@@ -57,12 +58,19 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
     return f"{n:,} {one if n == 1 else (many or one + 's')}"
 
 
+def _waits_for(conn, c) -> str:
+    """Whom the requests that wait for your OK would go to."""
+    if conn.execute("SELECT EXISTS (SELECT 1 FROM outbound_pending WHERE status = 'pending' AND destination <> 'outside')").fetchone()[0]:
+        return "the outside model"  # some of them are for the reviewing model
+    return outside_key.words(outside_key.name_of_the_oks(conn, outside_key.target(conn, c)))
+
+
 def waiting(conn, c, now: datetime) -> list[dict]:
     """What waits for you, each with one action."""
     rows = []
     pending = conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0]
     if pending:
-        rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to the outside model "
+        rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to {_waits_for(conn, c)} "
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
                      "href": "/requests#waiting", "action": "Review requests", "primary": True})
     if asked := own_accounts.open_questions(conn):  # your figures leave their messages out until you answer (#550)
@@ -261,9 +269,10 @@ def system_line(conn, now: datetime, budget: int) -> dict:
     if held.get("waiting_budget") or held.get("too_large"):
         line["links"].append(("/settings/sharing#budget", "Raise the budget"))
     if n := held.get("waiting_gate"):
-        line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting for the "
-                         f"privacy checks.")
-        line["links"].append(("/requests/checks", "See the checks"))
+        to = outside_key.target(conn, cfg.Config.load(conn))
+        line["text"] += (f" {_plural(n, 'job')} for {outside_key.words(to.provider)} {'is' if n == 1 else 'are'} waiting"
+                         + (f", because {to.why}." if to.why else " for the privacy checks."))
+        line["links"].append(("/settings/models#outside", "See the outside model") if to.why else ("/requests/checks", "See the checks"))
     return line
 
 

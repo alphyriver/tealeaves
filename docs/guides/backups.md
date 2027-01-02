@@ -82,7 +82,7 @@ went wrong, the daily one still counts as a good backup, and the page says which
 A backup holds the database and nothing else. If you lose the server, you also need:
 
 - the backup file itself, and the private key that opens it
-- `pseudonym.key` and `session.key` ([keeping the keys](#keeping-the-keys))
+- `pseudonym.key`, `session.key` and `sealing.key` ([keeping the keys](#keeping-the-keys))
 - your `.env`, and the `secrets` folder if you have one, as they hold the keys from other services
 - on an older install, also `config/config.yaml` and your own LiteLLM file
 - where you use them, the pictures in S3 and the name model
@@ -102,6 +102,7 @@ Keep these somewhere other than the server and its backups, such as in a passwor
 | `pseudonym.key` | Yes | The stand-ins made so far can't be turned back into names, and nothing goes to the reviewing model or a connected app while saved finds can't be read. If you forgot anyone, nothing is imported and nothing is sent, as nobody you forgot can be recognised, until you [go on without it](../reference/threat-model.md#when-pseudonymkey-is-gone-for-good) |
 | **Saves setting up again** | | |
 | `session.key` | If you like | Log in to Telegram again, enter a single sign-on secret that you typed in Settings again, and the address of your [reminder](reminder.md)'s service on its page |
+| `sealing.key` | If you like | Enter an outside model's key that you typed in Settings again. Until then nothing is sent with it |
 | `mcp_token`, where an install from before 0.13.0 uses it | If you like | Apps that use it can't connect. Give each a token of its own on the Apps page |
 | Keys from other services, such as `OIDC_CLIENT_SECRET`, `OUTSIDE_MODEL_API_KEY`, `TELEGRAM_API_HASH` and the S3 keys | If you like | Get a new one from the service |
 | **No copy needed** | | |
@@ -112,10 +113,10 @@ Someone who has a backup and the private key can read the names and messages in 
 server, so a backup can be written there but not read there. Your secret store may run on the same server: then the copy
 in it is lost with the server, so keep the other one elsewhere, for example on paper or a USB stick in a drawer.
 
-**To copy `pseudonym.key` and `session.key`,** once, as tealeaves makes them on the first start and never changes them:
+**To copy `pseudonym.key`, `session.key` and `sealing.key`,** once, as tealeaves makes them on the first start and never changes them:
 
-- with `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/pseudonym.key`, and the same with `session.key`
-- with `app/docker-compose.yml`: they are the files `secrets/pseudonym.key` and `secrets/session.key`
+- with `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/pseudonym.key`, and the same with the two others
+- with `app/docker-compose.yml`: they are the files with these names in `secrets`
 
 **If the private key is lost,** make a new key pair, set the new public key as above, and take a backup now. If someone else may
 have a copy of it, do the same and delete the old backup files.
@@ -136,7 +137,7 @@ So is their index by meaning, which takes longer: [how long](../install/requirem
 Each account's searches are left out too. A dump you make with `pg_dump` yourself has all of these, unless you leave them out.
 
 It runs as the image's `postgres` user (uid 999), not root, and reads only two secrets: `postgres_password` and
-`backup_age_recipient`. It can't read `pseudonym.key` or `session.key`. Two backups never run at once, and a backup stopped
+`backup_age_recipient`. It can't read `pseudonym.key`, `session.key` or `sealing.key`. Two backups never run at once, and a backup stopped
 halfway leaves a `.part` file that the next one deletes. Each one is recorded in the `backups` table. A restored database
 doesn't list the backup it came from, because that one was still being made when it was copied.
 

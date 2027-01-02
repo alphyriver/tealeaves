@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_asks, search_index
+from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, outside_key, passage_vectors, rebuild, runs, search_asks, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -305,6 +305,24 @@ def watch_reader(stop: threading.Event) -> None:
         stop.wait(READER_LOOK_SECONDS)
 
 
+def _look_at_gateway(conn, c) -> None:
+    models.record(conn, c)  # which model each name goes to, for the Models page (#391)
+    conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own
+    outside_key.look(conn, c)  # whether the outside model is another one since, and its key can be read (#8)
+    conn.commit()
+
+
+def watch_gateway(stop: threading.Event) -> None:
+    """The worker's thread for that, once a minute, also while a long job runs: the pages say by it what the model gateway has."""
+    while not stop.is_set():
+        try:
+            with db.tx() as conn:
+                _look_at_gateway(conn, cfg.Config.load(conn))
+        except Exception as e:  # the database restarting, say: the next look starts over
+            log.warning("could not look at the model gateway: %s", logs.what(e))
+        stop.wait(READER_LOOK_SECONDS)
+
+
 def _queue_ungrouped(conn, c) -> None:
     """Group the topics that stayed ungrouped because a model or the gate wasn't there for it (#408, #472). The job starts
     from the stored topics, so no model reads the summaries a second time. Topics of another route than the one set now wait
@@ -371,8 +389,9 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             _look_at_reader(conn, c)
         if (n := rebuild.write_from_names(conn, c)):
             log.info("summaries in %s chats are written again from names", n)
-        models.record(conn, c)  # which model each name goes to, for the Models page (#391)
-        conn.commit()  # it may have written what is known of a server, which jobs write in an order of their own
+        conn.commit()
+        if once:  # otherwise watch_gateway does it
+            _look_at_gateway(conn, c)
         model_test.after_change(conn, c)  # a new or changed model is tested once (#392)
         conn.commit()  # the gateway can take a while to answer the next question
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
@@ -590,6 +609,7 @@ def main(once: bool = False) -> None:
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
     threads.append(threading.Thread(target=model_download.watch, args=(stop,), daemon=True, name="worker-models"))
     threads.append(threading.Thread(target=watch_reader, args=(stop,), daemon=True, name="worker-reader"))
+    threads.append(threading.Thread(target=watch_gateway, args=(stop,), daemon=True, name="worker-gateway"))
     # Not one of the threads that the worker ends without: a search by words doesn't need it
     threading.Thread(target=search_asks.watch, args=(stop,), daemon=True, name="worker-searches").start()
     if slots > 1:

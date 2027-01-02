@@ -20,7 +20,7 @@ admin_password, PSEUDONYM_KEY for pseudonym.key), or else from a file in S. The 
   exist, and an empty one counts as not set (config.read_secret).
 
 A value that can't be meant is refused before anything is written (problems): a comment in place of a value, or a
-PSEUDONYM_KEY or SESSION_KEY that isn't a Fernet key. A made secret is never replaced, so a wrong one would stay.
+PSEUDONYM_KEY, SESSION_KEY or SEALING_KEY that isn't a Fernet key. A made secret is never replaced, so a wrong one would stay.
 
 Files are written owner and group read only (0640) in a folder only they can open (0750), with the group set to
 --group when given. Values are never printed or logged; the output names the files. --writable DIR also lets that
@@ -61,6 +61,7 @@ GENERATED = {
     "litellm_master_key": lambda: "sk-" + _token(),
     "pseudonym.key": _fernet,     # back it up apart from the backups: without it the pseudonym table can't be read
     "session.key": _fernet,
+    "sealing.key": _fernet,       # the outside model's key from Settings alone, so that the worker needs no session.key (#8)
     "admin_password": _token,     # the built-in admin's password for the web pages (#6)
 }
 
@@ -128,7 +129,7 @@ def _write(p: Path, value: str, group: int | None, whole: bool = False) -> None:
 
 
 def _supplied(source: Path | None, name: str) -> str | None:
-    """The secret as a file in the folder the user made: under its own name or, for pseudonym.key and session.key, the one
+    """The secret as a file in the folder the user made: under its own name or, for one with a dot such as pseudonym.key, the one
     config.read_secret also finds, pseudonym_key."""
     if source is None:
         return None

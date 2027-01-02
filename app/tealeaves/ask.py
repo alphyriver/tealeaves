@@ -13,7 +13,7 @@ import time
 from datetime import date
 
 from . import config as cfg
-from . import eligible, embedding, jobs, logs, models
+from . import eligible, embedding, jobs, logs, models, outside_key
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
 from .llm import embed_alias
 from .privacy import gate, outbound
@@ -117,6 +117,7 @@ def get(conn, qid: int) -> dict | None:
     if row is None:
         return None
     q = _row(row)
+    q["made_by"] = outside_key.sent_to(conn, q["job_id"]) if q["outside"] else ""
     q["outdated"], q["unindexed"] = outdated(conn, embed_alias(cfg.Config.load(conn)), q["read"], q["summary_ids"])
     return q
 

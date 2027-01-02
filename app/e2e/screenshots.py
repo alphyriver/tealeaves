@@ -36,7 +36,7 @@ TEXT_SIZE = """(size) => { document.documentElement.style.fontSize = size;
 
 def _secrets(folder: Path) -> None:
     from cryptography.fernet import Fernet
-    for name in ("pseudonym.key", "session.key"):
+    for name in ("pseudonym.key", "session.key", "sealing.key"):
         (folder / name).write_text(Fernet.generate_key().decode())
     (folder / "mcp_token").write_text("demo-server-token")
     (folder / "admin_password").write_text("demo-admin-password")
@@ -974,7 +974,8 @@ def _asks_outside(how: str | None) -> None:
 
     from tealeaves import db
     from tealeaves.analysis.llm_jobs import fill, load_prompt
-    os.environ |= {"LLM_READER": "none", "TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANONYMISER__LLM_SWEEP": "false",
+    os.environ |= {"LLM_READER": "none", "LLM_OUTSIDE": "anthropic/claude-sonnet-5-6",
+                   "TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANONYMISER__LLM_SWEEP": "false",
                    "TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY": "outside",
                    "TEALEAVES__ANALYSIS__ROUTES__ASK": "local" if how == "route" else "outside",
                    "TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL": "careful" if how in ("checks", "alone") else "own_decision"}
@@ -1015,10 +1016,11 @@ def _models(state: str | None) -> None:
     "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
     another embedding model waits for a restart, and the app waits longer than the gateway, "downloading", where the
     bundled Ollama has neither model yet, "missing", where the reader's own Ollama doesn't have it (#428), or "one-down",
-    where the search model has a server of its own that isn't answering (#533). None: no record, as the seed left it."""
+    where the search model has a server of its own that isn't answering (#533), or "key" and "key-env", with a key for an
+    outside model that was added in Settings (#8): used, and not used as .env has one. None: no record, as the seed left it."""
     from tealeaves import config as cfg
-    from tealeaves import db, health, models
-    for name in ("LLM_READER", "LLM_EMBED"):
+    from tealeaves import db, health, models, outside_key
+    for name in ("LLM_READER", "LLM_EMBED", "LLM_OUTSIDE"):
         os.environ.pop(name, None)
     with db.tx() as conn:
         health.found(conn, "local-reader")
@@ -1028,11 +1030,16 @@ def _models(state: str | None) -> None:
         conn.execute("DELETE FROM settings WHERE key = 'state.model_tests'")
         conn.execute("DELETE FROM jobs WHERE type = 'model_test'")
         conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
+        conn.execute("UPDATE outside_key SET provider = NULL, model = NULL, key_enc = NULL, added_at = NULL")
+        conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{outside_key.TARGET}",))
         if state is None:
             return
         os.environ["LLM_READER"] = "ollama_chat/qwen2.5:14b"
         routes = [{"alias": a, "model": model, "place": "outside" if a == "outside-reader" else "lan",
                    "has": None if a == "outside-reader" else True} for a, (_line, model) in models.LINES.items()]
+        routes[3]["key_given"] = "no"
+        routes += [{"alias": f"outside-{p}/*", "model": f"{p}/*", "place": "outside", "at": "", "has": None, "quiet_log": "yes"}
+                   for p in outside_key.PROVIDERS]
         for alias, kind in (("local-reader", "session_summary"), ("local-embed", "embed")):
             conn.execute("""INSERT INTO llm_usage (route, model, job_type, valid)
                             VALUES ('local', %s, %s, true)""", (alias, kind))
@@ -1057,6 +1064,12 @@ def _models(state: str | None) -> None:
             health.mark_missing(conn, "local-reader", "qwen2.5:14b")
         if state == "one-down":
             health.mark_down(conn, "refused", False, "local-embed")
+        if state in ("key", "key-env"):
+            outside_key.save(conn, cfg.Config.load(conn), "anthropic", "claude-sonnet-5-6", "sk-ant-invented-for-the-picture-1a2B")
+            conn.execute("UPDATE outside_key SET added_at = '2026-01-15 10:00+00'")
+        if state == "key-env":
+            routes[3]["key_given"] = "yes"
+            cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": clock.time()})
         if state in ("tested", "test-failed"):
             _model_tests(conn, routes, failed=state == "test-failed")
 
@@ -1394,6 +1407,13 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models", "/settings/models", {"models": "ready"}),
         ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
         ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
+        ("settings-models-key", "/settings/models", {"models": "key"}),  # (#8)
+        ("settings-models-key-dark", "/settings/models", {"models": "key", "dark": True}),
+        ("settings-models-key-env", "/settings/models", {"models": "key-env"}),
+        ("settings-outside-key", "/settings/models/outside-key", {"models": "ready"}),
+        ("settings-outside-key-dark", "/settings/models/outside-key", {"models": "ready", "dark": True}),
+        ("settings-outside-key-replace", "/settings/models/outside-key", {"models": "key"}),
+        ("settings-outside-key-env", "/settings/models/outside-key", {"models": "key-env"}),
         ("settings-models-new", "/settings/models", {"reader": "unknown"}),
         ("settings-models-unknown", "/settings/models", {"models": "ready", "reader": "unknown"}),
         ("settings-models-downloading", "/settings/models", {"models": "downloading", "download": "running"}),

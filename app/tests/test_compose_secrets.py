@@ -20,10 +20,10 @@ EXPECTED = {
     "backup": {"postgres_password", "backup_age_recipient"},
     "importer": {"postgres_password", "pseudonym.key", "session.key", "telegram_api_id", "telegram_api_hash", "s3_access_key",
                  "s3_secret_key"},
-    "worker": {"postgres_password", "pseudonym.key", "litellm_master_key", "model_server_api_key"},
+    "worker": {"postgres_password", "pseudonym.key", "sealing.key", "litellm_master_key", "model_server_api_key"},
     "names": set(),
     "names-job": {"postgres_password", "pseudonym.key", "litellm_master_key", "model_server_api_key"},
-    "api": {"postgres_password", "grafana_db_password", "admin_password", "session.key", "oidc_client_secret",
+    "api": {"postgres_password", "grafana_db_password", "admin_password", "session.key", "sealing.key", "oidc_client_secret",
             "telegram_api_id", "telegram_api_hash", "pseudonym.key", "mcp_token", "s3_access_key", "s3_secret_key"},
     "mcp": {"postgres_password", "pseudonym.key", "litellm_master_key", "mcp_token"},
     "litellm": {"litellm_master_key", "outside_model_api_key", "model_server_api_key"},
@@ -31,7 +31,7 @@ EXPECTED = {
     "ollama": set(),
     "victoriametrics": set(),
 }
-NEVER_FOR_MCP = {"session.key", "telegram_api_id", "telegram_api_hash", "admin_password", "oidc_client_secret",
+NEVER_FOR_MCP = {"session.key", "sealing.key", "telegram_api_id", "telegram_api_hash", "admin_password", "oidc_client_secret",
                  "outside_model_api_key", "grafana_db_password", "grafana_admin_password", "s3_access_key",
                  "s3_secret_key"}
 ENTRY = {"importer": "tealeaves.importer_service", "worker": "tealeaves.worker", "api": "tealeaves.api.app",

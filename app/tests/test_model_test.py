@@ -424,8 +424,8 @@ def test_the_outside_model_gets_the_invented_text_only_when_sending_is_allowed(c
     key, text = _failed(_run(conn, stack, "outside", analysis__outside__enabled=True,
                              analysis__outside__monthly_token_budget=1))
     assert "Nothing was sent: it needs about" in text and len(stack.asked) == n
-    with pytest.raises(PermissionError):
-        _run(conn, stack, "outside", analysis__outside__enabled=False)
+    off = _failed(_run(conn, stack, "outside", analysis__outside__enabled=False))
+    assert off == ("answers", "Nothing is sent to an outside model while that is off.")
     assert len(stack.asked) == n and cfg.get_state(conn, model_test.KEY) is None
 
 

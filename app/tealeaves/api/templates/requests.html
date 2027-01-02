@@ -7,7 +7,9 @@
 {% macro raise_budget() %}<a class="button-link" href="/settings/sharing#budget">Raise the budget</a>{% endmacro %}
 {% if budget and budget.never %}{% set many = budget.never.total > 1 %}{% call notice(('Some requests are' if many else 'A request is') ~ " larger than the whole outside model budget.", budget.never.kinds ~ (' need up to about ' if many else ' needs about ') ~ '{:,}'.format(budget.never.tokens) ~ " tokens, and the budget is " ~ '{:,}'.format(budget.budget) ~ " a month, so a new month doesn't help. Nothing is sent until you raise the budget to at least that, or set the job to your own model.", '', 'budget-never') %}{{ raise_budget() }}{% endcall %}{% endif %}
 {% if budget and budget.later %}{% call notice("This month's outside model budget " ~ ('has too little left.' if budget.left else 'is used up.'), budget.later.kinds ~ (' wait' if budget.later.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}{{ raise_budget() }}{% endcall %}{% endif %}
-{% if gate_wait and shut.outside %}{% call notice("Requests to the outside model wait for the privacy checks.", gate_wait.kinds ~ (' wait' if gate_wait.total > 1 else ' waits') ~ ", and nothing of " ~ ('them' if gate_wait.total > 1 else 'it') ~ " is sent, because " ~ (gate_reasons|join('; ')) ~ ". This carries on by itself once " ~ until ~ ".", '', 'gate-wait') %}<a class="button-link" href="/requests/checks">See the checks</a>{% endcall %}{% endif %}
+{% set the_model = outside.name or 'the outside model' %}
+{% if gate_wait and outside.why %}{% call notice("Requests to " ~ the_model ~ " wait.", gate_wait.kinds ~ (' wait' if gate_wait.total > 1 else ' waits') ~ ", and nothing is sent, because " ~ outside.why ~ ".", '', 'gate-wait') %}<a class="button-link" href="/settings/models#outside">See the outside model</a>{% endcall %}
+{% elif gate_wait and shut.outside %}{% call notice("Requests to " ~ the_model ~ " wait for the privacy checks.", gate_wait.kinds ~ (' wait' if gate_wait.total > 1 else ' waits') ~ ", and nothing of " ~ ('them' if gate_wait.total > 1 else 'it') ~ " is sent, because " ~ (gate_reasons|join('; ')) ~ ". This carries on by itself once " ~ until ~ ".", '', 'gate-wait') %}<a class="button-link" href="/requests/checks">See the checks</a>{% endcall %}{% endif %}
 
 <section class="wide" aria-labelledby="waiting">
 <h2 id="waiting">Waiting for your OK</h2>
@@ -30,7 +32,7 @@
 {% if approved or mode == 'per_job_type' %}
 <section class="wide" aria-labelledby="approved">
 <h2 id="approved">Approved for 30 days</h2>
-{% for a in approved %}<div class="ask"><p>{{ a.title }}, to the {{ 'reviewing' if a.reviewer else 'outside' }} model, until {{ a.until.strftime('%-d %B') }}.{% if a.asks_again %} That counts on {{ a.asks_again }} only, which is off now.{% endif %}</p>
+{% for a in approved %}<div class="ask"><p>{{ a.title }}, to {{ 'the reviewing model' if a.reviewer else oks_for or 'the outside model' }}, until {{ a.until.strftime('%-d %B') }}.{% if a.asks_again %} That counts on {{ a.asks_again }} only, which is off now.{% endif %}</p>
 <form class="acts" method="post" action="/requests/approved/{{ a.kind }}/stop"><input type="hidden" name="on" value="{{ a.on }}"><button aria-label="Stop {{ a.title }}">Stop</button></form></div>
 {% else %}<p class="key">None, so every kind of request asks first.</p>{% endfor %}
 </section>

@@ -198,7 +198,7 @@ def _compose_lists() -> list[dict]:
 
 def test_the_list_of_our_own_compose_file_has_none(conn, alone, monkeypatch):
     routes = _compose_lists()
-    assert [r["alias"] for r in routes] == ["local-reader-alt", "local-embed", "outside-reader"]
+    assert [r["alias"] for r in routes] == ["local-reader-alt", "local-embed", "outside-reader", "outside-anthropic/*", "outside-openai/*"]
     assert routes[0] == {"alias": "local-reader-alt", "model": "ollama_chat/qwen3:14b", "api_base": "http://ollama:11434"}
     _routes(monkeypatch, routes)
     gate._forget_place()

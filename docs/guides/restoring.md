@@ -70,7 +70,7 @@ Explore. That setting belongs to the server, not the database, so a backup doesn
 
 ## On a new server
 
-You need the backup, [decrypted](#decrypt-the-backup), and your copies of two keys ([keeping the keys](backups.md#keeping-the-keys)).
+You need the backup, [decrypted](#decrypt-the-backup), and your copies of three keys ([keeping the keys](backups.md#keeping-the-keys)).
 
 1. **If the old server still runs, stop tealeaves there:** Telegram can sign out a login that is used from two places.
 
@@ -79,8 +79,8 @@ You need the backup, [decrypted](#decrypt-the-backup), and your copies of two ke
     set another `COMPOSE_PROJECT_NAME` in `.env` now: with `docker-compose.yml`, every folder otherwise shares the same containers
     and volumes.
 
-3. **Put your keys in, before the first start:** set your copies of `pseudonym.key` and `session.key` as `PSEUDONYM_KEY` and
-    `SESSION_KEY` in `.env`. With another `pseudonym.key`, imports pause if you ever forgot anyone, and nothing goes to an outside model or a connected app. Also set
+3. **Put your keys in, before the first start:** set your copies of `pseudonym.key`, `session.key` and `sealing.key` as `PSEUDONYM_KEY`,
+    `SESSION_KEY` and `SEALING_KEY` in `.env`. With another `sealing.key`, an outside model's key from Settings can't be read, and nothing is sent until you enter it again. With another `pseudonym.key`, imports pause if you ever forgot anyone, and nothing goes to an outside model or a connected app. Also set
     `GRAFANA_DB_PASSWORD` if your Grafana should keep the password it has, and `MCP_TOKEN` if apps still use the server token. The
     other keys can be new, as the backup doesn't hold the database passwords.
 
@@ -132,6 +132,8 @@ The database is back to the time of the backup, and so is everything you decided
 - **Check who can sign in.** In **Settings > Account**, under Sign-in, an account you turned away can come back in, the built-in
     admin and single sign-on are on or off as they were, and devices you signed out are signed in again.
 - **Check the [reminder](reminder.md).** A service whose address you deleted or changed gets its message again.
+- **Remove an outside model's key again.** One you removed or replaced in Settings after the backup is back, and so are the
+    approvals you gave for it. Remove it in **Settings > Models**, and end it at the provider too.
 - **Check the other settings** you changed since, above all whether any job may use an outside model.
 
 Then start the rest with `docker compose up -d`, and:

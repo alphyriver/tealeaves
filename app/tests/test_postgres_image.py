@@ -103,7 +103,8 @@ def test_the_image_keeps_writes_low():
 def test_ci_starts_the_image_hardened_on_each_kind_of_data():
     ci = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["backup"]
     assert ci["name"] == "Backup and restore" and "if" not in ci   # a required check, so it runs on every pull request
-    assert [s["run"] for s in ci["steps"][-2:]] == ["bash tools/check_postgres_image.sh", "bash tools/check_backup.sh"]
+    assert [s["run"] for s in ci["steps"][-3:-1]] == ["bash tools/check_postgres_image.sh", "bash tools/check_backup.sh"]
+    assert ci["steps"][-1]["run"] == "python tools/check_gateway_key.py"   # the key for an outside model (#8)
     sh = (APP / "tools" / "check_postgres_image.sh").read_text()
     assert ('HARDENED=(--cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE\n'
             '          --security-opt no-new-privileges:true --group-add 10001)') in sh

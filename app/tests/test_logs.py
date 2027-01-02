@@ -198,7 +198,7 @@ def test_every_container_of_the_app_starts_through_the_command_line():
     for name in ("docker-compose.yml", "docker-compose.demo.yml"):
         for service, s in yaml.safe_load((folder / name).read_text())["services"].items():
             runs = [*(s.get("entrypoint") or []), *(s.get("command") or [])]
-            if "python" in " ".join(runs):
+            if service != "litellm" and "python" in " ".join(runs):  # the gateway has a file of its own (#8)
                 assert runs[:3] == ["python", "-m", "tealeaves"], service
                 found += 1
     assert found

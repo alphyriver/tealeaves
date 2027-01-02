@@ -17,6 +17,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 | The ids of the people you forgot, and their names | Postgres, as hashes under a key made from `pseudonym.key` | importer, api, worker, mcp |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
 | The address of the reminder's notification service (often a password in itself) | Postgres, encrypted with `session.key` | importer, api |
+| The outside model's key, if an admin added it in Settings | Postgres, encrypted with `sealing.key`, which opens nothing else | api, worker |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `OIDC_CLIENT_SECRET` in `.env` | api |
 | Sign-in sessions and MCP tokens | Postgres, as SHA-256 hashes only | api, mcp |
 | Secret files: database passwords, keys, the admin password, model API keys | With `docker-compose.yml`, the `keys` volume, and the ones you set also in `.env` or your deploy tool; with `app/docker-compose.yml`, `app/secrets/`. One file each, group 10001, mode 640 | only the services that read each one |
@@ -83,7 +84,9 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 - **Off by default.** Nothing goes to an outside model unless you route a job type to it or give a token the check tools.
 - **What goes out.** Payloads are pseudonymised, checked for names the app knows, and sent only while the privacy checks pass (#3). The first of each kind waits for your approval.
 - **Raising the privacy level.** On My own decision, text also goes while the checks caught too few names or weren't measured (#595). On As written it goes with the real names, unchecked, but for those of people who were forgotten or kept out, where [a few can stay](how-names-are-replaced.md#as-written). Only an admin can switch to either, with the password or a new sign-in at the provider. Who is an admin, and which provider is asked, are an admin's to change. Switching a check off asks the same where it decides what leaves. A provider that doesn't say when its user signed in (`auth_time`) can't show that, so there it takes the built-in admin or `.env`. Whoever can change `.env` can set the level too, and the pages then say so.
-- **Records.** The outbound log records each one by hash, with its kind, size and time, and never the text.
+- **Records.** The outbound log records each one by hash, with its kind, provider, size and time, and never the text.
+- **A key from Settings (#8).** Only an admin adds or replaces one, with the password or a new sign-in, for Anthropic or OpenAI and no other address. Pages show its last four characters to admins only. It is encrypted with a key file of its own, so the worker, which sends it, can open neither the Telegram login nor the sign-on secret. The worker sends it with each request to the model gateway, on a route that has no key of its own, and only through the same door as every request: a test checks that nothing else can use those routes. Changing the provider starts every approval anew, and a request made for one provider never goes to the other.
+- **The key in errors.** A provider can repeat a key in an error. The worker takes it out of an answer before reading it. The gateway is started by a file of ours that replaces every line of its log by the place, the kind of error and its status; only the lines about its start and the addresses asked for stay whole. The gateway tells the app that this is in place. The worker asks it right before each try with a key from Settings, and without that answer the key isn't sent and the request waits. That answer is the gateway's own word: whoever can put another program in its place can have it say the same, and reads what is sent.
 
 ### Container logs
 
@@ -97,7 +100,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 
 ### Inside the containers
 
-- **Secrets.** Each service mounts only the secret files it reads (#208). Keys in `.env` go to the one-off `keys` service alone, which has no network, writes those files and exits. Every app service reads `.env` for its settings, so the keys' names are emptied for them, and a test fails when a new one isn't (#369). No key is written to a log. The MCP server, the one other apps talk to, can't read the Telegram keys, `session.key`, the outside model's key or the admin password.
+- **Secrets.** Each service mounts only the secret files it reads (#208). Keys in `.env` go to the one-off `keys` service alone, which has no network, writes those files and exits. Every app service reads `.env` for its settings, so the keys' names are emptied for them, and a test fails when a new one isn't (#369). No key is written to a log. The MCP server, the one other apps talk to, can't read the Telegram keys, `session.key`, `sealing.key`, the outside model's key or the admin password.
 - **Privileges:**
     - the app images run as uid 10001, not root;
     - every container drops all Linux capabilities and can't gain privileges; Postgres adds back four it needs to own its data directory (#209);
@@ -127,7 +130,7 @@ Replace the secret, then do what the table says:
     printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/grafana_db_password'
     ```
 
-    This works for `grafana_db_password`, `grafana_admin_password`, `postgres_password`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there. If `.env` has a line for the same key, change it too.
+    This works for `grafana_db_password`, `grafana_admin_password`, `postgres_password`, `litellm_master_key`, `session.key`, `sealing.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there. If `.env` has a line for the same key, change it too.
 
 A new `ADMIN_PASSWORD` under 12 characters isn't used: the one from before still works, and `docker compose logs keys` says so.
 
@@ -144,6 +147,8 @@ For the ones made on the first start, a file the app reads at each use takes eff
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
 | `session.key` | The stored Telegram login, the stored single sign-on secret and the address of the reminder's service can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret and that address again. |
+| `sealing.key` | The outside model's key from Settings can't be read with a new key, and nothing is sent until you enter it again. |
+| The outside model's key from Settings | Make a new one at the provider, enter it in Settings, Models, and end the old one there. |
 | `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. If you forgot anyone, imports pause too, as nobody you forgot can be recognised with a new key ([when it is gone for good](#when-pseudonymkey-is-gone-for-good)), and nothing goes to an outside model or a connected app, as their names can't be looked for. Nor can anyone else be forgotten until the names saved with the old one are retired. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
 | `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server and replace both here. They are read at each use, so no restart is needed; with `app/docker-compose.yml`, restart `api` and `importer`. Then remove the old key there. The pictures' own keys are in the database and don't change. |

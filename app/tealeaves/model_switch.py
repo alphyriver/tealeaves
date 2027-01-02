@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 
-from . import config as cfg, embedding, jobs, rebuild
+from . import config as cfg, embedding, jobs, outside_key, rebuild
 from .analysis import tiny
 from .llm import embed_alias
 from .privacy import gate
@@ -105,6 +105,7 @@ def reading(conn, c) -> dict | None:
                   "kept": not by_itself and same(now, cfg.get_state(conn, KEPT)), "of": of,
                   "hidden": bool(by_itself) and same(now, cfg.get_state(conn, HIDDEN)),
                   "outside": [words for job, words in FOLLOWING.items() if cfg.route(c, job) == "outside"],
+                  "goes_to": outside_key.target(conn, c).name,
                   "profile": cfg.route(c, "self_profile") == "outside", "place": gate.reader_place(c),
                   "surely_outside": gate.reader_surely_outside(c),
                   "each": each, "own_pace": own is not None, "takes": rebuild.how_long(out["left"] * each)}

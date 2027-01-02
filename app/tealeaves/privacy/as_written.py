@@ -20,6 +20,7 @@ class AsWritten:
     purpose: str
     way: str
     left_out: str
+    target: str | None = None  # as CleanPayload has it
     _minted: bool = field(default=False, repr=False)
 
     def json(self) -> str:

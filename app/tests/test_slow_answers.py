@@ -10,6 +10,7 @@ from test_cov_llm_jobs import TopicsLLM, _cfg, _ctx, _seed, _summarise
 from tealeaves import config as cfg
 from tealeaves import health, jobs, worker
 from tealeaves import llm as llm_mod
+from tealeaves.privacy import outbound
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 UP = {"kind": "ollama", "models": {}}
@@ -107,7 +108,7 @@ def test_with_no_model_server_to_ask_a_slow_answer_still_counts(server, kind):
 def test_a_slow_outside_model_says_nothing_about_the_local_server(server):
     server.up = False
     with pytest.raises(llm_mod.ModelTooSlow) as e:
-        _llm().chat("outside-reader", [], with_names=False)
+        _llm().chat("outside-reader", [], with_names=False, gate=outbound.GATE)
     assert not e.value.server_up
 
 
