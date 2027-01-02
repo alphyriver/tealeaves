@@ -1,6 +1,9 @@
 /* Coming back to what a search found (#295). What was typed is in no address, so the browser can't open the page again by
    itself: this tab keeps the last search, until it is closed, you sign out or someone else signs in (session.js), and searches again after Back or a
-   reload. Without this script the browser asks whether to send the form again. */
+   reload. Without this script the browser asks whether to send the form again.
+
+   And what is close in meaning, when the search model hadn't answered by the time the page came: it is asked for here and goes below
+   everything else, so nothing moves. Without this script the page has what the words found. */
 (() => {
   const KEY = "tl-search";
   const read = () => { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch { return null; } };
@@ -25,8 +28,36 @@
     document.getElementById("search").replaceWith(document.adoptNode(page));
     document.dispatchEvent(new CustomEvent("tl:searchbox"));  // a new box, for recent.js
     scrollTo({ top: search.top || 0, behavior: "instant" });
+    meaning();
   }
 
+  async function meaning() {
+    const place = document.querySelector("#search [data-ask]");
+    if (!place) return;
+    const says = place.querySelector("[role=status]"), until = Date.now() + 30000;
+    const asked = new URLSearchParams({ ask: place.dataset.ask, person: place.dataset.person,
+      shown: [...document.querySelectorAll("#search [data-conversation]")].map((c) => c.dataset.conversation).join(",") });
+    place.hidden = false;
+    says.textContent = "Looking for what is close in meaning\u2026";
+    while (Date.now() < until) {
+      await new Promise((done) => setTimeout(done, 400));
+      if (!place.isConnected) return;
+      const answer = await fetch("/search/meaning", { method: "POST", headers: { "X-Tealeaves-Live": "1" }, body: asked }).catch(() => null);
+      if (answer && answer.status === 202) continue;
+      if (answer && answer.status === 401) document.dispatchEvent(new CustomEvent("tl:signed-out"));
+      if (!answer || answer.status !== 200) break;
+      const found = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("section");
+      if (!found) break;
+      place.append(document.adoptNode(found));
+      const many = found.querySelectorAll("[data-conversation]").length;
+      says.textContent = `${many} ${many === 1 ? "conversation" : "conversations"} close in meaning.`;
+      says.className = "visually-hidden";  // the heading says it to those who see it
+      return;
+    }
+    place.remove();
+  }
+
+  meaning();
   if (found()) {
     keep(typed());
     history.replaceState(null, "", "/search");  // so that a reload doesn't ask to send the form again

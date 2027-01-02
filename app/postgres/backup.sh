@@ -22,7 +22,7 @@ AT=${BACKUP_AT:-02:30}
 MODE=${1:-run}
 KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}
 KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}
-LEFT_OUT=(passages passage_sessions search_words search_words_due passage_vectors recent_searches)   # their rows, not the tables (#295)
+LEFT_OUT=(passages passage_sessions search_words search_words_due passage_vectors ordinary_questions recent_searches search_asks)   # their rows, not the tables (#295)
 RECIPIENT=${BACKUP_RECIPIENT_FILE:-/run/secrets/tealeaves/backup_age_recipient}
 export PGHOST=${PGHOST:-postgres} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-tealeaves} PGDATABASE=${PGDATABASE:-tealeaves}
 if [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE"); export PGPASSWORD; fi

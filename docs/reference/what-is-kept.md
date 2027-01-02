@@ -28,7 +28,7 @@ that is kept out, skipped or deleted leave the charts at once.
 
 It can't read message text, summaries, topic names, follow-ups' text, the quotes a model gives as evidence, notes, life events'
 text, error text, any other setting, pseudonyms, embeddings, the index of the words in your messages, payloads waiting for approval,
-an outside model's answers kept for a job, mood check-ins, hand labels, your ratings of people, profile pictures, your questions,
+what you searched for, an outside model's answers kept for a job, mood check-ins, hand labels, your ratings of people, profile pictures, your questions,
 what you wrote on Findings, or the sign-in tables. A new table stays out of Grafana until a migration adds a view for it.
 
 ## The index of words
@@ -46,7 +46,13 @@ else signs in.
 For the same passages of a few messages, the server keeps what the search model made of them: 1,024 numbers each, which can give away
 what was written, so they are treated like the messages. They go with the messages, in the same step: with Forget, Delete, keeping
 someone or a chat out, and an edit. They are in no nightly backup, no connected app or outside model gets them, and the dashboards'
-role can't read them. No page searches them yet.
+role can't read them. Only the Search page uses them, for **Close in meaning**. A line that stands in five or more conversations isn't in what
+the model gets. Beside them are the numbers for 20 ordinary questions, such as "plans for the weekend", which are the same for everyone.
+
+What you type on the Search page goes to the search model too. The web app writes it to the database, the worker asks the model and puts
+numbers in place of the words, and the web app deletes the row as it reads it. One that nobody reads is deleted within a minute, by the web
+app or the worker. If both stop before that, it is deleted when one of them starts again. Signing out takes the account's own, and a Forget
+or a deleted chat takes all of them. They are in no nightly backup, log or error, and the message to the worker has only the row's id.
 
 ## Recent searches
 

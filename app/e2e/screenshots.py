@@ -629,9 +629,40 @@ def _by_meaning(how: str | None) -> None:
             model = embedding.current(conn)
             cfg.set_state(conn, passage_vectors.START, model)
             cfg.set_state(conn, passage_vectors.PACE, {"model": model, "passages": 100, "seconds": 400})
-            conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector)
-                            SELECT id, %s, repeat('1', 1024)::bit(1024), array_fill(1, ARRAY[1024])::halfvec(1024) FROM passages
+            conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector, closeness)
+                            SELECT id, %s, repeat('1', 1024)::bit(1024), array_fill(1, ARRAY[1024])::halfvec(1024), 0 FROM passages
                             ORDER BY started_at DESC LIMIT (SELECT count(*) / 3 FROM passages)""", (model,))
+
+
+_ANSWERS = {"lock": None, "after": 0.0, "stop": None}
+
+
+def _close_in_meaning(after: float | None) -> None:
+    """The index by meaning of the messages (#295), whole and with what bge-m3 made of the demo (tests/search_vectors.py), and a worker that
+    answers a search after so many seconds. None: neither."""
+    from tealeaves import db, embedding, jobs, llm, search_asks
+    from tests import search_vectors
+    if _ANSWERS["lock"]:
+        _ANSWERS["lock"].close()
+        _ANSWERS["lock"] = None
+    if after is None:
+        return
+    _ANSWERS.update(after=after, lock=jobs.take_worker_lock())
+    with db.tx() as conn:
+        search_vectors.index(conn, embedding.current(conn))
+
+    def says(made):
+        time.sleep(_ANSWERS["after"])
+        with db.tx() as conn:
+            typed = conn.execute("SELECT typed FROM search_asks WHERE id = %s", (made,)).fetchone()
+            vector = search_vectors.vector(typed[0]) if typed else None
+            if vector is None:
+                raise llm.LLMError("search_vectors.json has no vector of that")
+            return embedding.current(conn), vector
+    if not _ANSWERS["stop"]:
+        search_asks._ask_model = says  # the rest is the worker's own
+        _ANSWERS["stop"] = threading.Event()
+        threading.Thread(target=search_asks.watch, args=(_ANSWERS["stop"],), daemon=True).start()
 
 
 def _held_run(on: bool) -> None:
@@ -1180,6 +1211,14 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("search-person-dark", "/search", {**_searched("book the court", seeded["people"]["Darren Koh"]), "dark": True}),
         ("search-nothing", "/search", _searched("recipe for a submarine picnic")),
         ("search-nothing-dark", "/search", {**_searched("recipe for a submarine picnic"), "dark": True}),
+        # what is close in meaning (#295): at once, with a person, where nothing has the words, and filled in after the page came
+        ("search-close", "/search", {**_searched("bicycle shop"), "close": 0}),
+        ("search-close-dark", "/search", {**_searched("bicycle shop"), "close": 0, "dark": True}),
+        ("search-close-person", "/search", {**_searched("bicycle shop", seeded["people"]["Darren Koh"]), "close": 0}),
+        ("search-close-nothing", "/search", {**_searched("computer trouble before a talk"), "close": 0}),
+        ("search-close-nothing-dark", "/search", {**_searched("computer trouble before a talk"), "close": 0, "dark": True}),
+        ("search-close-later", "/search", {**_searched("computer trouble before a talk"), "close": 2.5}),
+        ("search-no-model", "/search", {**_searched("noodles on the floor"), "no_model": True}),
         ("search-half-ready", "/search", {**_searched("noodles on the floor"), "half_searchable": True}),
         ("search-half-ready-dark", "/search", {**_searched("noodles on the floor"), "half_searchable": True, "dark": True}),
         # the last searches under the box (#295), pressed and with some letters typed
@@ -1544,6 +1583,7 @@ def _set_up(seeded: dict, port: int, setup: dict, all_of_it: bool = False) -> No
     when("indexing_again", _indexing_again)
     when("half_searchable", _half_searchable)
     when("by_meaning", _by_meaning, None)
+    _close_in_meaning(setup.get("close"))
     when("recent", _recent, ())
     when("nothing_read", _nothing_read)
     when("not_answered", _not_answered)
@@ -1609,6 +1649,9 @@ def arrange(page, setup: dict) -> None:
         opened.settle(page)
     if setup.get("press"):  # a form sent, for the page that comes back
         page.click(setup["press"])
+        opened.settle(page)
+    if "close" in setup:  # what is close in meaning can come after the page
+        page.locator("#close-in-meaning").wait_for()
         opened.settle(page)
 
 
