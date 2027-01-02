@@ -28,7 +28,8 @@ step is only here. Status says at any time which parts are ready, and what the o
     pull.
 
 Counts and activity show within minutes of the import. **Without a language model you are done here.** With
-[one](local-models.md), two steps are left:
+[the search model alone](setups.md#search-without-a-graphics-card), press **Start** in Settings, Models, to search by meaning too. With
+[a large one](local-models.md), two steps are left:
 
 1. **Choose who to track.** Start with one or two people you know well: on the People page, select them and press Track. Everyone is
     counted, but only the people you track, and you, get summaries and a profile. The menu then shows how many you track beside
@@ -38,7 +39,7 @@ Counts and activity show within minutes of the import. **Without a language mode
     and their ratings need about 2,000 words from them.
 
 **What leaves your server:** nothing from your chats, until you connect something. The app sends no telemetry, and an outside
-model or an AI client gets only what you set it up for, with stand-ins for the names the app finds. A name [can be missed](../reference/how-names-are-replaced.md#known-limits).
+model or an AI client gets only what you set it up for, with stand-ins for the names the app finds, unless you choose [As written](../reference/how-names-are-replaced.md#as-written). A name [can be missed](../reference/how-names-are-replaced.md#known-limits).
 [Every outside connection](../reference/privacy.md#every-outside-connection) has the whole list, downloads included.
 
 If something looks different, see [troubleshooting](../guides/troubleshooting.md). After that, each part has its own guide:

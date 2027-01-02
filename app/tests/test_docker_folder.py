@@ -458,12 +458,12 @@ def test_images_from_elsewhere_are_the_same_in_every_compose_file():
 
 
 def test_each_way_to_set_up_is_all_in_one_place():
-    """#369: three ways, chosen before the first command, each with what it needs, does, downloads and how it ends."""
+    """#369, #296: four ways, chosen before the first command, each with what it needs, does, downloads and how it ends."""
     install = (ROOT / "docs/install/install.md").read_text()
     assert install.index("(setups.md)") < install.index("```bash")
     page = (ROOT / "docs/install/setups.md").read_text()
     ways = dict(re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", page, re.M | re.S))
-    assert list(ways) == ["Counts only", "Your own model server", "The bundled Ollama"]
+    assert list(ways) == ["Counts only", "Search without a graphics card", "Your own model server", "The bundled Ollama"]
     example = ENV.read_text()
     for name, text in ways.items():
         for part in ("**Hardware:**", "**What works:**", "**In `.env`", "**Start:** `docker compose up -d`",

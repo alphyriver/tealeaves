@@ -26,7 +26,7 @@ and you can note what is still open. With a language model, it also writes summa
 | [Conversations](using/conversations.md) | Reading the messages behind a summary or a follow-up |
 | [A person's page](using/person.md) | Your contact with one person, choosing who to track, merging and forgetting |
 | [You](using/you.md) | How you write to each person, and how you come across |
-| [Search](using/search.md) | Finding a conversation by its words, a person or a chat |
+| [Search](using/search.md) | Finding a conversation by its words or its meaning, a person or a chat |
 | [Ask](using/ask.md) | Questions about your chats, answered from their summaries |
 | [Findings and checks](using/findings-and-checks.md) | How each reading was made and tested, and noting what you expect first |
 | [Importing your chats](guides/importing.md) | Telegram exports, the nightly pull, who to track, forgetting someone |
@@ -38,7 +38,7 @@ and you can note what is still open. With a language model, it also writes summa
 | Page | What it covers |
 |---|---|
 | [Requirements](install/requirements.md) | What the machine needs |
-| [Three ways to set up](install/setups.md) | Counts only, your own model server, or the bundled Ollama: what each needs and does |
+| [Four ways to set up](install/setups.md) | Counts only, search without a graphics card, your own model server, or the bundled Ollama: what each needs and does |
 | [Installing with Docker Compose](install/install.md) | Four steps from an empty folder to the sign-in page |
 | [Settings](install/settings.md) | Writing a setting in `.env`, keeping the install in git, what a mistyped value does |
 | [Keys and passwords](install/keys.md) | Every key, how to change one, who can read them |

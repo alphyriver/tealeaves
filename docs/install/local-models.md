@@ -14,8 +14,8 @@ model server" below is where the first two run: the [bundled Ollama](#the-bundle
 
 | Model | What it does | Do you need it? | Where it runs |
 | --- | --- | --- | --- |
-| Reading model | Writes summaries, topics, follow-ups and ratings, and answers your questions | Yes, for anything beyond counts and mood | Your model server |
-| Search model | Finds the conversations closest to a question, groups topics that mean the same, and indexes your messages by meaning | Yes, for Ask | Your model server |
+| Reading model | Writes summaries, topics, follow-ups and ratings, and answers your questions | Yes, for anything beyond counts, mood and search | Your model server |
+| Search model | Finds the conversations closest to a question, groups topics that mean the same, and indexes your messages by meaning | Yes, for Ask and search by meaning | Your model server |
 | Mood model | Scores the mood of each message | Optional. It needs an NVIDIA GPU; [without one](#without-an-nvidia-gpu), a word list scores mood | In tealeaves |
 | Name model | Finds names, so they can be replaced before anything leaves ([guide](../guides/name-model.md)) | Only to send text to an outside model or an AI client | In tealeaves, trained on your chats |
 
@@ -27,8 +27,10 @@ works, and the line that changes it.
 
 Set `COMPOSE_PROFILES=ollama` in `.env`, leave the `LLM_*` lines out, and run `docker compose up -d`. The reading
 model and the search model then download by themselves, about 10 GB. The search model doesn't while `analysis.embeddings` is off. Status shows how far they are. Summaries start once the reading
-model is there, and questions and search by meaning once both are. If a download stops, the other goes on, and it is tried
+model is there, questions once both are, and search by meaning needs only the search model. If a download stops, the other goes on, and it is tried
 again every minute and carries on from where it was.
+
+For the search model alone, about 1 GB, add `LLM_READER=none`: [search without a graphics card](setups.md#search-without-a-graphics-card).
 
 To use another model from Ollama's library, set `LLM_READER`, for example `LLM_READER=ollama_chat/qwen3:14b`, and run
 `docker compose up -d`. It is downloaded the same way.
@@ -138,13 +140,14 @@ would run on the processor, which takes days for a long history.
 
 What works then:
 
-| Works as with a GPU | Rougher or slower | Needs a model server |
+| Works as with a GPU | Rougher or slower | Needs a large model |
 | --- | --- | --- |
-| Importing, counts, reply times, style matching, search by words, the web app, dashboards, backups | Mood: a word list instead of a model | Summaries, topics, suggested follow-ups, ratings, Ask, search by meaning |
+| Importing, counts, reply times, style matching, search by words, the web app, dashboards, backups | Mood: a word list instead of a model. Search by meaning: the search model first takes [hours to read a long history](requirements.md#indexing-by-meaning) | Summaries, topics, suggested follow-ups, ratings, Ask |
 
+Search by meaning needs only the small search model: [how to set it up](setups.md#search-without-a-graphics-card).
 For the last column, the best choice is [a model server](#your-own-model-server) on another machine that has a GPU.
 
-The bundled Ollama can also run on the processor. Expect it to be slow. Models of the
+The bundled Ollama can also run a large model on the processor. Expect it to be slow. Models of the
 default size (14B) were [measured](https://github.com/geerlingguy/ai-benchmarks) writing 1 to 11 tokens a second on
 processors, depending on the machine, so one summary can take minutes, and reading a long conversation takes more. A
 request that takes over 10 minutes is stopped. A job that this happens to three times fails and the others go on, so a
