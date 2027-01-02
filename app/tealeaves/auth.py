@@ -148,6 +148,7 @@ def _out(conn, account_ids: list[int]) -> None:
     conn.execute("SELECT 1 FROM accounts WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (account_ids,))
     conn.execute("DELETE FROM auth_sessions WHERE account_id = ANY(%s)", (account_ids,))
     search_history.clear(conn, *account_ids)
+    search_history.signed_out(conn, *account_ids)
 
 
 def decide(conn, account_id: int, access: str) -> dict:
@@ -346,7 +347,9 @@ def confirmed(conn, session_id: int | None) -> bool:
 
 def end_session(conn, token: str | None) -> None:
     if token:
-        conn.execute("DELETE FROM auth_sessions WHERE token_hash = %s", (_hash(token),))
+        ended = conn.execute("DELETE FROM auth_sessions WHERE token_hash = %s RETURNING account_id", (_hash(token),)).fetchone()
+        if ended:
+            search_history.signed_out(conn, ended[0])
 
 
 def end_other_sessions(conn, account_id: int, keep_token: str | None) -> int:

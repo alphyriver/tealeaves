@@ -1,5 +1,5 @@
 {
-  "about": "The test set of the search (#295): invented conversations to hide among the demo's generated messages, and what someone types to find them. Everyone and everything in it is invented. by: whether the answer has the words that were typed (words), only their meaning (meaning), or isn't there (nothing). expected: the conversation, or null. Ten more questions are to come, written by someone who didn't build the ranking.",
+  "about": "The test set of the search (#295): invented conversations to hide among the demo's generated messages, and what someone types to find them. Everyone and everything in it is invented. by: whether the answer has the words that were typed (words), only their meaning (meaning), or isn't there (nothing). expected: the conversation, or null. The last ten questions were kept back until the ranking was chosen.",
   "conversations": [
     {"id": "dentist", "with": "Tomas Vrba", "at": "2019-05-14T18:02", "lines": [
       ["me", "My tooth has been hurting since Sunday"],
@@ -102,6 +102,16 @@
     {"typed": "lonely since the children left home", "by": "meaning", "expected": "quiet-house", "tests": "no word in common"},
     {"typed": "submarine licence", "by": "nothing", "expected": null, "tests": "one of the words is there"},
     {"typed": "violin lessons in Lisbon", "by": "nothing", "expected": null, "tests": "one of the words is there"},
-    {"typed": "parrot vaccination", "by": "nothing", "expected": null, "tests": "one of the words is there"}
+    {"typed": "parrot vaccination", "by": "nothing", "expected": null, "tests": "one of the words is there"},
+    {"typed": "car wouldn't start", "by": "meaning", "expected": "flat-battery", "tests": "other words, same meaning"},
+    {"typed": "housing getting more expensive", "by": "meaning", "expected": "rent", "tests": "other words, near miss: another conversation about a flat"},
+    {"typed": "where to go if there's no signal", "by": "meaning", "expected": "red-boat", "tests": "other words, near miss: another boat"},
+    {"typed": "getting rid of an instrument she gave up on", "by": "meaning", "expected": "guitar", "tests": "a phrase, other words"},
+    {"typed": "how was the kids' first day back in class?", "by": "meaning", "expected": "school-arabic", "tests": "typed in another language: English for Arabic, a whole question"},
+    {"typed": "weekend trip up the mountain", "by": "meaning", "expected": "hiking", "tests": "typed in another language: English for Chinese"},
+    {"typed": "ausgesperrt vor dem Garten", "by": "meaning", "expected": "allotment", "tests": "typed in another language: German for English"},
+    {"typed": "boat tickets to the island", "by": "nothing", "expected": null, "tests": "one of the words is there"},
+    {"typed": "what was the wifi password", "by": "nothing", "expected": null, "tests": "a whole question, nothing close"},
+    {"typed": "marathon training", "by": "nothing", "expected": null, "tests": "two keywords, nothing close"}
   ]
 }

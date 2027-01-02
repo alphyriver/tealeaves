@@ -815,8 +815,8 @@ def _index(conn):
     complete(conn)
     made = conn.execute("""INSERT INTO embedding_models (name, revision, current_since, alias) VALUES ('m', 'r', now(), 'local-embed')
                            ON CONFLICT DO NOTHING RETURNING id""").fetchone() or conn.execute("SELECT id FROM embedding_models").fetchone()
-    conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector)
-                    SELECT id, %s, binary_quantize(v)::bit(1024), v FROM (SELECT id, array_fill(id::real, ARRAY[1024])::halfvec(1024) AS v FROM passages) t
+    conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector, closeness)
+                    SELECT id, %s, binary_quantize(v)::bit(1024), v, 0 FROM (SELECT id, array_fill(id::real, ARRAY[1024])::halfvec(1024) AS v FROM passages) t
                     ON CONFLICT DO NOTHING""", made)
     conn.commit()
     return {pid: (chat, kept) for pid, chat, kept in conn.execute(

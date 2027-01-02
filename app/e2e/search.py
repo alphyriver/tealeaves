@@ -64,6 +64,39 @@ class Search(Checks):
         self.check("and forgets it once signed out", p.evaluate(KEPT) is None, p.evaluate(KEPT))
         p.context.close()
 
+    def meaning(self, width: str) -> None:
+        """What is close in meaning (#295): with the page, and filled in below it when the model takes longer."""
+        from e2e.screenshots import _close_in_meaning
+        near = "#close-in-meaning"
+        _close_in_meaning(0)
+        p = self.page(width, "/search", reduced_motion="reduce")
+        p.locator("#search-q").fill("bicycle shop")
+        p.keyboard.press("Enter")
+        opened.settle(p)
+        self.check("a quick model's answer comes with the page", p.locator(near).count() == 1 and not p.locator("[data-ask]").count())
+        ids = p.locator("[data-conversation]").evaluate_all("(all) => all.map((c) => c.dataset.conversation)")
+        self.check("nothing is listed twice", len(ids) == len(set(ids)) > 1, ids)
+        _close_in_meaning(2.5)
+        p.locator("#search-q").fill("computer trouble before a talk")
+        p.keyboard.press("Enter")
+        opened.settle(p)
+        says = lambda: p.locator("[data-ask] [role=status]").inner_text()  # noqa: E731
+        place = "(() => [...document.querySelectorAll('#search h2, #search > form, #search .nothing')].slice(0, 3).map((e) => e.getBoundingClientRect().top).join())()"
+        self.check("a slow one doesn't hold the page up, which says what it does", not p.locator(near).count() and says().startswith("Looking for"))
+        self.check("the words' own list is there", p.locator("#search .nothing").inner_text().startswith("Nothing has these words."))
+        p.locator("#search-q").focus()
+        before = p.evaluate(place), p.evaluate("scrollY")
+        self.until(p, f"!!document.querySelector('{near}')")
+        self.check("it is filled in below", p.evaluate(f"document.querySelector('{near}').closest('[data-ask]') === document.querySelector('#search').lastElementChild"))
+        self.check("nothing above it moves, nor the focus", (p.evaluate(place), p.evaluate("scrollY")) == before
+                   and p.evaluate("document.activeElement.id") == "search-q", before)
+        self.check("and a screen reader is told how many", says().endswith("close in meaning.") and says()[0].isdigit(), says())
+        opened.again(p)
+        self.until(p, f"!!document.querySelector('{near}')")
+        self.check("a reload brings it again", "computer" in p.locator("#search-q").input_value())
+        p.context.close()
+        _close_in_meaning(None)
+
     def someone_else(self) -> None:
         """Another account in the same tab, after signing out and after a session that ended by itself."""
         for ends in ("itself", "the button"):
@@ -340,6 +373,7 @@ def main(argv=None) -> int:
         c.mine, c.other_id = (_sql("SELECT id FROM accounts WHERE access = %s", access) for access in ("admin", "user"))
         WIDTHS["narrow"] = (320, 640)
         for where, run in (("desktop", c.with_scripts), ("no script", c.plain), *((w, lambda w=w: c.recent(w)) for w in WIDTHS),
+                           *((w, lambda w=w: c.meaning(w)) for w in ("desktop", "phone")),
                            ("two tabs", c.deleted_elsewhere), ("read-only", c.read_only),
                            ("another tab", c.other_tab), ("another account", c.someone_else)):  # the last ends the session
             c.where = where

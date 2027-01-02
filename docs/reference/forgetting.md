@@ -22,7 +22,7 @@ This goes from the database:
     part in go too, and those conversations are rebuilt from what is left.
 - What the index of words and the index by meaning hold of those messages goes in the same step. The passages of a group that they wrote in are made again
     without them.
-- The recent searches of every account are deleted in the same step, as their name can stand there in any spelling.
+- The recent searches of every account, and any that waits for the search model, are deleted in the same step, as their name can stand there in any spelling.
 - Their profile picture, results, follow-ups you saved about them, rollups, pseudonyms, annotations, chat memberships and metric
     series are deleted. Their figures in your VictoriaMetrics and their picture in your S3 server go too. If one of them can't be
     reached, tealeaves says so or tries again later.
@@ -153,7 +153,7 @@ Delete, on a chat's own page, removes its messages and everything made from them
 their part of the index of words and of the index by meaning, the chat's rollups, the answers to your questions that read its conversations, and the requests
 on the Requests page made from its conversations, waiting or decided.
 
-- The recent searches of every account go too, as they may be about this chat.
+- The recent searches of every account, and any that waits for the search model, go too, as they may be about this chat.
 - For a one-to-one chat, the person's labels, topics and follow-ups and your own profile go too when they read it, baselines kept by
     a pinned run included, and are made again from what is left. Metrics are recalculated without it. The figures that earlier runs
     kept for comparison, about a person or your whole archive, are numbers only and stay until those runs are cleared.

@@ -8,8 +8,9 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 |---|---|---|
 | Message text, and the summaries, topics, follow-ups and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
 | The index of the words in your messages | Postgres; not in the nightly backups | worker |
-| The index of your messages by meaning, made from real names | Postgres; not in the nightly backups | worker, and the search model on your network |
+| The index of your messages by meaning, made from real names | Postgres; not in the nightly backups | api, worker, and the search model on your network |
 | The last 10 searches of each account | Postgres; not in the nightly backups | api |
+| A search that waits for the search model, for a minute at most | Postgres; not in the nightly backups. The dashboards' role can see that there is one, and not what it says | api, worker, and the search model on your network |
 | Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, importer, api, mcp |
@@ -61,7 +62,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [What leaves
 
 ### Grafana
 
-- **Database role.** Grafana logs in as `grafana_ro`, which reads only the views in schema `grafana` (#210): numbers, counts, dates, labels from fixed lists, people's display names, and the name of the app's time zone. It can't read message text, the index of its words, recent searches, summaries, topic names, follow-ups' text, quotes, notes, error text, any other setting, pseudonyms, profile pictures or the sign-in tables.
+- **Database role.** Grafana logs in as `grafana_ro`, which reads only the views in schema `grafana` (#210): numbers, counts, dates, labels from fixed lists, people's display names, and the name of the app's time zone. It can't read message text, the index of its words, the index by meaning, searches, summaries, topic names, follow-ups' text, quotes, notes, error text, any other setting, pseudonyms, profile pictures or the sign-in tables.
 - **New tables.** A new table stays out of Grafana until a migration adds a view for it, and a test fails on any text column not on a short named list.
 - **Who sees it.** Anyone who can open the dashboards sees people's names. Put Grafana behind your sign-in, or in a Grafana organization only you can open.
 

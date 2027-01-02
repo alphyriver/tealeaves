@@ -13,7 +13,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import auth, db
+from .. import auth, db, search_asks
 from . import demo_off, errors, guard, signin
 from .pages import apps, ask, chats, checks, events, follow_ups, imports, not_me, people, privacy_level, requests, rows, runs, search, settings, status, you
 from .pages.shared import HERE, templates
@@ -54,6 +54,7 @@ def startup():
         auth.ensure_builtin(conn)
         if auth.builtin_on(conn) and auth.builtin_password() is None:
             log.warning("the built-in admin can't sign in: ADMIN_PASSWORD (the admin_password secret) is missing or too short")
+    search_asks.clear_in_time()  # what a stop left
 
 
 @app.get("/healthz")
