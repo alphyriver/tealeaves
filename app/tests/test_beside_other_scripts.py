@@ -392,3 +392,105 @@ def test_a_held_out_name_beside_any_script_without_spaces_is_seen():
 def test_the_synthetic_measurement_counts_one_that_is_left():
     from tealeaves.__main__ import _left
     assert _left("Zorbina Quellmark", "和quellmark吃") and not _left("Zorbina", "和Person_001吃") and not _left("Zorbina", "zorbinas")
+
+
+@needs_db
+def test_a_name_that_is_a_word_goes_only_where_the_name_model_finds_it(conn):
+    """Saved, it would go from every later text (#8)."""
+    class ByTheSentence:
+        def find(self, texts):
+            return [[(m.start(1), m.end(1), 0.9) for m in re.finditer(r"ask (\w+)", t)] for t in texts]
+    a = _anon(conn, detector=ByTheSentence())
+    for text, out in {"ask grace, by the grace of god": "ask [NAME], by the grace of god", "ask will if it will rain": "ask [NAME] if it will rain",
+                      "ask Mark's wife": "ask [NAME]'s wife", "ask the man": "ask the man", "ask can": "ask can", "ask SKY": "ask [NAME]",
+                      "go ask Hope Town": "go ask [NAME] Town",
+                      "the grace period": "the grace period"}.items():
+        assert a.clean_text(text, False)[0] == out, text
+    assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'known'").fetchone()[0] == 0
+    clean = a.pseudonymise({"user": "ask grace about the grace period"}, "local:labels", sweep=False, numbered=True)
+    assert clean.payload == {"user": "ask [NAME_1] about the grace period"} and clean.put_back("[NAME_1] knows") == "grace knows"
+    tok = a.person_token(_person(conn, "Grace Ottoline"))
+    a._names = None
+    assert a.clean_text("ask grace ottoline", False)[0] == f"ask {tok}"
+
+
+@needs_db
+def test_a_name_that_is_a_word_beside_signs_in_headers_and_in_longer_words(conn):
+    a = _anon(conn, detector=Finds("grace", "mark", "joy", "Sun", "hope"))
+    for text, out in {"grace's cat": "[NAME]'s cat", "he (mark) left": "he ([NAME]) left", "joy, come": "[NAME], come", "hopeless": "hopeless",
+                      "hope u": "[NAME] u"}.items():
+        assert a.clean_text(text, False)[0] == out, text
+    said = "[Day 3 Sun 18:00] Zorbina: hi Sun\n[2027-01-03 Sun 18:05] Zorbina: ok"
+    clean = a.pseudonymise({"transcript": said}, "mcp:check_next", sweep=False, caps=True, transcripts=frozenset({"transcript"})).payload["transcript"]
+    assert clean == "[Day 3 Sun 18:00] [NAME]: hi [NAME]\n[2027-01-03 Sun 18:05] [NAME]: ok"
+    assert conn.execute("SELECT count(*) FROM pseudonyms WHERE source <> 'known'").fetchone()[0] == 0
+    key, outs = an.Keyring(Fernet.generate_key().decode()), []
+    for detector in (Finds("grace's"), Finds()):  # with more than the word in it, a find is saved as any other
+        a = _anon(conn, detector=detector)
+        a.keys = key
+        outs.append(a.clean_text("grace's cat, by the grace of god", False)[0])
+    assert outs[0] == outs[1] and "by the grace of god" in outs[0] and "cat" in outs[0] and "grace's" not in outs[0]
+    a = _anon(conn, detector=Finds("Hope", "Ben", "Lim"))
+    for text, out in {"ask Hope\u200bwell now": "ask [NAME] now", "ask Ben\u200bjamin_2 now": "ask [NAME]_2 now"}.items():
+        assert a.clean_text(text, False, caps=True)[0] == out  # the whole word goes by its capital
+    town = "the bus to Lim Chu Kang"  # a town is one, with a name in it or not
+    assert re.fullmatch(r"the bus to Place_\d{3}", a.clean_text(town, False)[0])
+
+
+@needs_db
+@pytest.mark.parametrize("caps", [False, True])
+@pytest.mark.parametrize("text, out", [
+    ("ask grace quorlen about it", "ask TOK about it"), ("ask grace\nquorlen", "ask [NAME]\n[NAME]"),
+    ("ask grace\nquorlen\nby the grace of god", "ask [NAME]\n[NAME]\nby the grace of god"),
+    ("ask grace, and grace quorlen too", "ask [NAME], and TOK too"), ("ask grace", "ask [NAME]"), ("call grace quorlen on 9123 4567", "call TOK on [PHONE]")])
+def test_the_extra_check_still_reads_a_name_that_starts_with_a_word(conn, text, out, caps):
+    """With [NAME] for the word alone in the text that it reads, your own model couldn't see the whole name, and the rest stayed (#8)."""
+    class Own:
+        local_alias, base, read = "m", "b", []
+
+        def complete_json(self, job_type, messages, schema, route, with_names=True):
+            self.read.append(messages[-1]["content"])
+            return {"items": [{"text": m[0], "kind": "person"} for m in re.finditer(r"grace\s+quorlen", messages[-1]["content"])]}
+
+    class Before:  # only where it is a name
+        def find(self, texts):
+            return [[(m.start(1), m.end(1), 0.9) for m in re.finditer(r"(?:ask|and|call) (grace)", t)] for t in texts]
+    a = _anon(conn, detector=Before(), llm=(own := Own()))
+    got = a.clean_text(text, True, caps=caps)[0]
+    assert re.sub(r"(Person|Name)_\d{3}", "TOK", got) == out and "grace" in own.read[-1]
+    conn.execute("DELETE FROM pseudonyms")
+    a = _anon(conn, detector=Before(), llm=Own())  # with its words numbered, and another text of the same request
+    clean = a.pseudonymise({"one": text, "two": "quorlen said hi"}, "outside:topics", caps=caps, numbered=True)
+    assert "quorlen" not in str(clean.payload["one"]) and clean.put_back(a.detokenise(clean.payload["one"])).replace("[PHONE]", "9123 4567") == text
+
+
+@needs_db
+def test_a_word_found_as_a_name_never_brings_back_what_went_without_it(conn):
+    """Random texts, each read with the name model's find of the word alone and without it."""
+    rng, words = random.Random(8), ["grace", "quorlen", "Hope", "vexbury", "ask", "the", "rain", "\n", "ben", "today", ",", "9123 4567", "mark"]
+    names = [r"grace\s+quorlen", r"Hope\s+vexbury", r"mark\s+quorlen", "vexbury"]
+    _person(conn, "Ben Vexbury")
+
+    class Own:
+        local_alias, base = "m", "b"
+
+        def complete_json(self, job_type, messages, schema, route, with_names=True):
+            return {"items": [{"text": m[0], "kind": "person"} for n in names for m in re.finditer(n, messages[-1]["content"])]}
+    for _ in range(150):
+        text = " ".join(rng.choices(words, k=9))
+        found = [w for w in ("grace", "Hope", "mark") if rng.random() < 0.7]
+        for caps in (False, True):
+            left = []
+            for detector in (None, Finds(*found)):
+                conn.execute("DELETE FROM pseudonyms")
+                left.append(re.findall("quorlen|vexbury", _anon(conn, detector, Own()).clean_text(text, True, caps=caps)[0]))
+            assert len(left[1]) <= len(left[0]), (text, found, caps)
+
+
+@needs_db
+def test_presidio_alone_finds_no_name_that_is_a_word(conn, monkeypatch):
+    """It doesn't tell the two apart."""
+    from types import SimpleNamespace
+    a = _anon(conn)
+    monkeypatch.setattr(a, "_presidio_finds", lambda text: [SimpleNamespace(start=4, end=9, entity_type="PERSON")])
+    assert a.clean_text("ask grace", False)[0] == "ask grace"

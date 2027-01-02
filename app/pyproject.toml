@@ -26,11 +26,12 @@ dependencies = [
 [project.optional-dependencies]
 # spacy-pkuseg: the Chinese spaCy model splits words with it. The models themselves are in requirements/models.txt.
 nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4", "spacy-pkuseg>=1,<2"]
-# gliner: the name-detection baseline (#67). 0.2.23 and 0.2.24 ask only transformers>=4.57.3. Later releases cap
+# gliner2: the ready-made name model (#8). Its extra "local" isn't asked for: it adds peft, which only training needs, and the
+# rest is here. gliner: the one before it (#67). 0.2.23 and 0.2.24 ask only transformers>=4.57.3. Later releases cap
 # transformers (below 5.2.0 in 0.2.25, below 5.23 in 0.2.30), which would downgrade it under the worker's models in
 # this shared GPU image. PyTorch is in requirements/torch.in: with 2.16, transformers 5.22 can't import
 # GLiNER's DeBERTa (it uses torch.jit.script, which 2.16 dropped).
-gpu = ["transformers>=5.27.1", "sentencepiece", "protobuf", "gliner>=0.2.24,<0.2.25"]
+gpu = ["transformers>=5.27.1", "sentencepiece", "protobuf", "gliner>=0.2.24,<0.2.25", "gliner2>=2.2.2,<3"]
 telegram = ["telethon>=1.36,<2"]
 test = ["pytest>=8", "pytest-cov>=6", "telethon>=1.36,<2", "ruff>=0.17,<0.18", "pillow==13.0.0"]  # telethon: the API pull tests drive the real pull code
 # pillow: another version may write other bytes for the same picture, and each would be saved anew (#597).

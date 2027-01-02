@@ -6,7 +6,7 @@ check of the capitalised words can't see those. What the checks replace beside t
 replaces half of each text finds every name, and leaves nothing to write a summary from.
 
 Nothing here decides what may leave the server: that goes by the measurement on your own chats (gate.py), and this one
-isn't kept. GLiNER 2 is only for this measurement too. The names service doesn't offer it, and no image has it.
+isn't kept.
 """
 from __future__ import annotations
 
@@ -22,41 +22,7 @@ from . import names
 LANGUAGES = {"en": "English", "de": "German", "es": "Spanish", "ms": "Malay", "id": "Indonesian", "zh": "Chinese",
              "ja": "Japanese", "mixed": "Mixed"}
 CHATS = Path(__file__).resolve().parents[2] / "tests" / "names_by_language.jsonl"
-GLINER_2 = "fastino/gliner2-multi-v1"
-
-
-class Gliner2Detector:
-    """GLiNER 2, asked for people's names as names.GlinerDetector asks the first one. It reads words that stand between
-    spaces, so a text in a script without spaces is given to it letter by letter."""
-
-    kind = "gliner2"
-
-    def __init__(self, model: str = GLINER_2, threshold: float = 0.5, device: str = "cpu", batch_size: int = 16):
-        import torch
-        from gliner2 import AutoExtractor
-
-        self.name, self.threshold, self.batch_size = model, threshold, batch_size
-        self.device = names._device(torch, device)
-        names._threads(torch, self.device)
-        self.model = AutoExtractor.from_pretrained(model, map_location=self.device)
-        self.model.eval()
-        self.weights, self.library = names._weights_of(model), names._library("gliner2")
-
-    def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
-        spans: list[list] = [[] for _ in texts]
-        pieces = [(i, off, piece) for i, text in enumerate(texts) for off, piece in names.windows(text) if piece.strip()]
-        for splitter in ("whitespace", "char"):
-            part = [p for p in pieces if bool(an.UNSPACED.search(p[2])) == (splitter == "char")]
-            if not part:
-                continue
-            self.model.set_word_splitter(splitter)
-            found = self.model.batch_extract_entities(
-                [piece for _i, _off, piece in part], [names.LABEL], batch_size=self.batch_size, threshold=self.threshold,
-                include_confidence=True, include_spans=True)
-            for (i, off, _piece), got in zip(part, found):
-                spans[i] += [(off + int(e["start"]), off + int(e["end"]), float(e["confidence"]))
-                             for e in got["entities"].get(names.LABEL, [])]
-        return [names.to_words(text, names._merge(s)) for text, s in zip(texts, spans)]
+ONLY_WORDS = CHATS.with_name("names_that_are_words.txt")  # a message a line, in which grace, mark and will are no names
 
 
 def read(path: Path = CHATS) -> list[dict]:
@@ -150,6 +116,18 @@ def measure(anon: an.Anonymiser, rows: list[dict], sweep: bool) -> tuple[dict[st
         for s, e in other_words(text, row["at"]):
             n.update(words=1, words_lost=any(a < e and s < b for a, b in gone))
     return counts, missed, 1000 * seconds / len(rows)
+
+
+def only_words(anon: an.Anonymiser, sweep: bool, path: Path = ONLY_WORDS) -> Counter:
+    """How many words that are names too go from messages in which they are none: in all, and by the name finder."""
+    n = Counter()
+    for text in path.read_text(encoding="utf-8").splitlines():
+        gone = replaced(text, anon.clean_steps(text, sweep, caps=True)[1]) or []
+        found = anon._name_model_spans(text)
+        for m in re.finditer(r"[^\W\d_]+", text):
+            if m.group(0).lower() in an.NAMED_LIKE_WORDS:
+                n.update(words=1, gone=_in(gone, text, *m.span()), by_model=_in(found, text, *m.span()))
+    return n
 
 
 def lowest(counts: dict[str, Counter]) -> float:
