@@ -30,7 +30,8 @@ the checks** on the Requests page.
 
 ### In several languages
 
-This measures the checks on invented chats in English, German, Spanish, Malay, Indonesian, Chinese, Japanese and a mix of them:
+This measures the checks on invented chats in English, German, Spanish, Malay, Indonesian, Chinese, Japanese and a mix of them,
+and on texts with Chinese characters among other letters:
 
 ```bash
 docker compose exec worker python -m tealeaves anonymiser-eval --by-language
@@ -38,11 +39,13 @@ docker compose exec worker python -m tealeaves anonymiser-eval --by-language
 
 - **Names caught:** the share of the names that are replaced whole. **In small letters** is the same for names without a capital.
 - **Other words replaced:** ordinary words that went too. Where this is high, little is left to read, however many names were caught.
+- **With Chinese in it:** three lines, for other languages with a Chinese character or word in them, and for Chinese and for
+    Japanese with Latin names. Several models read such a text. In the last two, other words are counted by the letter.
 - **With another check:** add `--no-sweep` to leave out your own model, or `--name-model gliner2` to read with GLiNER 2,
     in the `names-job` container as [below](#train-it).
 - `--missed` prints the messages with a name that stayed. So use it with the invented chats, not with a file of your own.
 
-The messages are short, and most have a name in them, so your own chats can give other figures. Nothing is kept, and it
+Most messages are short and have a name in them, so your own chats can give other figures. Nothing is kept, and it
 decides nothing about what may be sent.
 
 ## Train it

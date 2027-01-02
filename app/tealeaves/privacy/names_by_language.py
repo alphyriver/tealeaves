@@ -2,8 +2,9 @@
 
 The chats are tests/names_by_language.jsonl: one message a line, {"lang", "text", "names"}, where names has every name in
 it as it is written, in the order of the text. Nobody in them is real. Names in small letters are counted apart, as the
-check of the capitalised words can't see those. What the checks replace beside the names is counted too: a check that
-replaces half of each text finds every name, and leaves nothing to write a summary from.
+check of the capitalised words can't see those. Texts with Chinese characters among other letters are a group of their own.
+What the checks replace beside the names is counted too: a check that replaces half of each text finds every name, and
+leaves nothing to write a summary from.
 
 Nothing here decides what may leave the server: that goes by the measurement on your own chats (gate.py), and this one
 isn't kept.
@@ -20,7 +21,10 @@ from . import anonymiser as an
 from . import names
 
 LANGUAGES = {"en": "English", "de": "German", "es": "Spanish", "ms": "Malay", "id": "Indonesian", "zh": "Chinese",
-             "ja": "Japanese", "mixed": "Mixed"}
+             "ja": "Japanese", "mixed": "Mixed",
+             # several models read these (anonymiser.presidio_finds): the last group of the table, in three parts
+             "other+zh": "With Chinese in it: other languages", "zh+other": "With Chinese in it: Chinese with Latin names",
+             "ja+other": "With Chinese in it: Japanese with Latin names"}
 CHATS = Path(__file__).resolve().parents[2] / "tests" / "names_by_language.jsonl"
 ONLY_WORDS = CHATS.with_name("names_that_are_words.txt")  # a message a line, in which grace, mark and will are no names
 

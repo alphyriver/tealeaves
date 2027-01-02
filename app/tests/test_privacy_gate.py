@@ -752,6 +752,23 @@ def test_another_model_behind_the_same_name_shuts_the_gate_until_measured_again(
     real = anonymiser.detector_versions()
     monkeypatch.setattr(anonymiser, "detector_versions", lambda: {**real, "spacy": "0.0.1"})
     assert state() == "other_versions"
+    monkeypatch.setattr(anonymiser, "detector_versions", lambda: real)
+    assert state() == "ok"
+    monkeypatch.undo()
+
+
+@pytest.mark.parametrize("without", [False, True])
+def test_a_measurement_counts_only_while_the_same_models_read_the_same_texts(monkeypatch, without):
+    """Also with the same packages installed."""
+    parts = anonymiser.detector_versions()
+    reader = None if without else {"model": "m", "revision": "r"}
+
+    def counts(measured):
+        return gate._made_with_others({"reader": reader, "parts": measured}, {"reader": reader, "parts": anonymiser.detector_versions()},
+                                      "lan", without)
+    assert counts(parts) is None and counts(anonymiser._installed()) == "other_versions"
+    monkeypatch.setattr(anonymiser, "_WHO_READS", {"text with Chinese": "another way"})
+    assert counts(parts) == "other_versions"
 
 
 def test_a_model_server_that_doesnt_say_which_weights_it_has(conn, monkeypatch):

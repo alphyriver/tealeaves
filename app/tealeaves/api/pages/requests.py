@@ -181,7 +181,7 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                 other = {"unknown_models": " It was measured before this version of tealeaves, or while your own model "
                                            "changed, so it isn't known which models it was measured with.",
                          "other_reader": " Your own model, which makes the extra check, is another one now.",
-                         "other_versions": " Presidio, spaCy or one of its models is another version now."}.get(state)
+                         "other_versions": " Presidio, spaCy or one of its models is another version now, or reads texts in another way."}.get(state)
                 if state == "unknown_reader":
                     detail += (" Which model is behind your own model's name couldn't be checked: the model gateway or "
                                "the model server didn't say. This is checked again every minute.")

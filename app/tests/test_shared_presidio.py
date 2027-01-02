@@ -1,6 +1,7 @@
 """#34: one Presidio engine per process. Building it loads the spaCy models (about 500 MiB at its peak); building
 one per call, several at once, got the MCP container killed for going past its memory limit."""
 import contextlib
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -91,17 +92,21 @@ class _Languages:
 
     def analyze(self, text, language, entities):
         self.asked.append((language, entities))
-        return [SimpleNamespace(start=0, end=1, entity_type=language, score=0.9)]
+        return [SimpleNamespace(start=len(text) - 1, end=len(text), entity_type=language, score=0.9)]
 
 
 @pytest.mark.parametrize("languages, text, kinds, asked", [
     (("en", "zh", "xx"), "Jonas kommt", ("PERSON", "URL", "LOCATION"), [("en", ["PERSON", "URL", "LOCATION"]), ("xx", ["PERSON", "LOCATION"])]),
     (("en", "zh", "xx"), "Ana is here", ("PERSON",), [("en", ["PERSON"]), ("xx", ["PERSON"])]),
     (("en", "zh", "xx"), "Ana is here", ("URL",), [("en", ["URL"])]),
-    (("en", "zh", "xx"), "小明 and Ana", ("PERSON",), [("zh", ["PERSON"])]),
+    (("en", "zh", "xx"), "小明 and Ana", ("PERSON", "URL"), [("zh", ["PERSON", "URL"]), ("en", ["PERSON", "URL"]), ("xx", ["PERSON"])]),
+    (("en", "zh"), "小明 and Ana", ("PERSON",), [("zh", ["PERSON"]), ("en", ["PERSON"])]),
+    (("zh",), "小明 and Ana", ("PERSON",), [("zh", ["PERSON"])]),
+    (("en", "zh", "xx"), "小明来了, 10 分！", ("PERSON",), [("zh", ["PERSON"])]),
+    (("en", "zh", "xx"), "ケビンは電車で来る", ("PERSON",), [("zh", ["PERSON"])]),
     (("en", "xx"), "小明 and Ana", ("PERSON",), [("en", ["PERSON"]), ("xx", ["PERSON"])]),
     (("en",), "Jonas kommt", ("PERSON",), [("en", ["PERSON"])])])
-def test_two_models_read_what_isnt_chinese(languages, text, kinds, asked):
+def test_which_models_read_a_text(languages, text, kinds, asked):
     engine = _Languages(*languages)
     assert [r.entity_type for r in anonymiser.presidio_finds(engine, text, kinds)] == [x for x, _ in asked] and engine.asked == asked
 
@@ -131,3 +136,67 @@ def test_a_system_without_malloc_trim_finds_the_same(monkeypatch, library):
     monkeypatch.setattr(anonymiser.ctypes, "CDLL", library)
     (find,) = anonymiser.presidio_finds(_Engine(), "with Ana", ["PERSON"])
     assert (find.start, find.end) == (5, 8)
+
+
+# ---------------------------------------------------------------- Chinese beside other letters
+
+class _Names:
+    """Stand-ins for the models: each finds its own words wherever they are in what it is given."""
+    def __init__(self, fails=None, **words):
+        self.supported_languages, self.words, self.fails, self.read = list(words), words, fails, []
+
+    def analyze(self, text, language, entities):
+        self.read.append((language, text))
+        if language == self.fails:
+            raise ValueError(text)
+        return [SimpleNamespace(start=m.start(), end=m.end(), entity_type="PERSON", score=0.9)
+                for w in self.words[language] for m in re.finditer(w, text)]
+
+
+def _found(engine, text):
+    return [text[r.start:r.end] for r in anonymiser.presidio_finds(engine, text, ["PERSON"])]
+
+
+def test_a_long_text_with_chinese_in_it_is_read_by_all_three_models():
+    text = "so zorblax came by again. " * 200 + "好 and then quimby left with 小明"
+    engine = _Names(en=["zorblax"], zh=["小明"], xx=["quimby"])
+    assert sorted(_found(engine, text)) == ["quimby", *["zorblax"] * 200, "小明"]
+    assert len(engine.read) == 3 and {len(read) for _lang, read in engine.read} == {len(text)}
+
+
+def test_what_the_others_are_given_of_it():
+    text = "阿May と 佐々木 go,\n小明也去 Zoë"
+    engine = _Names(en=[], zh=[], xx=[])
+    _found(engine, text)
+    assert engine.read == [("zh", text), ("en", " May       go,\n     Zoë"), ("xx", " May       go,\n     Zoë")]
+
+
+def test_a_find_across_chinese_is_one_on_each_side():
+    text = "see Ana Vex，和 Ben来 now"
+    engine = _Names(en=[r"Ana.*Ben +"], zh=[], xx=[r" {2,}"])
+    found = anonymiser.presidio_finds(engine, text, ["PERSON"])
+    assert [(text[r.start:r.end], r.entity_type, r.score) for r in found] == [("Ana Vex", "PERSON", 0.9), ("Ben", "PERSON", 0.9)]
+
+
+@pytest.mark.parametrize("fails", ["en", "zh", "xx"])
+def test_any_model_that_fails_on_a_mixed_text_fails_the_whole(caplog, fails):
+    with pytest.raises(anonymiser.PresidioFailed, match="^ValueError$"):
+        _found(_Names(fails, en=["Ana"], zh=["小明"], xx=["Ana"]), "小明 and Ana")
+    assert "Ana" not in caplog.text
+
+
+@pytest.mark.parametrize("fails", ["en", "zh", "xx"])
+def test_the_try_whether_it_works_asks_every_model(monkeypatch, fails):
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": _Names(fails, en=[], zh=[], xx=[])})
+    assert not anonymiser.presidio_works()
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": _Names(None, en=[], zh=[], xx=[])})
+    assert anonymiser.presidio_works()
+
+
+def test_a_long_text_is_split_up_fast():
+    began = time.perf_counter()
+    for text in ("あ" * 100_000 + "x好", "Ana 我 " * 20_000, "好" * 100_000 + "x"):
+        rest = anonymiser._for_the_others(text)
+        find = SimpleNamespace(start=0, end=len(text), entity_type="PERSON", score=0.9)
+        assert len(rest) == len(text) and anonymiser._as_in(text, rest, [find])
+    assert time.perf_counter() - began < 3

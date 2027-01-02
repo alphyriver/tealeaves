@@ -9,6 +9,7 @@ calls, pseudonymise() over nested payloads, and detokenise() for showing answers
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
 import os
+import re
 import sys
 import types
 from types import SimpleNamespace
@@ -270,6 +271,21 @@ def test_presidio_uses_chinese_when_it_can(conn, keyring, monkeypatch):
     _with_engine(monkeypatch, en_only)
     _anon(conn, keyring, presidio=True).clean_text("李伟来了", False)
     assert en_only.calls == ["en"]
+
+
+def test_what_several_models_find_in_one_text_is_joined(conn, keyring, monkeypatch):
+    """Overlapping finds are replaced whole, each once, and at the right place behind Chinese."""
+    class Each(FakeEngine):
+        def analyze(self, text, language, entities):
+            self.finds = {"zh": [("李伟", "PERSON", 0.9), ("quimby", "ORGANIZATION", 0.9)], "en": [("quimby zorb", "PERSON", 0.9)],
+                          "xx": [("zorb vexley", "PERSON", 0.9), ("nutmeg", "PERSON", 0.9)]}[language]
+            return super().analyze(text, language, entities)
+    engine = Each([], langs=("en", "zh", "xx"))
+    _with_engine(monkeypatch, engine)
+    out, _reps = _anon(conn, keyring, presidio=True).clean_text("我和李伟看quimby zorb vexley, then nutmeg came", False)
+    assert engine.calls == ["zh", "en", "xx"]
+    assert not re.search("李伟|quimby|zorb|vexley|nutmeg", out) and out.startswith("我和Person_0") and out.endswith(" came")
+    assert ", then Person_0" in out
 
 
 def test_a_presidio_failure_falls_back_to_the_other_passes(conn, keyring, monkeypatch):
