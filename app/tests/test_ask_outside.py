@@ -39,6 +39,13 @@ def outside(conn, chat, checks, no_presidio, monkeypatch):  # noqa: F811
     return llm
 
 
+def _ok(conn) -> None:
+    """Your OK to questions, from before, on every level."""
+    for on in (1, 2, 3):
+        outbound.approve_type(conn, "ask", on)
+    conn.commit()
+
+
 def _asked(conn, question=QUESTION, person=None) -> int:
     qid = ask.ask(conn, question, person)
     conn.commit()
@@ -119,6 +126,68 @@ def test_declined_sends_nothing_and_asked_about_every_one_approves_one(conn, out
     assert ask.get(conn, second)["state"] == "answered" and len(outside.calls) == 1
 
 
+def test_a_declined_question_is_over_for_good(conn, outside, chat):  # noqa: F811
+    """Also when its text has changed since, questions were approved for 30 days and it is tried again."""
+    first, second = _asked(conn), _asked(conn, "And about 3?")
+    _work(conn)
+    conn.commit()
+    _approve(conn, first, "reject")
+    _approve(conn, second)
+    _work(conn)
+    assert len(outside.calls) == 1
+    conn.execute("""UPDATE findings SET payload = payload || '{"summary": "Ana and Zorbina moved the lunch."}' WHERE kind = 'summary'""")
+    job = ask.get(conn, first)["job_id"]
+    conn.commit()
+    client = _client()
+    page = client.get("/status").text
+    assert f"/jobs/{job}/retry" not in page and f'href="/ask/{first}"' in page
+    assert "declined" in client.post(f"/jobs/{job}/retry", follow_redirects=False).headers["location"]
+    conn.execute("UPDATE jobs SET status = 'pending', attempts = 0, last_error = NULL WHERE id = %s", (job,))  # as any other way would
+    conn.commit()
+    _work(conn)
+    conn.execute("UPDATE jobs SET run_after = now()")
+    conn.commit()
+    _work(conn)
+    assert len(outside.calls) == 1 and ask.get(conn, first)["answer"] is None
+    ask.delete(conn, first)
+    assert not conn.execute("SELECT 1 FROM jobs WHERE id = %s", (job,)).fetchone()  # nor does Status go on about it
+
+
+def test_the_first_question_asks_whatever_the_setting_says(conn, outside, monkeypatch):
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__OUTSIDE__REQUIRE_PREVIEW", "never")
+    client = _client()
+    assert "but for your questions" in client.get("/settings/sharing").text and "but for your first question on Ask" in client.get("/requests").text
+    conn.commit()
+    qid = _asked(conn)
+    _work(conn)
+    assert ask.get(conn, qid)["state"] == "approval" and not outside.calls
+    conn.commit()
+    page = _flat(client.get("/requests").text)
+    assert "nothing waits here" not in page and "A question you asked" in page
+    _approve(conn, qid)
+    later = _asked(conn, "And about 3?")
+    _work(conn)
+    assert [ask.get(conn, q)["state"] for q in (qid, later)] == ["answered"] * 2
+
+
+def test_a_route_from_before_counts_once_there_is_no_model_and_still_asks(conn, outside, monkeypatch):
+    """It was ignored until #8."""
+    monkeypatch.delenv("LLM_READER")
+    assert cfg.route(cfg.Config.load(conn), "ask") == "local"
+    monkeypatch.setenv("LLM_READER", "none")
+    qid = _asked(conn)
+    _work(conn)
+    assert ask.get(conn, qid)["state"] == "approval" and not outside.calls
+
+
+@pytest.mark.parametrize("demo, left_out", [("0", False), ("", False), ("no", False), ("1", True)])
+def test_an_older_install_stays_one_whatever_the_demos_line_says(monkeypatch, demo, left_out):
+    monkeypatch.setenv("TEALEAVES_CONFIG", "/none.yaml")
+    monkeypatch.setenv("LLM_READER", "none")
+    monkeypatch.setenv("TEALEAVES_DEMO", demo)
+    assert cfg.reader_left_out() is left_out
+
+
 def test_only_the_request_that_was_shown_can_be_approved_there(conn, outside):
     qid, other = _asked(conn), _asked(conn, "And about 3?")
     _work(conn)
@@ -132,7 +201,8 @@ def test_only_the_request_that_was_shown_can_be_approved_there(conn, outside):
 def test_what_leaves_on_each_level(conn, outside, on, goes, real):
     if not goes:
         waits = _asked(conn)  # from before the level was lowered
-    _set(conn, analysis__outside__privacy_level=on, analysis__outside__require_preview="never")
+    _set(conn, analysis__outside__privacy_level=on)
+    _ok(conn)
     client = _client()
     page, works = _ask_page()
     assert works is goes
@@ -156,7 +226,8 @@ def test_what_leaves_on_each_level(conn, outside, on, goes, real):
 @pytest.mark.parametrize("on", ["own_decision", "as_written"])
 def test_someone_kept_out_is_in_neither_the_question_nor_a_summary(conn, outside, on):
     conn.execute("INSERT INTO persons (display_name, excluded) VALUES ('Zorbina', true)")
-    _set(conn, analysis__outside__privacy_level=on, analysis__outside__require_preview="never")
+    _set(conn, analysis__outside__privacy_level=on)
+    _ok(conn)
     qid = _asked(conn)
     _work(conn)
     assert "zorbina" not in _sent(outside).lower() and ask.get(conn, qid)["state"] == "answered"
@@ -189,9 +260,11 @@ def test_what_goes_while_a_question_waits_takes_its_request_along(conn, outside,
         assert q is None and conn.execute("SELECT count(*) FROM jobs WHERE type = 'ask' AND status <> 'done'").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("mode", ["per_job_type", "never"])
-def test_a_question_deleted_while_its_request_is_made_is_neither_kept_nor_sent(conn, outside, monkeypatch, mode):
-    _set(conn, analysis__outside__require_preview=mode, analysis__outside__monthly_token_budget=10)
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_question_deleted_while_its_request_is_made_is_neither_kept_nor_sent(conn, outside, monkeypatch, approved):
+    _set(conn, analysis__outside__monthly_token_budget=10)
+    if approved:
+        _ok(conn)
     qid = _asked(conn)
     real = outbound.check_gate  # the last of the checks before the request is held or goes
 
@@ -206,7 +279,7 @@ def test_a_question_deleted_while_its_request_is_made_is_neither_kept_nor_sent(c
 
 
 def test_a_question_deleted_between_two_tries_is_not_sent_again(conn, outside):
-    _set(conn, analysis__outside__require_preview="never")
+    _ok(conn)
     qid = _asked(conn)
     tries = []
 
@@ -244,7 +317,7 @@ def test_deleting_takes_the_requests_of_every_time_it_was_asked(conn, outside, c
 
 @pytest.mark.parametrize("how", ["chat", "summary"])
 def test_an_answer_from_what_went_while_it_was_written_is_not_kept(conn, outside, chat, how):  # noqa: F811
-    _set(conn, analysis__outside__require_preview="never")
+    _ok(conn)
     chat_id, _pid, sids = chat
     qid = _asked(conn)
     first = ask.get(conn, qid)["job_id"]
@@ -267,7 +340,7 @@ def test_an_answer_from_what_went_while_it_was_written_is_not_kept(conn, outside
 
 def test_a_question_waits_for_the_checks_and_for_the_budget_and_says_so(conn, outside, checks, monkeypatch):  # noqa: F811
     client = _client()
-    _set(conn, analysis__outside__require_preview="never")
+    _ok(conn)
     monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED", "true")
     checks["name_model"] = "down"
     qid = _asked(conn)
@@ -302,7 +375,8 @@ def test_with_a_model_of_your_own_no_question_leaves_whatever_a_file_says(conn, 
     else:
         _set(conn, analysis__routes__ask="outside")  # from when there was none
     monkeypatch.delenv("LLM_READER")
-    _set(conn, analysis__outside__require_preview="never", analysis__outside__privacy_level="as_written")
+    _set(conn, analysis__outside__privacy_level="as_written")
+    _ok(conn)
     c = cfg.Config.load(conn)
     assert cfg.route(c, "ask") == "local" and c.kept_local and models.no_answers(conn, c) == ""
     conn.commit()

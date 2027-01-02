@@ -1448,7 +1448,9 @@ def start() -> tuple:
     _secrets(secrets)
     os.environ["SECRETS_DIR"] = str(secrets)
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
-    os.environ.setdefault("TEALEAVES_DEMO", "0")  # a real install, and its pages say what one with a .env is told
+    os.environ.setdefault("TEALEAVES_DEMO", "0")
+    from tealeaves import config as cfg
+    cfg.older_install = lambda: False  # its pages say what an install with one .env is told, though this names a config.yaml
 
     os.environ.setdefault("TEALEAVES_COMMIT", "7ea1ea5" + "0" * 33)  # a run's page names its commit, another for each push
     clock.stop()

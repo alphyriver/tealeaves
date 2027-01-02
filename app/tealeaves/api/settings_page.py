@@ -317,7 +317,7 @@ def choices(f: Field, value: Any) -> tuple:
     if f.key == "import.edit_recheck_days":
         return f.choices + ((value, f"{value} days"),)
     if f.key == "analysis.outside.require_preview" and value == "never":
-        return f.choices + (("never", "Send without asking"),)
+        return f.choices + (("never", "Send without asking" + (", but for your questions" if cfg.reader_left_out() else "")),)
     return f.choices + ((value, str(value)),)
 
 

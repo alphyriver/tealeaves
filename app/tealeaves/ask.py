@@ -104,7 +104,7 @@ def _row(r) -> dict:
         state = "failed"  # the job failed, or is gone without an answer
     return {"id": qid, "question": text, "person_id": pid, "person": name, "date_from": start, "date_to": end,
             "asked": asked, "state": state, "held": HELD.get(job_status) if state != "answered" else None,
-            "declined": state == "failed" and bool(error) and error.endswith((outbound.REJECTED, "you rejected this payload")), "outside": route == "outside", "error": logs.clean_addresses(error) if error and state == "failed" else None, "attempts": attempts,
+            "declined": state == "failed" and outbound.declined("ask", error), "outside": route == "outside", "error": logs.clean_addresses(error) if error and state == "failed" else None, "attempts": attempts,
             "answer": (payload or {}).get("answer"), "cited": (payload or {}).get("cited", []),
             "model": model, "prompt_version": version, "run_id": run_id, "answered": answered,
             "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id,
@@ -236,7 +236,7 @@ def _delete(conn, where: str, params: tuple) -> int:
     if asked:  # with what was held or kept of its request (#8), also of one that runs now or ran
         for table in ("outbound_pending", "outside_answers"):
             conn.execute(f"DELETE FROM {table} WHERE job_id = ANY(%s)", (asked,))
-        conn.execute("DELETE FROM jobs WHERE id = ANY(%s) AND status = ANY(%s)", (asked, ["pending", *HELD]))
+        conn.execute("DELETE FROM jobs WHERE id = ANY(%s) AND status = ANY(%s)", (asked, ["pending", "failed", *HELD]))
     return len(rows)
 
 

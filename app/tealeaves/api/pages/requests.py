@@ -297,7 +297,7 @@ def requests_page(request: Request):
                "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
                "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
     return render(request, "requests.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
-                  outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
+                  asks_outside=cfg.route(c, "ask") == "outside", outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
                   shut={way: not s["open"] for way, s in st.items()}, gate_reasons=gate.reasons(st["outside"]),
                   until="every check passes" if on["outside"] == level.CAREFUL else "those checks work",
                   levels=level.raised(c), checks_now=_checks_now(c, gate_st, tz) + _held_back(gate_st, st),

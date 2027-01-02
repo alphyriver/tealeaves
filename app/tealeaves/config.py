@@ -436,8 +436,8 @@ def has_yaml() -> bool:
 def older_install() -> bool:
     """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, and the model
     gateway's models are in a file of its own, so that pages can say where one goes. That file names a config.yaml,
-    whether or not there is one. So does the run that takes CI's screenshots, which sets TEALEAVES_DEMO to 0 for a real install's pages, or to 1."""
-    return "TEALEAVES_CONFIG" in os.environ and not os.environ.get("TEALEAVES_DEMO")
+    whether or not there is one. The demo isn't one, though its pictures are taken with a config.yaml."""
+    return "TEALEAVES_CONFIG" in os.environ and os.environ.get("TEALEAVES_DEMO") != "1"
 
 
 def reader_left_out() -> bool:

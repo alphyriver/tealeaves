@@ -175,7 +175,7 @@ SETTINGS = [
       "but how many names they caught on your chats no longer decides. as_written: real names and messages go, and nothing is checked", "Privacy level of the outside model", when=NOW),
     S("mcp.privacy_level", "privacy", "The same for connected apps", "Privacy level of connected apps", when=NOW),
     S("analysis.outside.require_preview", "privacy", "Asking before a send: per_job_type approves a kind of request for 30 "
-      "days, always asks about each one, never sends without asking", when=NOW),
+      "days, always asks about each one, never sends without asking, but for the first question on Ask", when=NOW),
     S("analysis.outside.monthly_token_budget", "privacy", "The most tokens sent to the outside model in a month. Requests over "
       "it wait. 0 is No limit. Your own model at an outside address isn't counted", when=NOW),
     S("analysis.routes.session_summary", "privacy", "Where summaries are written: local or outside", when=JOB,

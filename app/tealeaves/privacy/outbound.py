@@ -81,6 +81,10 @@ class OverBudget(Exception):
 
 APPROVAL_DAYS = 30  # approving a whole kind of request lasts this long, then it asks again
 
+# Kinds whose first request always waits for your OK, whatever the setting for it says, and that are over for good once you decline one,
+# also when their text has changed since (#8)
+YOUR_WORD = frozenset({"ask"})
+
 # What each kind of request is called on the Requests page.
 PURPOSES = {
     "session_summary": "Conversation summary", "open_loops": vocab.FOLLOW_UPS_TITLE, "topics": "Topics",
@@ -330,8 +334,9 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     on = _may_leave(conn, clean, opened)  # again, as the locks can be waited for
     est_tokens = len(clean.json()) // 3 + 1500
     # Once you declined what a job can go on without, it isn't asked for again in that job, whatever is in it by then.
-    if optional and conn.execute("""SELECT 1 FROM outbound_pending WHERE job_id = %s AND status = 'rejected'
-                                    AND (payload->>'optional')::boolean""", (job_id,)).fetchone():
+    if (optional or job_type in YOUR_WORD) and conn.execute(
+            """SELECT 1 FROM outbound_pending WHERE job_id = %s AND status = 'rejected' AND (%s OR (payload->>'optional')::boolean)""",
+            (job_id, job_type in YOUR_WORD)).fetchone():
         raise Declined("you rejected this kind of payload for this job")
     budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
     if budget and (used := month_tokens(conn)) + est_tokens > budget:
@@ -339,6 +344,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
 
     mode = "always" if cfg.Config.load(conn).get("analysis.outside.require_preview") == "always" \
         else c.get("analysis.outside.require_preview") or "per_job_type"  # chosen since the job began, it holds for this one too
+    if mode == "never" and job_type in YOUR_WORD:
+        mode = "per_job_type"
     preview_shown = False
     approved_by = "job_type_approval"
     if conn.execute(
@@ -393,6 +400,11 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     if key:
         _keep_answer(conn, job_id, key, answer, person_ids, session_ids, clean)
     return answer
+
+
+def declined(job_type: str, error: str | None) -> bool:
+    """Whether a job that failed did so because you declined its request, and is over for good."""
+    return job_type in YOUR_WORD and bool(error) and error.endswith((REJECTED, "you rejected this payload", "you rejected this kind of payload for this job"))
 
 
 def _kept_out(conn, person_ids) -> bool:
