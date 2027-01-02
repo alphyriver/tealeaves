@@ -178,7 +178,8 @@ def test_a_job_set_back_while_its_request_is_made_sends_nothing(conn, fake_llm, 
 
 @pytest.mark.parametrize("mode", ["per_job_type", "never"])
 def test_another_text_of_a_job_you_declined_asks_again(conn, lever, mode):
-    """Also when you approved its kind since, or no longer want to be asked."""
+    """Also when you approved its kind since, or no longer want to be asked. Its kind approved on a request of this job ends that."""
+    from tealeaves.api.pages import requests
     lever["open"] = True
     model, job = Model(), _job(conn)
 
@@ -197,3 +198,12 @@ def test_another_text_of_a_job_you_declined_asks_again(conn, lever, mode):
     send("two")
     send("one", job=_job(conn))  # another job isn't concerned
     assert len(model.calls) == 2
+    with pytest.raises(outbound.HeldForApproval):
+        send("three")
+    conn.commit()
+    requests._decide(conn.execute("SELECT id FROM outbound_pending WHERE status = 'pending'").fetchone()[0], "approve_type")
+    for text in ("three", "four", "five"):
+        send(text)
+    with pytest.raises(outbound.Declined):
+        send("one")
+    assert len(model.calls) == 5

@@ -354,9 +354,10 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         else c.get("analysis.outside.require_preview") or "per_job_type"  # chosen since the job began, it holds for this one too
     if mode == "never" and job_type in YOUR_WORD:
         mode = "per_job_type"
-    if conn.execute("""SELECT 1 FROM outbound_pending WHERE job_id = %s AND status = 'rejected'
-                         AND NOT coalesce((payload->>'optional')::boolean, false)""", (job_id,)).fetchone():
-        mode = "always"  # you declined one of this job: with another text it asks again, whatever you approved since
+    if conn.execute("""SELECT 1 FROM outbound_pending no WHERE job_id = %s AND status = 'rejected' AND NOT coalesce((payload->>'optional')::boolean, false)
+                         AND NOT EXISTS (SELECT 1 FROM outbound_pending yes WHERE yes.job_id = no.job_id AND yes.id > no.id
+                                                    AND (yes.status = 'approved_by_type' OR yes.payload ? 'kind'))""", (job_id,)).fetchone():
+        mode = "always"  # you declined one of this job: with another text it asks again, until you approve its kind there
     preview_shown = False
     approved_by = "job_type_approval"
     if conn.execute(
