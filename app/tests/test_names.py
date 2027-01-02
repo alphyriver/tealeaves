@@ -6,6 +6,7 @@ installed in CI; test_names_real.py runs the trained one for real where they are
 client in the anonymiser's containers, and choosing a detector from the settings. All names are invented.
 """
 import json
+import re
 import sys
 import types
 
@@ -235,7 +236,8 @@ def _fake_gliner_2(monkeypatch, tmp_path, content=b"weights", files=(*names.GLIN
     monkeypatch.setitem(sys.modules, "gliner2", types.SimpleNamespace(AutoExtractor=types.SimpleNamespace(
         from_pretrained=lambda where, map_location: asked.loaded.append(where) or Model())))
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=download))
-    monkeypatch.setattr(names, "GLINER_2_SHA256", hashlib.sha256(b"weights").hexdigest())
+    monkeypatch.setattr(names, "GLINER_2_FILES", {name: hashlib.sha256(
+        b"weights" if name == "model.safetensors" else b'{"model_name": "microsoft/mdeberta-v3-base"}').hexdigest() for name in names.GLINER_2_FILES})
     return asked
 
 
@@ -278,7 +280,10 @@ def test_a_threshold_of_your_own_holds_for_both_ways_of_reading(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("wrong, said", [
-    ({"content": b"other weights"}, "aren't the ones that tealeaves knows"),
+    ({"content": b"other weights"}, "^model.safetensors of GLiNER 2 in .* isn't what tealeaves knows"),
+    ({"files": [*names.GLINER_2_NEEDS, "tokenizer.json", "adapter_config.json"]}, "^adapter_config.json of"),  # its base model would be loaded
+    ({"files": [*names.GLINER_2_NEEDS, "tokenizer.json", "encoder_config/more.bin", "x.py"]}, "^encoder_config/more.bin, x.py of GLiNER 2 in .* aren't"),
+    ("other words", "^tokenizer.json of"), ("a folder elsewhere", "^more of"),
     ({"files": [f for f in names.GLINER_2_NEEDS if f != "model.safetensors"] + ["spm.model"]}, "model.safetensors missing"),
     ({"files": [f for f in names.GLINER_2_NEEDS if f != "tokenizer_config.json"]}, "tokenizer_config.json, tokenizer.json or spm.model missing"),
     ("code", "names code to run")])
@@ -286,9 +291,19 @@ def test_a_wrong_download_of_gliner_2_isnt_loaded(monkeypatch, tmp_path, wrong, 
     asked = _fake_gliner_2(monkeypatch, tmp_path, **(wrong if isinstance(wrong, dict) else {}))
     if wrong == "code":
         (asked.folder / "encoder_config" / "config.json").write_text('{"x": [{"auto\\u005fmap": {"AutoModel": "x.Y"}}]}')
+    if wrong == "other words":
+        (asked.folder / "tokenizer.json").write_text('{"model_name": "other"}')
+    if wrong == "a folder elsewhere":
+        (asked.folder / "more").symlink_to(tmp_path)
     with pytest.raises(ValueError, match=said):
         names.load(_cfg(kind="gliner2"))
     assert not asked.loaded
+
+
+def test_every_file_of_gliner_2_has_a_fixed_hash():
+    """Other words or settings find other names, and would load under the same identity (#8)."""
+    assert all(re.fullmatch("[0-9a-f]{64}", known) for known in names.GLINER_2_FILES.values())
+    assert {*names.GLINER_2_NEEDS, *names.GLINER_2_WORDS} <= set(names.GLINER_2_FILES)
 
 
 def test_gliner_says_which_weights_and_library_it_runs(monkeypatch, tmp_path):

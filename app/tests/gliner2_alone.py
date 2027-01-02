@@ -35,7 +35,8 @@ encoder = DebertaV2Config(vocab_size=len(tokenizer), hidden_size=32, num_hidden_
 AutoExtractor.from_config(ExtractorConfig(model_name="microsoft/mdeberta-v3-base"), encoder_config=encoder,
                           tokenizer=tokenizer).save_pretrained(sys.argv[1])
 names.gliner_2_folder = lambda: sys.argv[1]
-names.GLINER_2_SHA256 = names.checked(sys.argv[1])
+folder = Path(sys.argv[1])
+names.GLINER_2_FILES = {f.relative_to(folder).as_posix(): names._sha256(f) for f in folder.rglob("*") if f.is_file()}
 detector = names.Gliner2Detector((0.01, 0.01))
 found = detector.find(["met ana in the park", "和小明去", ""])
 assert len(found) == 3 and found[0] and not asked, (found, asked)

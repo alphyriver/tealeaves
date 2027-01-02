@@ -33,15 +33,16 @@ from .. import logs
 log = logging.getLogger(__name__)
 
 LABEL = "person"  # GLiNER's label for the names it is asked to find
-# GLiNER 2's model: this revision of it and no other, whose weights have this SHA-256. Its download holds data only: settings,
-# words and weights (safetensors), and no code.
+# GLiNER 2's model: this revision of it and no other. Its download holds data only: settings, words and weights (safetensors), and
+# no code.
 GLINER_2 = "fastino/gliner2-multi-v1"
 THRESHOLD = 0.5  # how sure a finder has to be of a name, where nothing else is set
 GLINER_2_THRESHOLDS = (0.35, 0.2)  # GLiNER 2's, for text with spaces and for text without, such as Chinese (#8)
 GLINER_2_REVISION = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
-GLINER_2_SHA256 = "7d982cda9e478d98933854a976f777e75732bce6d9fa54c3ee243562b804b627"
-GLINER_2_FILES = ("config.json", "encoder_config/config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
-                  "added_tokens.json", "spm.model", "model.safetensors")
+GLINER_2_FILES = {  # the files of it that are downloaded, each with its SHA-256: other words or settings find other names
+    "config.json": "HASH", "encoder_config/config.json": "HASH", "tokenizer.json": "HASH", "tokenizer_config.json": "HASH",
+    "special_tokens_map.json": "HASH", "added_tokens.json": "HASH", "spm.model": "HASH",
+    "model.safetensors": "7d982cda9e478d98933854a976f777e75732bce6d9fa54c3ee243562b804b627"}
 GLINER_2_NEEDS = ("config.json", "encoder_config/config.json", "tokenizer_config.json", "model.safetensors")
 GLINER_2_WORDS = ("tokenizer.json", "spm.model")  # and one of these
 READY_MADE = ("gliner", "gliner2")  # the kinds that learned from nobody's chats
@@ -283,10 +284,20 @@ def _keys(said) -> set[str]:
     return set().union(*map(_keys, said)) if isinstance(said, list) else set()
 
 
-def checked(folder: str, sha256: str = "") -> str:
+def _sha256(file: Path) -> str:
+    with open(file, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def checked(folder: str, known: dict[str, str] | None = None) -> str:
     """The SHA-256 of the weights in a folder of GLiNER 2, read from the file itself: the download's own name for it can be
-    another kind of hash. ValueError when it isn't sha256, when a file is missing, as after a download that stopped, or when one
-    names code to run."""
+    another kind of hash. known: the files that may be there, each with its SHA-256; None for another model than tealeaves' own.
+    ValueError when one of them has another, or there is any other file, as the library would go by it: an adapter_config.json
+    names a folder or a place on the network whose weights it loads. And when a file is missing, as after a download that stopped,
+    or one names code to run.
+
+    The library opens the files again after this. Only who can write in this folder could change one between the two, which is the
+    service itself or the machine's own admin, and they could as well change the code that checks."""
     at = Path(folder)
     missing = [name for name in GLINER_2_NEEDS if not (at / name).is_file()]
     if not any((at / name).is_file() for name in GLINER_2_WORDS):
@@ -297,12 +308,14 @@ def checked(folder: str, sha256: str = "") -> str:
     for file in at.rglob("*.json"):
         if "auto_map" in _keys(json.loads(file.read_text(encoding="utf-8"))):
             raise ValueError(f"{file.name} of this GLiNER 2 model names code to run, so it isn't loaded")
-    with open(at / "model.safetensors", "rb") as f:
-        got = hashlib.file_digest(f, "sha256").hexdigest()
-    if sha256 and got != sha256:
-        raise ValueError(f"the weights of GLiNER 2 in {folder} aren't the ones that tealeaves knows, so they aren't loaded. Delete "
-                         "that folder and the file that its model.safetensors points to, and download the model again")
-    return got
+    if known is None:
+        return _sha256(at / "model.safetensors")
+    # Links too: one to a folder would hide what is in it
+    found = sorted(x.relative_to(at).as_posix() for x in at.rglob("*") if x.is_symlink() or not x.is_dir())
+    if wrong := [name for name in found if name not in known or _sha256(at / name) != known[name]]:
+        raise ValueError(f"{', '.join(wrong)} of GLiNER 2 in {folder} {'is' if len(wrong) == 1 else 'are'}n't what tealeaves knows, so it "
+                         "isn't loaded. Delete that folder and the files that it points to, and download the model again")
+    return known["model.safetensors"]
 
 
 class Gliner2Detector:
@@ -320,7 +333,7 @@ class Gliner2Detector:
         self.threshold, self.threshold_unspaced = thresholds
         self.library = _library("gliner2")
         folder = model or gliner_2_folder()
-        self.weights = (checked(folder, "" if model else GLINER_2_SHA256)[:12] if Path(folder).is_dir() else _weights_of(model))
+        self.weights = (checked(folder, None if model else GLINER_2_FILES)[:12] if Path(folder).is_dir() else _weights_of(model))
         self.device = _device(torch, device)
         _threads(torch, self.device)
         self.model = AutoExtractor.from_pretrained(folder, map_location=self.device)

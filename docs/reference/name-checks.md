@@ -123,7 +123,8 @@ Some names are also words: grace, mark, will, or a surname such as Lim. The mode
 that place becomes `[NAME]`. The word isn't saved, and stays everywhere else.
 
 GLiNER 2 is one fixed version of one model, `fastino/gliner2-multi-v1`. tealeaves downloads only its settings, words and weights, and
-no code. Each time it loads the weights it checks that they are the ones it knows, and it loads them without a network.
+no code. Each time it loads them it checks that every file is the one it knows and that no other is there, and it loads them
+without a network.
 
 While the model is on and doesn't answer, nothing that would leave the server is sent: MCP answers and the
 reviewing model's label tasks are refused until it answers again, and the Privacy checks page shows text without it.

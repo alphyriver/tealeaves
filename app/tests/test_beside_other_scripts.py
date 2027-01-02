@@ -438,6 +438,56 @@ def test_a_name_that_is_a_word_beside_signs_in_headers_and_in_longer_words(conn)
 
 
 @needs_db
+@pytest.mark.parametrize("caps", [False, True])
+@pytest.mark.parametrize("text, out", [
+    ("ask grace quorlen about it", "ask TOK about it"), ("ask grace\nquorlen", "ask [NAME]\n[NAME]"),
+    ("ask grace\nquorlen\nby the grace of god", "ask [NAME]\n[NAME]\nby the grace of god"),
+    ("ask grace, and grace quorlen too", "ask [NAME], and TOK too"), ("ask grace", "ask [NAME]"), ("call grace quorlen on 9123 4567", "call TOK on [PHONE]")])
+def test_the_extra_check_still_reads_a_name_that_starts_with_a_word(conn, text, out, caps):
+    """With [NAME] for the word alone in the text that it reads, your own model couldn't see the whole name, and the rest stayed (#8)."""
+    class Own:
+        local_alias, base, read = "m", "b", []
+
+        def complete_json(self, job_type, messages, schema, route, with_names=True):
+            self.read.append(messages[-1]["content"])
+            return {"items": [{"text": m[0], "kind": "person"} for m in re.finditer(r"grace\s+quorlen", messages[-1]["content"])]}
+
+    class Before:  # only where it is a name
+        def find(self, texts):
+            return [[(m.start(1), m.end(1), 0.9) for m in re.finditer(r"(?:ask|and|call) (grace)", t)] for t in texts]
+    a = _anon(conn, detector=Before(), llm=(own := Own()))
+    got = a.clean_text(text, True, caps=caps)[0]
+    assert re.sub(r"(Person|Name)_\d{3}", "TOK", got) == out and "grace" in own.read[-1]
+    conn.execute("DELETE FROM pseudonyms")
+    a = _anon(conn, detector=Before(), llm=Own())  # with its words numbered, and another text of the same request
+    clean = a.pseudonymise({"one": text, "two": "quorlen said hi"}, "outside:topics", caps=caps, numbered=True)
+    assert "quorlen" not in str(clean.payload["one"]) and clean.put_back(a.detokenise(clean.payload["one"])).replace("[PHONE]", "9123 4567") == text
+
+
+@needs_db
+def test_a_word_found_as_a_name_never_brings_back_what_went_without_it(conn):
+    """Random texts, each read with the name model's find of the word alone and without it."""
+    rng, words = random.Random(8), ["grace", "quorlen", "Hope", "vexbury", "ask", "the", "rain", "\n", "ben", "today", ",", "9123 4567", "mark"]
+    names = [r"grace\s+quorlen", r"Hope\s+vexbury", r"mark\s+quorlen", "vexbury"]
+    _person(conn, "Ben Vexbury")
+
+    class Own:
+        local_alias, base = "m", "b"
+
+        def complete_json(self, job_type, messages, schema, route, with_names=True):
+            return {"items": [{"text": m[0], "kind": "person"} for n in names for m in re.finditer(n, messages[-1]["content"])]}
+    for _ in range(150):
+        text = " ".join(rng.choices(words, k=9))
+        found = [w for w in ("grace", "Hope", "mark") if rng.random() < 0.7]
+        for caps in (False, True):
+            left = []
+            for detector in (None, Finds(*found)):
+                conn.execute("DELETE FROM pseudonyms")
+                left.append(re.findall("quorlen|vexbury", _anon(conn, detector, Own()).clean_text(text, True, caps=caps)[0]))
+            assert len(left[1]) <= len(left[0]), (text, found, caps)
+
+
+@needs_db
 def test_presidio_alone_finds_no_name_that_is_a_word(conn, monkeypatch):
     """It doesn't tell the two apart."""
     from types import SimpleNamespace

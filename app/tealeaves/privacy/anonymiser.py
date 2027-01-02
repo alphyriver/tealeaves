@@ -2490,7 +2490,12 @@ class Anonymiser:
                     if not _HIDDEN_BETWEEN.search(read, s, e) and places.part_of(s, e)]
             return put(text, read, spans)
 
-        out, originals = {}, {}
+        def like_words(read: str, spans: list[tuple]) -> list[tuple]:
+            """Of spans, the finds of the name model that are one of NAMED_LIKE_WORDS and nothing else."""
+            return [x for x in spans if x[3:] == ("[NAME]", "name_model") and _named_like_a_word(read, *x[:2])]
+
+        out, originals, unread = {}, {}, {}
+        self.swept = sweep and self.llm is not None and self._reader_here()
         for text in dict.fromkeys(texts):
             read = composed(text)
             seen_apart = view(text, read)
@@ -2503,6 +2508,9 @@ class Anonymiser:
                     note_starts(seen_apart.text, capitalised(text, seen_apart.text))
             originals[text] = read, seen_apart, spans
             out[text] = replaced(text, read, seen_apart, spans)
+            if self.swept and (words := like_words(read, spans)):
+                # With [NAME] in its place the extra check couldn't see that "grace quorlen" is one name, and the rest would stay
+                unread[text] = replaced(text, read, seen_apart, [x for x in spans if x not in words])[0]
         if self._leaves:
             self._check_presidio()  # before the extra check, which can take minutes
         # A name that was found around a shorter one that is known, "Zorbina Vexley" for one: the known one went first
@@ -2514,22 +2522,29 @@ class Anonymiser:
         hidden = any(map(_as_shown, (read for read, *_x in originals.values())))  # one of them can have a name with and without it
         new = around or (parts or hidden or len(out) > 1) and any(
             r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
-        self.swept = sweep and self.llm is not None and self._reader_here()
         finds: list[dict] = []
         if self.swept:
             if self.before_the_wait:
                 self.before_the_wait()
             self.sweep_down = None
-            for piece in _together([cleaned for cleaned, _reps in out.values() if cleaned.strip()]):
+            for piece in _together([form for text, (cleaned, _reps) in out.items() if (form := unread.get(text, cleaned)).strip()]):
                 finds += self._sweep_finds(piece)
                 if self.sweep_down:  # each piece could wait as long again, for a payload that is refused anyway
                     break
+            joined = {}
+            for text in unread if finds else ():  # both finds are joined in the text as it was written
+                read, seen_apart, before = originals[text]
+                if found := self._sweep_spans(read, finds, seen_apart):
+                    places, words = Places(found), like_words(read, before)
+                    joined[text] = [x for x in before if x not in words or not places.around(*x[:2])] + found
+                    out[text] = replaced(text, read, seen_apart, joined[text])
             spans = {text: self._sweep_spans(cleaned, finds, view(text, cleaned)) for text, (cleaned, _reps) in out.items()}
             for text, (cleaned, reps) in out.items():
                 cleaned, more = put(text, cleaned, spans[text])
                 out[text] = (cleaned, reps + more)
             for text, (read, seen_apart, before) in originals.items() if finds else ():
                 self._save_around_numbers(read, finds, before, seen_apart)
+                originals[text] = read, seen_apart, joined.get(text, before)
             new = new or bool(finds)
         if new:  # as saved finds are matched: another text can have it in lower case, or be one where it was missed
             self._names = None
