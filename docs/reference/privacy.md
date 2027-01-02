@@ -27,7 +27,10 @@ no logins to WhatsApp or Instagram.
 | **Text waits for** | Nothing | Presidio and the name-detection model, where they are switched on | Every privacy check, unless you [raise its level](how-names-are-replaced.md#raising-a-level-and-going-back) | The same. Figures and dates wait only while a check that is switched on doesn't work |
 | **You approve** | Nothing | Nothing | The first request of each kind, every one, or none, as you choose | The token. For the check tasks, also the first of each kind |
 | **Listed on Requests** | No | No | Yes | Yes |
-| **It can cost** | Nothing | What its provider asks | What its provider asks, up to your monthly budget of tokens | Nothing here. Its own provider can ask for it |
+| **It can cost** | Nothing | What its provider asks. The monthly budget doesn't count it | What its provider asks, up to your monthly budget of tokens | Nothing here. Its own provider can ask for it |
+
+**Where text can go** in Settings, Sharing, says this for your own install: what each way gets now, its limit, and what was used this
+month.
 
 [Outside models and AI clients](../guides/outside-models-and-mcp.md) says how to set them up, and
 [when your own model is outside your network](own-model-outside.md) what that changes. The reviewing model is a connected app too,

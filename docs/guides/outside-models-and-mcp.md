@@ -22,7 +22,9 @@ On the level Careful, free text such as a conversation or a summary goes out onl
     `mistral/<model>`. With `app/docker-compose.yml`, change the `outside-reader` lines in LiteLLM's file instead.
 2. Set that provider's API key as `OUTSIDE_MODEL_API_KEY` in `.env`, then run `docker compose up -d`.
 3. In Settings, Sharing, set Sending to an outside model to Yes, then choose which jobs it does under Where each job runs.
-    A monthly budget limits the tokens.
+    A monthly budget limits its tokens, or choose **No limit**. **Where text can go**, on the same page, says what each way gets now,
+    which limit holds there and what was used this month. The budget doesn't count your own model, also where that one runs at a
+    provider's address.
 4. The first request of each kind waits on the Requests page. Preview shows exactly what would be sent. Approve sends it,
     and can let that kind go without asking for 30 days. That approves the others of that kind that are waiting too, and the
     page says how many there are.
