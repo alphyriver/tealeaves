@@ -32,6 +32,8 @@ def _fake_ml(monkeypatch, answers: dict[str, dict[str, list]]):
         def run(texts, batch_size):
             given.setdefault(model, []).extend(texts)
             return [answers[model][t] for t in texts]
+        labels = ("LABEL_0", "LABEL_1") if model == "formality" else ("negative", "neutral", "positive")
+        run.model = types.SimpleNamespace(config=types.SimpleNamespace(id2label=dict(enumerate(labels))))
         return run
 
     torch = types.ModuleType("torch")

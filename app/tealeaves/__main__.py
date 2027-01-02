@@ -688,7 +688,7 @@ def cmd_sentiment_check(a):
         sys.exit("sentiment-check: no messages to score yet")
     texts = [r[1][:2000] for r in picked]
     model = c.get("analysis.classifier.sentiment_model")
-    device = str(c.get("analysis.classifier.device") or "auto")
+    device = classifier.set_device(c)
     batch = int(c.get("analysis.classifier.batch_size") or 64)
     results, speed = {}, {}
     try:
@@ -701,6 +701,8 @@ def cmd_sentiment_check(a):
             speed[half] = len(texts) / max(time.time() - t0, 1e-9)
     except ImportError:
         sys.exit("sentiment-check: the mood model needs the GPU worker image (transformers and torch)")
+    except classifier.CannotUse as e:
+        sys.exit(f"sentiment-check: {e}")
     full, halfp = results[False], results[True]
     same = sum(x["sentiment_label"] == y["sentiment_label"] for x, y in zip(full, halfp)) / len(texts)
     per_person: dict = defaultdict(lambda: [0.0, 0.0, 0])

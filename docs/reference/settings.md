@@ -91,7 +91,7 @@ Which models run, where, and how they are asked. Settings, Models shows which on
 | `analysis.classifier.sentiment_model` | `cardiffnlp/twitter-xlm-roberta-base-sentiment` | The mood model. Messages that are already scored keep their score until `python -m tealeaves rescore`. |  |
 | `analysis.classifier.emotion_model` | not set | A model for emotions, if you want them scored. Messages that are already scored keep their score until `python -m tealeaves rescore`. |  |
 | `analysis.classifier.formality_model` | not set | A model for how formal English messages are. Messages that are already scored keep their score until `python -m tealeaves rescore`. |  |
-| `analysis.classifier.device` | `auto` | Where the mood model runs: auto, cpu or cuda. |  |
+| `analysis.classifier.device` | `auto` | Where the mood model runs: auto, cpu, cuda, or cuda:1 for the second graphics card. |  |
 | `analysis.classifier.batch_size` | `64` | How many messages the mood model scores at once. |  |
 | `analysis.classifier.half_precision` | `false` | Score faster on a graphics card, once `python -m tealeaves sentiment-check` agrees. Messages that are already scored keep their score until `python -m tealeaves rescore`. |  |
 | `llm.base_url` | `http://litellm:4000/v1` | The model gateway's address. The privacy checks have to be measured again before anything is sent, except on the privacy level My own decision. |  |

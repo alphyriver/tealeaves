@@ -13,6 +13,8 @@ import re
 
 from psycopg.types.json import Jsonb  # noqa: F401
 
+from .. import config as cfg
+
 log = logging.getLogger(__name__)
 
 CJK_RE = re.compile(r"[\u3400-\u9fff]")
@@ -77,6 +79,51 @@ def strongest_emotion(scores) -> str:
     return best["label"].lower() if best["score"] >= EMOTION_MIN else "neutral"
 
 
+class CannotUse(ValueError):
+    """A model or device that is set and can't be used (#458). Said before anything is scored, as the scores would be wrong."""
+
+    def __init__(self, why: str, key: str):
+        super().__init__(f"{why} Change {cfg.env_name('analysis.classifier.' + key)} in .env.")
+
+
+def set_device(c) -> str:
+    value = c.get("analysis.classifier.device")
+    return "auto" if value in (None, "") else str(value)  # 0 is the first graphics card
+
+
+def _device(torch, device: str) -> int:
+    """The number of the graphics card, or -1 for the processor."""
+    asked = device.strip().lower()
+    if asked == "auto":
+        return 0 if torch.cuda.is_available() else -1
+    if asked in ("cpu", "-1"):
+        return -1
+    m = re.fullmatch(r"(?:cuda(?::(?=\d))?)?([0-9]*)", asked)
+    if not m or not asked:
+        raise CannotUse(f"The mood model's device is {device[:40]!r}, and it can be auto, cpu, cuda or cuda with a number, such as cuda:0.", "device")
+    number, there = int(m[1] or 0), torch.cuda.device_count() if torch.cuda.is_available() else 0
+    if number >= there:
+        raise CannotUse(f"The mood model's device is {device[:40]!r}, and the worker sees {f'only {there}' if there else 'no'} NVIDIA graphics "
+                        f"card{'s' if there > 1 else ''}.", "device")
+    return number
+
+
+def _labels(pipe) -> set[str]:
+    return {str(label).lower() for label in pipe.model.config.id2label.values()}
+
+
+def _numbered(n: int) -> set[str]:
+    return {f"label_{i}" for i in range(n)}
+
+
+def _check_labels(pipe, what: str, model: str, key: str, fits, reads: str) -> None:
+    """fits: whether what the app makes of these labels is right."""
+    labels = _labels(pipe)
+    if not fits(labels):
+        shown = ", ".join(sorted(labels)[:6])[:80] + (", and more" if len(labels) > 6 else "")
+        raise CannotUse(f"The {what} {model[:80]} can't be used, as its labels are {shown}. It needs {reads}.", key)
+
+
 class TransformersClassifier:
     """The XLM-T sentiment model through a transformers pipeline. Texts are scored shortest first, so each batch
     pads to similar lengths (#88); half=True loads the model in half precision on the GPU (ignored on the CPU)."""
@@ -86,10 +133,7 @@ class TransformersClassifier:
         import torch
         from transformers import pipeline
 
-        if device == "auto":
-            dev = 0 if torch.cuda.is_available() else -1
-        else:
-            dev = int(device) if device.isdigit() else -1
+        dev = _device(torch, device)
         self.name = model_name
         self.version = "1"
         self.batch_size = batch_size
@@ -97,16 +141,23 @@ class TransformersClassifier:
         extra = {"torch_dtype": torch.float16} if self.half else {}
         self.pipe = pipeline("text-classification", model=model_name, tokenizer=model_name, device=dev,
                              top_k=None, truncation=True, max_length=256, **extra)
+        _check_labels(self.pipe, "mood model", model_name, "sentiment_model",
+                      lambda has: has == _numbered(3) or {"positive", "negative"} <= has <= {"positive", "negative", "neutral"},
+                      "positive, negative and neutral, or LABEL_0 to LABEL_2")
         self.emo = None
         if emotion_model:
             # every label's own probability (a multi-label model scores each with a sigmoid), so the strongest
             # can be held to EMOTION_MIN (#19)
             self.emo = pipeline("text-classification", model=emotion_model, device=dev, top_k=None,
                                 truncation=True, max_length=256, **extra)
+            _check_labels(self.emo, "emotion model", emotion_model, "emotion_model", lambda has: not any(re.fullmatch(r"(label_)?\d+", label) for label in has),
+                          "the names of emotions, such as joy")
         self.formal = None
         if formality_model:  # #18: trained on English, French, Italian and Portuguese, so read on English only
             self.formal = pipeline("text-classification", model=formality_model, device=dev, top_k=None,
                                    truncation=True, max_length=256, **extra)
+            _check_labels(self.formal, "formality model", formality_model, "formality_model",
+                          lambda has: has == _numbered(2) or "formal" in has, "formal among them, or LABEL_0 and LABEL_1")
         log.info("classifier %s loaded on %s%s", model_name, "cuda" if dev >= 0 else "cpu",
                  " in half precision" if self.half else "")
 
@@ -146,7 +197,7 @@ def get_classifier(c):
         try:
             _cached = TransformersClassifier(
                 c.get("analysis.classifier.sentiment_model"), c.get("analysis.classifier.emotion_model"),
-                str(c.get("analysis.classifier.device") or "auto"), int(c.get("analysis.classifier.batch_size") or 64),
+                set_device(c), int(c.get("analysis.classifier.batch_size") or 64),
                 bool(c.get("analysis.classifier.half_precision")), c.get("analysis.classifier.formality_model"))
             return _cached
         except ImportError:
