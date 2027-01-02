@@ -49,7 +49,8 @@ The extra check needs a large model of your own. If you have none, for example b
 without that check, on the same level Careful:
 
 1. Set `LLM_READER=none` in `.env` and run `docker compose up -d`.
-2. In Settings, Sharing, under **Privacy checks**, switch on **I have no model of my own: go without the extra check**.
+2. In Settings, Sharing, under **Privacy checks**, switch on **I have no model of my own: go without the extra check**. It asks
+    for your password, or a new sign-in.
 3. [Measure](../guides/name-model.md#train-it) how many names the other checks catch on your own chats. Text leaves once that is 95%
     too. A figure from before doesn't count, and a name model trained [in groups](../guides/name-model.md#with-few-chats) is trained
     again for a new one.

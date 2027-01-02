@@ -216,8 +216,9 @@ outside model, go out only while every check passes; the Privacy checks page lis
     record too. A record over 30 minutes old counts as not checked, and the gate stays shut.
 
 [Without a model of your own](how-names-are-replaced.md#without-a-model-of-your-own), which takes `LLM_READER=none` and
-`anonymiser.without_own_model` (#8), the last two give way to one: no model answers as `local-reader` on this network after all. The
-measurement must then have been made without the extra check, which `anonymiser-eval --archive` and `names-train --groups` leave out
+`anonymiser.without_own_model` (#8), the last two give way to one: the gateway answers, and lists nothing that would answer as
+`local-reader` or `local-reader-alt`, wherever it runs. A model at home under any other name can't be told from the rest. What the
+gateway said counts for 30 minutes while it doesn't answer, and the gate shuts after that. The measurement must then have been made without the extra check, which `anonymiser-eval --archive` and `names-train --groups` leave out
 by themselves while the setting is on. A figure made one way never counts for the other, and a text made ready without the extra
 check is refused at the door once the setting is off. All that leaves then gets three passes, whatever `anonymiser.llm_sweep` and
 `anonymiser.llm_sweep_mcp` say.

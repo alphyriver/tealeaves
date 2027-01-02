@@ -92,16 +92,20 @@ def _why_it_matters(c) -> str:
     ways = _on_own_decision(c)
     own = [w["to"] for w in ways if w["level"] == level.OWN_DECISION]
     return " and ".join([f"My own decision is on for {' and '.join(own)}"] * bool(own)
-                        + ["the label tasks of connected apps go with the checks that are on"] * (len(own) < len(ways)))
+                        + ["the label tasks of connected apps go with the checks that are on"] * (len(own) < len(ways))
+                        or ["nothing looks for the names that the other checks miss"])
 
 
 def drops(c, changes: dict) -> list[str]:
     """The checks that these new settings switch off for a way out that goes by them (_on_own_decision), in words. There a check that is off isn't
-    asked for, so more names leave: as big a step as raising the level. On Careful nothing leaves without the checks that were measured on your chats."""
+    asked for, so more names leave: as big a step as raising the level. On Careful nothing leaves without the checks that were measured on your chats. To go without a model of your own asks there too:
+    with a figure from before, text leaves at once (#8)."""
     after = copy.deepcopy(c.data)
     for key, value in changes.items():
         cfg.set_path(after, key, value)
     gone = set().union(*(gate.left_on(c, w["way"]) - gate.left_on(cfg.Config(after), w["way"]) for w in _on_own_decision(c)))
+    if cfg.without_own_model(cfg.Config(after)) and not cfg.without_own_model(c):
+        gone |= {"extra_check"}
     return [words for key, words in SWITCHES.items() if key in gone]
 
 

@@ -273,7 +273,8 @@ def _eval_by_language(a):
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
-        own = c.data["anonymiser"] = {**c.data.get("anonymiser", {}), "llm_sweep": not a.no_sweep,
+        no_sweep = a.no_sweep or cfg.without_own_model(c)
+        own = c.data["anonymiser"] = {**c.data.get("anonymiser", {}), "llm_sweep": not no_sweep,
                                       "regions": []}  # the same for everyone who runs it
         kind = _name_model_kind(c, a.name_model)
         if a.archive or a.model and kind not in ("gliner", "gliner2"):
@@ -287,9 +288,9 @@ def _eval_by_language(a):
                 model = names.identity(detector)
             else:
                 detector, _split, model = _name_detector(conn, c, kind)
-            anon = Anonymiser(conn, c, llm=None if a.no_sweep else LLM(c, conn), name_detector=detector, saves=False)
-            counts, missed, seconds = names_by_language.measure(anon, rows, sweep=not a.no_sweep)
-            words = names_by_language.only_words(anon, sweep=not a.no_sweep)
+            anon = Anonymiser(conn, c, llm=None if no_sweep else LLM(c, conn), name_detector=detector, saves=False)
+            counts, missed, seconds = names_by_language.measure(anon, rows, sweep=not no_sweep)
+            words = names_by_language.only_words(anon, sweep=not no_sweep)
         except ImportError as e:
             sys.exit(f"anonymiser-eval: {kind} can't be loaded here: {e}")
         except (names.NameModelUnavailable, PresidioUnavailable, OSError, ValueError) as e:
@@ -298,7 +299,7 @@ def _eval_by_language(a):
             conn.rollback()
     ran = ["Presidio" if c.get("anonymiser.presidio", True) else "no Presidio", "the capitalised words",
            ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in model.items() if v) if model else "no name finder",
-           "no model of your own" if a.no_sweep else "your own model"]
+           "no model of your own" if no_sweep else "your own model"]
     print(f"{names_by_language.table(counts, detector is not None)}\n\nWith {'; '.join(ran)}. {len(rows)} short messages, read one "
           f"after the other. 1,000 like these take about {seconds:.0f} s.")
     print(f"Words that are names too, such as grace, mark and will, in messages where they are only words: {words['gone']} of "

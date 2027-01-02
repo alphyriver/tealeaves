@@ -241,9 +241,9 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
         elif key == "no_own_model":
             what = "No model of your own"
             detail = {"ok": "As you said in Settings. None looks for names that the other checks missed.",
-                      "here": "The model gateway lists one on your network. With LLM_READER=none out of .env, it makes the extra check.",
-                      "unknown": "Whether one runs on your network can't be told now, as the model gateway doesn't answer or doesn't say. "
-                                 "This is checked again every minute."}[state]
+                      "here": "The model gateway lists one. Take it out there, or take LLM_READER=none out of .env, so that it makes the "
+                              "extra check.",
+                      "unknown": "The model gateway didn't say whether there is one. This is checked again every minute."}[state]
         elif key == "forgotten_names":
             what = "Names of people you forgot"
             detail = ("They were kept with a different pseudonym.key, so they can't be looked for in other people's messages. No text that "

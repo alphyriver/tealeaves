@@ -23,7 +23,8 @@ measurement on your own chats (`anonymiser-eval --archive`).
 Without a model of your own (#8) the last two can't pass. Someone who says so twice, with LLM_READER=none in .env and in
 Settings (without_own_model), has in their place:
 
-- no_own_model: the gateway doesn't list one on your network after all. While that can't be told, the gate stays shut.
+- no_own_model: the gateway answered, and nothing it lists would answer as your own model, wherever that is (own_model_listed). While
+  that can't be told, the gate stays shut. reader_place doesn't do for it: what it says longest, outside, is strict only there.
 
 The measurement is then one that was made without the extra check too. Each way of checking has its own: a figure made in one never
 opens the gate for the other, and a text made ready in one doesn't pass as made in the other (every_check, all_of_them, passes).
@@ -62,6 +63,7 @@ PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gat
 PLACE_KEY = "reader_place"  # the worker's record, in app state
 READER_KEY = "reader_model"  # and which model the gateway sends that name to (#457)
 EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
+LISTED_KEY = "own_model_listed"  # and whether the gateway lists a model of yours where LLM_READER=none says that there is none (#8)
 PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses than a home network's counted as one
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
 # {model alias: since when} of each that may have read names at an outside address: it wrote something from them, and then
@@ -78,6 +80,7 @@ RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this oft
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
 _READER: dict = {}
+_LISTED: dict = {}
 _PLACE_LOCK = threading.Lock()
 GROUPS_KEY = "name_model_groups"  # in app state: what names-train --groups measured (#316)
 LOCAL_PROVIDERS = ("ollama", "ollama_chat")  # LiteLLM sends these to localhost when no address is given
@@ -656,6 +659,7 @@ def _forget_place() -> None:
     with _PLACE_LOCK:
         _PLACE.clear()
         _READER.clear()
+        _LISTED.clear()
 
 
 def archive_problem(conn, model: dict) -> str | None:
@@ -918,11 +922,86 @@ def _extra_check(conn, c, place: str) -> dict:
     return {"key": "extra_check", "ok": True, "state": "ok"}
 
 
-def _no_own_model(place: str) -> dict:
-    """In place of the two checks that need a model of your own. One at home could make the extra check, whatever LLM_READER says:
-    text waits until it does, or until the gateway says that there is none. That it doesn't answer says nothing. reader_place has
-    outside for one that isn't listed."""
-    return {"key": "no_own_model", "ok": place == "outside", "state": {"outside": "ok", "lan": "here"}.get(place, "unknown")}
+def _own_names(c) -> list[str]:
+    """The gateway's names for a reading model of your own."""
+    from .. import models
+
+    return sorted({"local-reader", models.COMPARISON, _whose(c)[1]})
+
+
+def _lists_one(conn, c, routes: list[dict]) -> bool:
+    """Whether a request for a reading model of your own would be answered by one of these, wherever it goes. docker-compose.yml always
+    has a line for the second one: that is none while nobody chose it and its server isn't known to have it."""
+    from .. import models
+
+    for r in routes:
+        alias = str(r.get("alias") or "")
+        if not any(name == alias or "*" in alias and fnmatchcase(name, alias) for name in _own_names(c)):
+            continue
+        if (alias == models.COMPARISON != _whose(c)[1] and not any((os.environ.get(line) or "").strip()
+                                                                         for line in ("LLM_READER_ALT", "LLM_READER_ALT_API_BASE"))
+                and r.get("model") == models.LINES[alias][1] and not r.get("credential") and not r.get("also")
+                and models.recorded(conn).get(alias, {}).get("has") is not True):
+            continue
+        return True
+    return False
+
+
+def _ask_listed(conn, c) -> str | None:
+    """ok when the gateway answers with a list that has none (_lists_one), here when it has one, and unknown for an answer that is no
+    list. None when it doesn't answer, so that the last record still counts for a while."""
+    import httpx
+
+    from .. import runs
+
+    try:
+        routes = runs.read_routes(c)
+    except httpx.HTTPStatusError as e:
+        return None if _may_say_soon(e) else "unknown"
+    except ValueError:
+        return "unknown"
+    except Exception:
+        return None
+    return "unknown" if routes is None else "here" if _lists_one(conn, c, routes) else "ok"
+
+
+def record_listed(conn, c) -> None:
+    """The worker's part: what _ask_listed says, for the web app and for when the gateway doesn't answer."""
+    from .. import config as cfg
+
+    if not cfg.reader_left_out() or (now := _ask_listed(conn, c)) is None:
+        return
+    said, old = {"listed": now, "base_url": _whose(c)[0], "names": _own_names(c)}, cfg.get_state(conn, LISTED_KEY) or {}
+    if {k: old.get(k) for k in said} != said or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
+        cfg.set_state(conn, LISTED_KEY, {**said, "at": time.time()})
+
+
+def own_model_listed(conn, c) -> str:
+    """ok, here or unknown, as _ask_listed has it: asked now where this process holds the gateway's key, and otherwise, or while it
+    doesn't answer, by the worker's record, which counts for RECORD_MAX_SECONDS and no longer."""
+    from .. import config as cfg
+
+    key = (_whose(c)[0], *_own_names(c))
+    if cfg.read_secret("litellm_master_key", required=False):
+        with _PLACE_LOCK:
+            hit = _LISTED.get(key)
+        if not hit or time.monotonic() - hit[1] >= PLACE_SECONDS:
+            hit = (_ask_listed(conn, c), time.monotonic())
+            with _PLACE_LOCK:
+                _LISTED[key] = hit
+        if hit[0] is not None:
+            return hit[0]
+    rec = cfg.get_state(conn, LISTED_KEY) or {}
+    if (rec.get("base_url"), *(rec.get("names") or ())) != key or not 0 <= time.time() - float(rec.get("at") or 0) <= RECORD_MAX_SECONDS:
+        return "unknown"
+    return rec["listed"] if rec.get("listed") in ("ok", "here") else "unknown"
+
+
+def _no_own_model(conn, c) -> dict:
+    """In place of the two checks that need a model of your own. One that the gateway lists could make the extra check, whatever
+    LLM_READER says: text waits until it does, or until the gateway says that there is none."""
+    state = own_model_listed(conn, c)
+    return {"key": "no_own_model", "ok": state == "ok", "state": state}
 
 
 def _forgotten_names(conn) -> list[dict]:
@@ -936,7 +1015,7 @@ def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy checks page shows."""
     place = reader_place(c)
     model_check, serving = _name_model_check(conn, c)
-    own = [_no_own_model(place)] if without_own_model(c) else [
+    own = [_no_own_model(conn, c)] if without_own_model(c) else [
         _extra_check(conn, c, place), {"key": "reader", "ok": place == "lan", "state": place}]
     checks = [_recall_check(conn, c, serving, place), _presidio_check(conn, c), model_check, *own, *_forgotten_names(conn)]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
@@ -974,8 +1053,8 @@ REASONS = {
     ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't list it or doesn't "
                            "show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
-    ("no_own_model", "here"): "the checks are set to go without a model of your own, and one answers on your network",
-    ("no_own_model", "unknown"): "whether a model of your own runs on your network couldn't be checked",
+    ("no_own_model", "here"): "the checks are set to go without a model of your own, and the model gateway lists one",
+    ("no_own_model", "unknown"): "whether the model gateway lists a model of your own couldn't be checked",
     ("forgotten_names", "other_key"): "the names of people you forgot can't be looked for with the pseudonym.key that is here",
 }
 

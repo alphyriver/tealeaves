@@ -961,6 +961,8 @@ def _measured_alone() -> None:
     from tealeaves.privacy import gate
     with db.tx() as conn:
         cfg.set_ui_setting(conn, cfg.WITHOUT_OWN_MODEL, True)
+        at = {"base_url": "http://litellm:4000/v1", "names": ["local-reader", "local-reader-alt"], "at": clock.time()}
+        cfg.set_state(conn, gate.LISTED_KEY, {**at, "listed": "ok"})
         was, c = cfg.get_state(conn, "anonymiser_archive_recall") or {}, cfg.Config.load(conn)
         cfg.set_state(conn, "anonymiser_archive_recall", {
             **was, "sweep": False, "model": {"kind": "gliner", "model": "urchade/gliner_multi-v2.1", "threshold": 0.5}, "at": clock.time(),

@@ -5,8 +5,10 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = [pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)"), pytest.mark.real_reader_place]
 
@@ -19,6 +21,7 @@ from test_overview import _flat  # noqa: E402
 from test_privacy_gate import GLINER, GROUPED, MADE_WITH, _routes  # noqa: E402
 
 from tealeaves import config as cfg, models  # noqa: E402
+from tealeaves.api.pages import privacy_level  # noqa: E402
 from tealeaves.privacy import anonymiser as an, gate, level, names, outbound  # noqa: E402
 
 KEY = "anonymiser.without_own_model"
@@ -177,21 +180,117 @@ def test_a_check_that_does_not_work_keeps_the_text_here(conn, alone, monkeypatch
     assert _shut(conn) == {"presidio": "down"}
 
 
-def test_a_model_of_yours_at_home_after_all_keeps_the_text_here(conn, alone, monkeypatch):
-    _routes(monkeypatch, AT_HOME)
+# ---------------------------------------------------------------- whether the gateway lists one
+
+def _compose_lists() -> list[dict]:
+    """What LiteLLM 1.115.1 lists with docker/docker-compose.yml and LLM_READER=none, as read_routes gives it: it leaves out a line
+    whose model is none (looked at with the real one), and has the other three."""
+    text = (Path(__file__).resolve().parents[2] / "docker" / "docker-compose.yml").read_text().replace("${LLM_READER:-ollama_chat/qwen2.5:14b}", "none")
+    while "${LLM_" in text:   # every other line as it is when nobody set it
+        text = re.sub(r"\$\{LLM_\w+(?::?[-+]([^${}]*))?\}", r"\1", text)
+    routes = []
+    for m in yaml.safe_load(yaml.safe_load(text)["configs"]["litellm"]["content"])["model_list"]:
+        params = m["litellm_params"]
+        if params["model"] != "none":
+            routes.append({"alias": m["model_name"], **{k: params[k] for k in ("model", "api_base") if k in params}})
+    return routes
+
+
+def test_the_list_of_our_own_compose_file_has_none(conn, alone, monkeypatch):
+    routes = _compose_lists()
+    assert [r["alias"] for r in routes] == ["local-reader-alt", "local-embed", "outside-reader"]
+    assert routes[0] == {"alias": "local-reader-alt", "model": "ollama_chat/qwen3:14b", "api_base": "http://ollama:11434"}
+    _routes(monkeypatch, routes)
+    gate._forget_place()
+    assert _status(conn)["open"]
+    for line, value in (("LLM_READER_ALT", "ollama_chat/qwen3:14b"), ("LLM_READER_ALT_API_BASE", "http://ollama:11434")):
+        monkeypatch.setenv(line, value)   # once somebody chose the second one it counts
+        gate._forget_place()
+        assert _shut(conn) == {"no_own_model": "here"}
+        monkeypatch.delenv(line)
+    cfg.set_state(conn, models.KEY, {"at": time.time(), "server": "ollama", "routes": [{**routes[0], "place": "lan", "bundled": True, "has": True}]})
+    gate._forget_place()
+    assert _shut(conn) == {"no_own_model": "here"}   # and where its server has it
+
+
+@pytest.mark.parametrize("route", [
+    AT_HOME[0], {**AT_HOME[0], "credential": True}, {**AT_HOME[0], "also": True}, {"alias": "*", "model": "ollama_chat/*", "api_base": "http://10.0.0.5"},
+    {"alias": "local-*", "model": "openai/*", "api_base": "http://10.0.0.5"}, {**AT_HOME[0], "api_base": "http://nobody-knows.invalid"},
+    {**AT_HOME[0], "api_base": "https://8.8.8.8"}, {"alias": "local-reader-alt", "model": "openai/mine", "api_base": "http://10.0.0.5"},
+    {"alias": "local-reader-alt", "model": "ollama_chat/qwen3:14b", "credential": True}])
+def test_one_that_is_listed_keeps_the_text_here_wherever_it_is(conn, alone, monkeypatch, route):
+    _routes(monkeypatch, [{"alias": "local-embed", "model": "ollama/bge-m3"}, route])
     gate._forget_place()
     assert _shut(conn) == {"no_own_model": "here"}
 
 
-def test_a_gateway_that_does_not_answer_opens_nothing(conn, alone, monkeypatch):
-    from tealeaves import runs
-    _routes(monkeypatch, [])
+def _says(monkeypatch, case: str) -> None:
+    import httpx
 
-    def down(c, **_kw):
-        raise OSError
-    monkeypatch.setattr(runs, "read_routes", down)
+    from tealeaves import runs
+    _routes(monkeypatch, [{**AT_HOME[0], "api_base": "http://nobody-knows.invalid"}])   # listed, where nobody can say where it is
+    asked = httpx.Request("GET", "http://litellm:4000/model/info")
+    wrong = {"down": httpx.ConnectError("refused"), "401": httpx.HTTPStatusError("no", request=asked, response=httpx.Response(401, request=asked)),
+             "no list": ValueError("not a list of models")}.get(case)
+    if wrong:
+        def read_routes(c, **_kw):
+            raise wrong
+        monkeypatch.setattr(runs, "read_routes", read_routes)
     gate._forget_place()
-    assert _shut(conn) == {"no_own_model": "unknown"}
+
+
+@pytest.mark.parametrize("key", [True, False])
+@pytest.mark.parametrize("case", ["down", "401", "no list", "listed"])
+def test_a_record_that_says_none_counts_for_half_an_hour_and_only_while_the_gateway_does_not_answer(conn, archive, alone, monkeypatch, case, key):  # noqa: F811
+    """key: whether this process holds the gateway's key, as the worker does and the web app doesn't."""
+    c = cfg.Config.load(conn)
+    gate.record_place(conn, c)   # as the worker leaves it, with the place that lasts
+    gate.record_listed(conn, c)
+    conn.commit()
+    _says(monkeypatch, case)
+    gate.record_listed(conn, c)   # the worker's next look
+    conn.commit()
+    if not key:
+        monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: None)
+        gate._forget_place()
+    state = {"down": "ok", "listed": "here"}.get(case, "unknown")
+    assert gate.own_model_listed(conn, c) == state
+    if state == "ok":
+        assert _status(conn)["open"]
+    else:
+        assert _shut(conn) == {"no_own_model": state}
+
+    conn.execute("""UPDATE settings SET value = jsonb_set(value, '{at}', to_jsonb(%s::float8)) WHERE key = %s""",
+                 (time.time() - gate.RECORD_MAX_SECONDS - 1, f"state.{gate.LISTED_KEY}"))
+    conn.commit()
+    gate._forget_place()
+    assert _shut(conn) == {"no_own_model": "here" if case == "listed" and key else "unknown"}
+    if key:
+        with pytest.raises(outbound.GateShut, match="model gateway lists"):
+            _ask_outside(conn)
+        assert not SENT
+
+
+def test_a_record_of_another_gateway_or_name_says_nothing(conn, alone, monkeypatch):
+    gate.record_listed(conn, cfg.Config.load(conn))
+    conn.commit()
+    _says(monkeypatch, "down")
+    assert _status(conn)["open"]
+    for key, value in (("llm.base_url", "http://10.0.0.9:4000/v1"), ("analysis.models.local", "mine")):
+        c = cfg.Config.load(conn)
+        cfg.set_path(c.data, key, value)
+        assert gate.own_model_listed(conn, c) == "unknown"
+
+
+def test_the_worker_keeps_it_only_where_there_is_no_model(conn, alone, monkeypatch):
+    from tealeaves import worker
+    c = cfg.Config.load(conn)
+    worker._look_at_reader(conn, c)
+    assert cfg.get_state(conn, gate.LISTED_KEY)["listed"] == "ok"
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{gate.LISTED_KEY}",))
+    monkeypatch.delenv("LLM_READER")
+    worker._look_at_reader(conn, c)
+    assert cfg.get_state(conn, gate.LISTED_KEY) is None
 
 
 def test_a_figure_made_one_way_never_opens_the_other(conn, alone, monkeypatch):
@@ -334,6 +433,18 @@ def test_the_command_measures_what_leaves_and_opens_the_gate(conn, secrets, none
     assert gate.UNKNOWN_READER_LEFT_OUT in capsys.readouterr().out
 
 
+def test_the_invented_chats_are_read_the_same_way(conn, secrets, none_here, monkeypatch, capsys):  # noqa: F811
+    _say(conn)
+    model = _NameModel(["espie"])
+    model.kind, model.name = GLINER["kind"], GLINER["model"]
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    monkeypatch.setattr(names, "identity", lambda detector: dict(GLINER))
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--by-language", "--name-model", "gliner")
+    said = capsys.readouterr().out
+    assert "no model of your own" in said and "without your own model" not in said and not SWEPT
+
+
 def test_a_name_model_trained_in_groups_is_measured_the_same_way(conn, tmp_path, monkeypatch):
     _group_archive(conn, tmp_path, monkeypatch)
     _group_run(monkeypatch, misses={"jorvik"}, sweep=lambda text: SWEPT.append(text) or {"items": []})
@@ -355,6 +466,11 @@ def test_settings_offers_it_only_without_a_model_of_your_own(conn, none_here, mo
     page = client.get("/settings/sharing").text
     assert f'name="{KEY}"' in page and all(b in page for b in both)   # those matter while it is off, and can be switched off
     on = {KEY: "on", "anonymiser.llm_sweep": "on", "anonymiser.presidio": "on", "anonymiser.dates": "on"}
+    res = client.post("/settings/sharing", data=on, follow_redirects=False)   # on Careful too: a figure from before opens the gate at once
+    assert res.status_code == 200 and "nothing looks for the names that the other checks miss" in _flat(res.text)
+    assert not cfg.without_own_model(cfg.Config.load(conn))
+    conn.commit()
+    monkeypatch.setattr(privacy_level, "_is_them", lambda *a: "")
     assert "Saved" in client.post("/settings/sharing", data=on, follow_redirects=False).headers["location"]
     assert cfg.without_own_model(cfg.Config.load(conn))
     conn.commit()
@@ -367,6 +483,16 @@ def test_settings_offers_it_only_without_a_model_of_your_own(conn, none_here, mo
     client.post("/settings/sharing", data={"not_offered": hidden, "anonymiser.presidio": "on", "anonymiser.dates": "on"}, follow_redirects=False)
     assert cfg.Config.load(conn).get("anonymiser.llm_sweep") is True
     conn.commit()
+
+
+def test_switching_it_off_asks_nobody(conn, alone):
+    res = _client().post("/settings/sharing", data={"anonymiser.presidio": "on", "anonymiser.dates": "on"}, follow_redirects=False)
+    assert "Saved" in res.headers["location"] and not cfg.without_own_model(cfg.Config.load(conn))
+
+
+def test_settings_does_not_offer_it_with_a_model_of_your_own(conn, none_here, monkeypatch):
+    client = _client()
+    monkeypatch.delenv("LLM_READER")
 
     page = client.get("/settings/sharing").text
     assert f'name="{KEY}"' not in page and 'name="anonymiser.llm_sweep"' in page
