@@ -2410,4 +2410,4 @@ def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     _place(conn)
     assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/models").text
     page = client.get("/ask").text
-    assert '<button class="primary">Ask</button>' in page and "Nothing is sent" not in page
+    assert '<button class="primary">Ask</button>' in page and "Ask can't find" not in page
