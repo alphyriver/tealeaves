@@ -393,6 +393,7 @@ def test_server_shows_where_the_figures_go_after_an_update(conn, monkeypatch):
 @needs_db
 def test_every_value_in_a_row_of_several_has_a_visible_label(conn, monkeypatch):
     """A row with several values names each one beside its control (#220): no bare "On", no bare number."""
+    from tealeaves import config as cfg
     from tealeaves.api.settings_page import SECTIONS, offered
     client = _client()
     shown = set()
@@ -403,7 +404,7 @@ def test_every_value_in_a_row_of_several_has_a_visible_label(conn, monkeypatch):
             continue
         html = client.get(f"/settings/{sec.id}").text
         for r in multi:
-            for f in filter(offered, r.fields):
+            for f in (f for f in r.fields if offered(f, cfg.Config(cfg.DEFAULTS))):
                 shown.add(f.key)
                 fid = "f-" + f.key.replace(".", "-")
                 if f.kind in ("bool", "tick", "radio"):

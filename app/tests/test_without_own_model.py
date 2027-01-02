@@ -3,6 +3,7 @@ others catch enough names on your own chats, and only after you said so in Setti
 conftest.py)."""
 import json
 import os
+import re
 import time
 
 import pytest
@@ -15,7 +16,7 @@ from test_cov_mcp_server import _finding, _prepared, archive, secrets  # noqa: E
 from test_every_check import SENT, SWEPT, Model  # noqa: E402
 from test_names_train import _group_archive, _group_cfg, _group_run, _run_groups  # noqa: E402
 from test_overview import _flat  # noqa: E402
-from test_privacy_gate import GLINER, MADE_WITH, _routes  # noqa: E402
+from test_privacy_gate import GLINER, GROUPED, MADE_WITH, _routes  # noqa: E402
 
 from tealeaves import config as cfg, models  # noqa: E402
 from tealeaves.privacy import anonymiser as an, gate, level, names, outbound  # noqa: E402
@@ -176,10 +177,21 @@ def test_a_check_that_does_not_work_keeps_the_text_here(conn, alone, monkeypatch
     assert _shut(conn) == {"presidio": "down"}
 
 
-def test_a_model_of_yours_that_answers_after_all_keeps_the_text_here(conn, alone, monkeypatch):
+def test_a_model_of_yours_at_home_after_all_keeps_the_text_here(conn, alone, monkeypatch):
     _routes(monkeypatch, AT_HOME)
     gate._forget_place()
     assert _shut(conn) == {"no_own_model": "here"}
+
+
+def test_a_gateway_that_does_not_answer_opens_nothing(conn, alone, monkeypatch):
+    from tealeaves import runs
+    _routes(monkeypatch, [])
+
+    def down(c, **_kw):
+        raise OSError
+    monkeypatch.setattr(runs, "read_routes", down)
+    gate._forget_place()
+    assert _shut(conn) == {"no_own_model": "unknown"}
 
 
 def test_a_figure_made_one_way_never_opens_the_other(conn, alone, monkeypatch):
@@ -264,6 +276,20 @@ def test_connected_apps_get_answers_this_way_too(conn, archive, alone, figures_t
         server.summaries()
 
 
+def test_a_summary_for_apps_says_which_checks_read_it(conn, alone):
+    """So that one read without Presidio is read again once that is on."""
+    from tealeaves import app_index
+
+    def mark():
+        return app_index.Names(conn, cfg.Config.load(conn)).checks
+    careful = mark()
+    assert careful and "presidio" in careful and "extra_check" not in careful
+    _say(conn, False, "anonymiser.presidio")
+    assert mark() != careful
+    _say(conn, False)
+    assert mark() == ""   # every check, with a model of your own
+
+
 def test_my_own_decision_asks_for_the_checks_that_are_there(conn, archive, alone):  # noqa: F811
     _say(conn, "own_decision", level.WAYS["outside"])
     _measured(conn, missed_with_model_caps=200)
@@ -325,15 +351,23 @@ def test_a_name_model_trained_in_groups_is_measured_the_same_way(conn, tmp_path,
 
 def test_settings_offers_it_only_without_a_model_of_your_own(conn, none_here, monkeypatch):
     client = _client()
+    both = ('name="anonymiser.llm_sweep"', 'name="anonymiser.llm_sweep_mcp"')
     page = client.get("/settings/sharing").text
-    assert f'name="{KEY}"' in page and 'name="anonymiser.llm_sweep"' not in page and 'name="anonymiser.llm_sweep_mcp"' not in page
-    res = client.post("/settings/sharing", data={KEY: "on", "anonymiser.presidio": "on", "anonymiser.dates": "on"}, follow_redirects=False)
-    assert "Saved" in res.headers["location"]
-    c = cfg.Config.load(conn)
-    assert cfg.without_own_model(c) and c.get("anonymiser.llm_sweep") is True   # one that the page leaves out isn't switched off
+    assert f'name="{KEY}"' in page and all(b in page for b in both)   # those matter while it is off, and can be switched off
+    on = {KEY: "on", "anonymiser.llm_sweep": "on", "anonymiser.presidio": "on", "anonymiser.dates": "on"}
+    assert "Saved" in client.post("/settings/sharing", data=on, follow_redirects=False).headers["location"]
+    assert cfg.without_own_model(cfg.Config.load(conn))
+    conn.commit()
+    page = client.get("/settings/sharing").text
+    assert f'name="{KEY}"' in page and not any(b in page for b in both)
+    hidden = re.findall('name="not_offered" value="([^"]+)"', page)
+    assert sorted(hidden) == ["anonymiser.llm_sweep", "anonymiser.llm_sweep_mcp"]
+
+    monkeypatch.delenv("LLM_READER")   # that page is still open, and saved only now
+    client.post("/settings/sharing", data={"not_offered": hidden, "anonymiser.presidio": "on", "anonymiser.dates": "on"}, follow_redirects=False)
+    assert cfg.Config.load(conn).get("anonymiser.llm_sweep") is True
     conn.commit()
 
-    monkeypatch.delenv("LLM_READER")
     page = client.get("/settings/sharing").text
     assert f'name="{KEY}"' not in page and 'name="anonymiser.llm_sweep"' in page
     with pytest.raises(ValueError, match="cannot be changed"):
@@ -352,9 +386,17 @@ def test_the_pages_say_what_is_checked(conn, none_here):
     client = _client()
     page = _flat(client.get("/requests/checks").text)
     assert "Settings can go without it" in page and "No model of your own" not in page
+    assert "Not measured yet. First say in Settings" in page
+    _say(conn, False, "anonymiser.llm_sweep")
+    assert "Settings can go without it" in _flat(client.get("/requests/checks").text)
+    conn.commit()
+    assert gate.reasons(_status(conn)).count(gate.LEFT_OUT) == 1
     _say(conn)
     page = _flat(client.get("/requests/checks").text)
     assert "Not measured yet without a model of your own" in page and "No model of your own" in page and "Extra check" not in page
+    conn.commit()
+    _measured(conn, passes={"presidio": True, "regions": []})
+    assert "or what Settings says about a model of your own, has changed since" in _flat(client.get("/requests/checks").text)
     conn.commit()
     _measured(conn, missed_with_model_caps=16)
     page = _flat(client.get("/requests/checks").text)
@@ -363,3 +405,26 @@ def test_the_pages_say_what_is_checked(conn, none_here):
     assert "caught 384 of 400 names. Your own model doesn't look for missed names here." in page and "extra check is" not in page
     page = _flat(client.get("/settings/privacy-level/outside").text)
     assert "384 of 400 names" in page and "That was with" not in page
+
+
+def test_a_name_model_trained_in_groups_is_told_to_train_again(conn, none_here, monkeypatch):
+    """For one, anonymiser-eval makes no figure that counts."""
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.pages.requests import _gate_rows
+    _say(conn)
+    monkeypatch.setattr(Service, "health", lambda self: {"ok": True, **GROUPED})
+    cfg.set_state(conn, "archive_id", GROUPED["archive_id"])
+    conn.commit()
+    st = _status(conn)
+    assert next(ch for ch in st["checks"] if ch["key"] == "recall")["state"] == "not_measured_without"
+    detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
+    assert "names-train --replace --groups" in detail and "anonymiser-eval" not in detail
+
+
+def test_training_in_groups_says_what_to_do_first(conn, tmp_path, monkeypatch):
+    _group_archive(conn, tmp_path, monkeypatch)
+    monkeypatch.setenv("LLM_READER", "none")
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    with pytest.raises(SystemExit, match=gate.LEFT_OUT):
+        _run_groups(conn, _group_cfg(), tmp_path / "v1")

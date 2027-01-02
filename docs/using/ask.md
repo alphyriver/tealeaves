@@ -58,8 +58,8 @@ can the [outside model](../guides/outside-models-and-mcp.md#send-a-job-to-an-out
 - **What stays home:** the search for those summaries. So you still need the search model, which runs without a graphics card.
     Your messages don't go anywhere to be searched.
 - **On the levels Careful and My own decision** you first say in Settings that the checks
-    [go without your own model](../reference/how-names-are-replaced.md#without-a-model-of-your-own). On Careful, questions wait until
-    the other checks catch enough names.
+    [go without your own model](../reference/how-names-are-replaced.md#without-a-model-of-your-own). On Careful, questions then wait
+    until the other checks catch enough names. On My own decision, switching off the extra check alone does too.
 
 How good such answers are hasn't been measured. Once you set up a model of your own, it answers again.
 

@@ -287,11 +287,11 @@ def current(c: cfg.Config, f: Field) -> Any:
     return v
 
 
-def offered(f: Field) -> bool:
+def offered(f: Field, c: cfg.Config) -> bool:
     """Whether the control means anything here. Where questions are answered is a choice only without a model of your own, and so is
-    going without the extra check, which has no switch then: that model would make it (#8)."""
+    going without the extra check, whose own switches change nothing while that is on (#8)."""
     if f.key in ("anonymiser.llm_sweep", "anonymiser.llm_sweep_mcp"):
-        return not cfg.reader_left_out()
+        return not cfg.without_own_model(c)
     return f.key not in (*cfg.OWN_MODEL_ONLY, cfg.WITHOUT_OWN_MODEL) or cfg.reader_left_out()
 
 
@@ -439,7 +439,7 @@ def details(c: cfg.Config, ui: set[str], section: Section) -> dict[str, dict]:
     .env, and what follows a change}."""
     yaml, out = set(cfg.flatten(cfg.own_yaml())), {}
     for row in section.rows:
-        here = [f for f in row.fields if offered(f)]
+        here = [f for f in row.fields if offered(f, c)]
         fields, after, locked = [], [], all(f.key in c.env for f in here)
         for f in here:
             unless = settings_list.BY_KEY[f.key].unless

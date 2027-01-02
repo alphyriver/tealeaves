@@ -859,7 +859,7 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
         without = cfg.without_own_model(c)  # then the measurement goes without the extra check, as the text that leaves does (#8)
         extra = {"ok": True} if without else gate._extra_check(conn, c, gate.reader_place(c))
         if not extra["ok"]:
-            raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
+            raise SystemExit(f"measuring in groups needs the extra check: {'; '.join(gate.reasons({'checks': [extra]}))}")
         if c.get("anonymiser.presidio", True) and not an.presidio_works():
             raise SystemExit("measuring in groups needs the name finder: Presidio is on, and it isn't working")
         keys, passes = an.Keyring.load(), gate.passes(c)

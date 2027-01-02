@@ -23,7 +23,7 @@ measurement on your own chats (`anonymiser-eval --archive`).
 Without a model of your own (#8) the last two can't pass. Someone who says so twice, with LLM_READER=none in .env and in
 Settings (without_own_model), has in their place:
 
-- no_own_model: none answers on your network after all.
+- no_own_model: the gateway doesn't list one on your network after all. While that can't be told, the gate stays shut.
 
 The measurement is then one that was made without the extra check too. Each way of checking has its own: a figure made in one never
 opens the gate for the other, and a text made ready in one doesn't pass as made in the other (every_check, all_of_them, passes).
@@ -918,9 +918,10 @@ def _extra_check(conn, c, place: str) -> dict:
 
 
 def _no_own_model(place: str) -> dict:
-    """In place of the two checks that need a model of your own. One that answers at home could make the extra check, whatever
-    LLM_READER says: text waits until it does, or until the gateway doesn't list it any more."""
-    return {"key": "no_own_model", "ok": place != "lan", "state": "here" if place == "lan" else "ok"}
+    """In place of the two checks that need a model of your own. One at home could make the extra check, whatever LLM_READER says:
+    text waits until it does, or until the gateway says that there is none. That it doesn't answer says nothing. reader_place has
+    outside for one that isn't listed."""
+    return {"key": "no_own_model", "ok": place == "outside", "state": {"outside": "ok", "lan": "here"}.get(place, "unknown")}
 
 
 def _forgotten_names(conn) -> list[dict]:
@@ -973,6 +974,7 @@ REASONS = {
                            "show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
     ("no_own_model", "here"): "the checks are set to go without a model of your own, and one answers on your network",
+    ("no_own_model", "unknown"): "whether a model of your own runs on your network couldn't be checked",
     ("forgotten_names", "other_key"): "the names of people you forgot can't be looked for with the pseudonym.key that is here",
 }
 
@@ -989,5 +991,6 @@ def reasons(st: dict, model: bool = True) -> list[str]:
 
     left_out = cfg.reader_left_out()
     return list(dict.fromkeys(
-        (LEFT_OUT if left_out else NO_MODEL) if (left_out or not model) and ch["key"] in ("extra_check", "reader") and ch["state"] != "off" else REASONS[(ch["key"], ch["state"])]
+        LEFT_OUT if left_out and ch["key"] in ("extra_check", "reader") else
+        NO_MODEL if not model and ch["key"] in ("extra_check", "reader") and ch["state"] != "off" else REASONS[(ch["key"], ch["state"])]
         for ch in st["checks"] if not ch["ok"]))

@@ -51,7 +51,8 @@ without that check, on the same level Careful:
 1. Set `LLM_READER=none` in `.env` and run `docker compose up -d`.
 2. In Settings, Sharing, under **Privacy checks**, switch on **I have no model of my own: go without the extra check**.
 3. [Measure](../guides/name-model.md#train-it) how many names the other checks catch on your own chats. Text leaves once that is 95%
-    too. A figure from before doesn't count.
+    too. A figure from before doesn't count, and a name model trained [in groups](../guides/name-model.md#with-few-chats) is trained
+    again for a new one.
 
 - **What it costs:** a name that only your own model would have found stays in the text. The
     [name-detection model](../guides/name-model.md) has to be on.

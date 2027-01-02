@@ -134,14 +134,20 @@ USE_GLINER = f"set {cfg.env_name('anonymiser.name_model.kind')}=gliner in .env a
 
 def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
     """The privacy gate's checks (#3) in words: {"ok", "what", "detail"} each, with no names from the chats."""
+    no_own = cfg.reader_left_out()  # (#8)
+    extra = "what Settings says about a model of your own" if no_own else "the model that makes the extra check"
     rows = []
     for ch in st["checks"]:
         key, state = ch["key"], ch["state"]
         if key == "recall":
             what = "Names caught on your own chats"
             again = " On the server, train it again with names-train --replace --groups, then restart the names service."
-            if state == "not_measured" and ch.get("groups"):
+            if state == "not_measured_without" and ch.get("groups"):
+                detail = "The name model was trained in groups, and not measured then without a model of your own." + again
+            elif state == "not_measured" and ch.get("groups"):
                 detail = ("The name model was trained in groups, but what it caught then isn't in this database." + again)
+            elif state == "not_measured" and no_own:
+                detail = "Not measured yet. First say in Settings, under Privacy checks, that you have no model of your own."
             elif state == "not_measured":
                 detail = ("Not measured yet with the extra check and the name model on. On the server, run "
                           "anonymiser-eval --archive with both on.")
@@ -185,8 +191,7 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                     detail += {"other_model": " The names service runs another model, version, threshold or training now. If you "
                                               "have just trained it again, restart the names service; if not, train "
                                               "it again on the server with names-train --replace --groups.",
-                               "other_settings": " The Presidio or regions setting, or the model that makes the "
-                                                 "extra check, has changed since." + again,
+                               "other_settings": f" The Presidio or regions setting, or {extra}, has changed since." + again,
                                "too_few": f" The measurement needs at least {ch.get('least', 0):,} names, and your "
                                           "chats mention fewer. Train it again once there are more, or "
                                           f"{USE_GLINER}.",
@@ -195,9 +200,8 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                     detail += (" The names service runs another model, version, threshold or training now; run "
                                "anonymiser-eval --archive again.")
                 elif state == "other_settings":
-                    detail += (" It was measured before this version of tealeaves, or the Presidio or regions setting, or "
-                               "the model that makes the extra check, has changed since. On the server, run "
-                               "anonymiser-eval --archive again.")
+                    detail += (f" It was measured before this version of tealeaves, or the Presidio or regions setting, or {extra}, has "
+                               "changed since. On the server, run anonymiser-eval --archive again.")
                 elif state == "too_few":
                     detail += f" The measurement needs at least {ch['least']:,} names; run it with a larger -n."
                     if ch.get("held_out"):
@@ -227,17 +231,19 @@ def _gate_rows(st: dict, tz, model: bool = True) -> list[dict]:
                            f"names-train --replace.")
         elif key == "extra_check":
             what = "Extra check"
-            detail = {"off": "Off in Settings, under Privacy checks.",
+            detail = "Off: it needs a model of your own, and you have none. Settings can go without it." if no_own and not ch["ok"] else {
+                      "off": "Off in Settings, under Privacy checks.",
                       "outside": "Off: your own model is at an outside address, or its address isn't known, so it "
                                  "never reads what the other passes missed." if model else
-                                 "Off: it needs a language model, and none is set up." + (
-                                     " Settings can go without it." if cfg.reader_left_out() else ""),
+                                 "Off: it needs a language model, and none is set up.",
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
         elif key == "no_own_model":
             what = "No model of your own"
             detail = {"ok": "As you said in Settings. None looks for names that the other checks missed.",
-                      "here": "One answers on your network. Take LLM_READER=none out of .env, and it makes the extra check."}[state]
+                      "here": "The model gateway lists one on your network. With LLM_READER=none out of .env, it makes the extra check.",
+                      "unknown": "Whether one runs on your network can't be told now, as the model gateway doesn't answer or doesn't say. "
+                                 "This is checked again every minute."}[state]
         elif key == "forgotten_names":
             what = "Names of people you forgot"
             detail = ("They were kept with a different pseudonym.key, so they can't be looked for in other people's messages. No text that "

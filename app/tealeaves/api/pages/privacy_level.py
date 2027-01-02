@@ -97,7 +97,7 @@ def _why_it_matters(c) -> str:
 
 def drops(c, changes: dict) -> list[str]:
     """The checks that these new settings switch off for a way out that goes by them (_on_own_decision), in words. There a check that is off isn't
-    asked for, so more names leave: as big a step as raising the level. On Careful nothing leaves without them."""
+    asked for, so more names leave: as big a step as raising the level. On Careful nothing leaves without the checks that were measured on your chats."""
     after = copy.deepcopy(c.data)
     for key, value in changes.items():
         cfg.set_path(after, key, value)

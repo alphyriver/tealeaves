@@ -59,7 +59,7 @@ def _settings(request: Request, section: str, index: bool):
     changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
                      "yaml": settings_page.words(fields[key], theirs)}
                for key, theirs in settings_page.changed_here(c, cfg.yaml_alone(), sources, sec).items()}
-    r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page,
+    r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page, offered=lambda f: settings_page.offered(f, c),
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
                summaries={s.id: settings_page.summary(s, c, telegram, reader, known) for s in settings_page.SECTIONS},
                known_names=settings_page.not_set(c, known), signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
@@ -215,7 +215,9 @@ async def save_settings(request: Request, section: str):
                 for f in row.fields:
                     now = settings_page.current(c, f)
                     # set in the server's environment, which wins, or switched off in the demo: its control is disabled
-                    if f.key in c.env or not settings_page.offered(f) or (f.key in settings_page.CONFIRM and demo_off.reason("rewrite")):
+                    if f.key in form.getlist("not_offered"):  # the page had no box for it, which isn't one left unticked
+                        continue
+                    if f.key in c.env or not settings_page.offered(f, c) or (f.key in settings_page.CONFIRM and demo_off.reason("rewrite")):
                         continue
                     if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
                         continue

@@ -423,7 +423,7 @@ def cmd_anonymiser_eval(a):
         conn.rollback()  # the test set's pseudonyms are not kept
         with db.tx() as c2:
             cfg.set_state(c2, "anonymiser_recall", {"recall": recall, "at": time.time(), "file": path.name,
-                                                    "sweep": not a.no_sweep})
+                                                    "sweep": not a.no_sweep and not cfg.without_own_model(c)})
     print(f"recall {recall:.1%} on {sum(len(r['must_remove']) for r in rows)} identifying strings")
     for m in misses:
         print(f"  missed {m['left']!r} in {m['text']!r} -> {m['output']!r}")
