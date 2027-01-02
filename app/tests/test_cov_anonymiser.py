@@ -289,7 +289,8 @@ def test_presidio_off_or_blank_text_never_calls_it(conn, keyring, monkeypatch):
     assert b._presidio_engine() is engine and b._presidio_engine() is engine  # looked up once
 
 
-def _fake_presidio_modules(monkeypatch, chinese):
+def _fake_presidio_modules(monkeypatch, chinese, other=True, fails=None):
+    """other: whether the model for many languages is installed. fails: what loading it raises."""
     seen = {}
 
     class Provider:
@@ -297,7 +298,7 @@ def _fake_presidio_modules(monkeypatch, chinese):
             seen["config"] = nlp_configuration
 
         def create_engine(self):
-            return "nlp"
+            return types.SimpleNamespace(nlp={m["lang_code"]: m["model_name"] for m in seen["config"]["models"]})
 
     class Engine:
         def __init__(self, nlp_engine, supported_languages):
@@ -309,20 +310,48 @@ def _fake_presidio_modules(monkeypatch, chinese):
     ne.NlpEngineProvider = Provider
     monkeypatch.setitem(sys.modules, "presidio_analyzer", pa)
     monkeypatch.setitem(sys.modules, "presidio_analyzer.nlp_engine", ne)
-    monkeypatch.setitem(sys.modules, "zh_core_web_sm", types.ModuleType("zh_core_web_sm") if chinese else None)
+    for name, there in (("zh_core_web_sm", chinese), ("xx_ent_wiki_sm", other)):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name) if there else None)
+    spacy = types.ModuleType("spacy")
+
+    def load(name, **how):
+        if fails:
+            raise fails
+        seen["loaded"] = name, how
+        return name
+    spacy.load = load
+    monkeypatch.setitem(sys.modules, "spacy", spacy)
     return seen
 
 
-@pytest.mark.parametrize("chinese,langs", [(True, ["en", "zh"]), (False, ["en"])])
-def test_building_presidio_loads_english_and_chinese_when_present(monkeypatch, chinese, langs):
-    seen = _fake_presidio_modules(monkeypatch, chinese)
+@pytest.mark.parametrize("chinese, other, langs", [(True, True, ["en", "zh", "xx"]), (False, True, ["en", "xx"]), (False, False, ["en"])])
+def test_building_presidio_loads_the_models_that_are_there(monkeypatch, chinese, other, langs):
+    seen = _fake_presidio_modules(monkeypatch, chinese, other)
     engine = an._build_presidio()
-    assert engine.supported_languages == langs and engine.nlp_engine == "nlp"
+    assert engine.supported_languages == langs == [*engine.nlp_engine.nlp]
+    # Its words would take 280 MB in every service, and it never looks at them (#8)
+    assert seen.get("loaded") == (("xx_ent_wiki_sm", {"exclude": ["vocab"]}) if other else None)
     conf = seen["config"]
-    assert [m["lang_code"] for m in conf["models"]] == langs
+    assert [m["lang_code"] for m in conf["models"]] == [x for x in langs if x != "xx"]
     mapping = conf["ner_model_configuration"]["model_to_presidio_entity_mapping"]
     assert mapping["GPE"] == "LOCATION" and mapping["ORG"] == "ORGANIZATION"
     assert "DATE" in conf["ner_model_configuration"]["labels_to_ignore"]
+
+
+@pytest.mark.parametrize("fails", [OSError(24, "Too many open files"), PermissionError(13, "Permission denied"), FileNotFoundError(2, "No such file"),
+                                   ValueError("can't read config.cfg"), ModuleNotFoundError("No module named 'spacy_legacy'", name="spacy_legacy")])
+def test_a_model_that_is_there_and_does_not_load_makes_presidio_unavailable(monkeypatch, caplog, fails):
+    """It isn't read as one that isn't installed: text would go without it, and the measurement with it would still count."""
+    _fake_presidio_modules(monkeypatch, True, fails=fails)
+    assert an._build_presidio() is None and "Presidio not available" in caplog.text
+
+
+def test_a_model_whose_own_package_is_broken_is_not_one_that_is_missing(monkeypatch, tmp_path):
+    _fake_presidio_modules(monkeypatch, True)
+    monkeypatch.delitem(sys.modules, "xx_ent_wiki_sm")
+    (tmp_path / "xx_ent_wiki_sm.py").write_text("import a_part_that_is_missing\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    assert an._build_presidio() is None
 
 
 def test_without_presidio_installed_the_build_gives_none(monkeypatch):
