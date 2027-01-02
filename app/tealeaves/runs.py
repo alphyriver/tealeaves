@@ -277,7 +277,8 @@ def read_routes(c, timeout: float = 3) -> list[dict[str, Any]] | None:
             theirs = prefix.removeprefix("outside-")
             plain = str(route["model"]).startswith(theirs) and not {"api_base", "base_url", "credential", "also"} & {*route} \
                 and route.get("provider") in (None, theirs[:-1])
-            route = {"alias": prefix + ("*" if plain else outside_key.ELSEWHERE), "model": theirs + "*"}
+            quiet = isinstance(d.get("model_info"), dict) and d["model_info"].get("quiet_log") == "yes"  # as quiet_errors.py sets it
+            route = {"alias": prefix + ("*" if plain else outside_key.ELSEWHERE), "model": theirs + "*", "quiet_log": "yes" if quiet else "no"}
             if route in routes:
                 continue
         routes.append(route)

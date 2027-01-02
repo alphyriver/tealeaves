@@ -29,11 +29,13 @@ The lines in `.env` win, and Settings says so. Either way nothing is sent until 
 
 - **Another provider starts every OK anew.** What was waiting is made again and asks again. Another key or model of the same provider
     keeps your OK.
-- **Removing takes one press.** What hasn't been sent yet then stays here. Also end the key at the provider, if it may have leaked.
+- **Removing takes one press.** What hasn't been sent yet then stays here. Also end the key at the provider: a backup from before has it still, encrypted.
 - **The budget counts tokens.** tealeaves knows no prices, so set a spending limit with the provider too.
 - **On an install from before this release**, the model gateway needs new lines first. Take the new `docker-compose.yml` and run
-    `docker compose up -d`. With `app/docker-compose.yml`, take its `litellm` folder too. If you have a LiteLLM file of your own, copy
-    into it what `app/litellm/config.yaml` has from `outside-reader` on, with its `callbacks` line.
+    `docker compose up -d`. With `app/docker-compose.yml`, take its `litellm` folder too and run
+    `sudo bash tools/make_secrets.sh` first. If you have a LiteLLM file of your own, copy into it what `app/litellm/config.yaml` has
+    from `outside-reader` to `litellm_settings`.
+- **The gateway's log** then says only where an error was and what kind it is. Without that, the app sends it no key from Settings.
 
 ### Set it in `.env`
 

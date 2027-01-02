@@ -53,12 +53,15 @@ def items(conn, c) -> list[Item]:
              "connected app while the names found so far can't be read. If you forgot anyone, nothing is imported either, "
              "as nobody you forgot can be recognised.")]
     saved = [x for x, there in (("the Telegram login", tg.state(tg.DbStore(conn)) == "logged_in"),
-                                ("the single sign-on secret", _saved_sign_on(conn)),
-                                ("the key for an outside model", bool(outside_key.kept(conn)))) if there]
+                                ("the single sign-on secret", _saved_sign_on(conn))) if there]
     if saved:
         out.append(_key("session.key", "The key to saved logins", older,
-                        f"The backup has {' and '.join(filter(None, (', '.join(saved[:-1]), saved[-1])))}, encrypted with this key. Without it, set "
+                        f"The backup has {' and '.join(saved)}, encrypted with this key. Without it, set "
                         f"{'them' if len(saved) > 1 else 'it'} up again."))
+    if outside_key.kept(conn):
+        out.append(_key("sealing.key", "The key to the outside model's key", older,
+                        "The backup has the outside model's key that was added in Settings, encrypted with this key. Without it, "
+                        "enter that one again."))
     if c.get("mcp.server_token", True) and cfg.read_secret("mcp_token", required=False):
         # tealeaves made it on installs from before 0.13.0 (#372), so no service can give it again
         out.append(_key("mcp_token", "The server token", older,

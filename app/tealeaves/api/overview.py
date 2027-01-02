@@ -58,12 +58,19 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
     return f"{n:,} {one if n == 1 else (many or one + 's')}"
 
 
+def _waits_for(conn, c) -> str:
+    """Whom the requests that wait for your OK would go to."""
+    if conn.execute("SELECT EXISTS (SELECT 1 FROM outbound_pending WHERE status = 'pending' AND destination <> 'outside')").fetchone()[0]:
+        return "the outside model"  # some of them are for the reviewing model
+    return outside_key.words(outside_key.name_of_the_oks(conn, outside_key.target(conn, c)))
+
+
 def waiting(conn, c, now: datetime) -> list[dict]:
     """What waits for you, each with one action."""
     rows = []
     pending = conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0]
     if pending:
-        rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to the outside model "
+        rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to {_waits_for(conn, c)} "
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
                      "href": "/requests#waiting", "action": "Review requests", "primary": True})
     if asked := own_accounts.open_questions(conn):  # your figures leave their messages out until you answer (#550)

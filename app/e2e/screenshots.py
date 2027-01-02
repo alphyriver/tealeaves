@@ -36,7 +36,7 @@ TEXT_SIZE = """(size) => { document.documentElement.style.fontSize = size;
 
 def _secrets(folder: Path) -> None:
     from cryptography.fernet import Fernet
-    for name in ("pseudonym.key", "session.key"):
+    for name in ("pseudonym.key", "session.key", "sealing.key"):
         (folder / name).write_text(Fernet.generate_key().decode())
     (folder / "mcp_token").write_text("demo-server-token")
     (folder / "admin_password").write_text("demo-admin-password")
@@ -1037,7 +1037,8 @@ def _models(state: str | None) -> None:
         routes = [{"alias": a, "model": model, "place": "outside" if a == "outside-reader" else "lan",
                    "has": None if a == "outside-reader" else True} for a, (_line, model) in models.LINES.items()]
         routes[3]["key_given"] = "no"
-        routes += [{"alias": f"outside-{p}/*", "model": f"{p}/*", "place": "outside", "at": "", "has": None} for p in outside_key.PROVIDERS]
+        routes += [{"alias": f"outside-{p}/*", "model": f"{p}/*", "place": "outside", "at": "", "has": None, "quiet_log": "yes"}
+                   for p in outside_key.PROVIDERS]
         for alias, kind in (("local-reader", "session_summary"), ("local-embed", "embed")):
             conn.execute("""INSERT INTO llm_usage (route, model, job_type, valid)
                             VALUES ('local', %s, %s, true)""", (alias, kind))
@@ -1063,7 +1064,7 @@ def _models(state: str | None) -> None:
         if state == "one-down":
             health.mark_down(conn, "refused", False, "local-embed")
         if state in ("key", "key-env"):
-            outside_key.save(conn, cfg.Config.load(conn), "anthropic", "claude-sonnet-5-6", "an-invented-key-for-the-picture-1a2B")
+            outside_key.save(conn, cfg.Config.load(conn), "anthropic", "claude-sonnet-5-6", "sk-ant-invented-for-the-picture-1a2B")
             conn.execute("UPDATE outside_key SET added_at = '2026-01-15 10:00+00'")
         if state == "key-env":
             routes[3]["key_given"] = "yes"

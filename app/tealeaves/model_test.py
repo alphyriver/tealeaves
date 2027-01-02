@@ -133,6 +133,12 @@ def about_key(conn, c) -> str:
     return f"{to.mark} {to.model} {key['added'].isoformat()}" if key and to.kind != "env" else ""
 
 
+def _not_sent(t: Test, e: Exception) -> None:
+    """The door refused it."""
+    said = str(e)
+    t.add("answers", False, f"{said[:1].upper()}{said[1:]}." if isinstance(e, outbound.NotAllowed) else f"Nothing was sent: it {said}.")
+
+
 def _added_key(t: Test, conn, c, job_id: int) -> None:
     """The steps for a key that was added in Settings: one invented sentence, sent once, and what came back."""
     to = outside_key.target(conn, c)
@@ -141,7 +147,7 @@ def _added_key(t: Test, conn, c, job_id: int) -> None:
     try:
         outbound.send_test(conn, c, llm, job_id, asked, {"type": "object"})
     except (outbound.OverBudget, outbound.GateShut, outbound.NotAllowed) as e:
-        t.add("answers", False, f"Nothing was sent: it {e}." if isinstance(e, outbound.OverBudget) else f"Nothing was sent: {e}.")
+        _not_sent(t, e)
     except OddAnswer:
         t.add("answers", False, f"Something answered, but not as {to.name} does.")
     except ModelTooSlow:
@@ -250,8 +256,8 @@ def _gateway(t: Test, c) -> list[dict]:
         t.add("key", False, "The model gateway refused its own key. Start it again, so it reads the current one: "
                             "docker compose restart litellm")
     if routes is None:
-        t.add("address", False, f"The model gateway answered, but without its list of models ({said}). Its log says why: "
-                                "docker compose logs litellm")
+        t.add("address", False, f"The model gateway answered, but without its list of models ({said}). Its log says what "
+                                "kind of error it was: docker compose logs litellm")
     t.routes = models.by_name(models.described(c, routes))
     return routes
 
@@ -356,8 +362,8 @@ def _summary(t: Test, conn, c, llm, role: str, model: str, where: str, job_id: i
             got = outbound.send_test(conn, c, llm, job_id, asked, SCHEMAS["session_summary"])
         else:
             got = llm.complete_json(JOB, asked, SCHEMAS["session_summary"], with_names=False)  # an invented chat
-    except outbound.OverBudget as e:
-        t.add("answers", False, f"Nothing was sent: it {e}.")
+    except (outbound.OverBudget, outbound.GateShut, outbound.NotAllowed) as e:
+        _not_sent(t, e)
     except OddAnswer:
         _odd(t)
     except LLMError as e:

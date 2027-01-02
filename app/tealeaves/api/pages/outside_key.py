@@ -33,10 +33,12 @@ def see(request: Request, choice: str = "", name: str = ""):
         kept = now["kept"] or {"provider": "anthropic", "model": outside_key.PROVIDERS["anthropic"].models[0]}
         provider, name = kept["provider"], kept["model"]
         model = name if name in outside_key.PROVIDERS[provider].models else OTHER
-    offered = demo_off.reason("model") or now["env"] is False and now["routes"]
-    return render(request, "settings_outside_key.html", sec=settings_page.BY_ID["models"], now=now, offered=bool(offered), providers=outside_key.PROVIDERS,
+    offered = demo_off.reason("model") or now["env"] is False and now["routes"] and now["quiet"]
+    got = render(request, "settings_outside_key.html", sec=settings_page.BY_ID["models"], now=now, offered=bool(offered), providers=outside_key.PROVIDERS,
                   chosen=f"{provider}:{model}", other=name if model == OTHER and outside_key.MODEL.fullmatch(name) else "", OTHER=OTHER,
                   password=me["provider"] == "builtin", confirmed=confirmed)
+    got.headers["Cache-Control"] = "no-store"
+    return got
 
 
 @router.get(PAGE + "/sign-in")
@@ -49,7 +51,7 @@ def save(request: Request, choice: str = Form(""), name: str = Form(""), key: st
     provider, _, model = choice.partition(":")
     keep = {"choice": choice[:120], "name": name[:100] if outside_key.MODEL.fullmatch(name.strip()) else ""} if provider in outside_key.PROVIDERS else {}
     # What was meant as a key can be in the wrong field, and an address is kept in logs
-    if key.strip() and key.strip() in (choice, name.strip()) or name.strip().startswith("sk-") or model not in (
+    if key.strip() and key.strip() in (choice, name.strip()) or name.strip().lower().startswith("sk-") or model not in (
             OTHER, *getattr(outside_key.PROVIDERS.get(provider), "models", ())):
         return _back(PAGE, error="Choose a model first. A name of a model never starts with sk-.")
     with db.tx() as conn:

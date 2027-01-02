@@ -106,9 +106,12 @@ def ways(c: cfg.Config) -> list[dict]:
             for way, key in WAYS.items()]
 
 
-def raised(c: cfg.Config) -> list[dict]:
-    """The ways out that aren't on Careful, which Settings, Requests and Status say at the top."""
-    return [w for w in ways(c) if w["level"] > CAREFUL]
+def raised(conn, c: cfg.Config) -> list[dict]:
+    """The ways out that aren't on Careful, which Settings, Requests and Status say at the top. The outside one is called by the
+    provider in use."""
+    from .. import outside_key
+
+    return [w | ({"to": outside_key.in_use(conn, c)} if w["way"] == "outside" else {}) for w in ways(c) if w["level"] > CAREFUL]
 
 
 def choose(conn, way: str, value: str, who: str | int = "") -> None:

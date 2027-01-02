@@ -309,11 +309,11 @@ def test_what_goes_to_the_outside_model_with_them_is_said_with_its_cost(conn, ga
     assert "cost money" not in _page("/settings/models") + _words(_client().post("/settings/models/again").text)
     _set(conn, analysis__outside__enabled=True, analysis__routes__topics="outside", analysis__routes__person_labels="outside",
          analysis__routes__self_profile="outside")
-    said = "Topics and ratings of 1 person, and your own profile, go to the outside model you chose under Sharing. That can cost money."
+    said = "Topics and ratings of 1 person, and your own profile, go to the outside model, as you chose under Sharing. That can cost money."
     for page in (_page("/settings/models"), _words(_client().post("/settings/models/again").text)):
         assert said in page
     _set(conn, analysis__routes__topics="local", analysis__routes__person_labels="local")
-    assert "Your own profile goes to the outside model" in _page("/settings/models")
+    assert "Your own profile goes to the outside model, as you chose" in _page("/settings/models")
     monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
     assert "Each request can cost money" in _words(_client().post("/settings/models/again").text)
 

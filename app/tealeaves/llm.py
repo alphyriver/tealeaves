@@ -536,7 +536,7 @@ class LLM:
         from . import outside_key
         from .privacy import outbound
 
-        if not isinstance(gate, outbound.Gate) and (alias == self.outside_alias or alias.startswith("outside-")):
+        if not isinstance(gate, outbound.Gate) and (alias == self.outside_alias or alias.strip().lower().startswith("outside-")):
             raise outbound.NotAllowed("an outside model can only be called from the anonymising module")
         local = gate is None
         # disable_fallbacks: LiteLLM would pass the text on to another model, maybe outside, when this one is down (#408)
@@ -556,14 +556,16 @@ class LLM:
         if local and self.thinking_off:
             body["chat_template_kwargs"] = {"enable_thinking": False}
         tries = 1 if gate and gate.once else 3
+        if gate:  # no second try by the gateway: the door is asked before each one, and it counts them
+            body["num_retries"] = 0
         for attempt in range(tries):
             if with_names:
                 self._may_read_names(alias)
             if gate:
                 if attempt:
                     gate.still()
-                if gate.key:  # no second try by the gateway either, which would take the key along after it was removed
-                    body |= {"model": gate.alias, "api_key": gate.key, "num_retries": 0}
+                if gate.key:
+                    body |= {"model": gate.alias, "api_key": gate.key}
             t0 = time.monotonic()
             try:
                 try:

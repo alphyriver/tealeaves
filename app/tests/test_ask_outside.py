@@ -107,6 +107,31 @@ def test_the_first_question_shows_what_would_leave_and_goes_after_your_ok(conn, 
     assert ask.delete(conn, qid) and not conn.execute("SELECT 1 FROM outbound_pending").fetchone()  # the one you approved
 
 
+def test_ask_names_the_provider_where_it_is_known(conn, outside):
+    """The one in use for what is to come, and the one that was asked for an answer."""
+    from tealeaves import outside_key
+
+    def provider(model):
+        cfg.set_state(conn, models.KEY, {"routes": [{"alias": "outside-reader", "model": model, "place": "outside", "at": "", "key_given": "yes"}]})
+        outside_key.settle(conn, cfg.Config.load(conn))
+        _ok(conn)
+    provider("mistral/one")
+    assert "Mistral answers. It gets your question" in _ask_page()[0]
+    qid = _asked(conn)
+    conn.execute("UPDATE jobs SET status = 'running'")
+    conn.commit()
+    assert "Mistral is reading the closest" in _flat(_client().get(f"/ask/{qid}").text)
+    conn.execute("UPDATE jobs SET status = 'pending'")
+    conn.commit()
+    _work(conn)
+    provider("openai/two")
+    page = _flat(_client().get(f"/ask/{qid}").text)
+    assert "by Mistral (" in page and "OpenAI" not in page and "OpenAI answers." in _ask_page()[0]
+    conn.execute("UPDATE outbound_log SET provider = NULL")  # sent before the provider was kept
+    conn.commit()
+    assert "by the outside model (" in _flat(_client().get(f"/ask/{qid}").text)
+
+
 @pytest.mark.parametrize("always", [True, False])
 def test_declined_sends_nothing_and_asked_about_every_one_approves_one(conn, outside, always):
     if always:

@@ -6,7 +6,7 @@
 {% if not offered %}
 <p class="prose">{% if now.env %}The server's environment sets the outside model, so that one is used. To use a key from here, take <code>LLM_OUTSIDE</code> and its key out there first.
 {%- elif not now.heard %}The worker hasn't heard from the model gateway yet. Try again in a minute.
-{%- else %}The model gateway here is from before this release, so it can't take a key from this page. {% if now.older %}Take <code>docker-compose.yml</code> and the <code>litellm</code> folder of this release, or add its lines to your own gateway file.{% else %}Take the <code>docker-compose.yml</code> of this release.{% endif %} Then run <code>docker compose up -d</code>. <a href="{{ docs('guides/outside-models-and-mcp.md') }}" rel="noreferrer">See how</a>.{% endif %}</p>
+{%- else %}{{ "The model gateway here doesn't say whether it has a key of its own." if now.routes and now.quiet else "The model gateway here may write a key in its log, so it gets none." if now.routes else "The model gateway here is from before this release, so it can't take a key from this page." }} {% if now.older %}Take <code>docker-compose.yml</code> and the <code>litellm</code> folder of this release, or add its lines to your own gateway file.{% else %}Take the <code>docker-compose.yml</code> of this release.{% endif %} Then run <code>docker compose up -d</code>. <a href="{{ docs('guides/outside-models-and-mcp.md') }}" rel="noreferrer">See how</a>.{% endif %}</p>
 {% else %}
 <form method="post" action="/settings/models/outside-key" class="choice" data-once autocomplete="off">
 {% for id, p in providers.items() %}<fieldset><legend>{{ p.name }}</legend>

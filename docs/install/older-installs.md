@@ -9,7 +9,8 @@ something to change, their address, in step 5 below. The file will be removed in
 
 With this file, a key is always a file in `app/secrets/`, never a line in `.env`. Where a guide names one, such as
 `TELEGRAM_API_ID`, use the file with that name in lower case, `app/secrets/telegram_api_id`, and restart the services that
-read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` and `SESSION_KEY` is `session.key`.
+read it. Three have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key`, `SESSION_KEY` is `session.key` and
+`SEALING_KEY` is `sealing.key`.
 
 ## Updating it
 
@@ -47,7 +48,8 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
 3. Check out the new version's tag. Its `docker-compose.yml` gives `importer` the file `pseudonym.key` from 0.14.0 on. If you run a
     changed copy of an older one, add that line, or imports pause if you ever forgot anyone.
 4. From the `app` folder, add the secret files a new version mounts. The script keeps the files you have. Without it,
-    `docker compose up` can stop with "bind source path does not exist":
+    `docker compose up` can stop with "bind source path does not exist". To 0.14.0 it is always needed, as the web app and the worker
+    read a new file, `secrets/sealing.key`:
 
     ```bash
     sudo bash tools/make_secrets.sh
@@ -116,7 +118,7 @@ imported and analysed since is lost.
 The worker needs an NVIDIA graphics card with this file, and the models are downloaded by hand, with
 `docker compose exec ollama ollama pull` and the model's name. Every secret file has to exist, and an empty one
 counts as not set. If your secrets come from a store that only allows letters, digits and underscores in file names, the
-app also finds `pseudonym_key` and `session_key`.
+app also finds `pseudonym_key`, `session_key` and `sealing_key`.
 
 ### The backups' key
 
@@ -162,7 +164,7 @@ alias led to.
 
 2. Follow [installing](install.md) in a new folder up to the start, and paste the lines into its `.env`.
 3. Make a `secrets` folder there and copy each file in `app/secrets/` into it before the first start. The `keys` service
-    then uses them instead of making new ones. This includes `pseudonym.key`, `session.key`, `postgres_password` and the
+    then uses them instead of making new ones. This includes `pseudonym.key`, `session.key`, `sealing.key`, `postgres_password` and the
     admin password. Let the `keys` service read them, through its group:
 
     ```bash

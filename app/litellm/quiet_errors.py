@@ -1,43 +1,63 @@
-"""Keeps what a provider says out of the model gateway's log, because an error can quote the key that came with the request (#8).
+"""Starts the model gateway with a log that can't hold a key. A provider can quote the key that came with a request in its error (#8).
 
-LiteLLM loads this file as it reads its config (litellm_settings.callbacks), and it changes only what is logged. Of a line of its own
-loggers the words of the gateway stay, with the file and the line they come from; whatever it filled in is left out. An error
-is logged as its class and its HTTP status, without its message and without a traceback, which repeats the message.
+    python -P quiet_errors.py --config proxy.yaml --port 4000        the same as: litellm --config proxy.yaml --port 4000
+
+Every line of every logger is replaced by where it was logged, the class of the error and its HTTP status. Nothing that was said is
+kept, as any of it may have a value in it. Only LINES pass: the start, the stop and the addresses asked for. What Python itself would
+print of an error that nobody caught is replaced too, and print does nothing. QUIET_LOG is set once all that is in place, and the
+config hands it to the app, which sends no key from Settings to a gateway that doesn't say so. LiteLLM reads its config after that.
 """
+import builtins
 import logging
-import re
+import os
 import sys
+import threading
+import warnings
 
-from litellm.integrations.custom_logger import CustomLogger
-
-_made = logging.getLogRecordFactory()
-_FILLED_IN = re.compile(r"%[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]")
+LINES = ("uvicorn.error", "uvicorn.access")  # at the level INFO alone: an error is logged above it, a request's headers below
+_make = logging.Logger.makeRecord
 
 
-def _kinds(error: BaseException | None) -> str:
+def kinds(error: BaseException | None) -> str:
     """The classes of an error and of those behind it: "RateLimitError 429"."""
     out: list[str] = []
     seen: set[int] = set()
     while error is not None and id(error) not in seen and len(out) < 4:
         seen.add(id(error))
         status = getattr(error, "status_code", None)
-        out.append(type(error).__name__ + (f" {status}" if isinstance(status, int) else ""))
+        out.append(type(error).__name__ + (f" {status}" if type(status) is int and 100 <= status <= 599 else ""))
         error = error.__cause__ or error.__context__
     return ", from ".join(out)
 
 
-def _record(*args, **kwargs) -> logging.LogRecord:
-    r = _made(*args, **kwargs)
-    ours = r.name.startswith("LiteLLM")
-    if not ours and not r.exc_info:
-        return r
-    error = (r.exc_info[1] if isinstance(r.exc_info, tuple) else None) or sys.exc_info()[1]
-    # Without arguments the line was put together before it came here, so none of it can be told apart
-    said = _FILLED_IN.sub("(left out)", str(r.msg)) if r.args else "the message is left out, as it can quote a key"
-    r.msg = f"{said} [{r.filename}:{r.lineno}]" + (f" {kinds}" if (kinds := _kinds(error)) else "")
-    r.args, r.exc_info, r.exc_text, r.stack_info = (), None, None, None
-    return r
+def make_record(self, name, level, fn, lno, msg, args, exc_info, func=None, extra=None, sinfo=None):
+    """In place of logging.Logger.makeRecord, which every logger uses. extra is dropped as well: a formatter may print it."""
+    if name in LINES and level == logging.INFO and not exc_info:
+        return _make(self, name, level, fn, lno, msg, args, None, func)
+    error = (exc_info[1] if isinstance(exc_info, tuple) else None) or sys.exc_info()[1]
+    said = f"{os.path.basename(fn)}:{lno} {kinds(error)}".strip() + " (the message is left out, as it can quote a key)"
+    return _make(self, name, level, fn, lno, said, (), None, func)
 
 
-logging.setLogRecordFactory(_record)
-handler = CustomLogger()  # LiteLLM wants one; it does nothing
+def uncaught(error: BaseException | None) -> None:
+    if not isinstance(error, SystemExit):
+        sys.stderr.write(f"stopped on {kinds(error) or 'an error'} (the message is left out, as it can quote a key)\n")
+
+
+def quiet() -> None:
+    logging.Logger.makeRecord = make_record
+    sys.excepthook = lambda kind, error, tb: uncaught(error)
+    threading.excepthook = lambda it: uncaught(it.exc_value)
+    sys.unraisablehook = lambda it: uncaught(it.exc_value)
+    warnings.showwarning = lambda message, category, filename, lineno, file=None, line=None: sys.stderr.write(
+        f"{category.__name__} {os.path.basename(filename)}:{lineno}\n")
+    builtins.print = lambda *args, **kwargs: None
+    os.environ["QUIET_LOG"] = "yes"
+
+
+quiet()  # not only as the main program: a process that this one starts imports the file again
+if __name__ == "__main__":
+    from litellm.proxy.proxy_cli import run_server
+
+    quiet()  # LiteLLM can set hooks of its own as it is loaded
+    run_server()

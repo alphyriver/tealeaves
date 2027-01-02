@@ -48,6 +48,7 @@ def _settings(request: Request, section: str, index: bool):
                "timeouts": models.timeouts(c) if section == "models" else None,
                "switched": {"reader": model_switch.reading(conn, c), "embeddings": model_switch.search(conn, c)}
                if section == "models" else {}}
+        levels = level.raised(conn, c)
         reader, known = models.reader_words(conn, c), own_names.known(conn, only_yours=True, yours=own_accounts.sure_ids(conn, c))[0]
     ctx["wrong"] = models.needs_a_look(ctx["roles"])
     now = datetime.now(cfg.tz(c))
@@ -67,7 +68,7 @@ def _settings(request: Request, section: str, index: bool):
                details=settings_page.details(c, ui, sec), others=settings_page.others(c, ui, figures_to) if section == "server" else [],
                unread={key: u for key, f in fields.items() if (u := settings_page.unread(c, f))},
                unread_elsewhere=section == "importing" and settings_page.unread_elsewhere(c),
-               tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, levels=level.raised(c), ways=level.ways(c), **ctx)
+               tz=cfg.tz_name(c), env=c.env, rewrites=settings_page.CONFIRM, levels=levels, ways=level.ways(c), **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))

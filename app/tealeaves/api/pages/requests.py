@@ -280,11 +280,11 @@ def _checks_now(c, st: dict, tz) -> str:
     return test + (" Your own model doesn't look for missed names here." if cfg.without_own_model(c) else f" The extra check is {where}.")
 
 
-def _held_back(all_checks: dict, st: dict) -> str:
+def _held_back(all_checks: dict, st: dict, to: str) -> str:
     """What stays here because of the checks, by the level of each way out."""
     if all_checks["open"]:
         return ""
-    outside = "requests to the outside model wait"
+    outside = f"requests to {to} wait"
     apps = "conversations and summaries don't go to the reviewing model or a connected app"
     shut = [words for way, words in (("outside", outside), ("apps", apps)) if not st[way]["open"]]
     return (f" Not every check passes yet, so {', and '.join(shut)}." if shut else
@@ -312,12 +312,12 @@ def requests_page(request: Request):
                "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
                "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
                "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"],
-               "outside": outside_key.target(conn, c)}
+               "outside": (to := outside_key.target(conn, c)), "oks_for": outside_key.name_of_the_oks(conn, to), "levels": level.raised(conn, c)}
     return render(request, "requests.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
                   asks_outside=cfg.route(c, "ask") == "outside", outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
                   shut={way: not s["open"] for way, s in st.items()}, gate_reasons=gate.reasons(st["outside"]),
                   until="every check passes" if on["outside"] == level.CAREFUL else "those checks work",
-                  levels=level.raised(c), checks_now=_checks_now(c, gate_st, tz) + _held_back(gate_st, st),
+                  checks_now=_checks_now(c, gate_st, tz) + _held_back(gate_st, st, ctx["outside"].name or "the outside model"),
                   replaced=sum(f["active"] for f in finds), retired=sum(f["retired"] for f in finds), **ctx)
 
 
@@ -347,12 +347,13 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
         example, model = _sample(conn, c, text) if asked else None, models.has_reader(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
         # where text leaves without the extra check: on As written, and on My own decision while it is off for that way out
+        raised, goes_to = level.raised(conn, c), outside_key.in_use(conn, c)
         unread = [level.TITLES[way] for way in level.WAYS if level.of(c, way) >= level.AS_WRITTEN
                   or "extra_check" not in (gate.all_of_them(c) if level.of(c, way) == level.CAREFUL else gate.left_on(c, way))]
     return render(request, "requests_checks.html", unread=unread, gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c), model),
                   forgotten=any(ch["key"] == "forgotten_names" for ch in gate_st["checks"]), sample=example, asked=asked, has_messages=has_messages, text=text,
                   own_reads=c.get("analysis.own_model_reads") or "names", model=model, place=gate.reader_place(c),
-                  levels=level.raised(c))
+                  levels=raised, goes_to=goes_to)
 
 
 @router.get("/requests/names", response_class=HTMLResponse)

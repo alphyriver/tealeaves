@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, models, schedules, search, search_index
+from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, models, outside_key, schedules, search, search_index
 from ...privacy import gate, level
 from . import requests as requests_page
 from .shared import _int_or_none, _paged, render, _tz_name
@@ -46,12 +46,13 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         refused = gate.embedding_refused(conn, c)  # nothing is sent to the embedding model (#408)
         place, stops = gate.reader_place(c), models.no_answers(conn, c)
         search_only = stops == "model" and models.has_search(conn, c)
+        answers = outside_key.in_use(conn, c, start=True)
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
                   summarised=summarised, conversations=conversations, replaced=replaced, indexing=indexing, refused=refused, error=error,
                   deleted=deleted, hold=hold, unchecked=unchecked, place=place, stops=stops, search_only=search_only, search_line=models.search_line(),
-                  outside=cfg.route(c, "ask") == "outside", as_written=level.of(c, "outside") == level.AS_WRITTEN,
+                  outside=cfg.route(c, "ask") == "outside", answers=answers, as_written=level.of(c, "outside") == level.AS_WRITTEN,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page
@@ -105,6 +106,7 @@ def ask_question(request: Request, qid: int):
         held = requests_page._waiting(conn, tz, pid) if pid else []
         stops, always = models.no_answers(conn, c), c.get("analysis.outside.require_preview") == "always"
         outside = cfg.route(c, "ask") == "outside"
+        answers = outside_key.target(conn, c).name
         searchable = q["state"] in ("answered", "failed") and search_index.anything(conn)
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:
@@ -116,7 +118,7 @@ def ask_question(request: Request, qid: int):
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
                   missing=len(q["read"]) - len(convs), ahead=ahead, slow=slow, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
                   refused=refused, unchecked=unchecked, held=held[0] if held else None, stops=stops, always=always,
-                  outside=outside, searchable=searchable, longest=search.LONGEST)
+                  outside=outside, answers=answers, searchable=searchable, longest=search.LONGEST)
 
 
 @router.post("/ask/{qid}/request")

@@ -5,7 +5,7 @@ import os
 import pytest
 from psycopg import sql
 
-KEYS = ("pseudonym.key", "session.key")
+KEYS = ("pseudonym.key", "session.key", "sealing.key")
 _made = {}  # what seed() gave back, the keys it was made with and what it stored
 
 

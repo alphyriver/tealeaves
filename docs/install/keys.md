@@ -15,7 +15,7 @@ is needed only for what it names. [Settings](settings.md) are lines there too. W
 | `OIDC_CLIENT_SECRET` | The client secret from your sign-in provider, if it gives one |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3 keys, if profile pictures are kept in S3 |
 | `MCP_TOKEN` | One token for every AI client. Tokens made on the Apps page are better: one for each app |
-| `PSEUDONYM_KEY`, `SESSION_KEY`, `POSTGRES_PASSWORD`, `GRAFANA_DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `LITELLM_MASTER_KEY` | Made on the first start. Set one only before that, to restore a copy or choose your own |
+| `PSEUDONYM_KEY`, `SESSION_KEY`, `SEALING_KEY`, `POSTGRES_PASSWORD`, `GRAFANA_DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `LITELLM_MASTER_KEY` | Made on the first start. Set one only before that, to restore a copy or choose your own |
 
 ## Add, change or remove one
 
@@ -23,7 +23,7 @@ is needed only for what it names. [Settings](settings.md) are lines there too. W
 - To remove a key, keep its line and leave it empty, as in `S3_ACCESS_KEY=`. A key whose line is missing stays as it is, so a
     command you run by hand, without your deploy tool's variables, never erases one. The admin password can't be removed.
 - A value that can't be right stops the start before any key is changed: a comment in place of the value, or a
-    `PSEUDONYM_KEY` or `SESSION_KEY` that isn't whole. `docker compose logs keys` names the line.
+    `PSEUDONYM_KEY`, `SESSION_KEY` or `SEALING_KEY` that isn't whole. `docker compose logs keys` names the line.
 - The keys in the last row are made or read once. If you change one later, the one in use is kept, and
     `docker compose logs keys` says so. The [threat model](../reference/threat-model.md#rotating-secrets) says how to replace
     one.
@@ -41,7 +41,7 @@ of them, as the [threat model](../reference/threat-model.md) explains.
 ## Keys as files
 
 Before 0.13.0, each key was a file in a `secrets` folder next to the compose file, named as in the table but in lower case
-(`secrets/s3_access_key`), except `secrets/pseudonym.key` and `secrets/session.key`. Those files still work.
+(`secrets/s3_access_key`), except `secrets/pseudonym.key`, `secrets/session.key` and `secrets/sealing.key`. Those files still work.
 
 - The `keys` service reads them through its group, so after adding one, run:
 

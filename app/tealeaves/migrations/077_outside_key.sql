@@ -1,4 +1,4 @@
--- The key for an outside model that an admin adds in Settings (#8): one row. key_enc is encrypted with session.key, which is a file
+-- The key for an outside model that an admin adds in Settings (#8): one row. key_enc is encrypted with sealing.key, which is a file
 -- outside the database. grant_no goes up with each provider that is added or changed to, and stays when the key is removed, so that an OK
 -- or a request from before never counts for a later one.
 CREATE TABLE outside_key (

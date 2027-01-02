@@ -14,6 +14,7 @@ mk grafana_admin_password "$(rand)"
 mk litellm_master_key "sk-$(rand)"
 mk pseudonym.key "$(fernet)"
 mk session.key "$(fernet)"
+mk sealing.key "$(fernet)"   # opens the outside model's key from Settings (#8)
 mk admin_password "$(rand)"   # the built-in admin's password for the web pages (#6)
 [ -e secrets/outside_model_api_key ] || : > secrets/outside_model_api_key   # leave empty until you choose to use an outside model
 [ -e secrets/model_server_api_key ] || : > secrets/model_server_api_key   # only if your own model server needs a key

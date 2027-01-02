@@ -129,7 +129,7 @@ def described(c, routes: list[dict]) -> list[dict]:
     whether that is the bundled Ollama."""
     at = gate.gateway_place(c)
     return [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, at), "server": server_mark(r),
-             "at": address_mark(r), "bundled": on_bundled(r), **({"key_given": r["key_given"]} if "key_given" in r else {})} for r in routes]
+             "at": address_mark(r), "bundled": on_bundled(r), **{k: r[k] for k in ("key_given", "quiet_log") if k in r}} for r in routes]
 
 
 def on_bundled(route: dict) -> bool:
@@ -237,6 +237,8 @@ def by_name(records: list[dict]) -> dict[str, dict]:
         one["at"] = " ".join(sorted({*str(one.get("at") or "").split(), *str(r.get("at") or "").split()})) \
             if one.get("at") and r.get("at") else ""
         one["bundled"] = one.get("bundled") and r.get("bundled")
+        if "quiet_log" in one:  # only if each of them says so (#8)
+            one["quiet_log"] = min(one["quiet_log"], r.get("quiet_log") or "no")
         one["has"] = next((h for h in (DOWN, False, None) if h in (one.get("has"), r.get("has"))), True)
     return out
 
@@ -826,6 +828,8 @@ def _outside(conn, c, routes, server, fresh) -> Role:
             role.where = f"{to.name}, through the model gateway"
         if to.why and role.state == "ready":
             role.state, role.note = "unset", f"Nothing is sent, because {to.why}."
+        elif role.state == "ready" and not role.note and (routes.get(alias) or {}).get("key_given") == "no":
+            role.note = "The model gateway has no key from OUTSIDE_MODEL_API_KEY. Add one, unless it gets a key in another way."
     if role.state == "ready" and (why := _failed(conn, theirs, role.last, sent=True)):
         role.state, role.note = "failing", why
     return role

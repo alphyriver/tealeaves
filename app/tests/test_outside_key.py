@@ -4,12 +4,14 @@ import ast
 import json
 import logging
 import os
+import threading
 import time
 from html import unescape
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
+import psycopg
 import pytest
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -19,28 +21,31 @@ from cryptography.fernet import Fernet  # noqa: E402
 from test_cov_outbound import MESSAGES, SCHEMA, _clean, _job  # noqa: E402
 from test_sign_in import PASSWORD, admin, app, client, oidc_sign_in, provider, secrets, set_up_oidc  # noqa: E402, F401 - fixtures
 
-from tealeaves import config as cfg, model_test, models, outside_key, recovery, runs, worker  # noqa: E402
+from tealeaves import config as cfg, db, model_test, models, outside_key, recovery, runs, worker  # noqa: E402
 from tealeaves.llm import LLM, LLMError  # noqa: E402
 from tealeaves.privacy import outbound  # noqa: E402
 
-KEY, KEY2 = "invented/key+one$for-tests-AAA1", "another%invented-key-tests-BBB2"
+KEY, ANOTHER = "sk-ant-invented/key+one$for-tests-AAA1", "sk-ant-other%invented-key-tests-CCC3"  # as Anthropic's begin
+KEY2, ANOTHER2 = "another%invented-key-tests-BBB2", "a-third%invented-key-tests-DDD4"
 PAGE = "/settings/models/outside-key"
 SONNET, GPT = "anthropic:claude-sonnet-5-6", "openai:gpt-6.2-sol"
 SHIPPED = models.LINES["outside-reader"][1]
 
 
-def gateway(conn, given="no", model=SHIPPED, routes=True, **more):
+def gateway(conn, given="no", model=SHIPPED, routes=True, quiet="yes", **more):
     """What the worker recorded of the model gateway."""
     rows = [{"alias": "outside-reader", "model": model, "place": "outside", "at": "", **({"key_given": given} if given else {}), **more}]
     if routes:
-        rows += [{"alias": f"outside-{p}/*", "model": f"{p}/*", "place": "outside", "at": ""} for p in outside_key.PROVIDERS]
+        rows += [{"alias": f"outside-{p}/*", "model": f"{p}/*", "place": "outside", "at": "", **({"quiet_log": quiet} if quiet else {})}
+                 for p in outside_key.PROVIDERS]
     cfg.set_state(conn, models.KEY, {"routes": rows, "server": "", "at": time.time()})
     conn.commit()
 
 
 @pytest.fixture()
 def here(conn, app, secrets, gate_open, monkeypatch):  # noqa: F811
-    (secrets / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    for name in ("pseudonym.key", "sealing.key"):
+        (secrets / name).write_text(Fernet.generate_key().decode())
     monkeypatch.delenv("LLM_OUTSIDE", raising=False)
     gateway(conn)
     goes_outside(conn, "session_summary")
@@ -48,7 +53,8 @@ def here(conn, app, secrets, gate_open, monkeypatch):  # noqa: F811
     return conn
 
 
-def add(conn, provider="anthropic", key=KEY, model=""):
+def add(conn, provider="anthropic", key=None, model=""):
+    key = {"anthropic": KEY, "openai": KEY2}.get(provider, KEY) if key is None else key
     outside_key.save(conn, cfg.Config.load(conn), provider, model or outside_key.PROVIDERS[provider].models[0], key)
     conn.commit()
 
@@ -108,12 +114,12 @@ def test_adding_and_replacing_take_the_password_and_removing_one_press(here):
         here.rollback()
         assert outside_key.kept(here) is None
     assert a.post(PAGE, data=form()).headers["location"].startswith("/settings/models?msg=Saved")
-    a.post(PAGE, data=form(key=KEY2, password="no"))
+    a.post(PAGE, data=form(key=ANOTHER, password="no"))
     here.rollback()
     assert outside_key.read(here) == KEY
-    a.post(PAGE, data=form(key=KEY2))
+    a.post(PAGE, data=form(key=ANOTHER))
     here.rollback()
-    assert outside_key.read(here) == KEY2
+    assert outside_key.read(here) == ANOTHER
     assert "removed" in a.post(PAGE + "/remove").headers["location"]
     here.rollback()
     assert outside_key.kept(here) is None and outside_key.read(here) is None
@@ -179,8 +185,9 @@ def test_the_key_is_encrypted_and_in_nothing_else(here, caplog, monkeypatch):
     caplog.set_level(logging.DEBUG)
     a = admin(app_of())
     a.post(PAGE, data=form())
-    r = a.post(PAGE, data=form(GPT, "sk-ant-" + KEY))  # refused: it is under the other provider
-    assert "looks+like+a+key+from+Anthropic" in r.headers["location"] and "sk-ant" not in r.headers["location"]
+    for choice, key in ((GPT, KEY), (GPT, KEY.upper()), (SONNET, KEY2)):  # refused: it is under the other provider
+        r = a.post(PAGE, data=form(choice, key))
+        assert "A+key+from+Anthropic+begins+with+sk-ant-" in r.headers["location"] and key[:12] not in r.headers["location"]
     for name in (KEY, "sk-" + "x" * 30):  # the key in the wrong field
         assert name[:12] not in unescape(a.post(PAGE, data=form("anthropic:other", KEY, name=name)).headers["location"])
     for bad in ("short", KEY + " " + KEY, "é" * 30):
@@ -207,15 +214,15 @@ def test_grafana_and_the_statistics_have_nothing_of_it(here):
     assert here.execute("""SELECT attstattarget FROM pg_attribute WHERE attrelid = 'outside_key'::regclass AND attname = 'key_enc'""").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("session_key", [None, "not a key", Fernet.generate_key().decode()])
-def test_a_key_that_cant_be_read_again_sends_nothing(here, secrets, monkeypatch, session_key):  # noqa: F811
+@pytest.mark.parametrize("sealing_key", [None, "not a key", Fernet.generate_key().decode()])
+def test_a_key_that_cant_be_read_again_sends_nothing(here, secrets, monkeypatch, sealing_key):  # noqa: F811
     add(here)
     gw, clean = Gateway(monkeypatch), made(here)
     outbound.approve_type(here, "session_summary")
-    (secrets / "session.key").unlink()
+    (secrets / "sealing.key").unlink()
     assert now(here).why and outside_key.read(here) is None
-    if session_key:
-        (secrets / "session.key").write_text(session_key)
+    if sealing_key:
+        (secrets / "sealing.key").write_text(sealing_key)
     with pytest.raises(outbound.GateShut, match="can't be read"):
         send(here, clean)
     here.rollback()
@@ -224,9 +231,9 @@ def test_a_key_that_cant_be_read_again_sends_nothing(here, secrets, monkeypatch,
     assert gw.asked == [] and cfg.get_state(here, outside_key.UNREAD) is True
     role = next(r for r in models.roles(here, cfg.Config.load(here)) if r.id == "outside")
     assert role.state == "failing" and "can't be read" in role.note
-    if session_key != "not a key":
+    if sealing_key != "not a key":
         return
-    with pytest.raises(outside_key.Invalid, match="no session.key"):
+    with pytest.raises(outside_key.Invalid, match="no sealing.key"):
         add(here)
 
 
@@ -245,8 +252,10 @@ def test_a_row_changed_in_the_database_sends_the_key_nowhere(here):
 
 def test_a_recovery_says_what_the_key_file_is_for(here):
     add(here)
-    item = next(i for i in recovery.items(here, cfg.Config.load(here)) if "the key for an outside model" in i.text)
-    assert item.key == "session.key"
+    item = next(i for i in recovery.items(here, cfg.Config.load(here)) if i.key == "sealing.key")
+    assert "the outside model's key that was added in Settings" in item.text
+    outside_key.remove(here, cfg.Config.load(here))
+    assert not [i for i in recovery.items(here, cfg.Config.load(here)) if i.key == "sealing.key"]
 
 
 # ---------------------------------------------------------------- 3. the server's environment wins
@@ -265,7 +274,7 @@ def test_the_servers_own_outside_model_wins(here, monkeypatch, how):
     outside_key.settle(here, cfg.Config.load(here))
     outbound.approve_type(here, "session_summary")
     send(here, clean)
-    assert [b["model"] for b in gw.asked] == ["outside-reader"] and not [b for b in gw.asked if {"api_key", "num_retries"} & {*b}]
+    assert [b["model"] for b in gw.asked] == ["outside-reader"] and "api_key" not in gw.asked[0] and gw.asked[0]["num_retries"] == 0
     a = admin(app_of())
     page = text(a, "/settings/models")
     assert "the server's environment sets the outside model" in page and "Replace the key" not in page and "Remove the key" in page
@@ -319,17 +328,19 @@ def test_the_key_goes_with_the_request_on_the_providers_route(here, monkeypatch)
         send(here, made(here))
         (asked,) = gw.asked
         assert (asked["model"], asked["api_key"]) == (f"outside-{provider}/{outside_key.PROVIDERS[provider].models[0]}", key)
-        assert asked["disable_fallbacks"] is True
+        assert asked["disable_fallbacks"] is True and asked["num_retries"] == 0  # the gateway asks a provider once
         assert here.execute("SELECT provider FROM outbound_log ORDER BY id DESC LIMIT 1").fetchone()[0] == provider
         assert here.execute("SELECT route, model FROM llm_usage ORDER BY id DESC LIMIT 1").fetchone() == ("outside", asked["model"])
 
 
-def test_without_a_key_the_gateway_isnt_asked(here, monkeypatch):
+def test_after_the_key_is_removed_the_gateway_isnt_asked(here, monkeypatch):
+    add(here)
+    outside_key.remove(here, cfg.Config.load(here))
     gw, job = Gateway(monkeypatch), _job(here, status="waiting_gate")
     here.commit()
     assert now(here).kind == "none"
     outbound.approve_type(here, "session_summary")
-    with pytest.raises(outbound.GateShut, match="no key for an outside model"):
+    with pytest.raises(outbound.GateShut, match="the key for the outside model was removed"):
         send(here, made(here), job)
     here.rollback()
     c = cfg.Config.load(here)
@@ -353,11 +364,69 @@ def test_a_gateway_without_the_routes_gets_nothing(here, monkeypatch):
     assert gw.asked == []
 
 
+@pytest.mark.parametrize("how", ["line", "shipped"])
+def test_a_key_the_gateway_has_in_another_way_goes_on(here, monkeypatch, how):
+    """The gateway says that OUTSIDE_MODEL_API_KEY is empty, as with OPENAI_API_KEY in a compose file of one's own. That stops nothing and
+    clears nothing."""
+    if how == "line":
+        monkeypatch.setenv("LLM_OUTSIDE", "openai/some-model")
+        gateway(here, model="openai/some-model")
+    outbound.approve_type(here, "session_summary")
+    cfg.set_state(here, outside_key.TARGET, None)
+    here.commit()
+    for _ in range(2):
+        to = outside_key.look(here, cfg.Config.load(here))
+        assert (to.kind, to.why) == ("env", "") and outbound.approved_types(here) == ["session_summary"]
+    gw = Gateway(monkeypatch)
+    assert send(here, made(here)) == {"summary": "fine"} and [b["model"] for b in gw.asked] == ["outside-reader"]
+    note = next(r for r in models.roles(here, cfg.Config.load(here)) if r.id == "outside").note
+    assert "OUTSIDE_MODEL_API_KEY" in note
+
+
+@pytest.mark.parametrize("quiet", [None, "", "no", "os.environ/QUIET_LOG"])
+def test_a_gateway_that_doesnt_say_its_log_is_quiet_gets_no_key(here, monkeypatch, quiet):
+    add(here)
+    outbound.approve_type(here, "session_summary")
+    clean, gw = made(here), Gateway(monkeypatch)
+    gateway(here, quiet=quiet)
+    assert now(here).why == outside_key.LOUD
+    with pytest.raises(outbound.GateShut, match="keeps a key out of its log"):
+        send(here, clean)
+    here.rollback()
+    assert "Nothing was sent" in model_test.run(here, cfg.Config.load(here), "outside")["steps"][-1]["text"]
+    with pytest.raises(outside_key.Invalid, match="can't take a key yet"):
+        add(here, key=ANOTHER)
+    here.rollback()
+    a = admin(app_of())
+    page = text(a, PAGE)
+    assert "may write a key in its log, so it gets none" in page and "docker compose up -d" in page and 'name="key"' not in page
+    assert "can%27t+take+a+key" in a.post(PAGE, data=form(key=ANOTHER)).headers["location"]
+    here.rollback()
+    assert outside_key.read(here) == KEY and gw.asked == []
+
+
+def test_an_outside_model_in_env_needs_no_quiet_log(here, monkeypatch):
+    gateway(here, "yes", routes=False)
+    outbound.approve_type(here, "session_summary")
+    gw = Gateway(monkeypatch)
+    assert send(here, made(here)) == {"summary": "fine"} and "api_key" not in gw.asked[0]
+
+
+@pytest.mark.parametrize("alias", ["outside-openai/x", "outside-anthropic/x", " Outside-OpenAI/x "])
+def test_a_name_for_a_key_from_settings_cant_be_set_on_the_server(here, monkeypatch, alias):
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__OUTSIDE", alias)
+    outbound.approve_type(here, "session_summary")
+    gw = Gateway(monkeypatch)
+    with pytest.raises(outbound.GateShut, match="is a name for a key that is added in Settings"):
+        send(here, made(here))
+    assert gw.asked == []
+
+
 def test_no_other_call_reaches_an_outside_route(here, monkeypatch):
     add(here)
     gw, c = Gateway(monkeypatch), cfg.Config.load(here)
     llm = LLM(c, here)
-    for alias in ("outside-reader", "outside-anthropic/claude-sonnet-5-6", "outside-openai/x"):
+    for alias in ("outside-reader", "outside-anthropic/claude-sonnet-5-6", "outside-openai/x", " Outside-OpenAI/x", "OUTSIDE-anthropic/x"):
         for gate in (None, object()):
             with pytest.raises(outbound.NotAllowed):
                 llm.chat(alias, MESSAGES, with_names=False, gate=gate)
@@ -392,16 +461,21 @@ def test_both_gateway_files_have_the_routes_and_no_key_in_them():
         by = {m["model_name"]: m for m in it["model_list"]}
         for p in outside_key.PROVIDERS:
             assert by[f"outside-{p}/*"]["litellm_params"] == {"model": f"{p}/*", "max_tokens": 4096, "max_retries": 0}
+            assert by[f"outside-{p}/*"]["model_info"] == {"quiet_log": "os.environ/QUIET_LOG"}
         assert by["outside-reader"]["model_info"] == {"key_given": "os.environ/OUTSIDE_KEY_GIVEN"}
-        assert it["litellm_settings"]["callbacks"] == ["quiet_errors.handler"]
     quiet = (root / "app/litellm/quiet_errors.py").read_text()
     assert docker["configs"]["quiet_errors"]["content"].replace("$$", "$") == quiet
+    app = yaml.safe_load((root / "app/docker-compose.yml").read_text())
+    for it in (docker, app):  # the file with the filter is what starts it
+        assert it["services"]["litellm"]["command"][0].rstrip().endswith("exec python -P /app/quiet_errors.py --config /app/proxy.yaml --port 4000")
+    assert "./litellm/quiet_errors.py:/app/quiet_errors.py:ro" in app["services"]["litellm"]["volumes"]
 
 
 def test_the_record_of_the_gateway_has_one_row_for_each_route(here, monkeypatch):
     def rows(*more):
-        data = [{"model_name": f"outside-openai/{m}", "litellm_params": {"model": f"openai/{m}"}} for m in ("a", "b")] + list(more) + [
-            {"model_name": "outside-anthropic/*", "litellm_params": {"model": "anthropic/*"}},
+        quiet = {"model_info": {"quiet_log": "yes"}}
+        data = [{"model_name": f"outside-openai/{m}", "litellm_params": {"model": f"openai/{m}"}, **quiet} for m in ("a", "b")] + list(more) + [
+            {"model_name": "outside-anthropic/*", "litellm_params": {"model": "anthropic/*"}, **quiet},
             {"model_name": "outside-reader", "litellm_params": {"model": SHIPPED}, "model_info": {"key_given": "no"}}]
         monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json={"data": data}, request=httpx.Request("GET", "http://x")))
         c = cfg.Config.load(here)
@@ -409,7 +483,11 @@ def test_the_record_of_the_gateway_has_one_row_for_each_route(here, monkeypatch)
         cfg.set_state(here, models.KEY, {"routes": got, "server": "", "at": time.time()})
         return got
     assert [r["alias"] for r in rows()] == ["outside-anthropic/*", "outside-openai/*", "outside-reader"]
-    assert rows()[2]["key_given"] == "no" and outside_key.routes_there(here)
+    assert rows()[2]["key_given"] == "no" and outside_key.routes_there(here) and outside_key.log_is_quiet(here)
+    # One that doesn't say it makes the whole route one that doesn't
+    for info in ({}, {"model_info": {"quiet_log": "no"}}):
+        rows({"model_name": "outside-openai/c", "litellm_params": {"model": "openai/c"}, **info})
+        assert outside_key.routes_there(here) and not outside_key.log_is_quiet(here)
     # One that leads to another address would take the key there
     rows({"model_name": "outside-openai/c", "litellm_params": {"model": "openai/c", "api_base": "http://elsewhere.example"}})
     assert not outside_key.routes_there(here)
@@ -425,7 +503,7 @@ def test_another_provider_asks_again_and_another_key_doesnt(here, monkeypatch):
     here.commit()
     outbound.approve_type(here, "topics")
     outbound.approve_type(here, "check_labels")  # to a connected app, so no outside model matters to it
-    add(here, key=KEY2)
+    add(here, key=ANOTHER)
     add(here, key="", model="claude-opus-5-6")
     assert outbound.approved_types(here) == ["check_labels", "topics"] and now(here).model == "claude-opus-5-6"
     assert here.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 1
@@ -492,7 +570,7 @@ def test_a_change_while_it_is_made_or_tried_again_stops_it(here, monkeypatch):
             return 503, "busy"
         return answer
     for then, why in ((lambda: add(here, "anthropic", KEY), "was changed"),
-                      (lambda: outside_key.remove(here, cfg.Config.load(here)), "no key for")):
+                      (lambda: outside_key.remove(here, cfg.Config.load(here)), "was removed")):
         if outside_key.kept(here) is None or now(here).provider != "openai":
             add(here, "openai", KEY2)
         outbound.approve_type(here, "session_summary")
@@ -503,9 +581,113 @@ def test_a_change_while_it_is_made_or_tried_again_stops_it(here, monkeypatch):
     # A new key of the same provider is the one that the next try takes
     add(here, "openai", KEY2)
     outbound.approve_type(here, "session_summary")
-    gw = Gateway(monkeypatch, busy(lambda: add(here, "openai", KEY)))
+    gw = Gateway(monkeypatch, busy(lambda: add(here, "openai", ANOTHER2)))
     send(here, made(here))
-    assert [b["api_key"] for b in gw.asked] == [KEY2, KEY]
+    assert [b["api_key"] for b in gw.asked] == [KEY2, ANOTHER2]
+
+
+def test_a_change_before_the_first_try_stops_it(here, monkeypatch):
+    """The log is written and the locks are let go before the request goes."""
+    add(here)
+    outbound.approve_type(here, "session_summary")
+    gw, clean, write = Gateway(monkeypatch), made(here), outbound._log
+
+    def log_and_change(*args, **kwargs):
+        write(*args, **kwargs)
+        add(here, "openai")
+    monkeypatch.setattr(outbound, "_log", log_and_change)
+    with pytest.raises(outbound.GateShut, match="was changed while"):
+        send(here, clean)
+    assert gw.asked == []
+
+
+@pytest.mark.parametrize("change", ["provider", "remove", "off"])
+def test_a_change_after_an_answer_in_the_wrong_form_stops_the_second_question(here, monkeypatch, change):
+    add(here)
+    outbound.approve_type(here, "session_summary")
+
+    def answer():
+        if change == "provider":
+            add(here, "openai")
+        elif change == "remove":
+            outside_key.remove(here, cfg.Config.load(here))
+        else:
+            goes_outside(here)
+            cfg.set_ui_setting(here, "analysis.outside.enabled", False)
+        here.commit()
+        return "no json"
+    gw = Gateway(monkeypatch, answer)
+    with pytest.raises(outbound.GateShut):
+        send(here, made(here))
+    assert [b["api_key"] for b in gw.asked] == [KEY]
+    here.rollback()
+    if change != "provider":
+        return
+    outbound.approve_type(here, "session_summary")  # and another key of the same provider goes with the second question
+    gw = Gateway(monkeypatch, lambda: (add(here, "openai", ANOTHER2), "no json")[1])
+    send(here, made(here))
+    assert [b["api_key"] for b in gw.asked] == [KEY2, ANOTHER2]
+
+
+def test_the_key_cant_change_while_the_door_decides(here, monkeypatch):
+    """From the question which outside model it is until what it decided is written down."""
+    add(here)
+    outbound.approve_type(here, "session_summary")
+    here.commit()
+    Gateway(monkeypatch)
+    tried, write = [], outbound._log
+
+    def try_it(*args, **kwargs):
+        with db.connect() as other:
+            other.execute("SET lock_timeout = '200ms'")
+            other.commit()
+            for change in (lambda: add(other, "openai"), lambda: outside_key.remove(other, cfg.Config.load(other))):
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    change()
+                other.rollback()
+                tried.append(1)
+        return write(*args, **kwargs)
+    monkeypatch.setattr(outbound, "_log", try_it)
+    assert send(here, made(here)) == {"summary": "fine"} and tried == [1, 1]
+
+
+@pytest.mark.parametrize("how", ["model", "key", "remove"])
+def test_two_changes_at_once_go_one_after_the_other(here, how):
+    """The second sees what the first one did: a model of Anthropic's isn't put beside OpenAI's key, and Anthropic is a new provider again."""
+    if how == "remove":
+        here.execute("INSERT INTO outside_key DEFAULT VALUES")  # as the migration leaves it
+    else:
+        add(here)
+    here.commit()
+    said = []
+
+    def second():
+        with db.connect() as other:
+            try:
+                if how == "remove":
+                    said.append(outside_key.remove(other, cfg.Config.load(other)))
+                    other.commit()
+                else:
+                    add(other, key="" if how == "model" else ANOTHER)
+            except outside_key.Invalid as e:
+                said.append(str(e))
+    outside_key.save(here, cfg.Config.load(here), "openai", "gpt-6.2-sol", KEY2)  # not committed yet
+    it = threading.Thread(target=second)
+    it.start()
+    with db.connect() as look:
+        for _ in range(100):
+            if look.execute("SELECT 1 FROM pg_locks WHERE NOT granted").fetchone():
+                break
+            look.rollback()
+            time.sleep(0.05)
+    here.commit()
+    it.join(20)
+    if how == "remove":
+        assert said == [True] and outside_key.kept(here) is None
+    elif how == "model":
+        assert said == ["Enter the key from Anthropic."] and now(here).alias == "outside-openai/gpt-6.2-sol"
+    else:
+        assert now(here).mark == "anthropic:3" and outside_key.read(here) == ANOTHER
 
 
 def test_the_anonymiser_says_which_one_a_payload_is_for(here):
@@ -563,7 +745,7 @@ def test_the_test_sends_one_invented_sentence_once(here, monkeypatch):
     cfg.set_state(here, model_test.KEY, {"outside": got})
     role = lambda: next(r for r in models.roles(here, cfg.Config.load(here)) if r.id == "outside")  # noqa: E731
     assert role().test["ok"] and role().where == "Anthropic, with the key added in Settings"
-    add(here, key=KEY2)
+    add(here, key=ANOTHER)
     assert role().test is None  # that was another key
 
 
@@ -591,9 +773,32 @@ def test_no_test_without_a_key_that_works_or_over_the_budget(here, monkeypatch, 
     with pytest.raises(outbound.NotAllowed):  # switched off since the job began
         outbound.send_test(here, c, LLM(c, here), 0, MESSAGES, SCHEMA)
     cfg.set_ui_setting(here, "analysis.outside.enabled", True)
-    (secrets / "session.key").unlink()
+    (secrets / "sealing.key").unlink()
     assert "can't be read" in model_test.run(here, cfg.Config.load(here), "outside")["steps"][-1]["text"]
     assert gw.asked == []
+
+
+@pytest.mark.parametrize("key_given", ["no", "yes", None])
+def test_the_test_of_the_servers_own_outside_model_always_ends(here, monkeypatch, key_given):
+    """Also where the door refuses it, and with the line of .env for a model and no key."""
+    monkeypatch.setenv("LLM_OUTSIDE", "openai/some-model")
+    gateway(here, key_given, "openai/some-model", routes=False)
+    info = {"model_info": {"key_given": key_given}} if key_given else {}
+    data = [{"model_name": "outside-reader", "litellm_params": {"model": "openai/some-model"}, **info}]
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json={"data": data}, request=httpx.Request("GET", "http://x")))
+    gw = Gateway(monkeypatch, (401, "no key"))
+    got = model_test.run(here, cfg.Config.load(here), "outside")
+    assert not got["ok"] and "The key was refused." in got["steps"][-1]["text"] and [b["num_retries"] for b in gw.asked] == [0]
+
+    def refuse(error):
+        def door(*args, **kwargs):
+            raise error
+        return door
+    for error, said in ((outbound.GateShut("waits for a moment"), "Nothing was sent: it waits for a moment."),
+                        (outbound.NotAllowed("nothing is sent now"), "Nothing is sent now.")):
+        monkeypatch.setattr(outbound, "send_test", refuse(error))
+        got = model_test.run(here, cfg.Config.load(here), "outside")
+        assert not got["ok"] and got["steps"][-1]["text"] == said
 
 
 # ---------------------------------------------------------------- 8. and 9. the models and the page
@@ -606,7 +811,7 @@ def test_the_model_is_one_of_a_list_or_another_name(here):
     assert f'value="{SONNET}" checked' in page
     for choice, name in (("anthropic:other", ""), ("anthropic:other", "a name"), ("anthropic:not-in-the-list", ""), ("else:x", ""), ("", "")):
         assert "error=" in a.post(PAGE, data=form(choice, name=name)).headers["location"], choice
-    assert "msg=Saved" in a.post(PAGE, data=form("openai:other", name="some-model.1")).headers["location"]
+    assert "msg=Saved" in a.post(PAGE, data=form("openai:other", KEY2, name="some-model.1")).headers["location"]
     here.rollback()
     assert now(here).alias == "outside-openai/some-model.1"
     page = text(a, PAGE)
@@ -615,7 +820,8 @@ def test_the_model_is_one_of_a_list_or_another_name(here):
         add(here, "elsewhere", model="x")
 
 
-def test_adding_a_key_switches_nothing_on_and_says_what_is_missing(conn, app, monkeypatch):  # noqa: F811
+def test_adding_a_key_switches_nothing_on_and_says_what_is_missing(conn, app, secrets, monkeypatch):  # noqa: F811
+    (secrets / "sealing.key").write_text(Fernet.generate_key().decode())
     monkeypatch.delenv("LLM_OUTSIDE", raising=False)
     gateway(conn)
     a = admin(app)
@@ -640,15 +846,48 @@ def test_every_page_names_the_provider_in_use(here):
     here.commit()
     a = admin(app_of())
     requests = text(a, "/requests")
-    assert "To the outside model (OpenAI)." in requests and "Topics, to the outside model (OpenAI), until" in requests
+    assert "To OpenAI." in requests and "Topics, to OpenAI, until" in requests
     assert '<span class="note-line">OpenAI</span>' in requests
     pid = here.execute("SELECT id FROM outbound_pending").fetchone()[0]
     here.rollback()
-    assert "sent to the outside model (OpenAI), once" in text(a, f"/requests/waiting/{pid}")
-    assert "for the outside model (OpenAI) is waiting" in text(a, "/")
-    assert "Outside model (OpenAI)" in text(a, "/settings/sharing")
+    assert "sent to OpenAI, once" in text(a, f"/requests/waiting/{pid}")
+    assert "for OpenAI is waiting" in text(a, "/")
+    assert "OpenAI" in text(a, "/settings/sharing")
     a.post(PAGE + "/remove")
-    assert "no key for an outside model is set" in text(a, "/requests") and "no key for an outside model is set" in text(a, "/")
+    assert "the key for the outside model was removed" in text(a, "/requests") and "the key for the outside model was removed" in text(a, "/")
+
+
+def test_requests_never_names_the_new_provider_beside_an_ok_for_the_old_one(here):
+    add(here)
+    outbound.approve_type(here, "topics")
+    here.commit()
+    a = admin(app_of())
+    assert "Topics, to Anthropic, until" in text(a, "/requests")
+    here.rollback()
+    # a change counts at once, also while the gateway hasn't said whether it has a key
+    row = "SELECT provider FROM outside_key"
+    gateway(here)
+    c = cfg.Config.load(here)
+    unknown = cfg.get_state(here, models.KEY)
+    del next(r for r in unknown["routes"] if r["alias"] == "outside-reader")["key_given"]
+    cfg.set_state(here, models.KEY, unknown)
+    assert now(here).kind == "unknown"
+    outside_key.save(here, c, "openai", "gpt-6.2-sol", KEY2)
+    here.commit()
+    assert outbound.approved_types(here) == [] and here.execute(row).fetchone()[0] == "openai"
+    # and where another model was set on the server, before the worker has seen it
+    outbound.approve_type(here, "topics")
+    gateway(here, "yes", "mistral/some-model")
+    page = text(a, "/requests")
+    assert "Topics, to the outside model, until" in page and "to Mistral, until" not in page
+    here.rollback()
+    outside_key.look(here, cfg.Config.load(here))
+    assert outbound.approved_types(here) == []
+
+
+def test_the_key_page_isnt_kept_by_the_browser(here):
+    add(here)
+    assert admin(app_of()).get(PAGE).headers["cache-control"] == "no-store"
 
 
 def test_the_worker_looks_once_a_minute(here, monkeypatch):

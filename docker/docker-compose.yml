@@ -179,6 +179,7 @@ x-settings: &settings
     ${TEALEAVES_SECRET_PSEUDONYM_KEY_FILE+TEALEAVES_SECRET_PSEUDONYM_KEY_FILE=}${TEALEAVES_SECRET_PSEUDONYM_KEY_FILE-}
     ${TEALEAVES_SECRET_S3_ACCESS_KEY_FILE+TEALEAVES_SECRET_S3_ACCESS_KEY_FILE=}${TEALEAVES_SECRET_S3_ACCESS_KEY_FILE-}
     ${TEALEAVES_SECRET_S3_SECRET_KEY_FILE+TEALEAVES_SECRET_S3_SECRET_KEY_FILE=}${TEALEAVES_SECRET_S3_SECRET_KEY_FILE-}
+    ${TEALEAVES_SECRET_SEALING_KEY_FILE+TEALEAVES_SECRET_SEALING_KEY_FILE=}${TEALEAVES_SECRET_SEALING_KEY_FILE-}
     ${TEALEAVES_SECRET_SESSION_KEY_FILE+TEALEAVES_SECRET_SESSION_KEY_FILE=}${TEALEAVES_SECRET_SESSION_KEY_FILE-}
     ${TEALEAVES_SECRET_TELEGRAM_API_HASH_FILE+TEALEAVES_SECRET_TELEGRAM_API_HASH_FILE=}${TEALEAVES_SECRET_TELEGRAM_API_HASH_FILE-}
     ${TEALEAVES_SECRET_TELEGRAM_API_ID_FILE+TEALEAVES_SECRET_TELEGRAM_API_ID_FILE=}${TEALEAVES_SECRET_TELEGRAM_API_ID_FILE-}
@@ -186,7 +187,7 @@ x-settings: &settings
 # The keys' names in .env, emptied for the app, which gets them as files. Nothing to change here.
 x-no-keys: &no-keys {
   POSTGRES_PASSWORD: "", GRAFANA_DB_PASSWORD: "", GRAFANA_ADMIN_PASSWORD: "", LITELLM_MASTER_KEY: "",
-  PSEUDONYM_KEY: "", SESSION_KEY: "", ADMIN_PASSWORD: "", OUTSIDE_MODEL_API_KEY: "", MODEL_SERVER_API_KEY: "",
+  PSEUDONYM_KEY: "", SESSION_KEY: "", SEALING_KEY: "", ADMIN_PASSWORD: "", OUTSIDE_MODEL_API_KEY: "", MODEL_SERVER_API_KEY: "",
   LLM_READER_API_KEY: "", LLM_READER_ALT_API_KEY: "", LLM_EMBED_API_KEY: "",
   BACKUP_AGE_RECIPIENT: "", TELEGRAM_API_ID: "", TELEGRAM_API_HASH: "", OIDC_CLIENT_SECRET: "", S3_ACCESS_KEY: "",
   S3_SECRET_KEY: "", MCP_TOKEN: "" }
@@ -236,6 +237,7 @@ services:
       LITELLM_MASTER_KEY:
       PSEUDONYM_KEY:
       SESSION_KEY:
+      SEALING_KEY:
       ADMIN_PASSWORD:
       OUTSIDE_MODEL_API_KEY:
       MODEL_SERVER_API_KEY:
@@ -330,7 +332,7 @@ services:
       - models:/models
       - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
       - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
-      - { <<: *key, target: /run/secrets/tealeaves/session.key, volume: { subpath: session.key } }   # opens the key for an outside model added in Settings
+      - { <<: *key, target: /run/secrets/tealeaves/sealing.key, volume: { subpath: sealing.key } }   # opens the outside model's key from Settings
       - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
       - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
       - { <<: *key, target: /run/secrets/tealeaves/llm_reader_api_key, volume: { subpath: llm_reader_api_key } }
@@ -390,6 +392,7 @@ services:
       - { <<: *key, target: /run/secrets/tealeaves/grafana_db_password, volume: { subpath: grafana_db_password } }
       - { <<: *key, target: /run/secrets/tealeaves/admin_password, volume: { subpath: admin_password } }
       - { <<: *key, target: /run/secrets/tealeaves/session.key, volume: { subpath: session.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/sealing.key, volume: { subpath: sealing.key } }
       - { <<: *key, target: /run/secrets/tealeaves/oidc_client_secret, volume: { subpath: oidc_client_secret } }
       - { <<: *key, target: /run/secrets/tealeaves/telegram_api_id, volume: { subpath: telegram_api_id } }
       - { <<: *key, target: /run/secrets/tealeaves/telegram_api_hash, volume: { subpath: telegram_api_hash } }
@@ -465,7 +468,7 @@ services:
         export LLM_EMBED_API_KEY="$$(key llm_embed_api_key ${LLM_EMBED_API_BASE:+own})";
         keys() { for f in litellm_master_key outside_model_api_key model_server_api_key llm_reader_api_key llm_reader_alt_api_key llm_embed_api_key; do cat /run/secrets/tealeaves/$$f; echo; done; };
         was="$$(keys)"; (while sleep 5; do [ "$$(keys)" = "$$was" ] || kill 1; done) &
-        exec litellm --config /app/proxy.yaml --port 4000
+        exec python -P /app/quiet_errors.py --config /app/proxy.yaml --port 4000
     depends_on:
       keys: { condition: service_completed_successfully }
       ollama: { condition: service_started, required: false }
@@ -482,49 +485,69 @@ services:
 configs:
   quiet_errors:   # app/litellm/quiet_errors.py
     content: |
-      """Keeps what a provider says out of the model gateway's log, because an error can quote the key that came with the request (#8).
+      """Starts the model gateway with a log that can't hold a key. A provider can quote the key that came with a request in its error (#8).
 
-      LiteLLM loads this file as it reads its config (litellm_settings.callbacks), and it changes only what is logged. Of a line of its own
-      loggers the words of the gateway stay, with the file and the line they come from; whatever it filled in is left out. An error
-      is logged as its class and its HTTP status, without its message and without a traceback, which repeats the message.
+          python -P quiet_errors.py --config proxy.yaml --port 4000        the same as: litellm --config proxy.yaml --port 4000
+
+      Every line of every logger is replaced by where it was logged, the class of the error and its HTTP status. Nothing that was said is
+      kept, as any of it may have a value in it. Only LINES pass: the start, the stop and the addresses asked for. What Python itself would
+      print of an error that nobody caught is replaced too, and print does nothing. QUIET_LOG is set once all that is in place, and the
+      config hands it to the app, which sends no key from Settings to a gateway that doesn't say so. LiteLLM reads its config after that.
       """
+      import builtins
       import logging
-      import re
+      import os
       import sys
+      import threading
+      import warnings
 
-      from litellm.integrations.custom_logger import CustomLogger
-
-      _made = logging.getLogRecordFactory()
-      _FILLED_IN = re.compile(r"%[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]")
+      LINES = ("uvicorn.error", "uvicorn.access")  # at the level INFO alone: an error is logged above it, a request's headers below
+      _make = logging.Logger.makeRecord
 
 
-      def _kinds(error: BaseException | None) -> str:
+      def kinds(error: BaseException | None) -> str:
           """The classes of an error and of those behind it: "RateLimitError 429"."""
           out: list[str] = []
           seen: set[int] = set()
           while error is not None and id(error) not in seen and len(out) < 4:
               seen.add(id(error))
               status = getattr(error, "status_code", None)
-              out.append(type(error).__name__ + (f" {status}" if isinstance(status, int) else ""))
+              out.append(type(error).__name__ + (f" {status}" if type(status) is int and 100 <= status <= 599 else ""))
               error = error.__cause__ or error.__context__
           return ", from ".join(out)
 
 
-      def _record(*args, **kwargs) -> logging.LogRecord:
-          r = _made(*args, **kwargs)
-          ours = r.name.startswith("LiteLLM")
-          if not ours and not r.exc_info:
-              return r
-          error = (r.exc_info[1] if isinstance(r.exc_info, tuple) else None) or sys.exc_info()[1]
-          # Without arguments the line was put together before it came here, so none of it can be told apart
-          said = _FILLED_IN.sub("(left out)", str(r.msg)) if r.args else "the message is left out, as it can quote a key"
-          r.msg = f"{said} [{r.filename}:{r.lineno}]" + (f" {kinds}" if (kinds := _kinds(error)) else "")
-          r.args, r.exc_info, r.exc_text, r.stack_info = (), None, None, None
-          return r
+      def make_record(self, name, level, fn, lno, msg, args, exc_info, func=None, extra=None, sinfo=None):
+          """In place of logging.Logger.makeRecord, which every logger uses. extra is dropped as well: a formatter may print it."""
+          if name in LINES and level == logging.INFO and not exc_info:
+              return _make(self, name, level, fn, lno, msg, args, None, func)
+          error = (exc_info[1] if isinstance(exc_info, tuple) else None) or sys.exc_info()[1]
+          said = f"{os.path.basename(fn)}:{lno} {kinds(error)}".strip() + " (the message is left out, as it can quote a key)"
+          return _make(self, name, level, fn, lno, said, (), None, func)
 
 
-      logging.setLogRecordFactory(_record)
-      handler = CustomLogger()  # LiteLLM wants one; it does nothing
+      def uncaught(error: BaseException | None) -> None:
+          if not isinstance(error, SystemExit):
+              sys.stderr.write(f"stopped on {kinds(error) or 'an error'} (the message is left out, as it can quote a key)\n")
+
+
+      def quiet() -> None:
+          logging.Logger.makeRecord = make_record
+          sys.excepthook = lambda kind, error, tb: uncaught(error)
+          threading.excepthook = lambda it: uncaught(it.exc_value)
+          sys.unraisablehook = lambda it: uncaught(it.exc_value)
+          warnings.showwarning = lambda message, category, filename, lineno, file=None, line=None: sys.stderr.write(
+              f"{category.__name__} {os.path.basename(filename)}:{lineno}\n")
+          builtins.print = lambda *args, **kwargs: None
+          os.environ["QUIET_LOG"] = "yes"
+
+
+      quiet()  # not only as the main program: a process that this one starts imports the file again
+      if __name__ == "__main__":
+          from litellm.proxy.proxy_cli import run_server
+
+          quiet()  # LiteLLM can set hooks of its own as it is loaded
+          run_server()
   litellm:
     content: |
       model_list:
@@ -549,23 +572,26 @@ configs:
             api_key: os.environ/OUTSIDE_MODEL_API_KEY
             max_tokens: 4096
           model_info:
-            key_given: os.environ/OUTSIDE_KEY_GIVEN    # yes or no, so that the app knows whether there is one
+            key_given: os.environ/OUTSIDE_KEY_GIVEN    # yes or no, for a hint on the page Models
         # For a key that an admin adds in Settings: it comes with each request, and only the anonymising module asks for these
         - model_name: outside-anthropic/*
           litellm_params:
             model: anthropic/*
             max_tokens: 4096
             max_retries: 0
+          model_info:
+            quiet_log: os.environ/QUIET_LOG    # quiet_errors.py sets it. The app sends no key from Settings without it
         - model_name: outside-openai/*
           litellm_params:
             model: openai/*
             max_tokens: 4096
             max_retries: 0
+          model_info:
+            quiet_log: os.environ/QUIET_LOG    # quiet_errors.py sets it. The app sends no key from Settings without it
       litellm_settings:
         drop_params: true
         request_timeout: ${LLM_REQUEST_TIMEOUT:-600}
         telemetry: false
-        callbacks: [quiet_errors.handler]    # quiet_errors.py beside this file: no key in the gateway's log
       general_settings:
         master_key: os.environ/LITELLM_MASTER_KEY
 
