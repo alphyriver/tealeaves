@@ -674,6 +674,31 @@ def test_a_name_written_as_one_of_two_people_have_it(conn, nobody):
             f"{spaced}, {joined}, {user}, {user}, {spaced}, é"
 
 
+@pytest.mark.parametrize("kind,names,text", [
+    ("name", ("Ana Hill", "Ana-Hill"), "ana - hill"), ("username", ("Ana_Hill", "ana_hill"), "ana_Hill"),
+    ("find", ("Quorlen Tibb", "Quorlen-Tibb"), "quorlen - tibb"),
+])
+def test_the_stand_in_stays_when_the_rows_are_stored_in_another_order(conn, nobody, kind, names, text):
+    """Postgres gives rows back in the order that they are stored, which a change to one of them can turn round."""
+    a = nobody()
+    if kind == "find":
+        first = [a.token_for("person", name, "presidio") for name in names][0]
+        rows = "UPDATE pseudonyms SET source = source WHERE id = %s", "SELECT id FROM pseudonyms WHERE source = 'presidio' ORDER BY id"
+    elif kind == "username":
+        people = [_person(conn, name, username=user) for name, user in zip(("Pellix", "Vexmar"), names, strict=True)]
+        first = [a.person_token(pid) for pid in people][0]
+        rows = "UPDATE handles SET username = username WHERE id = %s", "SELECT id FROM handles WHERE username IS NOT NULL ORDER BY id"
+    else:
+        first = [a.person_token(_person(conn, name)) for name in names][0]
+        rows = "UPDATE persons SET tracked = tracked WHERE id = %s", "SELECT id FROM persons ORDER BY id"
+    change, ids = rows[0], [row_id for row_id, in conn.execute(rows[1]).fetchall()]
+    assert nobody().clean_text(text, False)[0] == first
+    for _ in range(3):
+        for row_id in ids:
+            conn.execute(change, (row_id,))
+            assert nobody().clean_text(text, False)[0] == first
+
+
 @pytest.mark.parametrize("names", [("Orvex_Quill", "Orvex Quill"), ("Orvex Quill", "Orvex_Quill")])
 def test_two_people_in_either_order(conn, nobody, names):
     ids = {n: _person(conn, n) for n in names}

@@ -1791,11 +1791,11 @@ class Anonymiser:
 
         def whose() -> tuple[list, ...]:
             return (*own_names.known(self.conn), own_names.of_others(self.conn), self.conn.execute(
-                "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall(), people_merge.other_names(self.conn))
+                "SELECT person_id, username FROM handles WHERE username IS NOT NULL ORDER BY id").fetchall(), people_merge.other_names(self.conn))
 
         # Before the people and after them: whoever becomes you or stops being you meanwhile (#547) is yours or a person in one of the two
         earlier = whose()
-        rows = [r for r in self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons").fetchall()
+        rows = [r for r in self.conn.execute("SELECT id, display_name, nicknames, forgotten_at FROM persons ORDER BY id").fetchall()
                 if self._only is None or r[0] in self._only]
         tokens = self._person_tokens([pid for pid, *_ in rows])
         names, own_usernames, of_others, handles, merged = (list(dict.fromkeys(now + was)) for now, was in zip(whose(), earlier, strict=True))
@@ -1956,7 +1956,7 @@ class Anonymiser:
 
         for kind, enc, tok in self.conn.execute(
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
-                "'name_model') AND retired_at IS NULL") if self._finds else ():
+                "'name_model') AND retired_at IS NULL ORDER BY id") if self._finds else ():
             try:
                 value = composed(self.keys.dec(enc))
             except Exception:  # pseudonym.key was replaced: counted, and nothing with it leaves the server (#251)

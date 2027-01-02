@@ -16,6 +16,8 @@ SELECT DISTINCT n FROM (SELECT DISTINCT metric FROM metric_rollups) m, unnest(AR
 CREATE UNIQUE INDEX ON metric_names (n);
 ANALYZE metric_names;
 
+ANALYZE mcp_calls (id);  -- Postgres may have looked last when there was none, and would then compare every record with every other
+
 CREATE TEMP TABLE kept_args ON COMMIT DROP AS
 WITH given AS (  -- every argument; one that no tool has counts as "other"
     SELECT c.id, e.value, CASE WHEN e.key IN ('person', 'compare_with', 'owner', 'status', 'period', 'window_days', 'limit', 'batch',
@@ -66,6 +68,8 @@ UPDATE mcp_calls c SET args = coalesce(k.args, '{}')
 
 UPDATE mcp_calls SET detail = 'the answer doesn''t match answer_schema'
  WHERE status = 'refused' AND starts_with(detail, 'the answer doesn''t match answer_schema:');
+
+ANALYZE mcp_calls;  -- so that what Postgres notes about these columns is about what they hold now
 
 -- One row for each summary that an app may read: its text with stand-ins, and the vector of that text, which the search of connected
 -- apps uses. Without a text it is one that couldn't be checked when it was tried. It goes with its conversation and its summary.
