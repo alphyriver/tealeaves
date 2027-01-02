@@ -974,7 +974,8 @@ def _asks_outside(how: str | None) -> None:
 
     from tealeaves import db
     from tealeaves.analysis.llm_jobs import fill, load_prompt
-    os.environ |= {"LLM_READER": "none", "TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANONYMISER__LLM_SWEEP": "false",
+    os.environ |= {"LLM_READER": "none", "LLM_OUTSIDE": "anthropic/claude-sonnet-5-6",
+                   "TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true", "TEALEAVES__ANONYMISER__LLM_SWEEP": "false",
                    "TEALEAVES__ANALYSIS__ROUTES__SESSION_SUMMARY": "outside",
                    "TEALEAVES__ANALYSIS__ROUTES__ASK": "local" if how == "route" else "outside",
                    "TEALEAVES__ANALYSIS__OUTSIDE__PRIVACY_LEVEL": "careful" if how in ("checks", "alone") else "own_decision"}
@@ -1019,7 +1020,7 @@ def _models(state: str | None) -> None:
     outside model that was added in Settings (#8): used, and not used as .env has one. None: no record, as the seed left it."""
     from tealeaves import config as cfg
     from tealeaves import db, health, models, outside_key
-    for name in ("LLM_READER", "LLM_EMBED"):
+    for name in ("LLM_READER", "LLM_EMBED", "LLM_OUTSIDE"):
         os.environ.pop(name, None)
     with db.tx() as conn:
         health.found(conn, "local-reader")
