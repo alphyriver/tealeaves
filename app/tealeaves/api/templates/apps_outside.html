@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}Search your messages from outside{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/apps#tokens">Apps</a></p>{% endblock %}
+{% block body %}
+<p class="lede">{{ who }} could search your messages, and its model runs outside your network.</p>
+<h2>What leaves</h2>
+<ul class="prose" data-key="leaves">
+<li>Messages that other people wrote to you, also in groups and from people you don't track.</li>
+<li>What has left can't be taken back.</li>
+{% if as_written %}<li>They go with the real names, as As written is on for connected apps. Names of people you forgot or keep out don't.</li>
+{% else %}<li>The names that are found become stand-ins, as {{ level }} is on for connected apps. {% if caught %}On {{ caught.on }} the checks caught {{ '{:,}'.format(caught.names) }} of {{ '{:,}'.format(caught.of) }} names on your own chats{% if caught.one_in %}, so about 1 in {{ '{:,}'.format(caught.one_in) }} can slip through{% endif %}.{% if caught.why %} That figure doesn't count now: {{ caught.why }}.{% endif %}{% else %}Nobody knows yet how many the checks catch on your chats. <a href="{{ docs('guides/name-model.md') }}" rel="noreferrer">Measure it first</a>.{% endif %}</li>{% endif %}
+<li>{% if asks %}Each answer waits for your OK on <a href="/requests#waiting">Requests</a>, where you see it as it would go. You can approve them for 30 days there.{% else %}Answers go without asking you, as requests are set to.{% endif %}</li>
+</ul>
+<h2>An invented example</h2>
+<dl class="prose"><dt>The app asks for</dt><dd>dentist</dd>
+<dt>What leaves</dt><dd>{% if as_written %}Mia, 12 days ago: my dentist is on Lindenstrasse, ask joy for the number{% else %}<mark class="tok">Person_004</mark>, 12 days ago: my dentist is on <mark class="tok">Place_012</mark>, ask joy for the number{% endif %}</dd></dl>
+{% if not as_written %}<p class="prose">Here the checks missed Joy.</p>{% endif %}
+<form class="acts" method="post" action="{{ action }}">{% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<input type="hidden" name="sure" value="outside">
+<button class="primary">Let it search from outside</button> <a href="/apps#tokens">Cancel</a></form>
+{% endblock %}

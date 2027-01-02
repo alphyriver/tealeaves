@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import app_index, db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, passage_vectors, rebuild
+from .. import app_index, app_messages, db, eligible, embedding, follow_ups, health, jobs, logs, model_switch, passage_vectors, rebuild
 from ..llm import LLMError, ModelChanged, ModelMissing, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, OddAnswer, PlaceUnknown, PlaceUnsaid
 from ..privacy import gate, level, outbound
 from ..privacy.anonymiser import (SELF_TOKEN, Anonymiser, CleanPayload, ExtraCheckUnavailable, ForgottenUnknown, PresidioFailed,
@@ -1706,6 +1706,13 @@ def job_prepare_for_apps(ctx: Ctx, scope: dict) -> dict:
     return {"prepared": n}
 
 
+def job_app_messages_read(ctx: Ctx, scope: dict) -> dict:
+    """Make the texts that connected apps search messages in, where your own model reads them too (app_messages.py)."""
+    if app_messages.work(ctx.conn, ctx.c, ctx.llm, ctx.goes_first, with_model=True):
+        app_messages.queue_reading(ctx.conn, ctx.c)
+    return {}
+
+
 def _unindexed(ctx: Ctx, model: int, limit: int, newest: bool = False) -> list[tuple[int, int, str]]:
     """(summary id, conversation, text) of current summaries that have no vector made from them by this model."""
     return ctx.conn.execute(
@@ -1883,6 +1890,7 @@ HANDLERS = {
     "self_profile": job_self_profile,
     "embed_sessions": job_embed_sessions,
     "prepare_for_apps": job_prepare_for_apps,
+    app_messages.READ_JOB: job_app_messages_read,
     passage_vectors.JOB: passage_vectors.job,
     "ask": job_ask,
 }

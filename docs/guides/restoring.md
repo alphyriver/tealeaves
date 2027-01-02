@@ -141,6 +141,8 @@ Then start the rest with `docker compose up -d`, and:
 - **Check the login.** If Import no longer shows Telegram as connected, connect it again.
 - **Leave the index of words to the worker.** It makes it again from the messages, which can take a few minutes. Status shows how
     far it is.
+- **Apps that may search your messages** wait until those are prepared again. The Apps page shows how far that is. Where your own model reads
+    them it can take days.
 - **If you trained a name model,** Requests says whether the privacy checks still pass. If they don't,
     [train again](name-model.md#training-again).
 

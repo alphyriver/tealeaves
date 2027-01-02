@@ -123,7 +123,7 @@ def test_only_what_the_search_model_does_is_taken_up(conn, monkeypatch, fake_llm
     _as_the_worker_finds_the_search_model(conn)
     c = cfg.Config.load(conn)
     left = set(worker._leave(conn, c, False))
-    assert left == jobs.CHAT_TYPES | {"prepare_for_apps"}
+    assert left == jobs.CHAT_TYPES | {"prepare_for_apps", "app_messages_read"}
     jobs.enqueue(conn, "session_summary", {"chat_id": 0})
     conn.commit()
     assert worker.loop("gpu", threading.Event(), once=True) == 0 and fake_llm == []

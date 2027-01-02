@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 GPU_TYPES = {"classify", "session_summary", "open_loops", "topics", "person_labels", "self_profile",
              "embed_sessions", "embed_passages", "ask",
              "prepare_for_apps",  # summaries with stand-ins, for the search of connected apps (app_index.py)
+             "app_messages_read",  # and messages, where your own model reads them too (app_messages.py)
              # The reviewing model's Checks labels (#176): sent to the reviewing model, but the anonymiser's sweep reads them with the local model
              "check_labels", "check_short", "check_pairs", "check_traits", "check_politeness",
              "model_test"}  # asked for on the Models page (#392)
@@ -68,7 +69,7 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
 # still runs, and so does a model's test, which says what is wrong with it.
 MODEL_TYPES = GPU_TYPES - {"classify", "model_test"}
 GROUPING = "topics:group"  # for claim's leave: a topics job that only groups stored topics, which asks the search model first
-CHAT_TYPES = MODEL_TYPES - {"embed_sessions", "embed_passages", "prepare_for_apps"}  # chat calls to the reader model; extra model slots take only these
+CHAT_TYPES = MODEL_TYPES - {"embed_sessions", "embed_passages", "prepare_for_apps", "app_messages_read"}  # chat calls to the reader model; extra model slots take only these
 
 
 def claim(conn, queue: str, leave: tuple[str, ...] = ()):
@@ -253,7 +254,7 @@ def goes_first(conn, job_id: int, leave: tuple[str, ...]) -> str | None:
     waiting; or None. The index by meaning of your messages (#295) and what is prepared for connected apps stop for any job."""
     row = conn.execute(
         """SELECT o.type FROM jobs o, jobs j WHERE j.id = %s AND o.queue = j.queue AND o.status = 'pending'
-             AND o.run_after <= now() AND (o.type = 'ask' OR o.type = 'embed_sessions' AND o.created_at <= now() - %s OR j.type IN ('embed_passages', 'prepare_for_apps'))
+             AND o.run_after <= now() AND (o.type = 'ask' OR o.type = 'embed_sessions' AND o.created_at <= now() - %s OR j.type IN ('embed_passages', 'prepare_for_apps', 'app_messages_read'))
              AND NOT (o.type = ANY(%s)) AND NOT (%s AND o.type = 'topics' AND o.scope ? 'group')
              AND (o.priority, o.id) < (j.priority, j.id) ORDER BY o.priority, o.id LIMIT 1""",
         (job_id, INDEX_AFTER, list(leave), GROUPING in leave)).fetchone()

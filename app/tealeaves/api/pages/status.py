@@ -245,6 +245,7 @@ JOB_WHAT = {
     "post_import": "Reading an import", "classify": "Scoring moods", "rollups": "Counting messages",
     "embed_sessions": "Indexing conversations for search", "index_passages": "Indexing the words in messages",
     "embed_passages": "Indexing messages by meaning", "prepare_for_apps": "Preparing conversations for connected apps",
+    "app_messages": "Preparing messages for connected apps", "app_messages_read": "Preparing messages for connected apps",
     "metrics_push": "Sending figures to Grafana",
     "track_changed": "Starting on a newly tracked person", "ask": "Answering a question", "model_test": "Testing a model",
 }

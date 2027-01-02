@@ -25,7 +25,7 @@ no logins to WhatsApp or Instagram.
 | **It is set up** | By you, or with the bundled Ollama | When you give it such an address, or the app can't tell where it runs | By you, for each job | By you, with a token |
 | **It reads** | The real names, or stand-ins if you choose them | Stand-ins | Stand-ins, unless you choose [As written](how-names-are-replaced.md#as-written) | The same |
 | **Text waits for** | Nothing | Presidio and the name-detection model, where they are switched on | Every privacy check, unless you [raise its level](how-names-are-replaced.md#raising-a-level-and-going-back) | The same. Figures and dates wait only while a check that is switched on doesn't work |
-| **You approve** | Nothing | Nothing | The first request of each kind, every one, or none, as you choose | The token. For the check tasks, also the first of each kind |
+| **You approve** | Nothing | Nothing | The first request of each kind, every one, or none, as you choose | The token. For the check tasks, also the first of each kind, and for [searching your messages](../guides/outside-models-and-mcp.md#let-an-app-search-your-messages) each answer or the kind |
 | **Listed on Requests** | No | No | Yes | Yes |
 | **It can cost** | Nothing | What its provider asks. The monthly budget doesn't count it | What its provider asks, up to your monthly budget of tokens | Nothing here. Its own provider can ask for it |
 
@@ -35,6 +35,9 @@ month.
 [Outside models and AI clients](../guides/outside-models-and-mcp.md) says how to set them up, and
 [when your own model is outside your network](own-model-outside.md) what that changes. The reviewing model is a connected app too,
 which checks your own model's work and gets [one task at a time](name-checks.md#the-reviewing-models-check-tasks).
+
+An app can search your messages themselves only if you let it, for each token apart. Then what other people wrote to you can go to where the
+app's model runs, with stand-ins, or as written on that privacy level. You say whether that is on your own network: tealeaves can't see it.
 
 ## Every outside connection
 

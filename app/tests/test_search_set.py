@@ -28,7 +28,7 @@ def test_the_set_is_found_by_words_and_by_meaning_together(seeded, conn):
     alone, before, together, nothing = {}, {}, {}, []
     for q in search_testset.QUESTIONS:
         typed, person = q["typed"], people[q["with"]] if "with" in q else None
-        words = search.find(conn, typed, person)["others"].conversations
+        words = search.find(search.PAGE, conn, typed, person)["others"].conversations
         fits = [c.id for c in words if c.fits]
         if q["by"] == "nothing":
             nothing.append(not fits)

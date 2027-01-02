@@ -338,6 +338,7 @@ RUN_KINDS = {
     "open_loops": f"Finding {vocab.FOLLOW_UPS}", "person_labels": "Describing how someone writes",
     "self_profile": "Your own profile", "embed_sessions": "Indexing conversations for search",
     "prepare_for_apps": "Preparing conversations for connected apps",
+    "app_messages_read": "Preparing messages for connected apps",
     "embed_passages": "Indexing messages by meaning",
     "check_labels": "Reviewing model labelling conversations",
     "check_short": "Reviewing model labelling short conversations",

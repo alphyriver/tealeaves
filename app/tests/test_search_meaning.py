@@ -255,10 +255,10 @@ def test_what_is_kept_out_or_gone_isnt_found(film, talks, conn, does):  # noqa: 
 def test_nor_what_is_kept_out_between_the_closest_and_their_messages(film, talks, conn, monkeypatch):  # noqa: F811
     reads = search._messages
 
-    def and_out(c, ids):
+    def and_out(of, c, ids):
         with db.tx() as other:
             chats.keep_out(other, talks.with_ada)
-        return reads(c, ids)
+        return reads(of, c, ids)
     monkeypatch.setattr(search, "_messages", and_out)
     assert film not in close(conn, "film")["others"]
 

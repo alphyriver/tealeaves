@@ -256,6 +256,61 @@
   "next_cursor": "text | null",
   "notes": "text"
  },
+ "search_messages": {
+  "conversations": [
+   {
+    "session": "number",
+    "days_ago": "number",
+    "person": "text | null",
+    "group": "yes or no",
+    "messages": [
+     {
+      "from": "text",
+      "text": "text"
+     }
+    ]
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null",
+  "searched": {
+   "conversations": "number",
+   "of": "number",
+   "since": {
+    "days_ago": "number"
+   }
+  },
+  "notes": "text"
+ },
+ "search_messages (as written)": {
+  "conversations": [
+   {
+    "session": "number",
+    "days_ago": "number",
+    "person": "text | null",
+    "group": "yes or no",
+    "messages": [
+     {
+      "from": "text",
+      "text": "text"
+     }
+    ]
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null",
+  "searched": {
+   "conversations": "number",
+   "of": "number",
+   "since": {
+    "days_ago": "number"
+   }
+  },
+  "notes": "text",
+  "names": {
+   "*": "text"
+  }
+ },
  "person_profile (unknown person)": {
   "error": "text"
  },

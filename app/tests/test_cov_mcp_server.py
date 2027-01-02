@@ -605,7 +605,7 @@ def test_main_starts_uvicorn_on_the_mcp_port(conn, monkeypatch):
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: runs.append(kw))
     monkeypatch.setenv("MCP_PORT", "9099")
     server.main()
-    assert runs == [{"host": "0.0.0.0", "port": 9099, "log_level": "info"}]
+    assert runs == [{"host": "0.0.0.0", "port": 9099, "log_level": "info", "proxy_headers": False}]  # which would hide who connects (guard.from_home)
 
 
 def test_main_does_not_start_when_mcp_is_switched_off(conn, monkeypatch):

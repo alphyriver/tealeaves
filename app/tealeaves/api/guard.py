@@ -61,6 +61,36 @@ def client_address(scope, trusted: list[Network]) -> str:
     return str(ipaddress.ip_address(hops[0])) if hops else peer
 
 
+# What a proxy says about where a request came from, and headers that only a service on the internet sets
+_FROM = (b"x-forwarded-for", b"x-real-ip", b"x-client-ip", b"true-client-ip", b"cf-connecting-ip", b"cf-connecting-ipv6", b"fly-client-ip")
+_FROM_OUTSIDE = (b"cf-ray", b"cdn-loop", b"tailscale-funnel-request", b"tailscale-user-login")
+
+
+def from_home(scope, at_home) -> bool:
+    """Whether nothing about a request says that it came from outside the home network: the address it connects from and each one in its
+    headers is at home, whoever wrote them. One that can't be read counts as outside. It proves nothing: a proxy may say nothing."""
+    client, headers = scope.get("client"), scope.get("headers") or []
+    if any(k in _FROM_OUTSIDE for k, _ in headers):
+        return False
+    said = [client[0] if client else ""]
+    for k, v in headers:
+        text = v.decode("latin-1")
+        if k in _FROM:
+            said += text.split(",")
+        elif k == b"forwarded":
+            said += [part.split("=", 1)[1] for hop in text.split(",") for part in hop.split(";") if part.strip().lower().startswith("for=")] or [""]
+    return all(_reads_as_home(a.strip().strip('"'), at_home) for a in said)
+
+
+def _reads_as_home(address: str, at_home) -> bool:
+    if m := re.fullmatch(r"\[([^\]]+)\](?::\d+)?|(\d+\.\d+\.\d+\.\d+):\d+", address):  # with a port
+        address = m[1] or m[2]
+    try:
+        return at_home(ipaddress.ip_address(address))
+    except ValueError:
+        return False
+
+
 def from_env() -> dict:
     conf = {"trusted": parse_networks(os.environ.get("API_TRUSTED_PROXIES")),
             "header": (os.environ.get("API_AUTH_HEADER") or "").strip() or None}

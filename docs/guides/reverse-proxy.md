@@ -135,6 +135,8 @@ TEALEAVES__MCP__PUBLIC_URL=https://tealeaves-mcp.example.com/mcp
     something on the server connects directly.
 - `MCP_TRUSTED_PROXIES` is the proxy's address, found as above. Here it only makes the limit on wrong tokens count each
     client by its own address. Direct requests aren't refused, but each one still needs a token.
+- A token that may [search your messages](outside-models-and-mcp.md#let-an-app-search-your-messages) for a model on your own network is refused when the
+    proxy's `X-Forwarded-For`, or another header that names the client, has an address outside your home network. Have the proxy send that header.
 - `TEALEAVES__MCP__PUBLIC_URL` is the address the Apps page shows for you to copy.
 - If the proxy signs people in, leave the MCP host out of that: an AI client can't fill in a sign-in page. Its token
     is its sign-in.

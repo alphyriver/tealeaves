@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 
-from .. import config as cfg
+from .. import app_messages, config as cfg
 from .. import models
 from ..privacy import gate, level, outbound
 from . import settings_page
@@ -94,7 +94,7 @@ def _apps(conn, c, since) -> dict:
         return row | {"gets": "Nothing, as none is connected"}
     on = level.of(c, "apps")
     return row | {"at": f"Privacy level: {level.NAMES[on]}",
-                  "gets": f"What they ask for, {'with the real names' if on == level.AS_WRITTEN else 'with stand-ins'}",
+                  "gets": f"What they ask for{', your messages too' if app_messages.wanted(conn) else ''}, {'with the real names' if on == level.AS_WRITTEN else 'with stand-ins'}",
                   "limit": f"{_whole(c.get('mcp.rate_limit_per_minute') or 60, 60):,} requests a minute for each token"}
 
 

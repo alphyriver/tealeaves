@@ -27,7 +27,7 @@ session moods, import and job status, the check reports, and the name of your ti
 that is kept out, skipped or deleted leave the charts at once.
 
 It can't read message text, summaries, topic names, follow-ups' text, the quotes a model gives as evidence, notes, life events'
-text, error text, any other setting, pseudonyms, embeddings, the index of the words in your messages, payloads waiting for approval,
+text, error text, any other setting, pseudonyms, embeddings, the index of the words in your messages, what connected apps may search, payloads waiting for approval,
 what you searched for, an outside model's answers kept for a job, mood check-ins, hand labels, your ratings of people, profile pictures, your questions,
 what you wrote on Findings, or the sign-in tables. A new table stays out of Grafana until a migration adds a view for it.
 
@@ -40,6 +40,15 @@ to connected apps, outside models or the dashboards. Service messages, chats tha
 out wrote in groups aren't in it. Only the Search page uses it. What you type there is in no address or error, and in no log unless
 you turn on Postgres' own log of slow queries. Your browser's tab keeps the last search until you close the tab, sign out or someone
 else signs in.
+
+## What connected apps may search
+
+While you let an app [search your messages](../guides/outside-models-and-mcp.md#let-an-app-search-your-messages), the server keeps them a second
+time as the app may read them: with stand-ins, or as written on that privacy level, without the names of people you forgot or keep out. With
+them are an index of their words and a keyed hash of each name that was looked for. They go with the messages, in the same step: with Forget,
+Delete, keeping someone or a chat out, and an edit. Forget also takes every conversation in which the person was named. When no token may search messages any more, and when
+you go to or from As written, all of it is deleted at once. If something reads it at that moment, the worker deletes it right after, and no search reads it in between.
+It is in no nightly backup, and the dashboards' role can't read it. What an app searched for isn't kept: the list of calls says only how long it was.
 
 ## The index by meaning
 

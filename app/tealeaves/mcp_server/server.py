@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -36,14 +37,14 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from .. import check_jobs, check_status
+from .. import check_jobs, check_status, search as words_search
 from .. import config as cfg
-from .. import app_index, db, eligible, embedding, logs
+from .. import app_index, app_messages, db, eligible, embedding, logs
 from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
 from ..chats import hold_people
 from ..api import guard
-from ..privacy import level, outbound
+from ..privacy import gate, level, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckNotRun, ForgottenUnknown
 from . import tokens
 
@@ -61,8 +62,15 @@ each task's instructions and answer_schema, until check_next has nothing left.""
 _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_mcp_call", default=None)
 
 
+# Whether nothing about the request says that it came from outside your home network (guard.from_home)
+_FROM_HOME: contextvars.ContextVar[bool] = contextvars.ContextVar("tealeaves_mcp_from_home", default=False)
+_KNOWN = {**tokens.TOOLS, tokens.MESSAGES_TOOL: ""}
+
+
 def _allowed(name: str) -> bool:
     caller = tokens.CURRENT.get()
+    if name == tokens.MESSAGES_TOOL:
+        return caller is not None and caller.id is not None and caller.message_search in (tokens.OWN, tokens.OUTSIDE)
     return caller is not None and tokens.REMOVED_TOOLS.get(name, name) in caller.scope
 
 
@@ -76,9 +84,9 @@ class ScopedServer(MCPServer):
         caller = tokens.CURRENT.get()
         args = dict(arguments or {})
         if not _allowed(name):
-            if caller is not None and (name in tokens.TOOLS or name in tokens.REMOVED_TOOLS):
+            if caller is not None and (name in _KNOWN or name in tokens.REMOVED_TOOLS):
                 await anyio.to_thread.run_sync(_record, caller, name, args, "refused", tokens.NOT_IN_SCOPE)
-            shown = name if name in tokens.TOOLS or name in tokens.REMOVED_TOOLS else "that tool"
+            shown = name if name in _KNOWN or name in tokens.REMOVED_TOOLS else "that tool"
             raise ToolError(f"This token may not use {shown}. Its scope is set on the Apps page.")
         if name in tokens.REMOVED_TOOLS:
             why = f"{name} was removed in 0.13.0. Use {tokens.REMOVED_TOOLS[name]} instead."
@@ -116,7 +124,7 @@ def _record(caller, name, args, status, detail=None, size=None, outbound_id=None
 
 
 # The only words of a request that may be in the log: what an app sends as a name or an address can be any text (logs.py)
-logs.OWN_NAMES.update(tokens.TOOLS, tokens.REMOVED_TOOLS, """
+logs.OWN_NAMES.update(_KNOWN, tokens.REMOVED_TOOLS, """
 initialize ping tools/list tools/call prompts/list prompts/get resources/list resources/read resources/templates/list resources/subscribe
 resources/unsubscribe completion/complete logging/setLevel notifications/initialized notifications/cancelled notifications/progress
 """.split())
@@ -234,16 +242,19 @@ def _still_there(conn, read: Read) -> bool:
 
 
 def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None,
-             transcripts: frozenset[str] = frozenset(), whole=None, cut: dict[str, int] | None = None, stand_ins: bool = False) -> dict:
+             transcripts: frozenset[str] = frozenset(), whole=None, cut: dict[str, int] | None = None, stand_ins: bool = False,
+             without: frozenset[str] = frozenset(), last_look=None) -> dict:
     """keep: fields of the app's own fixed text that go out unchanged, and transcripts: those with a transcript (both
     Anonymiser.pseudonymise). text: whether the
     answer has any words from your conversations, or written from them. It then gets every check that the measurement
     behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words. read: what it
     was made from, which an answer with text must say: your own model can take minutes over it, and by then the gate may
-    have shut or someone in it may have been forgotten. whole: looks at the answer as it would go out, and raises if it may not.
+    have shut or someone in it may have been forgotten. whole: looks at the answer as it would go out, and raises if it may not; what it
+    returns goes in its place, if it returns something, which can only be a part of it.
     cut: {field: characters that each text in it is cut to}, once it has its stand-ins: none is cut through. On the privacy level
     As written (level.py, #595) the answer goes with the real names, and says whom each Person_017 in it stands for. stand_ins:
-    for one that never does, as the label tasks."""
+    for one that never does, as the label tasks. without: as in level.status. last_look: called with the answer when nothing else can
+    stop it, while nobody can be forgotten, deleted, kept out or merged; it raises if it may not go."""
     if text and read is None:
         raise PermissionError("an answer with text must say what it was made from")
     caller = tokens.CURRENT.get()
@@ -273,20 +284,22 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
         clean.payload = _cut(clean.payload, cut or {})
         if whole:
             conn.commit()  # what was found stays found
-            whole(clean.payload)
+            clean.payload = whole(clean.payload) or clean.payload
         size = len(clean.json().encode())
         if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
             raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
                           "less: a shorter window, fewer metrics or people, or the next page.")
         opened = None
         if text or (read and read.tasks):
-            opened = _gate(conn, cfg.Config.load(conn), level.OWN_DECISION if stand_ins else level.AS_WRITTEN)  # before any lock: it asks the names service
-        if as_written:
+            opened = _gate(conn, cfg.Config.load(conn), level.OWN_DECISION if stand_ins else level.AS_WRITTEN, without)  # before any lock: it asks the names service
+        if as_written or last_look:
             hold_people(conn)  # before the people's rows, as Forget does
         if read and not _still_there(conn, read):
             raise Refused("Someone or something in this answer was removed or changed in tealeaves while it was being "
                           "made. Ask again.")
         try:
+            if last_look:
+                last_look(conn, clean)
             oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text, parts=read.made if read else (), opened=opened)
         except level.Changed as e:
             raise Refused(f"{str(e)[0].upper()}{str(e)[1:]}. Ask again.") from None
@@ -817,12 +830,11 @@ def _checks(st: dict) -> str:
             "each privacy check that is switched on works")
 
 
-def _gate(conn, c, most: int = level.AS_WRITTEN) -> int:
+def _gate(conn, c, most: int = level.AS_WRITTEN, without: frozenset[str] = frozenset()) -> int:
     """The free-text tools answer only while no check stops free text on the level that connected apps have (#3, #595), which
-    is returned. most: level.status."""
+    is returned. most, without: level.status."""
     from .. import models
-    from ..privacy import gate
-    st = level.status(conn, c, "apps", most)
+    st = level.status(conn, c, "apps", most, without)
     if not st["open"]:
         raise Refused(f"This tool answers only once {_checks(st)}, and now "
                       + "; ".join(gate.reasons(st, models.has_reader(conn, c))) + ". The Requests page in tealeaves shows the checks.")
@@ -836,7 +848,6 @@ def _withheld(conn, c) -> str | None:
     """None while the privacy checks let free text out on the level of connected apps; else what the structured tools leave out of
     their answers, and why (#234). They still answer with scores, counts and dates, which carry no words."""
     from .. import models
-    from ..privacy import gate
     st = level.status(conn, c, "apps")
     if st["open"]:
         return None
@@ -956,7 +967,7 @@ def life_events(person: str = "all", cursor: str = "") -> dict:
                          "cursor for the next. Answers only while tealeaves' privacy checks let text out.")
 def search(query: str, person: str = "all", cursor: str = "") -> dict:
     # It is compared as it was typed, with text that has stand-ins (app_index.py)
-    query = " ".join("".join(" " if unicodedata.category(ch) in ("Cc", "Cs") else ch for ch in query or "").split())[:QUERY_CHARS]
+    query = _typed(query)
     if not query:
         raise Refused(NO_QUERY)
     with db.tx() as conn:
@@ -997,6 +1008,10 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
             llm.http.close()
 
 
+def _typed(query: str) -> str:
+    return " ".join("".join(" " if unicodedata.category(ch) in ("Cc", "Cs") else ch for ch in query or "").split())[:QUERY_CHARS]
+
+
 def _not_found_yet(conn, c, alias: str) -> str:
     """What the notes say about conversations that no search finds yet, or Refused while there is nothing to search."""
     indexing = c.get("analysis.embeddings", True)
@@ -1029,6 +1044,122 @@ def _matches(conn, c, vector: list[float], alias: str, model: int, pid: int | No
                                         "that of the summary as it is here: higher is closer." + notes},
                     keep=frozenset({"notes", "query"}), whole=whole, cut={"summary": SUMMARY_CHARS},
                     read=Read(people={rows[n[0]][3] for n in page}, findings={n[1] for n in page}))
+
+
+# ---- searching the messages themselves (#295), for a token that you let do it ----
+
+MESSAGES_PAGE = 5
+NO_WORD = "Give query: at least one word or number to look for."
+NOT_HOME = ("This token may search messages for a model on your own network, and this call came from another address. Have the app use the "
+            "address that tealeaves has at home, or say on the Apps page that its model runs outside.")
+MESSAGES_PREPARING = "Messages are being prepared for connected apps, so they can't be searched now. Ask again in a few minutes."
+TOO_LONG = "This search takes too long. Ask for fewer or rarer words."
+WAITS = "This answer waits for approval on the Requests page in tealeaves. Ask the same again once it is approved."
+CHANGED = "Something in this answer was changed in tealeaves while it was being made. Ask again."
+_NO_MEASUREMENT = frozenset({"recall"})
+
+
+@server.tool(name=tokens.MESSAGES_TOOL,
+             description="Search the messages themselves by their words (not by meaning): other forms and small misspellings are found, and "
+                         "words in quotation marks only as they stand. query: up to 300 characters. person: a token from list_people, or all. "
+                         "Gives the 20 conversations that fit best, 5 a page, each with up to three messages and who wrote them; pass "
+                         "next_cursor as cursor for the next. searched says how many conversations were looked at and since when. An answer "
+                         "can wait for approval in tealeaves first.")
+def search_messages(query: str, person: str = "all", cursor: str = "") -> dict:
+    """Every step before the query is read is the same for any query, and from then on only app_messages.py is read: what an answer
+    says, and how long it takes, depends on no text that an app may not read."""
+    caller = tokens.CURRENT.get()
+    where = caller.message_search if caller and caller.id is not None else tokens.OFF
+    if where not in (tokens.OWN, tokens.OUTSIDE):
+        raise Refused(tokens.NOT_IN_SCOPE)
+    if where == tokens.OWN and not _FROM_HOME.get():
+        raise Refused(NOT_HOME)
+    without = _NO_MEASUREMENT if where == tokens.OWN else frozenset()
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        _gate(conn, c, without=without)
+        pid, error = _who(conn, c, person)
+        if error:
+            raise Refused(f"{error['error']}: ask with a token from list_people, or all.")
+        try:
+            for _try in range(SEARCH_TRIES):
+                with words_search.turn():
+                    found = app_messages.find(conn, c, _typed(query), pid)
+                    how_far = app_messages.progress(conn)
+                conn.commit()
+                try:
+                    return _found_messages(conn, c, caller, found, how_far, cursor, without)
+                except app_messages.NotWhole as e:  # a check took out more than the search knew: it is made again from what is left
+                    app_messages.take(conn, c, found.digest, e.now)
+        except app_messages.Preparing:
+            raise Refused(MESSAGES_PREPARING) from None
+        except words_search.NothingTyped:
+            raise Refused(NO_WORD) from None
+        except words_search.TooLong:
+            raise Refused(TOO_LONG) from None
+        except (words_search.Busy, app_index.Waiting, level.Changed):
+            raise Refused(BUSY) from None
+        except ForgottenUnknown as e:
+            raise Refused(str(e)) from None
+    raise Refused("The privacy checks changed this answer while it was being made. Ask again.")
+
+
+def _found_messages(conn, c, caller, found: app_messages.Found, how_far: app_messages.Progress, cursor: str, without: frozenset[str]) -> dict:
+    page, more = _page(found.conversations, cursor, MESSAGES_PAGE)
+    now, anon = datetime.now(timezone.utc), Anonymiser(conn, c)
+    senders = {int(m.who) for x in page for m in x.messages if m.who and not m.me}
+    people = senders | {x.person_id for x in page if x.person_id is not None}
+    called = anon._person_tokens(sorted(people)) if people else {}
+    conn.commit()
+    places = {(x.id, m.id): app_messages.place(m) for x in page for m in x.messages}
+    texts = {(x.id, m.id): app_messages.whole_text(m) for x in page for m in x.messages}
+    items = [{"session": x.id, **_when(c, x.started_at, now), "person": called.get(x.person_id), "group": x.group,
+              "messages": [{"from": "Self" if m.me else called[int(m.who)] if m.who else "unknown", "text": texts[x.id, m.id]} for m in x.messages]}
+             for x in page]
+    keys = [(x.id, [m.id for m in x.messages]) for x in page]
+
+    def whole(answer: dict) -> dict:
+        read = {(sid, mid): m["text"] for (sid, ids), x in zip(keys, answer["conversations"]) for mid, m in zip(ids, x["messages"])}
+        if now := {k: t for k, t in read.items() if t != texts[k]}:
+            raise app_messages.NotWhole(now)
+        return {**answer, "conversations": [
+            {**x, "messages": [{**m, "text": app_messages.excerpt(m["text"], places[sid, mid])} for mid, m in zip(ids, x["messages"])]}
+            for (sid, ids), x in zip(keys, answer["conversations"])]}
+
+    def last_look(conn, clean) -> None:
+        now = cfg.Config.load(conn)
+        if app_messages.choice_now(conn, caller.id) != caller.message_search:  # before the texts, as who turns it off takes them in this order
+            raise Refused(CHANGED)
+        if page:  # an answer without a message has nothing to approve
+            _approved(conn, now, caller, clean, people, sorted(x.id for x in page))
+        if not app_messages.still(conn, now, found, texts):
+            raise Refused(CHANGED)
+
+    return _respond(f"{tokens.MESSAGES_TOOL}_{caller.message_search}", {
+        "conversations": items, "total": len(found.conversations), "next_cursor": more,
+        "searched": {"conversations": how_far.done, "of": how_far.of, "since": _when(c, how_far.back_to, now) or None},
+        "notes": (NAMED if found.as_written else MESSAGES_STAND_INS) + ("" if how_far.done >= how_far.of else " Older conversations are still being prepared.")},
+        keep=frozenset({"notes"}), read=Read(people=people), whole=whole, last_look=last_look, without=without)
+
+
+MESSAGES_STAND_INS = ("Messages have stand-ins for the names that tealeaves finds. Ask about a person by their stand-in: a name that is typed "
+                      "finds nothing by itself.")
+
+
+def _approved(conn, c, caller, clean, people: set[int], sessions: list[int]) -> None:
+    """Refused unless this answer may go without asking you, or was approved: you see it on the Requests page just as it would go."""
+    anon = Anonymiser(conn, c)
+    named = {pid for t in set(re.findall(r"\bPerson_\d{3,}\b", clean.json())) if (pid := anon.person_for_token(t)) is not None}
+    # An approval holds for the same messages on another day too
+    same = json.dumps([[{k: v for k, v in x.items() if k not in ("days_ago", "date")} for x in clean.payload["conversations"]],
+                       clean.payload.get("names"), type(clean).__name__], ensure_ascii=False, sort_keys=True, default=str)
+    held = outbound.hold_for_mcp(conn, c, outbound.MESSAGES[clean.purpose], clean, person_ids=sorted(people | named), session_ids=sessions,
+                                 same=hashlib.sha256(same.encode()).hexdigest(), most=outbound.MOST_WAITING)
+    if held == "go":
+        return
+    conn.commit()
+    raise Refused({"held": WAITS, "rejected": "This answer was declined in tealeaves.",
+                   "full": f"{outbound.MOST_WAITING} answers wait for approval on the Requests page in tealeaves already. Ask again after that."}.get(held, CHANGED))
 
 
 def _check_llm(c, conn):
@@ -1158,11 +1289,12 @@ class TokenAuth:
         if len(recent) >= self.per_minute:
             return await JSONResponse({"error": "rate limited"}, status_code=429)(scope, receive, send)
         recent.append(now)
-        mark = tokens.CURRENT.set(caller)
+        mark, home = tokens.CURRENT.set(caller), _FROM_HOME.set(guard.from_home(scope, gate._at_home))
         try:
             await self.app(scope, receive, send)
         finally:
             tokens.CURRENT.reset(mark)
+            _FROM_HOME.reset(home)
 
 
 HEARTBEAT_SECONDS = 300  # every 5 minutes: each beat is a database write, so not every 30 seconds (#104)
@@ -1197,7 +1329,6 @@ async def _heartbeat() -> None:
 
 
 def _try_presidio() -> None:
-    from ..privacy import gate
     with db.tx() as conn:
         gate.try_presidio(conn, cfg.Config.load(conn))
 
@@ -1232,7 +1363,6 @@ async def _retry_presidio() -> None:
 def build_app():
     from mcp.server.transport_security import TransportSecuritySettings
 
-    from ..privacy import gate
 
     gate.PROCESS = "mcp"
     c = cfg.Config.load()
@@ -1273,7 +1403,8 @@ def main() -> None:
             log.info("The MCP server is off, so it is not started. To turn it on, set %s in .env.", cfg.env_line("mcp.enabled", True))
             return
     logging.getLogger("uvicorn.access").addFilter(_known_paths)  # uvicorn leaves it on the logger
-    uvicorn.run(build_app(), host="0.0.0.0", port=int(os.environ.get("MCP_PORT", "8081")), log_level="info")
+    uvicorn.run(build_app(), host="0.0.0.0", port=int(os.environ.get("MCP_PORT", "8081")), log_level="info",
+                proxy_headers=False)  # it would put what a header says in place of the address that connects (TokenAuth)
 
 
 _ = json

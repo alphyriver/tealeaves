@@ -39,7 +39,7 @@ def test_no_argument_of_any_tool_is_kept_as_text(conn, secrets, app, caplog):  #
     """Each argument that each tool has, with text in it, in a call that is recorded, whatever comes of it."""
     from tealeaves.mcp_server.server import server as mcp
     params = {t.name: list(t.parameters["properties"]) for t in mcp._tool_manager.list_tools()}
-    assert set(params) == set(tokens.TOOLS) and {p for ps in params.values() for p in ps} <= tokens._ARGS
+    assert set(params) == {*tokens.TOOLS, tokens.MESSAGES_TOOL} and {p for ps in params.values() for p in ps} <= tokens._ARGS
     for tool, names in params.items():
         for value in (SECRET, [SECRET], {SECRET: SECRET}, 81234567, "81234567", "1990-04-01"):
             tokens.record_call(conn, app, tool, {**dict.fromkeys(names, value), SECRET: value}, "ok")

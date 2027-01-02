@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import config as cfg
-from . import app_index, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_asks, search_index
+from . import app_index, app_messages, chat_accounts, chats, check_jobs, check_status, db, embedding, health, jobs, logs, model_download, model_errors, model_test, models, passage_vectors, rebuild, runs, search_asks, search_index
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelMissing, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, PlaceUnsaid, embed_alias
 from .metrics import push
@@ -151,7 +151,17 @@ def h_index_passages(conn, c, job_id, scope):
     """The index of the words in your messages (#295): what isn't in it yet."""
     out = search_index.build(conn, lambda: jobs.others_first(conn, job_id))
     passage_vectors.queue(conn, c)
+    app_messages.queue_due(conn, c)
     return out
+
+
+def h_app_messages(conn, c, job_id, scope):
+    """The texts that connected apps search messages in (#295): what your own model needn't read."""
+    if app_messages.work(conn, c, None, lambda: jobs.others_first(conn, job_id) and "another job"):
+        app_messages.queue(conn)
+    elif app_messages.reads_with_own_model(now := cfg.Config.load(conn)):
+        app_messages.queue_reading(conn, now)
+    return {}
 
 
 def h_track_changed(conn, c, job_id, scope):
@@ -163,14 +173,14 @@ def h_track_changed(conn, c, job_id, scope):
 
 CPU_HANDLERS = {"post_import": h_post_import, "rollups": h_rollups, "metrics_push": h_metrics_push,
                 "track_changed": h_track_changed, "check_start": h_check_start,
-                search_index.JOB: h_index_passages}
+                search_index.JOB: h_index_passages, app_messages.JOB: h_app_messages}
 GPU_HANDLERS = {"classify": h_classify, "model_test": model_test.handle}
 
 
 # Jobs whose output is analysis results get a run record (tealeaves.runs).
 RECORDED_JOBS = {"rollups"} | set(llm_jobs.HANDLERS)
 ASKS_MODEL = jobs.MODEL_TYPES | {"model_test"}
-OWN_WORDS = ASKS_MODEL | {search_index.JOB}  # an error of theirs can quote what they read or were storing, so only its kind is kept
+OWN_WORDS = ASKS_MODEL | {search_index.JOB, app_messages.JOB}  # an error of theirs can quote what they read or were storing, so only its kind is kept
 
 
 def start_run(conn, c, job_id, job_type) -> int | None:
@@ -394,6 +404,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     if queue == "cpu" and time.time() - state.setdefault("words_checked", time.time()) > embedding.CHECK_SECONDS:
         state["words_checked"] = time.time()
         search_index.queue_due(conn)
+        app_messages.queue_due(conn, c)
         conn.commit()
     if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
         state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
@@ -584,6 +595,7 @@ def main(once: bool = False) -> None:
         _queue_scoring(conn)
         _queue_indexing(conn, c)
         search_index.queue_due(conn)
+        app_messages.queue_due(conn, c)
         _settle_statuses(conn)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,

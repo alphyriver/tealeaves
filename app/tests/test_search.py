@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import traceback
+from dataclasses import replace
 
 import psycopg
 import pytest
@@ -46,7 +47,7 @@ class Talks(Archive):
         return ids
 
     def find(self, typed, person=None, **kw):
-        found = search.find(self.conn, typed, person, **kw)
+        found = search.find(search.PAGE, self.conn, typed, person, **kw)
         self.conn.rollback()
         return found
 
@@ -76,7 +77,7 @@ def test_every_question_by_words_is_answered_in_the_first_three(seeded, conn):
     ids, people = search_testset.store(conn)
     places = {}
     for q in search_testset.QUESTIONS:
-        found = search.find(conn, q["typed"], people[q["with"]] if "with" in q else None)
+        found = search.find(search.PAGE, conn, q["typed"], people[q["with"]] if "with" in q else None)
         conn.rollback()
         if q["by"] == "words":
             at = [c.id for c in found["others"].conversations]
@@ -257,11 +258,11 @@ def test_the_same_fit_as_when_every_passage_is_compared(talks, conn, monkeypatch
     si.build(conn)
     for n in range(40):
         typed = " ".join(rng.sample(kinds, rng.randint(1, 6)))
-        terms = search._terms(conn, [], typed, conn.execute("SELECT count(*) FROM passages").fetchone()[0])
+        terms = search._terms(search.PAGE, conn, [], typed, conn.execute("SELECT count(*) FROM passages").fetchone()[0])
         of = lambda found: {(h.session_id, h.every) for h in found[0] if h.fits}  # noqa: E731
         pruned = search._looked_at(terms)[-1]
         assert not pruned[1]
-        assert of(search._compared(conn, terms, None, None, *pruned)) == of(search._compared(conn, terms, None, None, terms, False)), typed
+        assert of(search._compared(search.PAGE, conn, terms, None, None, *pruned)) == of(search._compared(search.PAGE, conn, terms, None, None, terms, False)), typed
 
 
 def test_with_common_words_only_those_with_every_word_are_looked_at_first(talks, monkeypatch):
@@ -270,10 +271,10 @@ def test_with_common_words_only_those_with_every_word_are_looked_at_first(talks,
     both = [talks.talk(talks.with_ada, "marathon training")[0] for _ in range(3)]
     for _ in range(3):
         talks.talk(talks.with_ben, "marathon")
-    monkeypatch.setattr(search, "MOST", 3)
+    monkeypatch.setattr(search, "PAGE", replace(search.PAGE, most=3))
     found = talks.find("marathon training")["others"]
     assert {c.best for c in found.conversations} == {*both} and found.fitting is None
-    monkeypatch.setattr(search, "MOST", 6)
+    monkeypatch.setattr(search, "PAGE", replace(search.PAGE, most=6))
     found = talks.find("marathon training")["others"]
     assert found.fitting == 3 and {c.best for c in found.conversations} == {*both}
 
@@ -298,7 +299,7 @@ COMMON_LETTERS = "\u7684\u4e00\u662f\u4e0d\u4e86\u5728\u4eba\u6709\u6211\u4ed6\u
 def test_no_text_makes_more_than_a_dozen_terms(talks, conn, typed):
     """Quoted or not, and however many letters a phrase has (a review found one that took 0.7 GB)."""
     talks.talk(talks.with_ada, "".join(f"{c}{d}" for c in COMMON_LETTERS for d in "\u7684\u4e00\u5c71"))
-    terms = search._terms(conn, *search._apart(typed), 100)
+    terms = search._terms(search.PAGE, conn, *search._apart(typed), 100)
     assert 0 < len(terms) <= search.WORDS and sum(bool(t.letter) for t in terms) <= search.LETTERS
 
 
@@ -311,8 +312,8 @@ def test_a_long_phrase_is_still_found_whole(talks):
 
 def test_a_search_is_stopped_in_time_and_says_so(talks, signed_in, conn, monkeypatch, caplog):
     talks.talk(talks.with_ada, "the zanzibarian kayak")
-    slow = search._MESSAGES.replace("ORDER BY", "AND pg_sleep(5) IS NOT NULL ORDER BY")
-    monkeypatch.setattr(search, "_MESSAGES", slow)
+    slow = search.PAGE.messages.replace("ORDER BY", "AND pg_sleep(5) IS NOT NULL ORDER BY")
+    monkeypatch.setattr(search, "PAGE", replace(search.PAGE, messages=slow))
     monkeypatch.setattr(search, "SECONDS", 0.5)
     caplog.set_level(logging.DEBUG)
     began = time.monotonic()
@@ -322,12 +323,12 @@ def test_a_search_is_stopped_in_time_and_says_so(talks, signed_in, conn, monkeyp
     assert "zanzibarian" not in "\n".join(logging.Formatter().format(r) for r in caplog.records)
     typed = "zanzibarian"
     with pytest.raises(search.TooLong) as stopped:
-        search.find(conn, typed)
+        search.find(search.PAGE, conn, typed)
     assert "zanzibarian" not in "".join(traceback.format_exception(stopped.value))
     monkeypatch.setattr(search, "SECONDS", 0)
     conn.rollback()
     with pytest.raises(search.TooLong):
-        search.find(conn, typed)
+        search.find(search.PAGE, conn, typed)
 
 
 def test_a_phrase_shows_what_it_found_when_the_time_is_over(talks, monkeypatch):
@@ -340,7 +341,7 @@ def test_a_phrase_shows_what_it_found_when_the_time_is_over(talks, monkeypatch):
             raise search.TooLong
     passage = talks.conn.execute("SELECT id FROM passages WHERE words @@ 'boat'").fetchone()[0]
     hits = [search._Hit(1, passage, False, True, True, 1.0, None, None, 2020)] + [search._Hit(1, -n, False, True, True, 1.0, None, None, 2019) for n in range(1, 1001)]
-    found, whole = search._Phrases(talks.conn, ["red boat"], clock).best(hits)
+    found, whole = search._Phrases(search.PAGE, talks.conn, ["red boat"], clock).best(hits)
     assert [h.passage_id for h in found] == [passage] and not whole
 
 
@@ -405,12 +406,12 @@ def test_a_search_leaves_the_transaction_as_it_was(talks, conn, monkeypatch):
     conn.execute("SELECT set_config('pg_trgm.similarity_threshold', '0.3', false)")
     before = settings()
     conn.execute("CREATE TEMP TABLE mine ON COMMIT DROP AS SELECT 1 AS n")
-    assert search.find(conn, "kayka")["others"].conversations and search.covered(conn).messages
+    assert search.find(search.PAGE, conn, "kayka")["others"].conversations and search.covered(conn).messages
     assert settings() == before and conn.execute("SELECT n FROM mine").fetchone() == (1,)
     monkeypatch.setattr(search, "_named", lambda conn, terms: conn.execute("SELECT pg_sleep(5)"))
     monkeypatch.setattr(search, "SECONDS", 0.3)
     with pytest.raises(search.TooLong):
-        search.find(conn, "kayak")
+        search.find(search.PAGE, conn, "kayak")
     assert settings() == before and conn.execute("SELECT n FROM mine").fetchone() == (1,)
 
 
@@ -447,7 +448,7 @@ def test_in_a_group_the_messages_of_someone_kept_out_are_not_shown(talks, conn):
     assert [[text(m) for m in c.messages] for c in found] == [["that harpsichord is loud"]]
     # and also when the index still had them
     conn.execute("UPDATE passages SET words = words || 'my'::tsvector WHERE id = (SELECT max(id) FROM passages)")
-    assert not any("my" in text(m) for f in search.find(conn, "harpsichord").values() for c in f.conversations for m in c.messages)
+    assert not any("my" in text(m) for f in search.find(search.PAGE, conn, "harpsichord").values() for c in f.conversations for m in c.messages)
 
 
 @pytest.mark.parametrize("change", ["skipped_reason = 'group_size>30'", "skipped_reason = 'channel'", "deleted_at = now()", "excluded = true"])
@@ -640,7 +641,7 @@ def test_what_was_typed_stays_out_of_addresses_logs_and_errors(talks, signed_in,
     assert not c.post("/search", data={"q": "?!"}).history
 
     def broken(*a, **kw):
-        a[0].execute("SELECT 1 / (SELECT count(*) FROM passages WHERE words @@ %s::tsquery AND false)", (secret,))
+        a[1].execute("SELECT 1 / (SELECT count(*) FROM passages WHERE words @@ %s::tsquery AND false)", (secret,))
     monkeypatch.setattr(search, "_compared", broken)
     with pytest.raises(psycopg.errors.DivisionByZero) as failed:  # which the server logs
         c.post("/search", data={"q": secret})
@@ -699,12 +700,12 @@ def test_the_demo_can_be_searched(seeded, conn, monkeypatch, tmp_path):
     assert not si.due(conn)
     covered = search.covered(conn)
     assert covered.ready == covered.messages > 12_000 and not covered.coming
-    assert [c.who for c in search.find(conn, "noodles on the floor")["others"].conversations] == ["Mei Ling Tan"]
+    assert [c.who for c in search.find(search.PAGE, conn, "noodles on the floor")["others"].conversations] == ["Mei Ling Tan"]
 
 
 def test_a_demo_from_before_the_index_makes_it_at_its_start(seeded, conn, monkeypatch):
     from tealeaves import __main__ as cli, keys
-    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words, search_words_due")
+    conn.execute("TRUNCATE passages, passage_vectors, passage_sessions, search_words, search_words_due CASCADE")
     conn.commit()
     monkeypatch.setattr(keys, "main", lambda *a, **kw: 0)
     cli.cmd_demo(None)

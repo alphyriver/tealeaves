@@ -43,7 +43,7 @@ def says(talks, language, typed, written) -> bool:
     """Whether the typed word is said to be there."""
     before, line, after = TALK[language]
     talks.talk(talks.with_ada, before, line.format(written), after)
-    found = search.find(talks.conn, typed)["others"].conversations
+    found = search.find(search.PAGE, talks.conn, typed)["others"].conversations
     talks.conn.rollback()
     return any(c.fits for c in found)
 
@@ -59,7 +59,7 @@ def test_a_word_that_only_looks_alike_is_among_the_closest(conn):
     talks.talk(talks.with_ben, *(line.format("salad") for line in TALK["German"]))
     conn.execute("DELETE FROM messages WHERE body LIKE '%%salad%%'")
     conn.commit()
-    found = search.find(conn, "salad")["others"]
+    found = search.find(search.PAGE, conn, "salad")["others"]
     assert [(c.best, c.fits) for c in found.conversations] == [(mid, False)] and not found.fitting
 
 
@@ -116,8 +116,8 @@ def test_a_short_message_in_any_language_among_english_ones(conn, line, typed):
 def test_the_languages_an_archive_is_mostly_in(conn):
     from test_search import Talks
     talks = Talks(conn)
-    assert search._mostly(conn, True) == set()
+    assert search._mostly(search.PAGE, conn, True) == set()
     for language in ("English", "English", "German", "Russian"):
         talks.talk(talks.with_ben, *(other.format("") for other in TALK[language]))
-    assert {"english_stem", "german_stem"} <= search._mostly(conn, False) and "russian_stem" in search._mostly(conn, True)
-    assert "russian_stem" not in search._mostly(conn, False)
+    assert {"english_stem", "german_stem"} <= search._mostly(search.PAGE, conn, False) and "russian_stem" in search._mostly(search.PAGE, conn, True)
+    assert "russian_stem" not in search._mostly(search.PAGE, conn, False)

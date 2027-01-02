@@ -59,6 +59,12 @@ def _texts(body) -> list[tuple[str, str]]:
     return [(heading, body[key]) for key, heading in TEXTS.items()]
 
 
+def _goes_to(job_type: str, dest: str = "outside") -> str:
+    if job_type in outbound.MESSAGES.values():
+        return "a connected app"
+    return "the reviewing model, through a connected app" if dest == "mcp" else "the reviewing model" if job_type in cfg.CHECK_JOB_TYPES else "the outside model"
+
+
 def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) -> list[dict]:
     """Some of the requests waiting for your OK, the oldest first, or just the one with this id."""
     rows = conn.execute(
@@ -70,7 +76,7 @@ def _waiting(conn, tz, pid: int | None = None, limit: int = 1, offset: int = 0) 
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
         holds = payload.get("holds") if isinstance(payload, dict) else None
         out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
-                    "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
+                    "to": _goes_to(job_type, dest), "messages": job_type in outbound.MESSAGES.values(),
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
                     "level": _raised_name(on), "asked": created.astimezone(tz), "replacements": len(reps or []), "as_written": (on or 1) >= level.AS_WRITTEN, "body": body,
                     "texts": _texts(body)})
@@ -303,7 +309,7 @@ def requests_page(request: Request):
         finds = _finds(conn, tz)
         paged = _paged(request, conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0])
         ctx = {"paged": paged, "kinds": _waiting_kinds(conn), "waiting": _waiting(conn, tz, limit=paged["size"], offset=paged["offset"]),
-               "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES, "on": was,
+               "approved": [{"kind": k, "title": outbound.purpose_label(k), "to": _goes_to(k), "on": was,
                              "until": (at + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz),
                              "asks_again": level.NAMES[was] if was != on["apps" if k in cfg.CHECK_JOB_TYPES else "outside"] else ""}
                             for (k, was), at in sorted(outbound.approvals_by_level(conn).items(), key=lambda kv: kv[1])],
@@ -499,7 +505,8 @@ def _decide(pid: int, action: str) -> str:
             now = level.now(conn, "apps" if job_type in cfg.CHECK_JOB_TYPES else "outside")
             while_on = "" if on == now == level.CAREFUL else f" on {level.NAMES[on]}" + ("" if on == now else ", which is off now")
             return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days{while_on}.{too}"
-                    if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
+                    if action == "approve_type" else "Approved. The app gets it when it asks the same again." if job_type in outbound.MESSAGES.values()
+                    else "Approved. It goes out once, exactly as previewed.")
         conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
         if optional:  # the rest of its job goes on without it
             row = conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s

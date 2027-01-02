@@ -4,7 +4,8 @@
 #   tealeaves-backup.sh run     every night at BACKUP_AT (24-hour, in TZ), back up once; runs until stopped
 #   tealeaves-backup.sh once    back up now, once
 #
-# The index of the words in messages is left out (LEFT_OUT): the worker makes it again from the messages after a restore.
+# The index of the words in messages is left out (LEFT_OUT), and so are the messages that connected apps may search: the worker makes
+# both again from the messages after a restore.
 # So is what each account searched for lately.
 #
 # A backup is `pg_dump -Fc` (zstd inside) piped through age to the public key in BACKUP_RECIPIENT_FILE, written to
@@ -22,7 +23,7 @@ AT=${BACKUP_AT:-02:30}
 MODE=${1:-run}
 KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}
 KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}
-LEFT_OUT=(passages passage_sessions search_words search_words_due passage_vectors ordinary_questions recent_searches search_asks)   # their rows, not the tables (#295)
+LEFT_OUT=(passages passage_sessions search_words search_words_due passage_vectors ordinary_questions recent_searches search_asks app_texts app_passages app_words app_words_due app_names)   # their rows, not the tables (#295)
 RECIPIENT=${BACKUP_RECIPIENT_FILE:-/run/secrets/tealeaves/backup_age_recipient}
 export PGHOST=${PGHOST:-postgres} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-tealeaves} PGDATABASE=${PGDATABASE:-tealeaves}
 if [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE"); export PGPASSWORD; fi

@@ -76,6 +76,9 @@ PRESETS = {
 }
 EXPIRY_CHOICES = {"": "Never", "30": "After 30 days", "90": "After 90 days", "365": "After a year"}
 SERVER_TOKEN = "the server token"
+# Searching the messages themselves (#295) is in no scope and no preset: it is a question of its own on the Apps page
+MESSAGES_TOOL = "search_messages"
+OFF, OWN, OUTSIDE = "off", "own", "outside"  # mcp_tokens.message_search: no, for a model on your own network, or for one outside
 
 
 @dataclass(frozen=True)
@@ -84,6 +87,7 @@ class Caller:
     id: int | None
     name: str
     scope: tuple[str, ...]
+    message_search: str = "off"  # off, own or outside (app_messages.py); always off for the server token
 
 
 # Set by the MCP server's auth middleware for the length of one request.
@@ -117,18 +121,26 @@ def clean_scope(tools) -> list[str]:
     return [t for t in TOOLS if t in wanted]
 
 
+def choice(value) -> str:
+    """Anything that isn't known counts as off."""
+    return value if value in (OWN, OUTSIDE) else OFF
+
+
 def clean_name(name: str) -> str:
     return " ".join((name or "").split())[:NAME_MAX]
 
 
-def create(conn, name: str, scope, days: int | None = None) -> tuple[int, str]:
+def create(conn, name: str, scope, days: int | None = None, message_search: str = "off") -> tuple[int, str]:
     """Make a token. Returns (id, value); the value is not stored and can't be read back."""
+    from .. import app_messages  # here: it reads this module while it loads
     value = new_value()
     expires = datetime.now(timezone.utc) + timedelta(days=days) if days else None
     tid = conn.execute(
-        """INSERT INTO mcp_tokens (name, token_hash, last4, scope, expires_at) VALUES (%s, %s, %s, %s, %s)
-           RETURNING id""", (clean_name(name), hash_value(value), value[-4:], clean_scope(scope), expires)
+        """INSERT INTO mcp_tokens (name, token_hash, last4, scope, expires_at, message_search) VALUES (%s, %s, %s, %s, %s, %s)
+           RETURNING id""", (clean_name(name), hash_value(value), value[-4:], clean_scope(scope), expires, choice(message_search))
     ).fetchone()[0]
+    if choice(message_search) != OFF:
+        app_messages.queue(conn)
     return tid, value
 
 
@@ -145,9 +157,11 @@ def rotate(conn, token_id: int) -> str | None:
 
 def revoke(conn, token_id: int) -> str | None:
     """Stop a token at once, its rotated-out value too. Returns its name, or None if it wasn't live."""
+    from .. import app_messages  # here: it reads this module while it loads
     row = conn.execute(
         """UPDATE mcp_tokens SET revoked_at = now(), prev_valid_until = NULL
            WHERE id = %s AND revoked_at IS NULL RETURNING name""", (token_id,)).fetchone()
+    app_messages.not_wanted(conn)
     return row[0] if row else None
 
 
@@ -157,23 +171,35 @@ def set_scope(conn, token_id: int, scope) -> bool:
     return bool(row)
 
 
+def set_message_search(conn, token_id: int, value: str) -> bool:
+    """Whether a live token may search messages, and for a model that runs where. Anything unknown turns it off."""
+    from .. import app_messages  # here: it reads this module while it loads
+    row = conn.execute("UPDATE mcp_tokens SET message_search = %s WHERE id = %s AND revoked_at IS NULL RETURNING id",
+                       (choice(value), token_id)).fetchone()
+    if choice(value) == OFF:
+        app_messages.not_wanted(conn)
+    elif row:
+        app_messages.queue(conn)
+    return bool(row)
+
+
 def lookup(conn, value: str) -> Caller | None:
     """The live token with this value, or with this value as its rotated-out one still in its 10 minutes."""
     if not value or not value.startswith(PREFIX):
         return None
     h = hash_value(value)
     row = conn.execute(
-        """SELECT id, name, scope, token_hash, prev_hash FROM mcp_tokens
+        """SELECT id, name, scope, token_hash, prev_hash, message_search FROM mcp_tokens
            WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
              AND (token_hash = %s OR (prev_hash = %s AND prev_valid_until > now()))
            LIMIT 1""", (h, h)).fetchone()
     if not row:
         return None
-    tid, name, scope, current, prev = row
+    tid, name, scope, current, prev, message_search = row
     # The lookup is by hash; compare again in constant time so no code path compares the raw value.
     if not (hmac.compare_digest(current, h) or (prev and hmac.compare_digest(prev, h))):
         return None
-    return Caller(tid, name, tuple(current_names(scope)))
+    return Caller(tid, name, tuple(current_names(scope)), choice(message_search))
 
 
 def stopped(conn, value: str) -> bool:

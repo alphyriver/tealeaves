@@ -106,6 +106,7 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 | `061_forgotten_ids.sql` | Of people forgotten before 0.13.0: the chat's row in Telegram's chat list, a second empty stub of the same chat, and the names left in a chat you kept out and in an import's report, and in its file name where a title still gave the name. Names in older errors stay. Their ids become hashes. No messages |
 | `065_search_index.sql` | Nothing when it runs. What it adds takes the words of a message out of the new index of words when the message is deleted, edited or kept out |
 | `076_search_by_meaning.sql` | The index of your messages by meaning, which no release had. The worker makes it again from the messages |
+| `078_messages_for_apps.sql` | Nothing when it runs. What it adds holds the messages that connected apps may search, once you let one. They go with the message they were made from |
 
 `067_call_records.sql` deletes no row. It takes the words that connected apps sent out of the records of their calls and keeps how long
 they were, and it takes the quotes out of why an answer to a check was refused. Neither can be undone. It also adds the table that an
@@ -132,11 +133,14 @@ a test compares the tools with it.
 | `topics` | `person`?, `cursor`? |
 | `life_events` | `person`?, `cursor`? |
 | `search` | `query`, `person`?, `cursor`? |
+| `search_messages` | `query`, `person`?, `cursor`? |
 | `check_list` | `kind`? |
 | `check_next` | `kind`?, `batch`?, `limit`? |
 | `check_submit` | `task`, `answer`, `model`? |
 
 Since 0.14.0, the `query` that `search` answers with is a fixed text. `closeness` is that of the summary as the app reads it. While conversations are still being prepared, `search` refuses or says so in `notes`.
+
+`search_messages` is listed only for a token that you let [search your messages](../guides/outside-models-and-mcp.md#let-an-app-search-your-messages). It goes by words, not by meaning.
 
 ### Removed MCP tools
 

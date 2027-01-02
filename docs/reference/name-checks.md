@@ -184,6 +184,12 @@ use other vectors.
 - Like the others, they are only made by an embedding model on your network, and they go with their summary. The text with
     stand-ins is kept beside each. When you forget someone, the ones with their stand-in go at once.
 
+**Messages.** An app that [may search your messages](../guides/outside-models-and-mcp.md#let-an-app-search-your-messages) searches texts that were
+made the same way: each message with stand-ins after every check, and an index of the words in those texts. An answer goes through the checks once more. If they then
+find another name, the texts change first and the search is made again. When a name is learned or changes, every search is refused until it is
+replaced in all of them. That needs no model and takes seconds to minutes. For an app on your own network the measurement isn't asked for, and
+every other check is. On As written the texts are the messages as they are, without the names of people you forgot or keep out.
+
 What an app can still learn is what the summaries say, and a name that every check missed is part of that. If only the last
 check of an answer finds such a name, that one answer takes longer.
 

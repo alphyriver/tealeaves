@@ -3,6 +3,7 @@ only. Needs DATABASE_URL (see conftest.py)."""
 import html
 import re
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -93,7 +94,7 @@ def test_a_years_matches_arent_hidden_by_better_ones_of_other_years(talks, say, 
 
 def test_where_not_all_are_counted_the_years_have_no_numbers(talks, say, monkeypatch):  # noqa: F811
     monkeypatch.setattr(search, "FEW", 0)
-    monkeypatch.setattr(search, "MOST", 3)
+    monkeypatch.setattr(search, "PAGE", replace(search.PAGE, most=3))
     say(talks.with_ada, on(2020), *["marathon training"] * 4)
     one, = say(talks.with_ben, on(2018), "marathon training")
     say(talks.with_ben, on(2016), "marathon")
@@ -107,7 +108,7 @@ def test_where_not_all_are_counted_the_years_have_no_numbers(talks, say, monkeyp
 
 
 def test_a_phrase_that_is_in_many_leaves_out_no_year_that_has_it(talks, say, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(search, "MOST", 3)
+    monkeypatch.setattr(search, "PAGE", replace(search.PAGE, most=3))
     say(talks.with_ada, on(2020), *["a red boat"] * 510, apart=timedelta(hours=4))
     one, = say(talks.with_ben, on(2018), "and much more that was said of the red boat")
     say(talks.with_ben, on(2016), "a boat that is red, and much more that was said")  # its words: not all are read, to see that it isn't there
@@ -131,7 +132,7 @@ def slow(monkeypatch):
                 reads.append(len(hits))
                 if len(reads) >= nth:
                     self.clock.end = time.monotonic() + 0.2
-                    monkeypatch.setattr(search, "_TEXTS", "SELECT id, pg_sleep(5)::text FROM passages WHERE id = ANY(%(ids)s)")
+                    self.of = replace(self.of, texts="SELECT id, pg_sleep(5)::text FROM passages WHERE id = ANY(%(ids)s)")
             return as_it_is(self, hits)
         monkeypatch.setattr(search._Phrases, "_read", read)
         return reads
@@ -193,7 +194,7 @@ def test_a_phrase_that_isnt_found_in_time_is_stopped(talks, boats, slow, year): 
 def test_showing_what_was_found_has_a_limit_too(talks, boats, slow, monkeypatch):  # noqa: F811
     slow(2)
     monkeypatch.setattr(search, "SHOWING", 0.3)
-    monkeypatch.setattr(search, "_MESSAGES", search._MESSAGES.replace("ORDER BY", "AND pg_sleep(5) IS NOT NULL ORDER BY"))
+    monkeypatch.setattr(search, "PAGE", replace(search.PAGE, messages=search.PAGE.messages.replace("ORDER BY", "AND pg_sleep(5) IS NOT NULL ORDER BY")))
     began = time.monotonic()
     with pytest.raises(search.TooLong):
         talks.find('"red boat"')
