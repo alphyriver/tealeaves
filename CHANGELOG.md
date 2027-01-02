@@ -4,6 +4,69 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.14.0](https://github.com/kissahq/tealeaves/compare/v0.13.0...v0.14.0) (2027-01-01)
+
+
+### New features
+
+* figures are counted again by themselves after an update that counts them differently ([#619](https://github.com/kissahq/tealeaves/issues/619)) ([0986200](https://github.com/kissahq/tealeaves/commit/0986200c00a7911500bb8f96aa1259c283113a54))
+* index the words in messages for a later search ([#669](https://github.com/kissahq/tealeaves/issues/669)) ([39ad8ca](https://github.com/kissahq/tealeaves/commit/39ad8cad595025cbbd9aed3b0d0a26ab9f85192a))
+* long tables show 20 rows at first, and you choose how many ([#627](https://github.com/kissahq/tealeaves/issues/627)) ([1de6e67](https://github.com/kissahq/tealeaves/commit/1de6e67fa44dc829b77a8a68faa62f7d2a63f709))
+* search all messages by their words ([#686](https://github.com/kissahq/tealeaves/issues/686)) ([e53655f](https://github.com/kissahq/tealeaves/commit/e53655fb7a933264986abd93ed41562c758fdee7))
+
+
+### Fixes
+
+* a contact called Team_2 leaves "team 20" whole ([#692](https://github.com/kissahq/tealeaves/issues/692)) ([4bdce74](https://github.com/kissahq/tealeaves/commit/4bdce749cabf80e7aa74487089aaac05fbd2f800))
+* a contact with the surname Sun no longer holds up check tasks from a Sunday ([#637](https://github.com/kissahq/tealeaves/issues/637)) ([0eee715](https://github.com/kissahq/tealeaves/commit/0eee715cf5802c60e7ea99b9aad6d37b769b78e5))
+* a date in config.yaml no longer needs quotes for the app to start ([#636](https://github.com/kissahq/tealeaves/issues/636)) ([a7c119d](https://github.com/kissahq/tealeaves/commit/a7c119d625c54af3a38c0cd4a418a0b0c26c3f76))
+* a model gateway slow to list its models holds only the job that embeds ([#641](https://github.com/kissahq/tealeaves/issues/641)) ([ed91306](https://github.com/kissahq/tealeaves/commit/ed9130660b2d8fdae125aa6f145b26aff9887443))
+* a person's page and You count from the right month, day and group ([#609](https://github.com/kissahq/tealeaves/issues/609)) ([4233be3](https://github.com/kissahq/tealeaves/commit/4233be30c88752ddc5391700eb107ba3bcd0f10e))
+* Ask says that group chats aren't searched, and You that nothing checks the readings of you ([#626](https://github.com/kissahq/tealeaves/issues/626)) ([79a7e3e](https://github.com/kissahq/tealeaves/commit/79a7e3efc5709e382064f23b962fc919de44fdb1))
+* ask whose export it is, once tealeaves knows you ([#666](https://github.com/kissahq/tealeaves/issues/666)) ([841865f](https://github.com/kissahq/tealeaves/commit/841865fdc3276e31e887d7aa77f9f3cdd888e1ea))
+* Check the time zone once, against the names the database knows ([#632](https://github.com/kissahq/tealeaves/issues/632)) ([c787f8f](https://github.com/kissahq/tealeaves/commit/c787f8f99099e0c31eee361a16e47d0118f3967a))
+* Checks names the outside model for the metrics that it made ([#642](https://github.com/kissahq/tealeaves/issues/642)) ([c8329fc](https://github.com/kissahq/tealeaves/commit/c8329fc8c6c1a14b83b12b52712baf6c3b327a2c))
+* enlarge the text of buttons and fields, and keep the header apart on a phone ([#665](https://github.com/kissahq/tealeaves/issues/665)) ([8590559](https://github.com/kissahq/tealeaves/commit/85905597f2a767290f82c5fee26c48ab0040ccbb))
+* Grafana, the agreement notebook and the MCP server count days in your time zone ([#624](https://github.com/kissahq/tealeaves/issues/624)) ([9f61ed5](https://github.com/kissahq/tealeaves/commit/9f61ed59e752d097bd00529d5b80c8cf0b938d6d))
+* keep every page inside a phone's screen with enlarged text ([#659](https://github.com/kissahq/tealeaves/issues/659)) ([7bfebb8](https://github.com/kissahq/tealeaves/commit/7bfebb8b6aa2594e2d7412f3942361f372b55fc4))
+* keep names replaced in more cases when people are joined, deleted or forgotten ([#681](https://github.com/kissahq/tealeaves/issues/681)) ([76fea0e](https://github.com/kissahq/tealeaves/commit/76fea0e3c31d433bfdb50931391b5e498b699194))
+* months and days on pages are in your time zone, whatever the database's ([#617](https://github.com/kissahq/tealeaves/issues/617)) ([e8b1183](https://github.com/kissahq/tealeaves/commit/e8b11832a8d2f0266da30c82945609d474781ff2))
+* nothing is imported while a setting that keeps chats out can't be read ([#645](https://github.com/kissahq/tealeaves/issues/645)) ([a471c5a](https://github.com/kissahq/tealeaves/commit/a471c5ac230f9dd9ea77d89ebdf662b1aca161fd))
+* nothing is imported while a setting that lets chats in can't be read ([#654](https://github.com/kissahq/tealeaves/issues/654)) ([1b2d77b](https://github.com/kissahq/tealeaves/commit/1b2d77bc5296eaee60f0c56809405934baf9b179))
+* pages name the line for .env, not a config.yaml that a new install doesn't have ([#620](https://github.com/kissahq/tealeaves/issues/620)) ([964756b](https://github.com/kissahq/tealeaves/commit/964756b65ac762521f883626088250ac04892245))
+* read the sharing settings more strictly in a few more ways of writing them ([#661](https://github.com/kissahq/tealeaves/issues/661)) ([094eb64](https://github.com/kissahq/tealeaves/commit/094eb648bc20f014c52bfa243e8b07601c85f59d))
+* read the sharing settings more strictly, and name a value that can't be read ([#657](https://github.com/kissahq/tealeaves/issues/657)) ([1d1f9c0](https://github.com/kissahq/tealeaves/commit/1d1f9c00b8749e64ff68f37b9b58d6badde7ea2f))
+* replace capitalised words that could be a name for your own model outside your network too ([#676](https://github.com/kissahq/tealeaves/issues/676)) ([7bd6d33](https://github.com/kissahq/tealeaves/commit/7bd6d3317038b2241670a00e8a849cfdfb1c4574))
+* say in Settings that a switch can't be read, and stop imports for a misspelled one that asks for less ([#672](https://github.com/kissahq/tealeaves/issues/672)) ([4177486](https://github.com/kissahq/tealeaves/commit/417748607e951df741ef6f90480956eb7569a326))
+* say when the search model may have read names outside your network ([#680](https://github.com/kissahq/tealeaves/issues/680)) ([70bd47a](https://github.com/kissahq/tealeaves/commit/70bd47a6e93eb80b9c4c946b72295e227e25c2c4))
+* Settings asks before "Use the default" clears your names ([#628](https://github.com/kissahq/tealeaves/issues/628)) ([96a5b8b](https://github.com/kissahq/tealeaves/commit/96a5b8b6e8779757db42bd4ef09ecea63d3e8f9b))
+* small things from the trials of 0.13.0 ([#611](https://github.com/kissahq/tealeaves/issues/611)) ([8b6f5f8](https://github.com/kissahq/tealeaves/commit/8b6f5f882604f41549024a02cbffb3d09b350b63))
+* Status says what summaries wait for, and its steps reach their end ([#608](https://github.com/kissahq/tealeaves/issues/608)) ([9ec75dd](https://github.com/kissahq/tealeaves/commit/9ec75ddeba31d193229d80aa42ae22c266518c29))
+* the checks find names and phone numbers in more ways of writing them ([#678](https://github.com/kissahq/tealeaves/issues/678)) ([551dfce](https://github.com/kissahq/tealeaves/commit/551dfcee0d3eb606f6be643be2aa365a39f6dcbd))
+* the checks for names cover a second rare case ([#650](https://github.com/kissahq/tealeaves/issues/650)) ([cef64d5](https://github.com/kissahq/tealeaves/commit/cef64d522650434526e4d9fd225b47086adaa1c3))
+* the checks for names cover more rare cases, and hold less back for nothing ([#653](https://github.com/kissahq/tealeaves/issues/653)) ([cafdaaa](https://github.com/kissahq/tealeaves/commit/cafdaaa604526d89977ba2bff94e7dd9f7608947))
+* the checks for names find them in more ways of writing them ([#667](https://github.com/kissahq/tealeaves/issues/667)) ([8ef2ab3](https://github.com/kissahq/tealeaves/commit/8ef2ab35bb928cd8b4ddcf03c6e9aa34f672571b))
+* the checks for names read everything in a text that the app didn't write itself ([#644](https://github.com/kissahq/tealeaves/issues/644)) ([04e16fb](https://github.com/kissahq/tealeaves/commit/04e16fb07beaee63c2deec153773da1be3fb26a7))
+* the pages and docs say that a name can be missed ([#664](https://github.com/kissahq/tealeaves/issues/664)) ([2d925a7](https://github.com/kissahq/tealeaves/commit/2d925a7502fff144d4c1202ab3b49b68bbea2a42))
+* two Grafana panels no longer promise a check against ratings ([#634](https://github.com/kissahq/tealeaves/issues/634)) ([76a41ff](https://github.com/kissahq/tealeaves/commit/76a41ffddba02a42f534f3078188f7a86f1ac810))
+* wait for a model or the database only as long as it helps, and take the work up again ([#689](https://github.com/kissahq/tealeaves/issues/689)) ([57fe28e](https://github.com/kissahq/tealeaves/commit/57fe28e0c9c4823323a611ebe69e35083273ab36))
+* weekly backup copies are seven days apart, however long a backup takes ([#615](https://github.com/kissahq/tealeaves/issues/615)) ([5d2befd](https://github.com/kissahq/tealeaves/commit/5d2befddd6d431a81a47244eac072077737b9930))
+* what is written onto a number, a name or a stand-in is replaced ([#691](https://github.com/kissahq/tealeaves/issues/691)) ([22e7ec0](https://github.com/kissahq/tealeaves/commit/22e7ec03db556cb0b8b58e7de51c47ad747dd829))
+
+
+### Docs
+
+* a quick start, a page for each feature, and questions and help ([#606](https://github.com/kissahq/tealeaves/issues/606)) ([52a68ad](https://github.com/kissahq/tealeaves/commit/52a68add0d1640dbe63769a780318014443f03ba))
+* a text font, larger headings and one side menu for the website ([#607](https://github.com/kissahq/tealeaves/issues/607)) ([f6aa0ac](https://github.com/kissahq/tealeaves/commit/f6aa0acb5b68f0be8d7e8d2f04aa0e88e37c88d0))
+* a version menu on the docs website ([#621](https://github.com/kissahq/tealeaves/issues/621)) ([5a74435](https://github.com/kissahq/tealeaves/commit/5a74435b462ac31dd62f116553c9167c88fbef4e))
+* put what a new install needs first, and keep old notes out of the search ([#684](https://github.com/kissahq/tealeaves/issues/684)) ([0749fd7](https://github.com/kissahq/tealeaves/commit/0749fd7eb39426d3661f07870b898d6fed1c71aa))
+* the website opens on the quick start and uses the width of the window ([#612](https://github.com/kissahq/tealeaves/issues/612)) ([67b400b](https://github.com/kissahq/tealeaves/commit/67b400bafd93d1a5f9c0508a23cac529b254193b))
+
+
+### Dependencies
+
+* bump fastapi from 0.168.4 to 0.168.5 ([#574](https://github.com/kissahq/tealeaves/issues/574)) ([a41677d](https://github.com/kissahq/tealeaves/commit/a41677d7accda2fec701d96e5bec8a20c4c9f1d0))
+
 ## [0.13.0](https://github.com/kissahq/tealeaves/compare/v0.12.0...v0.13.0) (2026-12-29)
 
 
