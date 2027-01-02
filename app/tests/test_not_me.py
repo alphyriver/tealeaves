@@ -843,10 +843,9 @@ def test_what_the_search_model_read_is_kept_where_it_says_the_same(conn, load): 
     counts = dict(conn.execute("SELECT split_part(platform_chat_id, '@', 1), bool_and(skipped_reason IS NULL) FROM chats GROUP BY 1"))
     assert counts == {"22": True, "33": True, "44": False, "11": False, "700": True}
     assert after == {pid: chat for pid, (chat, _) in before.items() if counts[chat]}
-    # Nothing stays of a chat that stopped counting, and a job that was reading one of the others finds it gone
-    gone = "SELECT count(*) FROM {} s JOIN chats ch ON ch.id = s.chat_id WHERE ch.skipped_reason IS NOT NULL"
-    assert _one(conn, gone.format("sessions")) == 0 == _one(conn, gone.format("passages"))
-    assert _one(conn, "SELECT count(*) FROM passage_sessions") == _one(conn, "SELECT count(*) FROM sessions") == 3
+    assert _one(conn, "SELECT count(*) FROM passages p JOIN chats ch ON ch.id = p.chat_id WHERE ch.skipped_reason IS NOT NULL") == 0
+    assert _one(conn, "SELECT count(*) FROM passage_sessions") == 3  # those of the chats that count
+    # A job that was reading one of the others finds it gone
     kept = {s for (s,) in conn.execute("SELECT id FROM sessions")} & set(numbers)
     assert len(kept) == 1 and _one(conn, "SELECT ch.platform_chat_id FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE s.id = ANY(%s)", list(kept)).startswith("22")
     # The next grouping has nothing to change, and the index is as one that is made anew

@@ -68,27 +68,24 @@ def build_sessions(conn, chat_id: int, gap_hours: float) -> dict:
             "removed": len(stale)}
 
 
-def made_anew(conn, ids: list[int]) -> list[int]:
+def made_anew(conn, ids: list[int]) -> None:
     """Each of these conversations again, with an id of its own, and nothing that was read of it: for when who wrote the
     messages changed, and not what they say. It keeps its passages and their vectors (#721), which hold what was written and
-    nobody's name: the search model would take hours to read the same text again. Returns the new ids. The caller holds the
-    words (chats.hold_words) and takes care of the embeddings of summaries, as for any conversation that goes."""
-    conn.execute("UPDATE sessions SET first_message_id = -first_message_id WHERE id = ANY(%s)", (ids,))  # only one may start there
-    pairs = conn.execute(
-        """WITH made AS (
-               INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
-                                     initiator_person_id, initiator_is_me, gap_hours, content_hash)
-               SELECT s.chat_id, s.started_at, s.ended_at, m.id, s.last_message_id, s.message_count, m.sender_person_id, m.is_me,
-                      s.gap_hours, s.content_hash
-               FROM sessions s JOIN messages m ON m.id = -s.first_message_id WHERE s.id = ANY(%s) RETURNING id, chat_id, first_message_id)
-           SELECT s.id, made.id FROM made JOIN sessions s ON s.chat_id = made.chat_id AND s.first_message_id = -made.first_message_id""",
+    nobody's name: the search model would take hours to read the same text again. What must leave the index goes by its triggers.
+    The caller holds the words (chats.hold_words) and sees to the embeddings of summaries, as for any conversation that goes."""
+    old = {first: sid for sid, first in conn.execute(  # only one may start at a message, and no two chats share one
+        "UPDATE sessions SET first_message_id = -first_message_id WHERE id = ANY(%s) RETURNING id, -first_message_id", (ids,))}
+    made = conn.execute(
+        """INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
+                                 initiator_person_id, initiator_is_me, gap_hours, content_hash)
+           SELECT s.chat_id, s.started_at, s.ended_at, m.id, s.last_message_id, s.message_count, m.sender_person_id, m.is_me,
+                  s.gap_hours, s.content_hash
+           FROM sessions s JOIN messages m ON m.id = -s.first_message_id WHERE s.id = ANY(%s) RETURNING first_message_id, id""",
         (ids,)).fetchall()
-    old, new = [a for a, _ in pairs], [b for _, b in pairs]
     for table in ("passages", "passage_sessions"):
         conn.execute(f"UPDATE {table} t SET session_id = u.new FROM unnest(%s::bigint[], %s::bigint[]) u(old, new) WHERE t.session_id = u.old",
-                     (old, new))
+                     ([old[first] for first, _ in made], [sid for _, sid in made]))
     conn.execute("DELETE FROM sessions WHERE id = ANY(%s)", (ids,))
-    return new
 
 
 # A session's messages: the chat's messages between its first and last, without service messages. Every reader of a
