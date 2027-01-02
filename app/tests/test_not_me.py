@@ -7,6 +7,7 @@ import re
 import pytest
 from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
+from test_search_index import as_from_nothing, complete
 from test_whose_export import (ARI, KAI, NAMES, ROBIN, SAM, _answer, _chat, _full, _handle, _one, _text, _web, _yes,  # noqa: F401
                                cleaned, load)
 
@@ -805,3 +806,67 @@ def test_the_page_shows_the_same_however_the_database_reads_it(conn, load):  # n
         shown.add(not_me.preview(conn, c, handle)["shown"])
         conn.execute(f"SET LOCAL {off} = on")
     assert len(shown) == 1 and len(not_me.preview(conn, c, handle)["elsewhere"]) == 12
+
+
+def _index(conn):
+    """Your messages in both indexes, as the worker leaves them: the vectors are made up, and each is another one."""
+    for (chat,) in conn.execute("SELECT id FROM chats ORDER BY id").fetchall():
+        build_sessions(conn, chat, 3)
+    complete(conn)
+    made = conn.execute("""INSERT INTO embedding_models (name, revision, current_since, alias) VALUES ('m', 'r', now(), 'local-embed')
+                           ON CONFLICT DO NOTHING RETURNING id""").fetchone() or conn.execute("SELECT id FROM embedding_models").fetchone()
+    conn.execute("""INSERT INTO passage_vectors (passage_id, embedding_model_id, bits, vector)
+                    SELECT id, %s, binary_quantize(v)::bit(1024), v FROM (SELECT id, array_fill(id::real, ARRAY[1024])::halfvec(1024) AS v FROM passages) t
+                    ON CONFLICT DO NOTHING""", made)
+    conn.commit()
+    return {pid: (chat, kept) for pid, chat, kept in conn.execute(
+        """SELECT p.id, split_part(ch.platform_chat_id, '@', 1), (p.session_id, p.chat_id, v.vector::text)
+           FROM passages p JOIN chats ch ON ch.id = p.chat_id JOIN passage_vectors v ON v.passage_id = p.id""")}
+
+
+def _still_read(conn):
+    """{passage: its chat} of those that the search model needn't read again."""
+    return dict(conn.execute("""SELECT p.id, split_part(ch.platform_chat_id, '@', 1) FROM passages p JOIN chats ch ON ch.id = p.chat_id
+                                JOIN passage_vectors v ON v.passage_id = p.id AND v.vector::text = array_fill(p.id::real, ARRAY[1024])::halfvec(1024)::text"""))
+
+
+def test_what_the_search_model_read_is_kept_where_it_says_the_same(conn, load):  # noqa: F811
+    """The chats of their account go out, and all the others keep their passages and vectors (#721)."""
+    load(YOURS)
+    load(THEIRS)
+    _join(conn, "user33")
+    before = _index(conn)
+    assert {chat for chat, _ in before.values()} == {"22", "33", "44", "11", "700"}
+    numbers = dict(conn.execute("SELECT id, chat_id FROM sessions"))
+    _back(conn, "user33")
+    after = _still_read(conn)
+    counts = dict(conn.execute("SELECT split_part(platform_chat_id, '@', 1), bool_and(skipped_reason IS NULL) FROM chats GROUP BY 1"))
+    assert counts == {"22": True, "33": True, "44": False, "11": False, "700": True}
+    assert after == {pid: chat for pid, (chat, _) in before.items() if counts[chat]}
+    assert _one(conn, "SELECT count(*) FROM passages p JOIN chats ch ON ch.id = p.chat_id WHERE ch.skipped_reason IS NOT NULL") == 0
+    assert _one(conn, "SELECT count(*) FROM passage_sessions") == 3  # those of the chats that count
+    # A job that was reading one of the others finds it gone
+    kept = {s for (s,) in conn.execute("SELECT id FROM sessions")} & set(numbers)
+    assert len(kept) == 1 and _one(conn, "SELECT ch.platform_chat_id FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE s.id = ANY(%s)", list(kept)).startswith("22")
+    # The next grouping has nothing to change, and the index is as one that is made anew
+    assert all(build_sessions(conn, chat, 3).items() >= {"created": 0, "changed": 0, "removed": 0}.items()
+               for (chat,) in conn.execute("SELECT id FROM chats WHERE skipped_reason IS NULL").fetchall())
+    assert _still_read(conn) == after
+    as_from_nothing(conn)
+
+
+def test_a_passage_with_someone_who_is_kept_out_again_goes(conn, load):  # noqa: F811
+    from tealeaves import people_actions
+    load(_full(SAM, _chat(KAI, [SAM, KAI]), _group(*[KAI, SAM] * 15, ROBIN)))
+    people_actions.act(conn, "exclude", [_one(conn, "SELECT person_id FROM handles WHERE platform_user_id = 'user33'")])
+    conn.commit()
+    load(THEIRS)
+    _join(conn, "user33")
+    before = _index(conn)
+    of_group = {pid for pid, (chat, _) in before.items() if chat == "700"}
+    _back(conn, "user33")
+    after = set(_still_read(conn))
+    assert len(of_group) > 2 and len(of_group - after) == 1  # the one with their message
+    assert _one(conn, "SELECT count(*) FROM passages WHERE id = ANY(%s)", list(of_group - after)) == 0
+    assert _one(conn, "SELECT count(*) FROM passages p JOIN chats ch ON ch.id = p.chat_id WHERE ch.platform_chat_id LIKE '33%%'") == 0
+    as_from_nothing(conn)
