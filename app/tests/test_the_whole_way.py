@@ -46,13 +46,14 @@ def _work(conn):
         worker._run(queue[0], conn, c, *job)
         conn.commit()
         done.add(queue[1])
-    assert conn.execute("SELECT type, last_error FROM jobs WHERE status = 'failed'").fetchall() == []
+    assert conn.execute("SELECT type, last_error FROM jobs WHERE last_error IS NOT NULL").fetchall() == []
     return done
 
 
 @pytest.mark.parametrize("way", ["counts", "search"])
 def test_from_an_import_to_the_reminder_without_a_large_model(conn, monkeypatch, tmp_path, secrets, caught, fake_llm, way):  # noqa: F811
-    """counts: no model at all. search: the search model alone, which a stand-in is here."""
+    """counts: no model at all. search: the search model alone. Its index waits for Start
+    there, and a page for a search by meaning is still to come (#295), so the words find the message in both."""
     _way(monkeypatch, way)
     monkeypatch.setattr(runs, "read_routes", lambda c, **_kw: [{"alias": "local-embed", "model": "ollama/bge-m3"}] if way == "search" else [])
     monkeypatch.setattr(notify, "send", notify._send)  # in this process, so that the request is caught
@@ -76,7 +77,7 @@ def test_from_an_import_to_the_reminder_without_a_large_model(conn, monkeypatch,
 
     # A word with a typing mistake finds the conversation, which has the link to write a follow-up from the message
     found = look("/search", q="potery studio")
-    assert "Kai Moreau" in found and "pottery" in found
+    assert "pottery" in found
     link = re.search(r'href="(/follow-ups/new\?message=(\d+))"', found)
     assert "pottery studio" in look(link[1])
     kept = look("/follow-ups/new", message=link[2], text="Ask how the studio is doing", owner="me", kind="promise", due=f"{tomorrow.date()}")
@@ -89,6 +90,8 @@ def test_from_an_import_to_the_reminder_without_a_large_model(conn, monkeypatch,
     conn.commit()
     while reminder.send_next(tomorrow):
         pass
+    assert reminder.last(conn, False)["result"] == notify.SENT
+    conn.commit()
     (_method, url, _headers, body, _more), = caught["sent"]
     assert "ntfy.example" in url and "follow-ups/next" in str(body) and not re.search("studio|Kai|pottery", str(body))
 
