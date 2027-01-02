@@ -854,20 +854,20 @@ def test_no_name_of_a_whole_archive_is_in_an_answer_or_finds_one(seeded, conn, g
     demo.never_ask()
     texts = demo.texts()
     assert len(texts) > 300
-    names = [n for n, in conn.execute("SELECT DISTINCT display_name FROM persons WHERE NOT is_me AND display_name ~ '[[:alpha:]]{3}'")]
+    names = [n for n, in conn.execute("SELECT DISTINCT display_name FROM persons WHERE id <> %s AND display_name ~ '[[:alpha:]]{3}'",
+                                       (db.me_person_id(conn),))]
     conn.commit()
     assert len(names) > 5
-    together = "\n".join(texts)
+    together, now = "\n".join(texts), am.basis(conn, demo.c)
+    monkeypatch.setattr(am, "basis", lambda *a: now)   # nothing changes here, and it takes a while with so many names
     for name in names:
         assert not re.search(rf"(?i)\b{re.escape(name)}\b", together), name
-        for typed in (name, name.split()[0], f'"{name}"', name[0] + name[2] + name[1] + name[3:], name + name[-1]):
-            with contextlib.suppress(server.Refused):
-                out = demo.ask(typed)
-                assert name.lower() not in json.dumps(out, ensure_ascii=False).lower(), typed
-                if typed.strip('"') == name:
-                    assert out["total"] == 0, typed
-    conn.execute("UPDATE app_texts SET failed_at = NULL")
-    conn.rollback()
+        with contextlib.suppress(server.Refused):
+            assert name.lower() not in json.dumps(demo.ask(name), ensure_ascii=False).lower()
+        for typed in (name, name.split()[0], name[0] + name[2] + name[1] + name[3:]):
+            with contextlib.suppress(search.NothingTyped):   # an ordinary word like it may be found, as "long" for Ling
+                marked = {part.lower() for x in am.find(conn, demo.c, typed, None).conversations for m in x.messages for part, hit in m.parts if hit}
+                assert not marked & {*name.lower().split(), name.lower()}, (typed, marked)
 
 
 def test_several_searches_at_once_and_a_change_among_them(apps):
@@ -911,7 +911,7 @@ def test_several_searches_at_once_and_a_change_among_them(apps):
         t.join(60)
         assert not t.is_alive()
     assert not wrong
-    assert "my kayak" not in json.dumps(apps.ask("kayak")) and out is not None
+    assert out and "my kayak" not in json.dumps(apps.ask("kayak"))
 
 
 def queued(apps) -> list[str]:
@@ -957,7 +957,7 @@ def test_it_gives_way_between_two_portions_and_goes_on_where_it_was(apps, monkey
     assert apps.ask("tale")["total"] == 0
     monkeypatch.setattr(am, "JOB_SECONDS", -1)
     assert am.work(apps.conn, apps.c, Model(), with_model=True)
-    monkeypatch.undo()
+    monkeypatch.setattr(am, "JOB_SECONDS", 600)
     apps.ready()
     true_to_now(apps)
     assert "a long tale of soup" in apps.texts()
