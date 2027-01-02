@@ -110,6 +110,11 @@ class ModelTooSlow(LLMError):
         self.server_up = server_up
 
 
+class ServiceFailed(LLMError):
+    """Another service that an admin added (#8) gave no answer to use. The message says why in the app's own words, and can be shown. status:
+    where it answered with an error."""
+
+
 class NotOnYourNetwork(LLMError):
     """Text with names in it was not sent, because the model that would read it runs at an address outside your network,
     or the gateway doesn't say where it runs (#408). Asking again changes nothing until the address does."""
@@ -122,7 +127,7 @@ def _names_as_missing(text: str, model: str) -> bool:
                                      text, re.I) is not None
 
 
-ODD = (KeyError, IndexError, TypeError, ValueError, AttributeError)  # what reading an answer of another shape raises
+ODD = (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError)  # what reading an answer of another shape raises
 SLOW_SECONDS = 10  # a gateway that reports a timeout sooner than this didn't wait for a slow model
 
 
@@ -532,7 +537,7 @@ class LLM:
         only to one on your network (#480). NotOnYourNetwork or PlaceUnknown at once otherwise. Only for text that was
         cleaned for a model outside, or that the app made up, may a caller say False.
         gate: outbound.Gate, without which no outside model is asked. It says before each further try whether the messages may
-        still go, and which model and key they go with (#8)."""
+        still go, and which model and key they go with (#8). With an address they go there, past the gateway (_ask_service)."""
         from . import outside_key
         from .privacy import outbound
 
@@ -564,6 +569,8 @@ class LLM:
             if gate:
                 if attempt:
                     gate.still()
+                if gate.address:
+                    return self._ask_service(gate, body)
                 if gate.key:
                     body |= {"model": gate.alias, "api_key": gate.key}
             t0 = time.monotonic()
@@ -593,19 +600,45 @@ class LLM:
                 if local and model_errors.unreachable(r.status_code, r.text):
                     raise ModelServerDown(model_errors.words(r.status_code, r.text), alias=alias)
                 raise LLMError(model_errors.words(r.status_code, said), status=r.status_code)
-            try:
-                data = json.loads(said)
-                usage = self.last_usage = _tokens(data)  # an answer of another shape can have cost some too
-                choice = data["choices"][0]
-                text, finish = choice["message"]["content"] or "", choice.get("finish_reason")
-                if not isinstance(text, str):
-                    raise TypeError
-            except ODD:
-                raise OddAnswer(model_errors.MODEL + model_errors.ODD_ANSWER) from None
-            self.answered.add(alias)
-            self.last_finish_reason, self.last_text = finish, text
-            return text, usage
+            return self._read_answer(said, alias)
         raise LLMError("LiteLLM failed after retries")
+
+    def _read_answer(self, said: str, alias: str, least: dict[str, int] | None = None) -> tuple[str, dict]:
+        """The text and the tokens of an answer. least: what to count where the answer doesn't say."""
+        self.last_usage = least
+        try:
+            data = json.loads(said)
+            counted = {k: n for k, n in _tokens(data).items() if n or not least}
+            usage = self.last_usage = {**(least or {}), **counted}  # an answer of another shape can have cost some too
+            choice = data["choices"][0]
+            text, finish = choice["message"]["content"] or "", choice.get("finish_reason")
+            if not isinstance(text, str):
+                raise TypeError
+        except ODD:
+            raise OddAnswer(model_errors.MODEL + model_errors.ODD_ANSWER) from None
+        self.answered.add(alias)
+        self.last_finish_reason, self.last_text = finish, text
+        return text, usage
+
+    def _ask_service(self, gate, asked: dict) -> tuple[str, dict]:
+        """One try at another service's own address, with what the door gave for it. Of an error only its kind and status are kept."""
+        from . import outside_key, outside_service
+
+        body = {k: asked[k] for k in ("messages", "temperature", "max_tokens", "response_format") if k in asked}
+        t0 = time.monotonic()
+        try:
+            r = outside_service.ask(gate.address, gate.key, {"model": gate.alias.removeprefix(outside_key.DIRECT), **body}, self.timeout)
+        except outside_service.Failed as e:
+            raise (ModelTooSlow if e.slow else ServiceFailed)(str(e)) from e
+        finally:
+            self.requests.append((t0, time.monotonic()))
+        if r.status != 200:
+            if _too_long(r.status, r.text):
+                raise PromptTooLong("the prompt is longer than the model's window, so the service refused it", status=r.status)
+            raise ServiceFailed(model_errors.words(r.status, r.text).replace("gateway", "service"), status=r.status)
+        said = outside_key.without(r.text, gate.key)
+        # Not every service counts, and the month's budget has to hold all the same
+        return self._read_answer(said, gate.alias, least={"prompt_tokens": len(json.dumps(body["messages"])) // 3, "completion_tokens": len(said) // 3})
 
     def complete_json(self, job_type: str, messages: list[dict], schema: dict, route: str = "local",
                       gate: object | None = None, max_tokens: int | None = None, with_names: bool = True) -> dict:
@@ -649,7 +682,7 @@ class LLM:
                 jsonschema.validate(data, schema)
                 self._usage(route, alias, job_type, usage, True, seconds)
                 return data
-            except (json.JSONDecodeError, jsonschema.ValidationError) as e:
+            except (ValueError, RecursionError, jsonschema.ValidationError) as e:  # ValueError: also a number that is too long
                 self._usage(route, alias, job_type, usage, False, seconds)
                 last_err = _failure(e) + _counts(usage, getattr(self, "last_finish_reason", None))
                 if cut_off:

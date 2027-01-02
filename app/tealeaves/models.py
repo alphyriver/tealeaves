@@ -823,8 +823,8 @@ def _outside(conn, c, routes, server, fresh) -> Role:
         role.state, role.note = "off", "Sending is allowed, but no job is set to use it."
     added = outside_key.kept(conn) if to.kind != "env" else None
     # of the one that the row names: a request to another provider says nothing about it
-    role.last = _last_call(conn, "route = 'outside' AND model LIKE %s", f"outside-{to.provider}/%") if added else \
-        _last_call(conn, "route = 'outside' AND NOT coalesce(model, '') LIKE ANY(%s)", [r + "%" for r in outside_key.ROUTES])
+    role.last = _last_call(conn, "route = 'outside' AND starts_with(model, %s)", to.family) if added else \
+        _last_call(conn, "route = 'outside' AND NOT coalesce(model, '') LIKE ANY(%s)", [r + "%" for r in (*outside_key.ROUTES, outside_key.DIRECT)])
     if added:
         role.model, role.where = to.model, f"{to.name}, with the key added in Settings"
         if to.why and role.state == "ready":

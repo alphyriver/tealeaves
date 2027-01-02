@@ -475,7 +475,7 @@ def test_only_the_door_makes_a_gate_and_reads_the_key():
         for n in ast.walk(ast.parse(f.read_text())):
             if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "Gate":
                 gates.add(f.name)
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "read" \
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("read", "opened") \
                     and getattr(n.func.value, "id", "") == "outside_key":
                 reads.add(f.name)
     assert gates == {"outbound.py"} and reads == {"outbound.py"}

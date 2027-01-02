@@ -1,14 +1,15 @@
 """The key for an outside model that an admin adds on the Settings page (#8), and which outside model a request goes to.
 
 There are two ways to have one. The model and the key that the server's environment gives the model gateway come first, and then
-nothing here is used. Without those, an admin can add a key for one of PROVIDERS. It is kept encrypted with sealing.key, a file
-outside the database, and goes with each request to the gateway's route for that provider, which has no key of its own.
+nothing here is used. Without those, an admin can add a key for one of PROVIDERS, or for another service that speaks the OpenAI API, at
+an address they type. It is kept encrypted with sealing.key, a file outside the database. For one of PROVIDERS it goes with each
+request to the gateway's route for it, which has no key of its own. Another service is asked directly (outside_service.py).
 
 What may leave, and when, is decided in privacy/outbound.py alone: it asks here where a request goes, and no other code may use
 the routes (llm.LLM.chat). Each payload is made for one outside model (mark) and goes to no other. Adding a provider, or changing
 to another one, makes a new mark, so that every OK starts anew; another key or model of the same provider keeps it.
 
-A key from here goes only to a gateway that says its log can't hold one (litellm/quiet_errors.py).
+A key for one of PROVIDERS goes only to a gateway that says its log can't hold one (litellm/quiet_errors.py).
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from urllib.parse import quote, quote_plus
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import config as cfg
+from . import outside_service
 
 log = logging.getLogger(__name__)
 
@@ -40,11 +42,14 @@ PROVIDERS = {
 }
 ANTHROPICS = "sk-ant-"  # how every key from Anthropic begins, and none from OpenAI
 ROUTES = tuple(f"outside-{p}/" for p in PROVIDERS)  # the gateway's names for them, each followed by the model
+SERVICE = "service"      # in place of a provider, for another service
+DIRECT = f"outside-{SERVICE}/"  # what its models are called in the records. The gateway has no such name
 ELSEWHERE = " elsewhere"  # in the record: such a name that goes somewhere else than to the provider itself
 LOUD = "the model gateway doesn't say that it keeps a key out of its log"
 TARGET = "outside_target"        # in app state: the mark that the OKs of now were given for
 UNREAD = "outside_key_unread"    # in app state: whether the worker can't read the key that is kept
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")
+SERVICES_MODEL = re.compile(r"[A-Za-z0-9@][A-Za-z0-9._:/@+-]{0,99}")
 KEY = re.compile(r"[!-~]{16,400}")
 PART = 8  # so many characters of a key in a row count as a part of it
 
@@ -56,12 +61,14 @@ class Invalid(ValueError):
 @dataclass(frozen=True)
 class Target:
     """The outside model as it is set now. kind: env (the model gateway's own), page (the key added here), none, or unknown while the
-    gateway hasn't said whether it has a key. why: what stops every request, or ""."""
+    gateway hasn't said whether it has a key. why: what stops every request, or "". provider: for another service its host, as it is named
+    everywhere. service: whether it is one."""
     kind: str
     provider: str = ""
     model: str = ""
     mark: str = ""
     why: str = ""
+    service: bool = False
 
     @property
     def name(self) -> str:
@@ -70,10 +77,17 @@ class Target:
 
     @property
     def alias(self) -> str | None:
-        return f"outside-{self.provider}/{self.model}" if self.kind == "page" else None
+        return self.family + self.model if self.kind == "page" else None
+
+    @property
+    def family(self) -> str:
+        """How alias begins for every model of this provider."""
+        return DIRECT if self.service else f"outside-{self.provider}/"
 
 
 def named(provider: str | None) -> str:
+    if provider and "." in provider:  # the host of another service
+        return provider
     return PROVIDERS[provider].name if provider in PROVIDERS else provider[:1].upper() + provider[1:] if provider else ""
 
 
@@ -83,8 +97,8 @@ def words(provider: str | None, start: bool = False) -> str:
 
 
 def route_of(alias: str | None) -> bool:
-    """Whether the gateway's name for a model is one of ROUTES, however it is written."""
-    return (alias or "").strip().lower().startswith(ROUTES)
+    """Whether the gateway's name for a model is one of ROUTES, or DIRECT, however it is written."""
+    return (alias or "").strip().lower().startswith((*ROUTES, DIRECT))
 
 
 # ---------------------------------------------------------------- what is kept
@@ -103,15 +117,39 @@ def kept(conn) -> dict | None:
 
 
 def read(conn) -> str | None:
-    """The key itself: None without one, and when the sealing.key here can't open it. The provider is inside what is encrypted, so that a
-    row which was changed in the database can't send the key to the other one."""
-    row = conn.execute("SELECT provider, key_enc FROM outside_key WHERE id = 1 AND key_enc IS NOT NULL").fetchone()
+    """The key itself: None without one, and when the sealing.key here can't open it."""
+    return (opened(conn) or (None, None))[0]
+
+
+def opened(conn) -> tuple[str, str | None] | None:
+    """The key and, for another service, its address. None as read has it. The provider is inside what is encrypted, and so is the address,
+    so that a row which was changed in the database can't send the key elsewhere."""
+    row = conn.execute("SELECT provider, key_enc, grant_no FROM outside_key WHERE id = 1 AND key_enc IS NOT NULL").fetchone()
     if not row or (box := _fernet()) is None:
         return None
     try:
         held = json.loads(box.decrypt(row[1].encode()))
-        return held["key"] if held["provider"] == row[0] else None
+        if held["provider"] != row[0]:
+            return None
+        if row[0] == SERVICE:
+            return (held["service_key"], held["address"]) if held["grant"] == row[2] else None
+        return held["key"], None
     except (InvalidToken, ValueError, KeyError, TypeError):
+        return None
+
+
+def _sealed(box: Fernet, provider: str, key: str, address: str | None, grant: int) -> str:
+    """A service's key has a name of its own in there: a version from before, which knows PROVIDERS alone, can't read it, and sends nothing."""
+    held = {"service_key": key, "address": address, "grant": grant} if provider == SERVICE else {"key": key}
+    return box.encrypt(json.dumps({"provider": provider, **held}).encode()).decode()
+
+
+def service(conn) -> outside_service.Address | None:
+    """The address of another service that was added. None for one of PROVIDERS, and when it can't be read."""
+    address = (opened(conn) or (None, None))[1]
+    try:
+        return outside_service.parse(address) if address else None
+    except outside_service.BadAddress:  # by the rules of another version
         return None
 
 
@@ -119,37 +157,49 @@ def last_four(conn) -> str:
     return (read(conn) or "")[-4:]
 
 
-def save(conn, c: cfg.Config, provider: str, model: str, key: str) -> None:
-    """Keep a key. key: "" keeps the one of the same provider, for another model. Who may do this is the page's to ask."""
-    if provider not in PROVIDERS:
+def save(conn, c: cfg.Config, provider: str, model: str, key: str, address: str = "") -> None:
+    """Keep a key. key: "" keeps the one of the same provider, for another model. address: of another service, whose name is looked up now.
+    With any other address than before it is another provider. Who may do this is the page's to ask."""
+    if provider not in (*PROVIDERS, SERVICE):
         raise Invalid("Choose a model first.")
     model, key = model.strip(), key.strip()
-    if not MODEL.fullmatch(model):
-        raise Invalid("That isn't the name of a model. It has letters, digits, dots and dashes only.")
+    if not (SERVICES_MODEL if provider == SERVICE else MODEL).fullmatch(model):
+        raise Invalid("That isn't the name of a model. It has letters, digits, dots and dashes only."
+                      if provider != SERVICE else "Enter the model's name, as the service writes it.")
     if env_has(conn, c):
         raise Invalid("The server's environment sets the outside model, so no key is used from here.")
-    if not (routes_there(conn) and log_is_quiet(conn)):
+    to = None
+    if provider == SERVICE:
+        try:
+            to = outside_service.parse(address)
+            outside_service.checked(to)  # before the lock, as it can take a while
+        except outside_service.BadAddress as e:
+            raise Invalid(str(e)) from None
+        if env_has(conn, c) is None:
+            raise Invalid("The model gateway hasn't said yet whether it has a key of its own. Try again in a minute.")
+    elif not (routes_there(conn) and log_is_quiet(conn)):
         raise Invalid("The model gateway here can't take a key yet, so nothing was saved.")
     lock = "SELECT 1 FROM outside_key WHERE id = 1 FOR UPDATE"  # a request that is being held or sent now, or another change, ends first
     if not conn.execute(lock).fetchone():
         conn.execute("INSERT INTO outside_key DEFAULT VALUES ON CONFLICT DO NOTHING")
         conn.execute(lock)
     old = kept(conn)
-    same = bool(old) and old["provider"] == provider
+    same = bool(old) and old["provider"] == provider and (to is None or service(conn) == to)
     if not key:
         if not same:
-            raise Invalid(f"Enter the key from {named(provider)}.")
+            raise Invalid(f"Enter the key from {to.name if to else named(provider)}.")
         conn.execute("UPDATE outside_key SET model = %s WHERE id = 1", (model,))
         return
     if not KEY.fullmatch(key):
         raise Invalid("That isn't a key. Copy the whole key, without spaces.")
-    if (provider == "anthropic") != key.lower().startswith(ANTHROPICS):
+    if to is None and (provider == "anthropic") != key.lower().startswith(ANTHROPICS):
         raise Invalid(f"A key from Anthropic begins with {ANTHROPICS}, and this one " + (
             "doesn't." if provider == "anthropic" else "does. Choose one of its models, or enter a key from OpenAI."))
     if (box := _fernet()) is None:
         raise Invalid("The key can't be kept, as there is no sealing.key that works here.")
-    conn.execute("""UPDATE outside_key SET provider = %s, model = %s, key_enc = %s, added_at = now(), grant_no = grant_no + %s WHERE id = 1""",
-                 (provider, model, box.encrypt(json.dumps({"provider": provider, "key": key}).encode()).decode(), 0 if same else 1))
+    grant = conn.execute("SELECT grant_no FROM outside_key WHERE id = 1").fetchone()[0] + (0 if same else 1)
+    conn.execute("""UPDATE outside_key SET provider = %s, model = %s, key_enc = %s, added_at = now(), grant_no = %s WHERE id = 1""",
+                 (provider, model, _sealed(box, provider, key, to and str(to), grant), grant))
     cfg.set_state(conn, UNREAD, False)
     settle(conn, c, new=not same)
 
@@ -216,13 +266,17 @@ def target(conn, c: cfg.Config) -> Target:
         return Target("none", mark="none", why="the key for the outside model was removed")
     if has or not page:
         return _env_target(conn, c)
-    mark = f"{page['provider']}:{page['grant']}"
+    mark, unread = f"{page['provider']}:{page['grant']}", "the key for the outside model can't be read any more"
+    if page["provider"] == SERVICE:  # the gateway has no part in it, but for the outside model that it may have itself
+        at = service(conn)
+        return Target("unknown" if has is None else "page", at.name if at else "", page["model"], mark,
+                      "the model gateway hasn't said whether it has a key of its own" if has is None else "" if at else unread, service=True)
     if has is None:
         return Target("unknown", page["provider"], page["model"], mark, "the model gateway hasn't said whether it has a key of its own")
     return Target("page", page["provider"], page["model"], mark,
                   "the model gateway has no route for the key that was added in Settings" if not routes_there(conn) else
                   LOUD if not log_is_quiet(conn) else
-                  "the key for the outside model can't be read any more" if not read(conn) else "")
+                  unread if not read(conn) else "")
 
 
 def made_for(made: str | None, now: Target) -> bool:
@@ -325,8 +379,9 @@ def page(conn, c: cfg.Config) -> dict:
     """What the page shows of it. The last four characters are for an admin alone, and only Settings asks for this."""
     has, got = env_has(conn, c), kept(conn)
     added: datetime | None = got["added"].astimezone(cfg.tz(c)) if got else None
-    last = last_four(conn)
+    last, at = last_four(conn), service(conn)
     return {"env": has, "routes": routes_there(conn), "quiet": log_is_quiet(conn), "heard": bool(_gateway(conn)), "kept": got, "added": added, "last": last,
-            "name": named(got["provider"]) if got else "", "older": cfg.older_install(),
+            "name": "" if not got else named(got["provider"]) if got["provider"] in PROVIDERS else at.name if at else "Another service",
+            "address": str(at) if at else "", "older": cfg.older_install(),
             "unread": bool(got) and (not last or bool(cfg.get_state(conn, UNREAD))), "target": target(conn, c),
             "after": after_remove(conn, c) if got else "", "missing": missing(conn, c) if got and has is False else []}
