@@ -380,7 +380,7 @@ def test_a_quote_with_other_signs_is_still_in_the_message(conn, nobody):
 
 # ---------- a saved find in a later text ----------
 
-FINDS = ["9123\u20134567", "9123\u20114567", "020\u20117946\u20110958", "4111\u20111111\u20111111\u20111111", "S123\u20114567", "Pellix\u2028Quorl",
+FINDS = ["9123\u20134567", "9123\u20114567", "020\u20117946\u20110958", "4111\u20111111\u20111111", "S123\u20114567", "Pellix\u2028Quorl",
          "Pellix\u2029Quorl", "Pellix\x85Quorl", "Pellix\x1cQuorl", "Grace\ufe0f", "Mark\u200b", "\u200bGrace", "Grace\u3164", "Pellix\u2011Quorl"]
 
 

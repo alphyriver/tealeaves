@@ -158,14 +158,30 @@ def _waiting_copy(conn, job_id: int) -> int | None:
 
 
 def _hand_on(conn, job_id: int, copy: int) -> None:
-    """The newer copy goes on from where this job got: with the outside model's answers so far (#477), and what was done.
+    """The newer copy goes on from where this job got: with the outside model's answers so far (#477), what you said to
+    its requests, and what was done.
     Not which conversations failed: the work was asked for again, so they are tried again. The answers are moved and not
     copied, so that a Forget at the same moment finds them under either job."""
     conn.execute("""UPDATE outside_answers a SET job_id = %(copy)s WHERE job_id = %(job)s AND NOT EXISTS (
                       SELECT 1 FROM outside_answers b WHERE b.job_id = %(copy)s AND b.key = a.key)""",
                  {"copy": copy, "job": job_id})
+    _say_on(conn, job_id, copy)
     conn.execute("""UPDATE jobs l SET progress = j.progress - 'failed' FROM jobs j
                     WHERE l.id = %s AND j.id = %s AND l.progress IS NULL""", (copy, job_id))
+
+
+def _say_on(conn, job_id: int, copy: int) -> None:
+    """What you said to this job's requests holds for the newer copy of its work too: a text that you declined stays declined."""
+    conn.execute("UPDATE outbound_pending SET job_id = %s WHERE job_id = %s AND status <> 'pending'", (copy, job_id))
+
+
+def wait_for_ok(conn, job_id: int, why: str) -> None:
+    """Set a job aside until you approve its request. Where a newer copy of its work waits, that one goes on, with the request."""
+    if (copy := _waiting_copy(conn, job_id)) is None:
+        finish(conn, job_id, "awaiting_approval", why)
+        return
+    conn.execute("UPDATE outbound_pending SET job_id = %s WHERE job_id = %s AND status = 'pending'", (copy, job_id))
+    _copy_queued(conn, job_id, why)
 
 
 def again(conn, job_id: int, why: str) -> None:
@@ -264,6 +280,8 @@ MAX_TRIES = 3  # a job that fails this many times is over
 
 def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = MAX_TRIES) -> None:
     if attempts >= max_attempts:
+        if (copy := _waiting_copy(conn, job_id)) is not None:
+            _say_on(conn, job_id, copy)
         finish(conn, job_id, "failed", error)
     elif not _copy_queued(conn, job_id, error):
         conn.execute(
