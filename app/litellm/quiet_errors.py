@@ -15,7 +15,7 @@ import threading
 import warnings
 
 LINES = ("uvicorn.error", "uvicorn.access")  # at the level INFO alone: an error is logged above it, a request's headers below
-_make = logging.Logger.makeRecord
+_make, _init = logging.Logger.makeRecord, logging.LogRecord.__init__
 
 
 def kinds(error: BaseException | None) -> str:
@@ -30,13 +30,23 @@ def kinds(error: BaseException | None) -> str:
     return ", from ".join(out)
 
 
+def init_record(self, name, level, pathname, lineno, msg, args, exc_info, func=None, sinfo=None, **more):
+    """In place of logging.LogRecord.__init__: every line is one, also where no logger made it, as in LiteLLM's own hooks with json_logs."""
+    if name not in LINES or level != logging.INFO or exc_info:
+        error = (exc_info[1] if isinstance(exc_info, tuple) else None) or sys.exc_info()[1]
+        msg = f"{os.path.basename(str(pathname))}:{lineno} {kinds(error)}".strip() + " (the message is left out, as it can quote a key)"
+        args = ()
+    _init(self, name, level, pathname, lineno, msg, args, None, func)
+
+
 def make_record(self, name, level, fn, lno, msg, args, exc_info, func=None, extra=None, sinfo=None):
-    """In place of logging.Logger.makeRecord, which every logger uses. extra is dropped as well: a formatter may print it."""
-    if name in LINES and level == logging.INFO and not exc_info:
-        return _make(self, name, level, fn, lno, msg, args, None, func)
-    error = (exc_info[1] if isinstance(exc_info, tuple) else None) or sys.exc_info()[1]
-    said = f"{os.path.basename(fn)}:{lno} {kinds(error)}".strip() + " (the message is left out, as it can quote a key)"
-    return _make(self, name, level, fn, lno, said, (), None, func)
+    """In place of logging.Logger.makeRecord, which every logger uses: without extra, as a formatter may print it."""
+    return _make(self, name, level, fn, lno, msg, args, exc_info, func)
+
+
+def copy_record(said: dict) -> logging.LogRecord:
+    """In place of logging.makeLogRecord, which sets whatever it is given after the line is made."""
+    return logging.LogRecord(str(said.get("name")), said.get("levelno") or 0, str(said.get("pathname")), said.get("lineno") or 0, "", (), None)
 
 
 def uncaught(error: BaseException | None) -> None:
@@ -45,7 +55,9 @@ def uncaught(error: BaseException | None) -> None:
 
 
 def quiet() -> None:
+    logging.LogRecord.__init__ = init_record
     logging.Logger.makeRecord = make_record
+    logging.makeLogRecord = copy_record
     sys.excepthook = lambda kind, error, tb: uncaught(error)
     threading.excepthook = lambda it: uncaught(it.exc_value)
     sys.unraisablehook = lambda it: uncaught(it.exc_value)

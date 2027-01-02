@@ -22,7 +22,7 @@ from test_cov_outbound import MESSAGES, SCHEMA, _clean, _job  # noqa: E402
 from test_sign_in import PASSWORD, admin, app, client, oidc_sign_in, provider, secrets, set_up_oidc  # noqa: E402, F401 - fixtures
 
 from tealeaves import config as cfg, db, model_test, models, outside_key, recovery, runs, worker  # noqa: E402
-from tealeaves.llm import LLM, LLMError  # noqa: E402
+from tealeaves.llm import LLM, LLMError, ModelServerDown  # noqa: E402
 from tealeaves.privacy import outbound  # noqa: E402
 
 KEY, ANOTHER = "sk-ant-invented/key+one$for-tests-AAA1", "sk-ant-other%invented-key-tests-CCC3"  # as Anthropic's begin
@@ -40,6 +40,35 @@ def gateway(conn, given="no", model=SHIPPED, routes=True, quiet="yes", **more):
                  for p in outside_key.PROVIDERS]
     cfg.set_state(conn, models.KEY, {"routes": rows, "server": "", "at": time.time()})
     conn.commit()
+    says([{"model_name": r["alias"], "litellm_params": {"model": r["model"]},
+           "model_info": {k: r[k] for k in ("key_given", "quiet_log") if k in r}} for r in rows])
+
+
+NOW: dict = {}  # what the gateway says when it is asked
+
+
+def says(data, status=200, error=None, then=None):
+    """then: called each time it is asked."""
+    NOW.update(data=data, status=status, error=error, then=then, asked=0)
+
+
+def _get(real):
+    def get(url, **kwargs):
+        if not url.endswith("/model/info"):
+            return real(url, **kwargs)
+        NOW["asked"] += 1
+        if NOW["then"]:
+            NOW["then"]()
+        if NOW["error"]:
+            raise NOW["error"]
+        return httpx.Response(NOW["status"], json={"data": NOW["data"]}, request=httpx.Request("GET", url))
+    return get
+
+
+@pytest.fixture(autouse=True)
+def gateway_now(monkeypatch):
+    says([])
+    monkeypatch.setattr(httpx, "get", _get(httpx.get))
 
 
 @pytest.fixture()
@@ -890,10 +919,231 @@ def test_the_key_page_isnt_kept_by_the_browser(here):
     assert admin(app_of()).get(PAGE).headers["cache-control"] == "no-store"
 
 
-def test_the_worker_looks_once_a_minute(here, monkeypatch):
-    seen = []
-    monkeypatch.setattr(outside_key, "look", lambda conn, c: seen.append(1))
+def test_the_worker_looks_once_a_minute_also_during_a_long_job(here, monkeypatch):
+    """In a thread of its own. A look that fails doesn't end it."""
+    seen, stop = [], threading.Event()
+    monkeypatch.setattr(outside_key, "look", lambda conn, c: seen.append("look"))
     worker._pass("cpu", here, True, False, {"budget_checked": 0, "embedding_checked": time.time()})
-    assert seen == [1]
+    assert seen == ["look"]
+    monkeypatch.setattr(models, "record", lambda conn, c: seen.append("record") or (_ for _ in ()).throw(OSError) if len(seen) == 1 else None)
+    monkeypatch.setattr(stop, "wait", lambda s: seen.append(s) or (stop.set() if len(seen) > 4 else None))
+    worker.watch_gateway(stop)
+    assert seen == ["look", "record", 60, "look", 60]
+    monkeypatch.setattr(worker.jobs, "claim", lambda *a: None)
+    monkeypatch.setattr(worker.time, "sleep", lambda s: None)
+    worker._pass("cpu", here, False, False, {"budget_checked": 0, "embedding_checked": time.time()})
+    assert len(seen) == 5  # not between two jobs as well
+
+
+# ---------------------------------------------------------------- 10. the gateway is asked before each try
+
+def ready(conn):
+    add(conn)
+    outbound.approve_type(conn, "session_summary")
+    conn.commit()
+    return made(conn)
+
+
+def test_the_gateway_says_before_each_try_that_its_log_is_quiet(here, monkeypatch):
+    """The worker's record says so all the while: what the gateway says now counts."""
+    clean, info = ready(here), NOW["data"]
+    loud = [{**r, "model_info": {**r["model_info"], "quiet_log": "no"}} for r in info]
+    own = [{**r, "model_info": {**r["model_info"], "key_given": "yes"}} if r["model_name"] == "outside-reader" else r for r in info]
+    for data, status, why in ((loud, 200, "keeps a key out of its log"), (info[:1], 200, "its log"), (info, 401, "its log"), (info, 500, "its log"),
+                              ("odd", 200, "its log"), (own, 200, "the model gateway was changed")):
+        says(data, status)
+        gw = Gateway(monkeypatch)
+        with pytest.raises(outbound.GateShut, match=why):
+            send(here, clean)
+        here.rollback()
+        assert gw.asked == [] and now(here).why == "" and here.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
+    # and one that changes between two tries gets the key once
+    for first in ((503, "busy"), "no json"):
+        says(info)
+        gw = Gateway(monkeypatch, lambda: (says(loud), first)[1])
+        with pytest.raises(outbound.GateShut, match="its log"):
+            send(here, clean)
+        here.rollback()
+        assert [b["api_key"] for b in gw.asked] == [KEY]
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("x"), httpx.ReadTimeout("x")])
+def test_a_gateway_that_doesnt_answer_gets_no_key_and_the_job_waits(here, monkeypatch, error):
+    clean, gw = ready(here), Gateway(monkeypatch)
+    says([], error=error)
+    with pytest.raises(ModelServerDown) as e:
+        send(here, clean)
+    assert e.value.gateway and gw.asked == []
+    here.rollback()
+    got = model_test.run(here, cfg.Config.load(here), "outside")
+    assert not got["ok"] and "The model gateway isn't answering." in got["steps"][-1]["text"] and gw.asked == []
+
+
+def test_the_gateway_is_asked_without_a_lock(here, monkeypatch):
+    """Another admin can remove the key while it takes its time, and then nothing is sent."""
+    clean, gw = ready(here), Gateway(monkeypatch)
+
+    def meanwhile():
+        if NOW["asked"] == 2:  # before the first try
+            with db.connect() as other:
+                other.execute("SET lock_timeout = '2s'")
+                outside_key.remove(other, cfg.Config.load(other))
+                other.commit()
+    NOW.update(then=meanwhile, asked=0)
+    with pytest.raises(outbound.GateShut, match="was removed"):
+        send(here, clean)
+    assert gw.asked == [] and NOW["asked"] == 2
+
+
+def test_a_key_that_is_used_since_waits_for_the_gateway_to_be_asked(here):
+    add(here)
+    with pytest.raises(outbound.GateShut, match="was changed while"):
+        outbound._way(here, now(here), False)
+
+
+def test_the_servers_own_outside_model_needs_no_question(here, monkeypatch):
+    gateway(here, "yes")
+    outbound.approve_type(here, "session_summary")
+    clean = made(here)
+    says([], error=httpx.ConnectError("x"))
+    Gateway(monkeypatch)
+    assert send(here, clean) == {"summary": "fine"} and NOW["asked"] == 0
+
+
+# ---------------------------------------------------------------- 11. two admins at once
+
+@pytest.mark.parametrize("change", ["provider", "remove"])
+@pytest.mark.parametrize("first", ["ok", "change"])
+def test_an_ok_and_a_change_at_once_both_end(here, monkeypatch, first, change):
+    """The OK on the newest of several requests, which then takes the others of its kind. Whoever comes second waits for the other."""
+    from tealeaves.api.pages import requests as page
+    add(here)
+    for _ in range(5):
+        with pytest.raises(outbound.HeldForApproval):
+            send(here, made(here))
+        here.commit()
+    last = here.execute("SELECT max(id) FROM outbound_pending").fetchone()[0]
+    here.commit()
+    inside, out = threading.Event(), {}
+
+    def slowly(real, mine):
+        def it(*args, **kwargs):
+            got = real(*args, **kwargs)
+            if first == mine and not inside.is_set():  # it holds its locks while the other one begins
+                inside.set()
+                time.sleep(0.5)
+            return got
+        return it
+    monkeypatch.setattr(page.outside_key, "made_for", slowly(outside_key.made_for, "ok"))
+    monkeypatch.setattr(outside_key, "kept", slowly(outside_key.kept, "change"))
+
+    def ok():
+        out["ok"] = page._decide(last, "approve_type")
+
+    def other():
+        with db.tx() as conn:
+            if change == "provider":
+                outside_key.save(conn, cfg.Config.load(conn), "openai", "gpt-6.2-sol", KEY2)
+            else:
+                outside_key.remove(conn, cfg.Config.load(conn))
+        out["change"] = "done"
+
+    def run(it, name):
+        if name != first:
+            inside.wait(5)
+        try:
+            it()
+        except Exception as e:
+            out[name] = repr(e)
+    both = [threading.Thread(target=run, args=a) for a in ((ok, "ok"), (other, "change"))]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join(20)
+    assert out["change"] == "done" and out["ok"].startswith("Approved." if first == "ok" else "That request is no longer waiting.")
+    assert outbound.approved_types(here) == [] and not here.execute("SELECT 1 FROM outbound_pending WHERE status = 'pending'").fetchone()
+
+
+def test_requests_that_wait_are_locked_by_id_after_the_key(here, monkeypatch):
+    """The OK, a change and the worker's look: each has the key's row before a request, and the requests in one order."""
+    import inspect
+
+    from tealeaves.api.pages import requests as page
+    for function in (page._decide, outside_key.settle):
+        source = inspect.getsource(function)
+        assert source.index("FROM outside_key WHERE id = 1 FOR SHARE") < source.index("outbound_pending")
+        assert "ORDER BY id FOR UPDATE" in source
+
+
+def test_two_senders_that_find_another_outside_model_both_end(here, monkeypatch):
+    add(here)
+    for _ in range(4):
+        with pytest.raises(outbound.HeldForApproval):
+            send(here, made(here))
+        here.commit()
+    gateway(here, "yes", "mistral/some-model")
+    both, out = threading.Barrier(2), []
+
+    def look():
+        try:
+            with db.tx() as conn:
+                conn.execute("SELECT 1 FROM outside_key WHERE id = 1 FOR SHARE")
+                both.wait(5)
+                outside_key.settle(conn, cfg.Config.load(conn))
+            out.append("ok")
+        except Exception as e:
+            out.append(repr(e))
+    threads = [threading.Thread(target=look) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    assert out == ["ok", "ok"] and here.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 0
+
+
+# ---------------------------------------------------------------- 12. what is said of a request that went
+
+def test_remove_says_where_requests_go_then(here):
+    """Only where the gateway has an outside model of its own."""
+    add(here)
+    a, said = admin(app_of()), "After Remove, requests go to"
+    pages = (PAGE, "/settings/models")
+    assert not [p for p in pages if said in text(a, p)]
+    for given, model, name in (("yes", "mistral/some-model", "Mistral"), (None, SHIPPED, "Anthropic")):
+        here.rollback()
+        gateway(here, given, model)
+        assert [f"{said} {name}, as set on the server." in text(a, p) for p in pages] == [True, True]
+    here.rollback()
+    cfg.set_state(here, models.KEY, {})
+    here.commit()
+    assert not [p for p in pages if said in text(a, p)]
+
+
+def test_models_shows_only_what_the_provider_it_names_did(here, monkeypatch):
+    """When it was last used, and why a job failed."""
+    ready(here)
+    Gateway(monkeypatch)
+    role = lambda: next(r for r in models.roles(here, cfg.Config.load(here)) if r.id == "outside")  # noqa: E731
+    send(here, made(here))
+    assert role().last
+    job = _job(here, status="failed")
+    here.execute("UPDATE jobs SET last_error = 'invented failure', finished_at = now() + interval '1 minute' WHERE id = %s", (job,))
+    outbound._log(here, "outside", made(here), job, "test", False, 5, provider="anthropic")
+    assert "invented failure" in role().note
+    add(here, "openai")
+    assert role().last is None and "invented failure" not in role().note
+    add(here, "anthropic")
+    here.execute("UPDATE outside_key SET added_at = now() + interval '2 minutes'")
+    assert "invented failure" not in role().note  # of the key before this one
+
+
+def test_a_test_says_nothing_of_a_key_that_came_meanwhile(here, monkeypatch):
+    add(here)
+    Gateway(monkeypatch, lambda: (add(here, "openai"), {"ok": True})[1])
+    got = model_test.run(here, cfg.Config.load(here), "outside")
+    assert "Anthropic accepted the key" in got["steps"][-1]["text"] and got["of"].startswith("anthropic:1 ")
+    with pytest.raises(outbound.GateShut, match="was changed while"):
+        c = cfg.Config.load(here)
+        outbound.send_test(here, c, LLM(c, here), 0, MESSAGES, SCHEMA, made="anthropic:1")
 
 

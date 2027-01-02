@@ -49,6 +49,13 @@ def started(tmp_path, body: str, before: str = "") -> subprocess.CompletedProces
     ('logging.getLogger("uvicorn.error").debug("< authorization: %s", KEY)', "DEBUG:uvicorn.error:"),
     ('logging.getLogger("uvicorn.error").info("stopped", exc_info=Refused(KEY))', "INFO:uvicorn.error:"),
     ('logging.getLogger("uvicorn.errors").info(KEY)', "INFO:uvicorn.errors:"),
+    # a line that no logger made, as LiteLLM's own hooks write it with json_logs
+    ('logging.getLogger().handlers[0].handle(logging.LogRecord("LiteLLM", logging.ERROR, "x.py", 1, KEY, (KEY,), (Refused, Refused(KEY), None)))',
+     "ERROR:LiteLLM:x.py:1 Refused 401"),
+    ('def hook(kind, error, tb):\n    logging.getLogger().handlers[0].handle(logging.LogRecord("LiteLLM", 40, "x.py", 1, str(error), (), (kind, error, tb)))\n'
+     'sys.excepthook = hook\nraise Refused(KEY)', "ERROR:LiteLLM:x.py:1 Refused 401"),
+    ('logging.getLogger().handle(logging.makeLogRecord({"name": "x", "levelno": 40, "msg": KEY, "api_key": KEY}))', ":x:"),
+    ('class Mine(logging.LogRecord):\n    pass\nlogging.setLogRecordFactory(Mine)\nlogging.getLogger("x").error(KEY)', "ERROR:x:"),
     ('async def fails():\n    raise Refused(KEY)\nasync def main():\n    asyncio.create_task(fails())\n    await asyncio.sleep(0.01)\nasyncio.run(main())',
      "ERROR:asyncio:"),
     ('def fails():\n    raise Refused(KEY)\nt = threading.Thread(target=fails)\nt.start()\nt.join()', "stopped on Refused 401"),

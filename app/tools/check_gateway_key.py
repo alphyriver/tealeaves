@@ -66,11 +66,13 @@ def docker(*args: str) -> str:
     return r.stdout + r.stderr
 
 
-def start(folder: Path, quiet: bool, provider_port: int) -> str:
+def start(folder: Path, quiet: bool, provider_port: int, as_json: bool) -> str:
     config = yaml.safe_load((APP / "litellm" / "config.yaml").read_text())
     for m in config["model_list"]:
         if m["model_name"].startswith(("outside-anthropic/", "outside-openai/")):
             m["litellm_params"]["api_base"] = f"http://host.docker.internal:{provider_port}" + ("/v1" if "openai" in m["model_name"] else "")
+    if as_json:
+        config["litellm_settings"]["json_logs"] = True
     (folder / "proxy.yaml").write_text(yaml.safe_dump(config))
     service = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]["litellm"]
     docker("rm", "-f", NAME)
@@ -101,10 +103,10 @@ def ask(base: str, path: str, body: dict | None = None) -> tuple[int, str]:
         return e.code, e.read().decode()
 
 
-def log_of_all_requests(quiet: bool, port: int) -> str:
+def log_of_all_requests(quiet: bool, port: int, as_json: bool = False) -> str:
     with tempfile.TemporaryDirectory() as folder:
         Path(folder).chmod(0o755)
-        base = start(Path(folder), quiet, port)
+        base = start(Path(folder), quiet, port, as_json)
         rows = json.loads(ask(base, "/model/info")[1])["data"]
         given = [m["model_info"].get("key_given") for m in rows if m["model_name"] == "outside-reader"]
         assert given == ["no"], f"the gateway says {given} of whether it has a key"
@@ -131,10 +133,12 @@ def main() -> None:
     try:
         loud = log_of_all_requests(False, server.server_port)
         assert any(m in loud for m in MARKS), "without quiet_errors.py the key isn't in the log either: is that file still needed?"
-        quiet = log_of_all_requests(True, server.server_port)
-        assert not any(m in quiet for m in MARKS), f"the key is in the gateway's log, in {sum(any(m in x for m in MARKS) for x in quiet.splitlines())} lines"
-        for kind in ("AuthenticationError", "RateLimitError"):
-            assert kind in quiet, f"the log doesn't say {kind} any more"
+        for as_json in (False, True):  # the second as in a config of your own with json_logs
+            quiet = log_of_all_requests(True, server.server_port, as_json)
+            assert not any(m in quiet for m in MARKS), \
+                f"the key is in the gateway's log, in {sum(any(m in x for m in MARKS) for x in quiet.splitlines())} lines, json_logs: {as_json}"
+            for kind in ("AuthenticationError", "RateLimitError"):
+                assert kind in quiet, f"the log doesn't say {kind} any more, json_logs: {as_json}"
         print("The key reached the provider, once for each request, and isn't in the gateway's log.")
     finally:
         docker("rm", "-f", NAME)

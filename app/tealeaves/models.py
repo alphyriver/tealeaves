@@ -440,16 +440,20 @@ def _search_failed(c) -> str:
     return rf"^({model_errors.ABOUT_SEARCH}|nothing was sent, because.*{re.escape(_local(c)[1])})"
 
 
-def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, like: str = "", unlike: str = "") -> str | None:
+def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, like: str = "", unlike: str = "",
+            provider: str = "") -> str | None:
     """Why the newest job of these types failed for good, when nothing has worked since: the first line. One that you
     declined, that a newer copy replaced or whose work was done since says nothing about the model. sent: whether it
-    had been sent to the outside model, whatever its route is by now. like, unlike: patterns for the error."""
+    had been sent to the outside model, whatever its route is by now. like, unlike: patterns for the error.
+    provider: only where the last request went to this one, or to one that isn't known."""
     row = conn.execute(
         f"""SELECT last_error FROM ({jobs.NOT_REDONE} OFFSET 0) r, LATERAL (SELECT * FROM jobs j WHERE j.id = r.id OFFSET 0) f
            WHERE r.type = ANY(%s) AND finished_at > coalesce(%s::timestamptz, '-infinity') AND coalesce(last_error, '') !~ %s
              AND EXISTS (SELECT 1 FROM outbound_log o WHERE o.job_id = f.id AND o.destination = 'outside') = %s
+             AND (%s = '' OR coalesce((SELECT provider FROM outbound_log o WHERE o.job_id = f.id AND o.destination = 'outside'
+                                       ORDER BY id DESC LIMIT 1), %s) = %s)
              AND coalesce(last_error, '') ~* %s AND (%s = '' OR coalesce(last_error, '') !~* %s)
-           ORDER BY finished_at DESC LIMIT 1""", (types, since, NO_FAILURE, sent, like, unlike, unlike)).fetchone()
+           ORDER BY finished_at DESC LIMIT 1""", (types, since, NO_FAILURE, sent, provider, provider, provider, like, unlike, unlike)).fetchone()
     return ((row[0] or "").strip().splitlines() or ["The last job failed."])[0][:240] if row else None
 
 
@@ -817,8 +821,11 @@ def _outside(conn, c, routes, server, fresh) -> Role:
         role.state, role.note = "off", "Nothing is sent to an outside model."
     elif not theirs:
         role.state, role.note = "off", "Sending is allowed, but no job is set to use it."
-    role.last = _last_call(conn, "route = 'outside'")
-    if outside_key.kept(conn) and to.kind != "env":
+    added = outside_key.kept(conn) if to.kind != "env" else None
+    # of the one that the row names: a request to another provider says nothing about it
+    role.last = _last_call(conn, "route = 'outside' AND model LIKE %s", f"outside-{to.provider}/%") if added else \
+        _last_call(conn, "route = 'outside' AND NOT coalesce(model, '') LIKE ANY(%s)", [r + "%" for r in outside_key.ROUTES])
+    if added:
         role.model, role.where = to.model, f"{to.name}, with the key added in Settings"
         if to.why and role.state == "ready":
             role.state, role.note = "failing", f"Nothing is sent, because {to.why}."
@@ -830,7 +837,8 @@ def _outside(conn, c, routes, server, fresh) -> Role:
             role.state, role.note = "unset", f"Nothing is sent, because {to.why}."
         elif role.state == "ready" and not role.note and (routes.get(alias) or {}).get("key_given") == "no":
             role.note = "The model gateway has no key from OUTSIDE_MODEL_API_KEY. Add one, unless it gets a key in another way."
-    if role.state == "ready" and (why := _failed(conn, theirs, role.last, sent=True)):
+    if role.state == "ready" and (why := _failed(
+            conn, theirs, max(filter(None, (role.last, added and added["added"])), default=None), sent=True, provider=to.provider)):
         role.state, role.note = "failing", why
     return role
 

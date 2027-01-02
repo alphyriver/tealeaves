@@ -106,7 +106,7 @@ def ask_question(request: Request, qid: int):
         held = requests_page._waiting(conn, tz, pid) if pid else []
         stops, always = models.no_answers(conn, c), c.get("analysis.outside.require_preview") == "always"
         outside = cfg.route(c, "ask") == "outside"
-        answers = outside_key.target(conn, c).name
+        answers = outside_key.sent_to(conn, q["job_id"], now=True) if q["state"] == "answering" else outside_key.target(conn, c).name
         searchable = q["state"] in ("answered", "failed") and search_index.anything(conn)
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:

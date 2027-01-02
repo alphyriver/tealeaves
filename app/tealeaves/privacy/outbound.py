@@ -267,7 +267,8 @@ def release_questions(conn, c: cfg.Config) -> int:
     nobody has to approve what won't be sent (#8). Returns how many."""
     if cfg.reader_left_out() or cfg.route(c, "ask") == "outside":
         return 0
-    held = [r[0] for r in conn.execute("DELETE FROM outbound_pending WHERE job_type = 'ask' AND status = 'pending' RETURNING job_id")]
+    theirs = [r[0] for r in conn.execute("SELECT id FROM outbound_pending WHERE job_type = 'ask' AND status = 'pending' ORDER BY id FOR UPDATE")]
+    held = [r[0] for r in conn.execute("DELETE FROM outbound_pending WHERE id = ANY(%s) RETURNING job_id", (theirs,))]
     return conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                            WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,)).rowcount if held else 0
 
@@ -325,10 +326,36 @@ def _model_of_now(conn, c: cfg.Config, made: str | None) -> outside_key.Target:
     return now
 
 
-def _way(conn, now: outside_key.Target) -> tuple[str, str] | None:
-    """The gateway's name and the key for a request with a key from Settings. None for the gateway's own."""
+def _ask_gateway(conn, c: cfg.Config) -> bool:
+    """For a key from Settings: the gateway says now that it has the routes, that its log can't hold a key, and that it has no outside
+    model of its own. The worker's record of that can be a minute old. False where no such key is used, and then nothing is asked.
+    Asked before any lock, as it can take a while. No answer, or another one, and the request waits."""
+    import httpx
+
+    from .. import models, runs
+    from ..llm import ModelServerDown, ROUTES_TIMEOUT
+    to = outside_key.target(conn, cfg.Config.load(conn))
+    if to.kind != "page" or to.why:
+        return False
+    try:
+        there = models.by_name(models.described(c, runs.read_routes(c, timeout=ROUTES_TIMEOUT) or []))
+    except httpx.TransportError as e:
+        raise ModelServerDown(f"nothing was sent, because the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
+    except (httpx.HTTPError, ValueError):  # another answer than its list of models says nothing
+        there = {}
+    if not (outside_key.routes_there(conn, there) and outside_key.log_is_quiet(conn, there)):
+        raise GateShut(f"waits until there is an outside model to ask: {outside_key.LOUD}")
+    if outside_key.env_has(conn, c, there) is not False:
+        raise GateShut("waits for a moment: the model gateway was changed")
+    return True
+
+
+def _way(conn, now: outside_key.Target, asked: bool) -> tuple[str, str] | None:
+    """The gateway's name and the key for a request with a key from Settings. None for the gateway's own. asked: what _ask_gateway said."""
     if now.kind != "page":
         return None
+    if not asked:
+        raise GateShut("waits for a moment: the outside model was changed while this was made ready")
     if not (key := outside_key.read(conn)):
         raise GateShut("waits until there is an outside model to ask: the key can't be read")
     return now.alias, key
@@ -351,6 +378,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     if not _made_for_leaving(clean, "outside"):
         raise NotAllowed("this payload didn't get every check that the measurement counts")
     opened = check_gate(conn, c)  # before any lock: it asks the names service
+    _ask_gateway(conn, c)
     _may_leave(conn, clean, opened)
     if _kept_out(conn, person_ids):
         raise NotAllowed("job involves an excluded person; it never goes to the outside model")
@@ -429,11 +457,12 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     conn.commit()
 
     def still() -> tuple[str, str] | None:
+        asked = _ask_gateway(conn, c)
         _may_leave(conn, clean, on)
         _still_goes_outside(conn, c, job_type)
         if wanted and not wanted():
             raise SourceGone(UNWANTED)
-        way = _way(conn, _model_of_now(conn, c, to.mark))
+        way = _way(conn, _model_of_now(conn, c, to.mark), asked)
         conn.commit()  # nothing stays open while the model reads
         return way
     gate_of_it = Gate(still)
@@ -490,13 +519,15 @@ def _keep_answer(conn, job_id: int, key: str, answer: dict, person_ids, session_
     conn.commit()
 
 
-def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schema: dict) -> dict:
+def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schema: dict, made: str | None = None) -> dict:
     """Send the outside model the app's own test (#392): fixed, invented text, with nothing read from the database, so
     the privacy gate and the preview have nothing to check. It goes only while sending is allowed, counts towards the
-    month's budget and is in the log like every request. With a key from Settings it is asked once, whatever comes back (#8)."""
+    month's budget and is in the log like every request. With a key from Settings it is asked once, whatever comes back (#8).
+    made: the mark of the outside model to test. Another one by now isn't sent anything."""
     if not cfg.outside_enabled(c):
         raise NotAllowed("nothing is sent to an outside model while that is off")
-    to = _model_of_now(conn, c, outside_key.target(conn, cfg.Config.load(conn)).mark)
+    _ask_gateway(conn, c)
+    to = _model_of_now(conn, c, made or outside_key.target(conn, cfg.Config.load(conn)).mark)
     # keep: the app's own fixed text, which has no names in it
     clean = Anonymiser(conn, c, name_detector=None).pseudonymise(
         {"messages": messages}, purpose="outside:model_test", sweep=False, keep=frozenset({"messages"}))
@@ -510,7 +541,8 @@ def send_test(conn, c: cfg.Config, llm, job_id: int, messages: list[dict], schem
     def still() -> tuple[str, str] | None:
         if not cfg.outside_enabled(cfg.Config.load(conn)):
             raise NotAllowed("nothing is sent to an outside model while that is off")
-        way = _way(conn, _model_of_now(conn, c, to.mark))
+        asked = _ask_gateway(conn, c)
+        way = _way(conn, _model_of_now(conn, c, to.mark), asked)
         conn.commit()
         return way
     gate_of_it = Gate(still, once=True) if to.kind == "page" else GATE

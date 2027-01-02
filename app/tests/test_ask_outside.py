@@ -120,7 +120,19 @@ def test_ask_names_the_provider_where_it_is_known(conn, outside):
     qid = _asked(conn)
     conn.execute("UPDATE jobs SET status = 'running'")
     conn.commit()
+    page = _flat(_client().get(f"/ask/{qid}").text)
+    assert "The outside model is reading the closest" in page  # it isn't sent yet
+    job = ask.get(conn, qid)["job_id"]
+    conn.execute("UPDATE jobs SET started_at = now() - interval '1 minute' WHERE id = %s", (job,))
+    conn.execute("""INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, approved_by, preview_shown, provider)
+                    VALUES ('outside', 'outside:ask', %s, 'x', 'test', false, 'mistral')""", (job,))
+    provider("openai/other")  # set since
+    conn.commit()
     assert "Mistral is reading the closest" in _flat(_client().get(f"/ask/{qid}").text)
+    conn.execute("UPDATE jobs SET started_at = now() + interval '1 minute' WHERE id = %s", (job,))  # made again for the one of now
+    conn.commit()
+    assert "The outside model is reading the closest" in _flat(_client().get(f"/ask/{qid}").text)
+    provider("mistral/one")
     conn.execute("UPDATE jobs SET status = 'pending'")
     conn.commit()
     _work(conn)

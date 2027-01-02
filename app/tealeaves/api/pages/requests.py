@@ -478,6 +478,10 @@ def requests_sent(request: Request):
 def _decide(pid: int, action: str) -> str:
     """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
     with db.tx() as conn:
+        conn.execute("SELECT 1 FROM outside_key WHERE id = 1 FOR SHARE")  # first, as a change of provider has it before the requests
+        if action == "approve_type":  # all that it approves, in the order that the change takes them
+            conn.execute("""SELECT 1 FROM outbound_pending p WHERE status = 'pending' AND (job_type, coalesce(level, 1)) =
+                              (SELECT job_type, coalesce(level, 1) FROM outbound_pending WHERE id = %s) ORDER BY id FOR UPDATE OF p""", (pid,))
         # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
         row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false), coalesce(level, 1), target, destination FROM outbound_pending WHERE id = %s AND status = 'pending'
                               FOR UPDATE""", (pid,)).fetchone()

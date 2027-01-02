@@ -132,7 +132,8 @@ def save(conn, c: cfg.Config, provider: str, model: str, key: str) -> None:
         raise Invalid("The model gateway here can't take a key yet, so nothing was saved.")
     lock = "SELECT 1 FROM outside_key WHERE id = 1 FOR UPDATE"  # a request that is being held or sent now, or another change, ends first
     if not conn.execute(lock).fetchone():
-        conn.execute("INSERT INTO outside_key DEFAULT VALUES")
+        conn.execute("INSERT INTO outside_key DEFAULT VALUES ON CONFLICT DO NOTHING")
+        conn.execute(lock)
     old = kept(conn)
     same = bool(old) and old["provider"] == provider
     if not key:
@@ -169,14 +170,14 @@ def _gateway(conn) -> dict[str, dict]:
     return models.recorded(conn)
 
 
-def env_has(conn, c: cfg.Config) -> bool | None:
+def env_has(conn, c: cfg.Config, there: dict[str, dict] | None = None) -> bool | None:
     """Whether the server's environment, or the gateway's own file, sets an outside model: then that one is used, and no key from
-    here. None while that can't be told, as with a gateway file from before this, which doesn't say whether it has a key."""
+    here. None while that can't be told, as with a gateway file from before this, which doesn't say whether it has a key. there: what the gateway says now, in place of the worker's record."""
     from . import models
     alias = c.get("analysis.models.outside") or "outside-reader"
     if alias != "outside-reader" or (os.environ.get("LLM_OUTSIDE") or "").strip():
         return True
-    route = _gateway(conn).get(alias)
+    route = (_gateway(conn) if there is None else there).get(alias)
     if not route:
         return None
     if route.get("model") != models.LINES["outside-reader"][1]:
@@ -184,15 +185,15 @@ def env_has(conn, c: cfg.Config) -> bool | None:
     return {"yes": True, "no": False}.get(route.get("key_given"))
 
 
-def routes_there(conn) -> bool:
+def routes_there(conn, there: dict[str, dict] | None = None) -> bool:
     """Whether the gateway has the routes that take a key with the request."""
-    there = _gateway(conn)
+    there = _gateway(conn) if there is None else there
     return all(r + "*" in there and r + ELSEWHERE not in there for r in ROUTES)
 
 
-def log_is_quiet(conn) -> bool:
+def log_is_quiet(conn, there: dict[str, dict] | None = None) -> bool:
     """Whether the gateway says that its log can't hold a key, on each route that gets one."""
-    there = _gateway(conn)
+    there = _gateway(conn) if there is None else there
     return all((there.get(r + "*") or {}).get("quiet_log") == "yes" for r in ROUTES)
 
 
@@ -235,10 +236,11 @@ def name_of_the_oks(conn, now: Target) -> str:
     return now.name if made_for(cfg.get_state(conn, TARGET), now) else ""
 
 
-def sent_to(conn, job_id: int | None) -> str:
-    """The provider that a job's last request went to. "" where that isn't known."""
-    row = conn.execute("""SELECT provider FROM outbound_log WHERE job_id = %s AND destination = 'outside' ORDER BY id DESC LIMIT 1""",
-                       (job_id,)).fetchone()
+def sent_to(conn, job_id: int | None, now: bool = False) -> str:
+    """The provider that a job's last request went to. "" where that isn't known. now: only one since the job was last started."""
+    row = conn.execute("""SELECT provider FROM outbound_log o WHERE job_id = %s AND destination = 'outside'
+                            AND (NOT %s OR at >= (SELECT started_at FROM jobs WHERE id = o.job_id)) ORDER BY id DESC LIMIT 1""",
+                       (job_id, now)).fetchone()
     return named(row[0]) if row else ""
 
 
@@ -247,25 +249,38 @@ def in_use(conn, c: cfg.Config, start: bool = False) -> str:
     return words(target(conn, c).provider, start)
 
 
+def after_remove(conn, c: cfg.Config) -> str:
+    """Whom requests go to once the key here is removed, where the gateway has an outside model of its own. "" where nothing goes then."""
+    if env_has(conn, c) is False or not (_gateway(conn).get(c.get("analysis.models.outside") or "outside-reader") or os.environ.get("LLM_OUTSIDE")):
+        return ""
+    own = _env_target(conn, c)
+    return "" if own.why else words(own.provider)
+
+
 def settle(conn, c: cfg.Config, new: bool = False) -> Target:
     """Start every OK anew when the outside model goes to another provider than before: the kinds approved as a whole are
     forgotten, and what waits for your OK is made again. Returns the outside model of now. new: a provider was added or changed to,
     which counts also while the gateway hasn't said whether it has a key."""
+    conn.execute("SELECT 1 FROM outside_key WHERE id = 1 FOR SHARE")  # before any request that waits, as everywhere
     now = target(conn, c)
     before = cfg.get_state(conn, TARGET)
     if now.kind == "unknown" and not new or before == now.mark or now.mark == "env:" and str(before).startswith("env:"):
         return now
     if before in (None, "env:") and now.kind == "env":  # an install from before: what was approved was approved for this one
-        conn.execute("UPDATE outbound_pending SET target = %s WHERE coalesce(target, 'env:') = 'env:' AND destination = 'outside'", (now.mark,))
+        theirs = [r[0] for r in conn.execute("""SELECT id FROM outbound_pending WHERE coalesce(target, 'env:') = 'env:' AND destination = 'outside'
+                                                ORDER BY id FOR UPDATE""")]
+        conn.execute("UPDATE outbound_pending SET target = %s WHERE id = ANY(%s)", (now.mark, theirs))
         cfg.set_state(conn, TARGET, now.mark)
         return now
     from .privacy import outbound
-    held = [r[0] for r in conn.execute("""DELETE FROM outbound_pending WHERE status = 'pending' AND destination = 'outside'
-                                            AND target IS DISTINCT FROM %s RETURNING job_id""", (now.mark,))]
+    # The order that requests._decide has too, so that neither waits for the other: the requests by id, the approvals, the jobs
+    stale = [r[0] for r in conn.execute("""SELECT id FROM outbound_pending WHERE status = 'pending' AND destination = 'outside'
+                                             AND target IS DISTINCT FROM %s ORDER BY id FOR UPDATE""", (now.mark,))]
+    held = [r[0] for r in conn.execute("DELETE FROM outbound_pending WHERE id = ANY(%s) RETURNING job_id", (stale,))]
+    for kind in sorted({k for k, _on in outbound.approvals_by_level(conn)} - set(cfg.CHECK_JOB_TYPES)):  # those go to connected apps
+        outbound.revoke_type(conn, kind)
     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", ([j for j in held if j],))
-    for kind in {k for k, _on in outbound.approvals_by_level(conn)} - set(cfg.CHECK_JOB_TYPES):  # those go to connected apps
-        outbound.revoke_type(conn, kind)
     cfg.set_state(conn, TARGET, now.mark)
     log.info("the outside model is another one now: every kind of request asks again, and %s that waited are made again", len(held))
     return now
@@ -314,4 +329,4 @@ def page(conn, c: cfg.Config) -> dict:
     return {"env": has, "routes": routes_there(conn), "quiet": log_is_quiet(conn), "heard": bool(_gateway(conn)), "kept": got, "added": added, "last": last,
             "name": named(got["provider"]) if got else "", "older": cfg.older_install(),
             "unread": bool(got) and (not last or bool(cfg.get_state(conn, UNREAD))), "target": target(conn, c),
-            "missing": missing(conn, c) if got and has is False else []}
+            "after": after_remove(conn, c) if got else "", "missing": missing(conn, c) if got and has is False else []}

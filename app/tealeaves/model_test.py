@@ -90,6 +90,7 @@ def run(conn, c, role: str, job_id: int = 0, auto: bool = False) -> dict:
     """Test one role and return its result. It raises nothing for what is wrong with a model. auto: nobody asked for
     it, so it raises NotNow unless the model is surely on your own network."""
     t = Test()
+    of = about_key(conn, c) if role == "outside" else ""  # before it, so that the result isn't taken for a key that comes meanwhile
     try:
         if role == "names":
             _names(t, c)
@@ -103,7 +104,7 @@ def run(conn, c, role: str, job_id: int = 0, auto: bool = False) -> dict:
         pass
     if t.missing and role in AUTO and not t.missing.comes:  # its jobs wait for it, and Status says so (#428)
         health.mark_missing(conn, alias(c, role), t.missing.model)
-    return t.result(role == "outside" and about_key(conn, c) or about(c, role, t.routes))
+    return t.result(of or about(c, role, t.routes))
 
 
 def alias(c, role: str) -> str:
@@ -145,7 +146,7 @@ def _added_key(t: Test, conn, c, job_id: int) -> None:
     llm, started = LLM(c, conn), time.monotonic()
     asked = [{"role": "user", "content": f'Answer with {{"ok": true}} as JSON. An invented sentence: {SAID}'}]
     try:
-        outbound.send_test(conn, c, llm, job_id, asked, {"type": "object"})
+        outbound.send_test(conn, c, llm, job_id, asked, {"type": "object"}, made=to.mark)
     except (outbound.OverBudget, outbound.GateShut, outbound.NotAllowed) as e:
         _not_sent(t, e)
     except OddAnswer:
