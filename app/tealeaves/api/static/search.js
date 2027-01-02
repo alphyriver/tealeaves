@@ -10,7 +10,8 @@
   const keep = (search) => { try { sessionStorage.setItem(KEY, JSON.stringify(search)); } catch { /* this page only */ } };
   const typed = () => {
     const form = document.querySelector("#search .searchbox");
-    return { q: form.q.value, person: form.person ? form.person.value : "", account: form.dataset.account || "" };
+    const year = document.querySelector("#years [aria-pressed=true]");
+    return { q: form.q.value, person: form.person ? form.person.value : "", year: year ? year.value : "", account: form.dataset.account || "" };
   };
   const found = () => document.querySelector("#search[data-searched]");
 
@@ -20,7 +21,7 @@
     form.q.value = search.q;
     if (form.person) form.person.value = search.person;
     const answer = await fetch("/search", { method: "POST", headers: { "X-Tealeaves-Live": "1" },
-      body: new URLSearchParams({ q: search.q, person: search.person, again: "1" }) }).catch(() => null);
+      body: new URLSearchParams({ q: search.q, person: search.person, year: search.year || "", again: "1" }) }).catch(() => null);
     if (answer && answer.status === 401) document.dispatchEvent(new CustomEvent("tl:signed-out"));
     if (!answer || !answer.ok || form.q.value !== search.q) return;  // the words are in the box, to press Search
     const page = new DOMParser().parseFromString(await answer.text(), "text/html").getElementById("search");
@@ -35,7 +36,7 @@
     const place = document.querySelector("#search [data-ask]");
     if (!place) return;
     const says = place.querySelector("[role=status]"), until = Date.now() + 30000;
-    const asked = new URLSearchParams({ ask: place.dataset.ask, person: place.dataset.person,
+    const asked = new URLSearchParams({ ask: place.dataset.ask, person: place.dataset.person, year: place.dataset.year,
       shown: [...document.querySelectorAll("#search [data-conversation]")].map((c) => c.dataset.conversation).join(",") });
     place.hidden = false;
     says.textContent = "Looking for what is close in meaning\u2026";

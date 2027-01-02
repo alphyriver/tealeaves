@@ -33,6 +33,16 @@ from the message, in one-to-one conversations.
 
 When no conversation has your words, the page says so and shows the closest ones it has, three at most.
 
+## Choose a year
+
+Over the results is a button for each year in which conversations have your words, the newest first, with their number: "2024, 12". Press
+one to see only that year, in **Close in meaning** too, and **All years** to go back. With one year only, there are no buttons.
+
+- A conversation belongs to the year it began in, in the app's [time zone](../install/settings.md).
+- Where the page shows "The 10 that fit best" without saying of how many, the years have no numbers. They are then those with all of your words, and for
+    something in quotes, those with its words, though maybe not in that order.
+- **Search**, or Enter in the box, looks at all years again. The year isn't kept with your recent searches.
+
 ## Find it in other words
 
 With a [search model](../install/local-models.md) on your own network, the page also has **Close in meaning**, under what has your words: `film` can
@@ -119,7 +129,8 @@ a good one.
 
 ## What it can't do yet
 
-Without a search model, search goes by words alone: `film` doesn't find "movie". You can't limit it to some dates. Of a text with many
-words, it uses the 12 rarest. A search that takes longer than 3 seconds is stopped.
+Without a search model, search goes by words alone: `film` doesn't find "movie". You can choose a year, but no other dates. Of a text with many
+words, it uses the 12 rarest. A search that takes longer than 3 seconds is stopped. For something in quotes, the page
+then shows what it found by that time and says so.
 
 **Next:** [Ask](ask.md) in detail, or [how conversations are split](conversations.md#what-a-conversation-is).

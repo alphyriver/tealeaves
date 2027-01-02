@@ -97,6 +97,56 @@ class Search(Checks):
         p.context.close()
         _close_in_meaning(None)
 
+    def years(self, width: str, scripts: bool = True) -> None:
+        """A year chosen over the results (#295): the same search within it, and the same row of years."""
+        from e2e.screenshots import _close_in_meaning
+        p = self.page(width, "/search", reduced_motion="reduce", java_script_enabled=scripts)
+        asked = []
+        p.on("request", lambda r: asked.append((r.url, r.post_data or "")))
+        says = lambda: p.locator("#years button").all_inner_texts()  # noqa: E731
+        chosen = lambda: p.locator("#years [aria-pressed=true]").get_attribute("value")  # noqa: E731
+        when = lambda: {t[-4:] for t in p.locator(".found .when").all_inner_texts()}  # noqa: E731
+        p.locator("#search-q").fill("moving")
+        p.get_by_role("button", name="Search", exact=True).click()
+        opened.settle(p)
+        before = says()
+        self.check("the years are over the results, the newest first", before[0] == "All years" and [b[:4] for b in before[1:]] == ["2026", "2025", "2024"]
+                   and chosen() == "", before)
+        p.get_by_role("button", name="2025").click()
+        opened.settle(p)
+        self.check("one that is chosen shows only its own, and the row stays", chosen() == "2025" and when() == {"2025"} and says() == before
+                   and p.locator("#search-q").input_value() == "moving", (chosen(), when(), says()))
+        if scripts:
+            opened.again(p)
+            self.until(p, "!!document.querySelector('.found mark')")
+            self.check("a reload keeps the year", chosen() == "2025" and when() == {"2025"}, (chosen(), when()))
+            p.get_by_role("link", name="Read the conversation").first.click()
+            opened.settle(p)
+            opened.back(p)
+            self.until(p, "!!document.querySelector('.found mark')")
+            self.check("so does Back", chosen() == "2025" and when() == {"2025"}, (chosen(), when()))
+        p.get_by_role("button", name="All years").click()
+        opened.settle(p)
+        self.check("All years brings the others back", chosen() == "" and when() != {"2025"}, (chosen(), when()))
+        p.get_by_role("button", name="2024").click()
+        opened.settle(p)
+        p.locator("#search-q").press("Enter")
+        opened.settle(p)
+        self.check("Enter in the box searches all years", chosen() == "", chosen())
+        self.check("neither the words nor the year are in an address", not [u for u, _ in asked if "moving" in u or "year" in u], [u for u, _ in asked])
+        if scripts:
+            _close_in_meaning(2.5)
+            p.evaluate("""sessionStorage.setItem('tl-search', JSON.stringify({...JSON.parse(sessionStorage.getItem('tl-search')), q: 'bicycle shop', year: '2025'}))""")
+            opened.again(p)
+            self.until(p, "!!document.querySelector('#years')")
+            top = "document.querySelector('#years').getBoundingClientRect().top + scrollY"
+            was = p.evaluate(top)
+            self.until(p, "!!document.querySelector('#close-in-meaning')")
+            self.check("what is filled in later is of that year, and the row doesn't move", chosen() == "2025" and when() == {"2025"} and p.evaluate(top) == was
+                       and "year=2025" in [body for url, body in asked if url.endswith("/search/meaning")][-1], (chosen(), when()))
+            _close_in_meaning(None)
+        p.context.close()
+
     def someone_else(self) -> None:
         """Another account in the same tab, after signing out and after a session that ended by itself."""
         for ends in ("itself", "the button"):
@@ -374,6 +424,7 @@ def main(argv=None) -> int:
         WIDTHS["narrow"] = (320, 640)
         for where, run in (("desktop", c.with_scripts), ("no script", c.plain), *((w, lambda w=w: c.recent(w)) for w in WIDTHS),
                            *((w, lambda w=w: c.meaning(w)) for w in ("desktop", "phone")),
+                           *((w, lambda w=w: c.years(w)) for w in ("desktop", "phone")), ("no script", lambda: c.years("phone", False)),
                            ("two tabs", c.deleted_elsewhere), ("read-only", c.read_only),
                            ("another tab", c.other_tab), ("another account", c.someone_else)):  # the last ends the session
             c.where = where
