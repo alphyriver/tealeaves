@@ -138,7 +138,7 @@ def test_the_answer_reads_the_closest_summaries_and_keeps_only_real_citations(co
     assert q["state"] == "answered" and q["read"] == [sids[0], sids[2]]
     assert q["answer"] == "You planned lunch at the market." and q["cited"] == [sids[0], sids[2]]
     assert (q["model"], q["prompt_version"]) == ("local-reader", llm_jobs.load_prompt("ask")[0])
-    assert q["fit"] == {"closest": 2, "read": 2, "not_indexed": 0}
+    assert q["fit"] == {"closest": 2, "read": 2, "not_indexed": 0, "summarised": 4, "without": 0}
     payload, route, kind = conn.execute("SELECT payload, route, kind FROM findings WHERE kind = 'answer'").fetchone()
     assert payload["made_up_refs"] == 1 and route == "local"   # S99: not a conversation it read
     call = llm.calls[-1]
@@ -255,12 +255,11 @@ def test_what_is_counted_as_searchable_is_what_a_question_finds(conn, chat, out,
     conn.execute(out, ids)
     assert reads() == 0
     page = _client().get("/ask").text
-    assert "can be searched" not in page and "There is nothing to answer from." in page
-    assert "4 summarised conversations are left out, because you keep out the chat or the person." in page
+    assert "There is no conversation to read yet." in page
     conn.execute(back, ids)
     assert reads() == 4
     page = _client().get("/ask").text
-    assert "4 of 4 summarised conversations can be searched" in page and "left out" not in page
+    assert "Ask can read 4 of 4 conversations." in page
 
 
 def test_the_count_tells_apart_what_is_searched_and_what_is_left_out(conn, chat):
@@ -277,12 +276,11 @@ def test_the_count_tells_apart_what_is_searched_and_what_is_left_out(conn, chat)
                     VALUES ('summary', 'group', 'local', 'm', 'v1', %s, %s, '{"summary": "A climb."}')""", (group, sid))
     conn.commit()
     page = _client().get("/ask").text
-    assert "4 of 4 summarised conversations can be searched" in page
-    assert "1 summarised conversation is left out, because you keep out the chat or the person." in page
+    assert "Ask can read 4 of 4 conversations." in page
     conn.execute("UPDATE chats SET excluded = false, skipped_reason = NULL WHERE id = %s", (group,))
     conn.commit()
     page = _client().get("/ask").text  # a group has nobody of its own to look at, and it counts too
-    assert "4 of 5 summarised conversations can be searched" in page and "left out" not in page
+    assert "Ask can read 4 of 5 conversations." in page
 
 
 def test_the_budget_limits_how_many_summaries_go_in(conn, chat):
@@ -377,7 +375,7 @@ def test_the_ask_page_asks_and_lists_questions(conn, chat):
     from tealeaves import ask
     c = _client()
     page = c.get("/ask").text
-    assert "No questions yet." in page and "4 of 4 summarised conversations can be searched so far." in page
+    assert "No questions yet." in page and "Ask can read 4 of 4 conversations.</p>" in page
     assert '<option value="%d">Ana</option>' % chat[1] in page and "Nothing is sent to an outside model." in page
     r = c.post("/ask", data={"question": "about 1", "person": str(chat[1])}, follow_redirects=False)
     qid = ask.recent(conn)[0]["id"]
@@ -385,11 +383,11 @@ def test_the_ask_page_asks_and_lists_questions(conn, chat):
     conn.execute("DELETE FROM embeddings WHERE ref_id = %s", (chat[2][0],))
     conn.commit()
     page = c.get("/ask").text
-    assert "Waiting for the model" in page and f'href="/ask/{qid}"' in page and "3 of 4 summarised" in page
-    assert "the rest are searchable once the worker has indexed them" in page and "See all" not in page
+    assert "Waiting for the model" in page and f'href="/ask/{qid}"' in page and "Ask can read 3 of 4 conversations.</p>" in page  # the worker indexes it by itself
+    assert "See all" not in page
 
 
-def test_the_ask_page_says_that_group_chats_arent_searched(conn, chat):
+def test_a_group_gets_no_summary(conn, chat):
     """Also with "Who gets summaries" on everyone, a group gets none, so a question can't find it (#604)."""
     from tealeaves import rebuild, worker
     group = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title)
@@ -400,8 +398,7 @@ def test_the_ask_page_says_that_group_chats_arent_searched(conn, chat):
     assert conn.execute(rebuild.SUMMARY_CHATS, {"tracked_only": False}).fetchall() == [(chat[0],)]
     conn.commit()
     page = _client().get("/ask").text
-    assert "Group chats have no summaries, so they aren't searched." in page
-    assert "narrows the search to your one-to-one chats with them;" in page and "group chats you share" not in page
+    assert "Ask can read 4 of 4 conversations." in page  # none in the group yet
 
 
 @pytest.mark.parametrize("bad, says", [
@@ -438,7 +435,7 @@ def test_a_question_is_never_in_an_address(conn, chat):
 
 def test_the_ask_page_with_nothing_summarised_says_so(conn):
     page = _client().get("/ask").text
-    assert "No conversation has a summary yet" in page
+    assert "There is no conversation to read yet." in page
 
 
 def test_a_long_list_of_questions_shows_eight_and_pages_the_rest(conn):
@@ -512,7 +509,6 @@ def test_a_waiting_question_says_when_a_one_off_job_holds_the_gpu(conn, chat):
     page = c.get("/ask").text
     assert "Questions are paused for name model training." in page and "waiting questions go first" in page
     assert "Waiting for name model training to end" in page and "Waiting for the model" not in page
-    assert "or once name model training ends while it holds the GPU." in page
     page = c.get(f"/ask/{qid}").text
     assert "Waiting for name model training to end" in page and "This question goes first once it ends." in page
     conn.execute("UPDATE jobs SET status = 'running' WHERE type = 'ask'")  # taken just before the hold
@@ -567,8 +563,121 @@ def test_an_answer_without_citations_or_without_anything_to_read_says_so(conn, c
     conn.commit()
     c = _client()
     assert "names none of the conversations it read, so treat it as unsupported" in c.get(f"/ask/{qid}").text
-    assert "No summarised conversation matches, so nothing was read." in c.get(f"/ask/{empty}").text
+    assert "Nothing was read: there is no conversation in these dates." in c.get(f"/ask/{empty}").text
     assert "Your model gave no answer." in c.get(f"/ask/{silent}").text
+
+
+# ---------------------------------------------------------------- what a question could look at (#295)
+
+def _more(conn, n, kind="direct", member=None, excluded=False):
+    """n conversations without a summary, in a chat of their own: with Ben, or in a group that member is in."""
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES ('Ben') RETURNING id").fetchone()[0] if kind == "direct" else None
+    chat_id = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, counterpart_person_id, excluded)
+                              VALUES ('telegram', %s, %s, 'Other', %s, %s) RETURNING id""", (f"more-{kind}-{excluded}", kind, pid, excluded)).fetchone()[0]
+    if member:
+        conn.execute("INSERT INTO chat_members (chat_id, person_id) VALUES (%s, %s)", (chat_id, member))
+    conn.execute("""WITH m AS (INSERT INTO messages (chat_id, platform_message_id, sent_at, is_me, body)
+                               SELECT %s, g::text, '2020-05-01 12:00+00'::timestamptz + g * interval '1 minute', true, 'Lunch?'
+                               FROM generate_series(1, %s) g RETURNING id, chat_id, sent_at)
+                    INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count, gap_hours, content_hash)
+                    SELECT chat_id, sent_at, sent_at, id, id, 1, 6, 'x' FROM m""", (chat_id, n))
+    return pid
+
+
+def _line(conn, qid):
+    conn.commit()
+    page = _client().get(f"/ask/{qid}").text
+    found = re.search(r'data-key="looked-at">(.*?)</p>', page)
+    return found and found[1]
+
+
+def _asked(conn, *filters, **llm):
+    from tealeaves import ask
+    from tealeaves.analysis import llm_jobs
+    qid = ask.ask(conn, "about 1", *filters)
+    llm_jobs.job_ask(_ctx(conn, llm=AskLLM(**llm)), {"question_id": qid})
+    return qid
+
+
+def test_an_answer_says_how_little_it_could_look_at(conn, chat):
+    """The model finds nothing: in all there is, or in the few conversations that have a summary."""
+    nothing = {"answer": lambda user: {"answer": "Nothing is said about that.", "refs": []}}
+    everything = _asked(conn, **nothing)
+    assert _line(conn, everything) == "Read 4 of 4 conversations with a summary."
+    _more(conn, 2390)
+    assert _line(conn, _asked(conn, **nothing)) == "Read 4 of 4 conversations with a summary. 2,390 more have none."
+    assert _line(conn, everything) == "Read 4 of 4 conversations with a summary."   # as it was when it was answered
+
+
+def test_the_numbers_are_of_the_question_s_person_and_dates(conn, chat):
+    _chat_id, pid, sids = chat
+    ben = _more(conn, 3)
+    _more(conn, 1, "group", member=pid)
+    assert _line(conn, _asked(conn)) == "Read 4 of 4 conversations with a summary. 4 more have none."
+    assert _line(conn, _asked(conn, pid)) == "Read 4 of 4 conversations with a summary. 1 more has none."   # a group they share
+    assert _line(conn, _asked(conn, ben)) == "Nothing was read: none of 3 conversations has a summary."
+    assert _line(conn, _asked(conn, None, "2020-05-01", "2020-05-01")) == "Nothing was read: none of 4 conversations has a summary."
+    assert _line(conn, _asked(conn, pid, "2020-05-01", "2020-05-01")) == "Nothing was read: the only conversation has no summary."
+    assert _line(conn, _asked(conn, pid, "2000-01-01", "2000-01-31")) == "Nothing was read: there is no conversation with Ana in these dates."
+    first = conn.execute("SELECT (started_at AT TIME ZONE 'UTC')::date FROM sessions WHERE id = %s", (sids[0],)).fetchone()[0]
+    assert _line(conn, _asked(conn, pid, first - timedelta(days=1), first + timedelta(days=1))) == "Read 1 of 1 conversation with a summary."
+
+
+def test_what_is_kept_out_is_in_no_number(conn, chat):
+    _more(conn, 7, excluded=True)
+    assert _line(conn, _asked(conn)) == "Read 4 of 4 conversations with a summary."
+    assert "Ask can read 4 of 4 conversations.</p>" in _client().get("/ask").text
+    conn.execute("UPDATE chats SET excluded = NOT excluded")
+    assert _line(conn, _asked(conn)) == "Nothing was read: none of 7 conversations has a summary."
+    assert "Ask can read 0 of 7 conversations, as none has a summary yet." in _client().get("/ask").text
+
+
+def test_an_answer_from_before_the_numbers_were_kept_shows_none(conn, chat):
+    qid = _asked(conn)
+    conn.execute("UPDATE findings SET input_ref = input_ref #- '{fit,summarised}' #- '{fit,without}' WHERE kind = 'answer'")
+    assert _line(conn, qid) is None
+
+
+def _button(page):
+    form = re.search(r'<form[^>]*action="/search"[^>]*data-key="search-instead">.*?</form>', page, re.S)
+    return form and form[0]
+
+
+def test_the_messages_can_be_searched_instead(conn, chat):
+    """With the question's words and person in the form, in no address (#280)."""
+    import html
+    from tealeaves import ask, search, search_index
+    c, done = _client(), _asked(conn, chat[1])
+    nothing = _asked(conn, None, "2000-01-01", "2000-01-31")
+    failed = ask.ask(conn, "lunch " * 80, chat[1])
+    waiting = ask.ask(conn, "lunch?")
+    conn.execute("UPDATE jobs SET status = 'failed' WHERE id = (SELECT job_id FROM questions WHERE id = %s)", (failed,))
+    conn.commit()
+    assert _button(c.get(f"/ask/{done}").text) is None   # nothing is indexed
+    search_index.build(conn)
+    conn.commit()
+    for qid, words, person in ((done, "about 1", chat[1]), (nothing, "about 1", ""), (failed, None, chat[1])):
+        page = c.get(f"/ask/{qid}").text
+        form = _button(page)
+        sent = dict(re.findall(r'name="(\w+)" value="([^"]*)"', form))
+        assert "<button>Search the messages instead</button>" in form and 'method="post"' in form
+        assert sent["person"] == str(person) and (words is None or sent["q"] == words)
+        assert not [u for u in re.findall(r'(?:href|action|src)="([^"]*)"', html.unescape(page)) if "about 1" in u or "lunch" in u]
+    assert len(sent["q"]) <= search.LONGEST and sent["q"].endswith("lunch")   # cut between two words
+    found = c.post("/search", data=sent)
+    assert found.status_code == 200 and "With Ana" in found.text and "<mark>" in found.text and "?" not in str(found.url)
+    assert _button(c.get(f"/ask/{waiting}").text) is None
+
+
+def test_a_slow_count_is_kept_for_a_minute(conn, chat, monkeypatch):
+    from tealeaves import ask
+    monkeypatch.setattr(ask, "SLOW", -1)
+    monkeypatch.setattr(ask, "_kept", {})
+    assert ask.coverage(conn, "local-embed") == (4, 4, 4)
+    _more(conn, 1)
+    assert ask.coverage(conn, "local-embed") == (4, 4, 4) and ask.coverage(conn, "other-embed") == (0, 4, 5)
+    monkeypatch.setattr(ask, "_kept", {})
+    assert ask.coverage(conn, "local-embed") == (4, 4, 5)
 
 
 def test_deleting_from_the_question_page_and_a_gone_question(conn):
@@ -722,9 +831,9 @@ def test_the_ask_page_and_the_job_count_the_same_embedding_model(conn, chat, mon
     from tealeaves import llm
     assert llm.embed_alias(_cfg()) == "local-embed" == llm.LLM(_cfg()).embed_alias
     assert llm.embed_alias(_cfg(analysis__models__embed="other-embed")) == "other-embed"
-    assert "4 of 4 summarised conversations" in _client().get("/ask").text
+    assert "Ask can read 4 of 4 conversations" in _client().get("/ask").text
     monkeypatch.setattr(llm, "embed_alias", lambda c: "other-embed")   # the page asks the same function the job does
-    assert "0 of 4 summarised conversations" in _client().get("/ask").text
+    assert "Ask can read 0 of 4 conversations" in _client().get("/ask").text
 
 
 # ---------------------------------------------------------------- questions stay with your own model (#400)

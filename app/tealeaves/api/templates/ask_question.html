@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_coverage.html" import summary_read %}{% from "_demo.html" import example, off, why %}{% block title %}Question{% endblock %}
+{% extends "base.html" %}{% from "_coverage.html" import summary_read %}{% from "_demo.html" import example, off, why %}{% from "_search.html" import whose with context %}{% block title %}Question{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/ask">Ask</a></p>{% endblock %}
 {% macro conv(c) -%}
 <div class="day">
@@ -13,6 +13,12 @@
 <input type="hidden" name="date_from" value="{{ q.date_from or '' }}"><input type="hidden" name="date_to" value="{{ q.date_to or '' }}">
 <button{% if primary %} class="primary"{% endif %}{{ off('ask', 'demo-ask') }}>Ask again</button></form>{{ why('ask', 'demo-ask') }}
 {%- endmacro %}
+{# What this question could look at, counted when it was answered; nothing for an answer from before that was kept. #}
+{% macro looked_at(q) %}{% set some = q.fit.summarised %}{% set without = q.fit.without %}
+{%- if some %}Read {{ 'none' if not q.read else "{:,}".format(q.read|length) }} of {{ "{:,}".format(some) }} conversation{{ 's' if some != 1 }} with a summary.{% if without %} {{ "{:,}".format(without) }} more {{ 'has' if without == 1 else 'have' }} none.{% endif %}
+{%- elif without %}Nothing was read: {{ "none of " ~ "{:,}".format(without) ~ " conversations has" if without != 1 else "the only conversation has no" }}{{ ' a' if without != 1 }} summary.
+{%- else %}Nothing was read: there is no conversation{{ ' with ' ~ q.person if q.person }}{{ ' in these dates' if q.date_from or q.date_to }}.{% endif %}{% endmacro %}
+{% macro search_instead(q) %}{% if searchable %}<form method="post" action="/search" class="inline-form" data-key="search-instead">{{ whose() }}<input type="hidden" name="q" value="{{ q.question|truncate(longest, false, '', 0) }}"><input type="hidden" name="person" value="{{ q.person_id or '' }}"><button>Search the messages instead</button></form>{% endif %}{% endmacro %}
 {% block body %}
 <p class="lede ask-q" data-key="question">{{ q.question }}</p>
 <p class="key" data-key="filters">Asked {{ q.asked.strftime('%-d %b %Y at %H:%M') }}, about {{ 'conversations with ' ~ q.person if q.person else 'all your conversations' }}{% if q.date_from and q.date_to %} from {{ q.date_from.strftime('%-d %b %Y') }} to {{ q.date_to.strftime('%-d %b %Y') }}{% elif q.date_from %} from {{ q.date_from.strftime('%-d %b %Y') }} on{% elif q.date_to %} up to {{ q.date_to.strftime('%-d %b %Y') }}{% endif %}.</p>
@@ -45,14 +51,18 @@
 {% if q.declined %}<p class="prose">You declined the request, so it wasn't sent.</p>
 {% else %}<p class="bad">The question couldn't be answered{% if q.attempts %} after {{ q.attempts }} tr{{ 'y' if q.attempts == 1 else 'ies' }}{% endif %}.{% if q.error %} <span class="muted">{{ q.error }}</span>{% endif %}</p>{% endif %}
 {{ ask_again(q) }}
+{{ search_instead(q) }}
 </section>
 {% else %}
 <section data-key="answer">
 <h2>Answer</h2>
 {% if q.answer %}<p class="prose answer">{{ q.answer }}</p>
 {% elif q.read %}<p class="prose">{{ 'The outside' if q.outside else 'Your' }} model gave no answer.</p>
+{% elif q.fit.summarised is defined %}{# the line below says it #}
 {% elif q.fit.not_indexed %}<p class="prose">Nothing was read.</p>
 {% else %}<p class="prose">No summarised conversation matches, so nothing was read. Widen the dates or pick someone else, or wait until more conversations are summarised. Chats and people you keep out are never read.</p>{% endif %}
+{% if q.fit.summarised is defined %}<p class="{{ 'key' if q.read else 'prose' }}" data-key="looked-at">{{ looked_at(q) }}</p>{% endif %}
+{{ search_instead(q) }}
 {% if q.fit.not_indexed %}<p class="key" data-key="not-indexed">{{ "{:,}".format(q.fit.not_indexed) }} summarised conversation{{ 's' if q.fit.not_indexed != 1 }} that this question allows {{ 'were' if q.fit.not_indexed != 1 else 'was' }}n't indexed yet when it was answered, so it couldn't find {{ 'them' if q.fit.not_indexed != 1 else 'it' }}. {% if indexing and refused %}Nothing goes to the embedding model now, so {{ 'they' if q.fit.not_indexed != 1 else 'it' }} can't be indexed. <a href="/ask">Ask</a> says why.{% elif indexing %}Ask again once {{ 'they are' if q.fit.not_indexed != 1 else 'it is' }}.{% else %}Indexing is off (<code>TEALEAVES__ANALYSIS__EMBEDDINGS</code> on the server), so asking again wouldn't change that.{% endif %}</p>{% endif %}
 {% if not q.read %}<p class="key" data-key="made-by">Searched {{ q.answered.strftime('%-d %b %Y at %H:%M') }}{% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}. With nothing to read, {{ 'the outside' if q.outside else 'your' }} model wasn't asked.</p>
 {% else %}<p class="key" data-key="made-by">Answered {{ q.answered.strftime('%-d %b %Y at %H:%M') }} by {{ 'the outside model' if q.outside else q.model }} ({{ q.prompt_version }}){% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}.{{ example() }} The answer comes from summaries, not from the messages themselves, so open a conversation to check it.</p>{% endif %}
