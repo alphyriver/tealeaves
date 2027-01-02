@@ -1,4 +1,4 @@
-"""Writes requirements/models.txt, called by tools/lock.sh (#351): the two spaCy models the anonymiser finds names with,
+"""Writes requirements/models.txt, called by tools/lock.sh (#351): the spaCy models the anonymiser finds names with,
 each a release wheel at a fixed address with its hash. They aren't on PyPI, so pip-tools can't lock them from a version.
 
 A model works with one minor version of spaCy, but its wheel doesn't say so, so pip would install one that doesn't
@@ -21,7 +21,7 @@ from email.parser import Parser
 import lock_gpu
 from lock_gpu import NEEDS, name_of, needs, pins, unmet
 
-MODELS = ("en_core_web_sm", "zh_core_web_sm")   # those Anonymiser loads (tealeaves/privacy/anonymiser.py)
+MODELS = ("en_core_web_sm", "zh_core_web_sm", "xx_ent_wiki_sm")   # those Anonymiser loads (tealeaves/privacy/anonymiser.py)
 COMPATIBILITY = "https://raw.githubusercontent.com/explosion/spacy-models/master/compatibility.json"
 WHEEL = "https://github.com/explosion/spacy-models/releases/download/{0}-{1}/{0}-{1}-py3-none-any.whl"
 MADE_FOR = "# Made by tools/lock.sh for spaCy "
@@ -36,7 +36,7 @@ def problems() -> list[str]:
     lock, image = lock_gpu.REQ / "models.txt", pins(lock_gpu.REQ / "image.txt")
     models, spacy = pins(lock), image.get("spacy", "none")
     if models.keys() != {name_of(m) for m in MODELS}:
-        return [f"requirements/models.txt doesn't hold exactly {' and '.join(MODELS)}"]
+        return [f"requirements/models.txt doesn't hold exactly {', '.join(MODELS)}"]
     out = [f"{name} {version} is for spaCy {minor(version)}, and requirements/image.txt has {spacy}"
            for name, version in models.items() if minor(version) != minor(spacy)]
     return out + [f"the spaCy models need {need}, and requirements/image.txt has {has}" for need, has in unmet(lock, image)]

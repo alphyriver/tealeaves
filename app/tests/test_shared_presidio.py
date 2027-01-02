@@ -84,6 +84,28 @@ def test_a_text_presidio_fails_on_doesnt_hold_up_the_next(caplog):
     assert "presidio failed: ValueError" in caplog.text and "Ana" not in caplog.text
 
 
+class _Languages:
+    """Notes what it is asked, and finds its language's name."""
+    def __init__(self, *languages):
+        self.supported_languages, self.asked = languages, []
+
+    def analyze(self, text, language, entities):
+        self.asked.append((language, entities))
+        return [SimpleNamespace(start=0, end=1, entity_type=language, score=0.9)]
+
+
+@pytest.mark.parametrize("languages, text, kinds, asked", [
+    (("en", "zh", "xx"), "Jonas kommt", ("PERSON", "URL", "LOCATION"), [("en", ["PERSON", "URL", "LOCATION"]), ("xx", ["PERSON", "LOCATION"])]),
+    (("en", "zh", "xx"), "Ana is here", ("PERSON",), [("en", ["PERSON"]), ("xx", ["PERSON"])]),
+    (("en", "zh", "xx"), "Ana is here", ("URL",), [("en", ["URL"])]),
+    (("en", "zh", "xx"), "小明 and Ana", ("PERSON",), [("zh", ["PERSON"])]),
+    (("en", "xx"), "小明 and Ana", ("PERSON",), [("en", ["PERSON"]), ("xx", ["PERSON"])]),
+    (("en",), "Jonas kommt", ("PERSON",), [("en", ["PERSON"])])])
+def test_two_models_read_what_isnt_chinese(languages, text, kinds, asked):
+    engine = _Languages(*languages)
+    assert [r.entity_type for r in anonymiser.presidio_finds(engine, text, kinds)] == [x for x, _ in asked] and engine.asked == asked
+
+
 @pytest.mark.parametrize("fail", [False, True])
 def test_memory_is_handed_back_after_each_text_and_after_the_build(monkeypatch, fail):
     back = []

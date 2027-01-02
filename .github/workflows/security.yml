@@ -107,6 +107,16 @@ jobs:
             done
           done
 
+      # The tests have stand-ins for the models that find names, so an update that breaks one shows here (#8).
+      - name: The name finder in the image finds a German name
+        run: |
+          docker run --rm --entrypoint python tealeaves-scan/app:ci -c '
+          from tealeaves.privacy.anonymiser import presidio_finds, shared_presidio
+          engine, text = shared_presidio(), "Der Vater von Klaus Hofmann wohnt in Köln."
+          engine.supported_languages = ["xx"]  # this model alone: the English one reads more words as the name
+          found = [text[r.start:r.end] for r in presidio_finds(engine, text, ["PERSON"])]
+          assert found == ["Klaus Hofmann"], found'
+
       - name: Scan both images
         run: |
           set -o pipefail

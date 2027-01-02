@@ -18,7 +18,7 @@ The Python packages in [`app/requirements/`](https://github.com/kissahq/tealeave
 
 | Model | Used for | Licence |
 |---|---|---|
-| [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0) and [zh_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/zh_core_web_sm-3.8.0) 3.8.0 | Finding names in English and Chinese | MIT |
+| [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0), [zh_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/zh_core_web_sm-3.8.0) and [xx_ent_wiki_sm](https://github.com/explosion/spacy-models/releases/tag/xx_ent_wiki_sm-3.8.0) 3.8.0 | Finding names in English, Chinese and other languages | MIT |
 
 ## Downloaded when you use them
 

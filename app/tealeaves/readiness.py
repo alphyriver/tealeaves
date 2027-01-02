@@ -123,11 +123,13 @@ def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, asks: 
     """(state, what it means) of a feature some jobs make. ready: what to say when it has made something, None when it
     hasn't; first: what it waits for before there is any job. asks: the types among them that ask a model, or none. newest: a
     job that went well settles every failed one before it, as a question does; otherwise only the same job does."""
-    n = dict(conn.execute(
-        """SELECT status, count(*) FROM jobs f WHERE type = ANY(%s) AND status <> 'done'
-             AND NOT (status = 'failed' AND EXISTS (SELECT 1 FROM jobs d WHERE d.id > f.id AND d.status = 'done'
-                                                      AND (d.dedupe_key = f.dedupe_key OR %s AND d.type = f.type)))
-           GROUP BY 1""", (list(types), newest)).fetchall())
+    n = dict(conn.execute("SELECT status, count(*) FROM jobs WHERE type = ANY(%s) AND status <> 'done' GROUP BY 1",
+                          (list(types),)).fetchall())
+    if n.get("failed"):
+        n["failed"] = conn.execute(
+            f"""SELECT count(*) FROM ({jobs.NOT_REDONE}) f LEFT JOIN (SELECT type, max(id) AS id FROM jobs WHERE status = 'done' GROUP BY 1) last
+                    USING (type) WHERE type = ANY(%s) AND NOT (%s AND f.id < coalesce(last.id, 0))""",
+            (list(types), newest)).fetchone()[0]
     whys = _whys(conn, c, asks)
     if (stopped := _all_held(whys)) and all(_no_model(conn, c, t) for t in asks):  # said also before there is any job
         return "waiting", stopped

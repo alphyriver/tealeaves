@@ -359,7 +359,9 @@ class Checks:
 
     def progress_bar(self, width: str, still: bool) -> None:
         p = self.page(width, "/status", reduced_motion="reduce" if still else "no-preference")
+        # Its width is read first: a bar that the browser hasn't laid out yet has no figure to move from, and jumps (#694)
         took = p.evaluate("""() => { const bar = document.querySelector('.steps .bar i');
+            getComputedStyle(bar).width;
             bar.style.width = '10%'; return document.getAnimations().filter((a) => a.effect.target === bar)
                 .map((a) => a.effect.getTiming().duration); }""")
         self.check("a progress bar " + ("jumps to" if still else "takes 300 ms to reach") + " its new figure",
