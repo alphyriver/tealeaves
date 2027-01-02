@@ -44,7 +44,7 @@ def net(wire, monkeypatch):  # noqa: F811
                 return own
         return plain(request)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, request: (request.read(), answer(request))[1])
-    monkeypatch.setattr(models, "set_up", lambda conn, c: True)
+    monkeypatch.setattr(models, "has_search", lambda conn, c: True)
     return wire
 
 

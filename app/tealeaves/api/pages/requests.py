@@ -327,7 +327,7 @@ def requests_checks(request: Request, text: str = "", sample: bool = False):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         gate_st = gate.status(conn, c)
-        example, model = _sample(conn, c, text) if asked else None, models.set_up(conn, c)
+        example, model = _sample(conn, c, text) if asked else None, models.has_reader(conn, c)
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
         # where text leaves without the extra check: on As written, and on My own decision while it is off for that way out
         unread = [level.TITLES[way] for way in level.WAYS if level.of(c, way) >= level.AS_WRITTEN

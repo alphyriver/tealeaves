@@ -851,6 +851,8 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
 @pytest.mark.usefixtures("models_here")
 def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
     import tealeaves.llm
+    from tealeaves import config as cfg
+    from tealeaves.privacy import gate
     _seed_sessions(conn)
 
     class Broken:
@@ -868,6 +870,7 @@ def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
     monkeypatch.setattr(tealeaves.llm, "LLM", Broken)
     with pytest.raises(SystemExit, match="no conversation got a valid summary from both models"):
         _run("model-bakeoff", "-n", "2")
+    assert cfg.get_state(conn, gate.READ_BY_HAND_KEY)  # they did read, though no batch says so (#296)
     assert conn.execute("SELECT count(*) FROM check_batches WHERE purpose = 'model'").fetchone()[0] == 0
 
 
@@ -884,6 +887,8 @@ def test_python_dash_m_runs_main(tmp_path, monkeypatch, capsys):
 def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, monkeypatch, capsys):
     import tealeaves.__main__ as cli
     import tealeaves.llm
+    from tealeaves import config as cfg
+    from tealeaves.privacy import gate
     _seed_sessions(conn, n_sessions=3)
     calls = []
 
@@ -908,7 +913,7 @@ def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, 
     assert "Answers identical one at a time and 2 at once: 3 of 3." in out
     assert "GPU memory in use (used, total): before 1000 MiB, 16000 MiB" in out
     assert "set analysis.model_slots: 2 with llama-server --parallel 2." in out
-    assert calls[0] == ("local-reader", 0, True)
+    assert calls[0] == ("local-reader", 0, True) and cfg.get_state(conn, gate.READ_BY_HAND_KEY)
     Steady.drift = True
     calls.clear()
     with pytest.raises(SystemExit) as e:
@@ -921,11 +926,13 @@ def test_slots_check_needs_conversations_and_reads_no_gpu_quietly(conn, secrets,
     import subprocess
     import tealeaves.__main__ as cli
     from tealeaves import config as cfg
+    from tealeaves.privacy import gate
     me = conn.execute("INSERT INTO persons (display_name) VALUES ('Me') RETURNING id").fetchone()[0]
     cfg.set_state(conn, "me_person_id", me)
     conn.commit()
     with pytest.raises(SystemExit, match="no conversation of six messages or more"):
         _run("slots-check")
+    assert not cfg.get_state(conn, gate.READ_BY_HAND_KEY)
 
     def missing(*a, **kw):
         raise FileNotFoundError("nvidia-smi")

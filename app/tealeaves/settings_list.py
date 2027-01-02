@@ -102,7 +102,8 @@ SETTINGS = [
     S("GPU", "models", "`nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used"),
     S("LLM_API_BASE", "models", "Your own model server's address, ending in `/v1`", again=MEASURE_READER),
     S("LLM_READER", "models", "The reading model: it writes summaries and ratings, and answers questions. After a "
-      "change, what the old one wrote stays until you [make it again](../install/switching-models.md)", again=MEASURE),
+      "change, what the old one wrote stays until you [make it again](../install/switching-models.md). `none` leaves it out, and the "
+      "search model can still run", again=MEASURE),
     S("LLM_READER_ALT", "models", "A second reading model, for [comparing two](../install/tuning-models.md#compare-two-models)"),
     S("LLM_EMBED", "models", "The search model: an embedding model with 1024 dimensions. The search index is made again when it changes"),
     S("LLM_READER_API_BASE", "models", "The reading model's own address, when it runs on "

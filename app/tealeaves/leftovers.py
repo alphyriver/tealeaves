@@ -30,6 +30,22 @@ def _may_have_read(models: list[str]) -> str:
             f"outside your network, what it read can't be called back from here.")
 
 
+def _models_that_may(conn, c) -> list[str]:
+    """gate.may_have_read, without your own reading model where .env leaves it out and nothing says that one ever read here (#296): a
+    name that the gateway doesn't list counts as outside."""
+    found = gate.may_have_read(conn, c)
+    return [which for which in found if which != "own"] if cfg.reader_left_out() and not _read_here(conn) else found
+
+
+def _read_here(conn) -> bool:
+    """Whether anything says that a reading model of yours ever read here: what it used or wrote, two that were compared, a command
+    that had one read, or the note that it may have been outside your network."""
+    return any(cfg.get_state(conn, key) for key in (gate.MAYBE_OUTSIDE_KEY, gate.READ_BY_HAND_KEY)) or _any(
+        conn, """SELECT 1 FROM llm_usage WHERE route = 'local' AND job_type IS DISTINCT FROM 'embed'
+                 UNION ALL SELECT 1 FROM findings WHERE route = 'local'
+                 UNION ALL SELECT 1 FROM check_batches WHERE purpose = 'model'""")
+
+
 def _any(conn, sql: str, *args) -> bool:
     return conn.execute(f"SELECT EXISTS ({sql})", args).fetchone()[0]
 
@@ -93,10 +109,11 @@ def can_stay(conn, c, person: bool = False, people: bool = False, asked: list[st
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
                         f"Delete the exported results you no longer need. docker compose exec api ls {runs_dir} lists "
                         f"them, and docker compose exec api rm -r {runs_dir}/NAME deletes the one called NAME."))
-    if been := gate.were_outside(conn, c):  # the outbound log doesn't list what these read
+    read = _models_that_may(conn, c)
+    if (been := gate.were_outside(conn, c)) and (been == "did" or read):  # the outbound log doesn't list what these read
         out.append(Left("own_outside", "What your own models read at an outside address, which can include names. It can't "
                                        "be called back from here." if been == "did" else
-                        _may_have_read(gate.may_have_read(conn, c))))
+                        _may_have_read(read)))
     for to, who in (("outside", "What was already sent to an outside model"), ("mcp", "What a connected AI client already read")):
         if _any(conn, f"SELECT 1 FROM outbound_log WHERE destination = '{to}' AND level >= {level.AS_WRITTEN}"):
             out.append(Left(f"as_written_{to}", f"{who} as written, with the real names and messages. It can't be called back from here."))
