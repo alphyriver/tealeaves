@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_notice.html" import notice %}{% from "_sent.html" import sent_table %}{% from "_pager.html" import pager, same_rows %}{% from "_kind_tick.html" import kind_tick %}{% from "_privacy_level.html" import raised %}{% block title %}Requests{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}
-<p class="lede">What is waiting for your OK, and what was sent to an outside model or a connected app. Anything sent there uses stand-ins such as Person_001 for the names tealeaves finds, but a name can be missed.</p>
+<p class="lede">What is waiting for your OK, and what was sent to an outside model or a connected app.{% if not levels|selectattr("as_written")|list %} Anything sent there uses stand-ins such as Person_001 for the names tealeaves finds, but a name can be missed.{% endif %}</p>
 
 {{ raised(levels, 'requests', not (request.state.account and request.state.account.access == 'user')) }}
 {% macro raise_budget() %}<a class="button-link" href="/settings/sharing#budget">Raise the budget</a>{% endmacro %}
@@ -16,7 +16,7 @@
 {% if waiting %}
 <form method="post" action="/requests/waiting" class="asks">{{ same_rows(paged.keep) }}
 {% for w in waiting %}<div class="ask"><div><p class="name">{{ w.title }}{% if w.what %}, {{ w.what }}{% endif %}</p>
-<p class="muted">To {{ w.to }}. About {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}{{ ', checks passed' if gate_open }}.{{ ' On ' ~ w.level ~ '.' if w.level }}</p></div>
+<p class="muted">To {{ w.to }}. About {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}{{ ', checks passed' if gate_open and not w.as_written }}.{{ ' On ' ~ w.level ~ '.' if w.level }}</p></div>
 <div class="acts"><a class="button-link" href="/requests/waiting/{{ w.id }}{{ '?' ~ paged.keep|urlencode if paged.keep }}" aria-label="Preview {{ w.title }}">Preview</a>
 <button name="decline" value="{{ w.id }}" aria-label="Decline {{ w.title }}">Decline</button>
 <button class="primary" name="approve" value="{{ w.id }}" aria-label="Approve {{ w.title }}">Approve</button></div></div>

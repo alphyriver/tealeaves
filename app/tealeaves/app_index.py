@@ -37,6 +37,7 @@ from .config import Config
 from .llm import NotOnYourNetwork, PlaceUnknown, embed_alias
 from .privacy import anonymiser as an
 from .privacy import gate, level
+from .privacy.as_written import left_out_now
 from .privacy.names import NameModelUnavailable
 
 log = logging.getLogger(__name__)
@@ -140,8 +141,11 @@ class Names(an.Anonymiser):
     def __init__(self, conn, c: Config):
         super().__init__(conn, c, name_detector=None)
         # On the privacy level My own decision, a summary can be read by fewer checks (#595). It is read again once there are more
-        on = gate.left_on(c, "apps") if level.of(c, "apps") >= level.OWN_DECISION else gate.ALL_OF_THEM
+        on = gate.left_on(c, "apps") if level.of(c, "apps") == level.OWN_DECISION else gate.ALL_OF_THEM
         self.checks = "" if on >= gate.ALL_OF_THEM else "|".join(["fewer", *sorted(on)])
+        # On As written it has the real names, without those of people you forgot or keep out
+        if level.of(c, "apps") >= level.AS_WRITTEN:
+            self.checks = "as written"
         self._at: dict[bool, tuple[dict[str, list[int]], dict[str, list[int]]]] = {}  # {accents apart: (by first word, by first letters)}
 
     def _finder(self, surface: str, tok: str, form=str):
@@ -164,10 +168,16 @@ class Names(an.Anonymiser):
         return [names[i] for i in sorted(found) if names[i][0].letters in letters]
 
     def mark(self, text: str) -> str:
-        return self.keys.hash_as_written(f"app-summary|{self.checks}{self.with_known_names(text)}")
+        return self.keys.hash_as_written(f"app-summary|{self.checks}{self.as_shown(text)}")
+
+    def as_shown(self, text: str) -> str:
+        """with_known_names, or on As written what such an answer makes of a text."""
+        if self.checks != "as written":
+            return self.with_known_names(text)
+        return self.as_written([self.owner_as_self(text)], purpose="mcp:search", way="apps").payload[0]
 
     def names_digest(self) -> str:
-        return super().names_digest() + self.checks
+        return super().names_digest() + self.checks + (left_out_now(self.conn) if self.checks == "as written" else "")
 
 
 def _hold_marks(conn, wait_s: int) -> None:
@@ -289,7 +299,9 @@ def _prepare(conn, c: Config, llm, rows: list[tuple[int, int, str]]) -> None:
     marks = [names.mark(t) for t in texts]
     # Another embedding model needs a new vector, and no second reading
     words = {i: had[r[:2]][0] for i, r in enumerate(rows) if had.get(r[:2], ("", ""))[1] == marks[i]}
-    if todo := [i for i in range(len(rows)) if i not in words]:
+    if names.checks == "as written":
+        words = {i: names.as_shown(t) for i, t in enumerate(texts)}
+    elif todo := [i for i in range(len(rows)) if i not in words]:
         people = [_people_in(names.with_known_names(t)) for t in texts]
         anon = an.Anonymiser(conn, c, llm=llm)
         anon.before_the_wait = conn.commit
@@ -326,7 +338,7 @@ def prepare(conn, c: Config, llm, goes_first=lambda: None) -> tuple[int, bool]:
         conn.commit()
         if wanted(conn, c):
             fresh(conn, c, JOB_WAIT_S)
-    except (chats.Busy, Waiting):
+    except (chats.Busy, Waiting, an.ForgottenUnknown, level.Changed):
         conn.rollback()
         return 0, False  # the worker looks again every few minutes (embedding.queue_missing)
     if not waits(conn, c):
@@ -352,7 +364,7 @@ def prepare(conn, c: Config, llm, goes_first=lambda: None) -> tuple[int, bool]:
             log.warning("summaries couldn't be prepared for connected apps: %s", logs.what(e))
             _not_now(conn, part)
             return n, False
-        except (NotOnYourNetwork, PlaceUnknown, Waiting):
+        except (NotOnYourNetwork, PlaceUnknown, Waiting, level.Changed):
             conn.rollback()
             return n, False
     return n, len(rows) == AT_ONCE
@@ -377,5 +389,5 @@ def take(conn, c: Config, llm, now: dict[int, str]) -> None:
                            WHERE a.session_id = ANY(%s)""", (sorted(now),)).fetchall()
     names = Names(conn, c)
     if rows:
-        _store(conn, c, llm, [(sid, fid, text or "", cut(names.with_known_names(now[sid]), CHARS), names.mark(text or ""))
+        _store(conn, c, llm, [(sid, fid, text or "", cut(names.as_shown(now[sid]), CHARS), names.mark(text or ""))
                               for sid, fid, text in rows], WAIT_S)

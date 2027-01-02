@@ -51,7 +51,7 @@ def _held(conn) -> int:
 
 def _clean(payload: dict, replacements=()):
     from tealeaves.privacy.anonymiser import CleanPayload
-    return CleanPayload(payload, list(replacements), "mcp:check_next", every_check=True, _minted=True)
+    return CleanPayload(payload, list(replacements), "mcp:check_next", every_check=True, left_on=frozenset({"presidio", "name_model", "extra_check"}), _minted=True)
 
 
 def _person(conn, name: str) -> int:

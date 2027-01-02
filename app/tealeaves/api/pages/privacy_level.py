@@ -24,8 +24,9 @@ FROM = {"requests": "/requests", "status": "/status", "settings": "/settings/sha
 SWITCHES = {"presidio": "Presidio, the name finder", "name_model": "the name model", "extra_check": "the extra check"}
 
 
-def _page(way: str) -> str:
-    return f"/settings/privacy-level/{way}"
+def _page(way: str, to: str = "") -> str:
+    """The page for a way out. to: the one that asks before this level."""
+    return f"/settings/privacy-level/{way}" + ("/as-written" if to == "as_written" else "")
 
 
 def _to(path: str, **said) -> RedirectResponse:
@@ -53,7 +54,7 @@ def see(request: Request, way: str):
         c = cfg.Config.load(conn)
         on = level.of(c, way)
         return render(request, "settings_privacy_level.html", sec=settings_page.BY_ID["sharing"], way=way, to=level.TITLES[way],
-                      on=level.NAMES[on], careful=on == level.CAREFUL, line=c.env.get(level.WAYS[way]),
+                      on=level.NAMES[on], careful=on == level.CAREFUL, as_written=on >= level.AS_WRITTEN, line=c.env.get(level.WAYS[way]),
                       off=[words for key, words in SWITCHES.items() if key not in gate.left_on(c, way)],
                       caught=_caught(conn, c) if on == level.CAREFUL else None,
                       # Presidio can have been off then too: a figure with another setting of it doesn't count
@@ -61,18 +62,46 @@ def see(request: Request, way: str):
                       confirmed=auth.confirmed(conn, me.get("session_id")))
 
 
+@router.get("/settings/privacy-level/{way}/as-written", response_class=HTMLResponse)
+def see_as_written(request: Request, way: str):
+    if way not in level.WAYS:
+        return _to("/settings/sharing")
+    me = request.state.account
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        on = level.of(c, way)
+        if on >= level.AS_WRITTEN or c.env.get(level.WAYS[way]):
+            return _to(_page(way))
+        return render(request, "settings_as_written.html", sec=settings_page.BY_ID["sharing"], way=way, to=level.TITLES[way],
+                      on=level.NAMES[on], password=me["provider"] == "builtin", confirmed=auth.confirmed(conn, me.get("session_id")))
+
+
 @router.get("/settings/privacy-level/{way}/sign-in")
-def sign_in_again(request: Request, way: str):
-    return signin.sign_in_again(request, _page(way) if way in level.WAYS else "/settings/sharing")
+def sign_in_again(request: Request, way: str, to: str = ""):
+    return signin.sign_in_again(request, _page(way, to) if way in level.WAYS else "/settings/sharing")
+
+
+def _on_own_decision(c) -> list[dict]:
+    """The ways out that the checks' switches matter to beside Careful. As written has none of the checks, but for the reviewing
+    model's label tasks: they go to connected apps with stand-ins on every level, and then with the checks that are on."""
+    return [w for w in level.ways(c) if w["level"] == level.OWN_DECISION or w["way"] == "apps" and w["level"] >= level.AS_WRITTEN]
+
+
+def _why_it_matters(c) -> str:
+    """Why more names can leave, for the page that asks who you are."""
+    ways = _on_own_decision(c)
+    own = [w["to"] for w in ways if w["level"] == level.OWN_DECISION]
+    return " and ".join([f"My own decision is on for {' and '.join(own)}"] * bool(own)
+                        + ["the label tasks of connected apps go with the checks that are on"] * (len(own) < len(ways)))
 
 
 def drops(c, changes: dict) -> list[str]:
-    """The checks that these new settings switch off for a way out that isn't on Careful, in words. There a check that is off isn't
+    """The checks that these new settings switch off for a way out that goes by them (_on_own_decision), in words. There a check that is off isn't
     asked for, so more names leave: as big a step as raising the level. On Careful nothing leaves without them."""
     after = copy.deepcopy(c.data)
     for key, value in changes.items():
         cfg.set_path(after, key, value)
-    gone = set().union(*(gate.left_on(c, w["way"]) - gate.left_on(cfg.Config(after), w["way"]) for w in level.raised(c)))
+    gone = set().union(*(gate.left_on(c, w["way"]) - gate.left_on(cfg.Config(after), w["way"]) for w in _on_own_decision(c)))
     return [words for key, words in SWITCHES.items() if key in gone]
 
 
@@ -84,7 +113,7 @@ def proof(request: Request, conn, c, sec, form, off: list[str], action: str):
         return None
     me = request.state.account
     return render(request, "settings_switch_off.html", sec=sec, action=action, off=off, password=me["provider"] == "builtin",
-                  error=wrong if "password" in form else "", ways=[w["to"] for w in level.raised(c)],
+                  error=wrong if "password" in form else "", why=_why_it_matters(c),
                   fields=[(k, v) for k, v in form.multi_items() if k != "password"])
 
 
@@ -116,7 +145,7 @@ def raise_it(request: Request, way: str, to: str = Form(""), password: str = For
         if level.WAYS[way] in cfg.from_env().values:
             return _to(_page(way))  # which says what the line in .env does
         if wrong := _is_them(request, conn, password):
-            return _to(_page(way), error=wrong)
+            return _to(_page(way, to), error=wrong)
         level.choose(conn, way, to, request.state.account["id"])
     return _to("/settings/sharing", msg=f"{level.NAMES[level.LEVELS[to]]} is on for {level.TITLES[way]}.")
 

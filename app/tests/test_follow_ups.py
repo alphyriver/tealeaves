@@ -645,6 +645,8 @@ def test_what_a_check_read_is_kept_when_the_search_after_it_fails(conn, ana):
 
 def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "anonymiser.presidio", False)  # also for what is read when it is sent
     from tealeaves.analysis import llm_jobs
     from tealeaves.privacy import outbound
     _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, "nice"])])

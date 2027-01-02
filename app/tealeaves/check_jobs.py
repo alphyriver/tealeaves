@@ -342,7 +342,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
     limit = max(1, min(int(limit), MAX_TASKS))
     # A conversation is free text: it goes out only while the privacy gate is open (#3).
     # They always get stand-ins, on whichever level: the checks compare two models on the same text (#595).
-    st = level.status(ctx.conn, ctx.c, "apps")
+    st = level.status(ctx.conn, ctx.c, "apps", most=level.OWN_DECISION)
     if not st["open"]:
         return {"tasks": [], "notes": ["Label tasks wait until the privacy checks in tealeaves pass: "
                                        + "; ".join(gate.reasons(st, models.set_up(ctx.conn, ctx.c))) + ". The Requests page in tealeaves lists them."]}

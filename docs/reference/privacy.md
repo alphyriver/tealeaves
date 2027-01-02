@@ -9,7 +9,8 @@ no logins to WhatsApp or Instagram.
 - **You decide what is connected.** An AI client needs a token that you make. An outside model needs its key, and gets only the jobs
     that you give it. Neither is set up in a new install.
 - **They get stand-ins for the names that the app finds.** Now and then [a name is missed](how-names-are-replaced.md#known-limits),
-    and a detailed story can still point to a person.
+    and a detailed story can still point to a person. They get the real names only on the privacy level [As written](how-names-are-replaced.md#as-written), which
+    you choose yourself.
 - **Each send is listed.** Requests shows what kind of request went to an outside model or a connected app, when and how large, but
     not its text. What your own model reads outside your network isn't listed.
 - **The dashboards show figures and people's names,** never what anyone wrote.
@@ -22,8 +23,8 @@ no logins to WhatsApp or Instagram.
 | | Your own model, on your network | Your own model, anywhere else | An outside model | A connected app |
 |---|---|---|---|---|
 | **It is set up** | By you, or with the bundled Ollama | When you give it such an address, or the app can't tell where it runs | By you, for each job | By you, with a token |
-| **It reads** | The real names, or stand-ins if you choose them | Stand-ins | Stand-ins | Stand-ins |
-| **Text waits for** | Nothing | Presidio and the name-detection model, where they are switched on | Every privacy check, unless you [raise its level](how-names-are-replaced.md#my-own-decision) | The same. Figures and dates wait only while a check that is switched on doesn't work |
+| **It reads** | The real names, or stand-ins if you choose them | Stand-ins | Stand-ins, unless you choose [As written](how-names-are-replaced.md#as-written) | The same |
+| **Text waits for** | Nothing | Presidio and the name-detection model, where they are switched on | Every privacy check, unless you [raise its level](how-names-are-replaced.md#raising-a-level-and-going-back) | The same. Figures and dates wait only while a check that is switched on doesn't work |
 | **You approve** | Nothing | Nothing | The first request of each kind, every one, or none, as you choose | The token. For the check tasks, also the first of each kind |
 | **Listed on Requests** | No | No | Yes | Yes |
 | **It can cost** | Nothing | What its provider asks | What its provider asks, up to your monthly budget of tokens | Nothing here. Its own provider can ask for it |
@@ -45,7 +46,7 @@ you download from can send the large files from storage addresses of their own, 
 | Ollama (`registry.ollama.ai`, `ollama.com`) | With the bundled Ollama: a model is missing. With `OLLAMA_NO_CLOUD=0`, it also fetches a public list of suggested models every few hours, and runs the cloud models you choose | The name of the model it downloads. A cloud model also gets what it is asked to read |
 | Telegram | You connect your account to pull chats | Your login, and which chats to fetch. Nothing that tealeaves made |
 | Your model server | You set `LLM_API_BASE` | What your own model reads: real names at an address known to be on your network, stand-ins at any other |
-| The outside model's provider | You switch it on for a job | Requests with stand-ins |
+| The outside model's provider | You switch it on for a job | Requests with stand-ins, or as written if you choose that |
 | Your notification service, or your mail server | You switch the [reminder](../guides/reminder.md) on, or send a test | How many things there are to follow up on, or are due today, and a link to your tealeaves. No name and no text. The service also sees your server's internet address and when it was sent |
 | The sign-in provider | You set up single sign-on | What signing in needs |
 | Your S3 server | You keep profile pictures there | The pictures, encrypted |

@@ -35,7 +35,7 @@ def test_raising_takes_the_password_and_going_back_one_press(app, conn):
     for way, to in level.TITLES.items():
         page = _page(a, PAGE + way)
         assert "Careful is on now." in page and "Switch to My own decision" in page and "autocomplete=\"current-password\"" in page
-        for data in ({}, {"to": "own_decision"}, {"to": "own_decision", "password": "not it"}, {"to": "as_written", "password": PASSWORD},
+        for data in ({}, {"to": "own_decision"}, {"to": "own_decision", "password": "not it"}, {"to": "as written", "password": PASSWORD},
                      {"to": "careful", "password": PASSWORD}):
             assert a.post(PAGE + way, data=data).status_code == 303
             assert _now(conn)[way] == "Careful", data
@@ -105,8 +105,8 @@ def sam(app, conn, provider):
     return c
 
 
-def _sign_in_again(c, provider, way="outside"):
-    r = c.get(f"{PAGE}{way}/sign-in")
+def _sign_in_again(c, provider, way="outside", to=""):
+    r = c.get(f"{PAGE}{way}/sign-in{to}")
     assert "prompt=login" in r.headers["location"] and "max_age=0" in r.headers["location"]
     return c.get(f"/auth/callback?code=the-code&state={provider.authorize(r.headers['location'])}")
 
@@ -160,6 +160,37 @@ def test_a_second_sign_in_that_proves_nothing(app, conn, provider, sam, what, sa
     assert _now(conn)["outside"] == "Careful"
 
 
+# ---------------------------------------------------------------- the third level, As written
+
+def test_the_page_says_what_goes_and_asks_for_the_password(app, conn):
+    a = admin(app)
+    for way, to in level.TITLES.items():
+        assert f'href="{PAGE}{way}/as-written"' in _page(a, PAGE + way)
+        page = _page(a, f"{PAGE}{way}/as-written")
+        assert "Careful is on now." in page and "what other people wrote to you" in page and "can't be taken back" in page
+        r = a.post(PAGE + way, data={"to": "as_written", "password": "not it"})
+        assert r.headers["location"].startswith(f"{PAGE}{way}/as-written?error=") and _now(conn)[way] == "Careful"
+        a.post(PAGE + way, data={"to": "as_written", "password": PASSWORD})
+        assert _now(conn)[way] == "As written"
+        for where in ("/settings", "/requests", "/status"):
+            said = _page(a, where)
+            assert f"As written is on for {to}. Real names and messages leave as they are." in said.replace("</p> <p>", " ").replace("</p><p>", " "), where
+        assert a.get(f"{PAGE}{way}/as-written").headers["location"] == PAGE + way
+        assert "uses stand-ins" not in _page(a, "/requests") and "nothing is checked" in _page(a, "/requests/checks")
+        a.post(f"{PAGE}{way}/careful")
+        assert _now(conn)[way] == "Careful"
+    for path in ("email/as-written", "email/sign-in?to=as_written"):
+        assert a.get(PAGE + path).status_code == 303
+
+
+def test_with_single_sign_on_you_come_back_to_the_page_you_were_on(app, conn, provider, sam):
+    assert "/sign-in?to=as_written" in _page(sam, PAGE + "outside/as-written")
+    provider.claims = {"auth_time": int(time.time())}
+    assert _sign_in_again(sam, provider, "outside", "?to=as_written").headers["location"] == PAGE + "outside/as-written"
+    sam.post(PAGE + "outside", data={"to": "as_written"})
+    assert _now(conn)["outside"] == "As written"
+
+
 # ---------------------------------------------------------------- switching a check off on My own decision
 
 CHECKS = {"anonymiser.presidio": "on", "anonymiser.llm_sweep": "on", "anonymiser.llm_sweep_mcp": ""}
@@ -193,6 +224,18 @@ def test_switching_a_check_off_asks_for_the_password_where_a_level_is_raised(app
     a.post(save, data=CHECKS | {"anonymiser.llm_sweep_mcp": "on"})
     a.post(save, data=CHECKS)                                 # only connected apps have that one, and they are on Careful
     assert _checks(conn) == CHECKS
+    a.post(PAGE + "outside", data={"to": "as_written", "password": PASSWORD})
+    a.post(save, data=off)                                    # As written has none of them
+    assert _checks(conn) == off
+    a.post(save, data=CHECKS)
+    a.post(PAGE + "apps", data={"to": "as_written", "password": PASSWORD})  # but for the label tasks of apps, with stand-ins on every level
+    page = " ".join(a.post(save, data=off).text.split())
+    assert "More names can leave then, as the label tasks of connected apps go with the checks that are on." in page and _checks(conn) == CHECKS
+    a.post(PAGE + "outside", data={"to": "careful"})
+    a.post(PAGE + "outside", data={"to": "own_decision", "password": PASSWORD})
+    assert f"{ASKS}the outside model and the label tasks of connected apps go" in " ".join(a.post(save, data=off).text.split())
+    a.post(save, data=off | {"password": PASSWORD})
+    assert _checks(conn) == off
 
 
 def test_going_back_to_the_file_asks_too(app, conn, tmp_path, monkeypatch):
@@ -240,7 +283,7 @@ def test_a_line_in_env_wins_and_the_pages_say_so(app, conn, monkeypatch):
     assert _now(conn)["apps"] == "Careful"       # nothing was stored under the line
 
 
-@pytest.mark.parametrize("line", ["Own_decision", "2", "my own decision", "true", "as_written"])
+@pytest.mark.parametrize("line", ["Own_decision", "2", "my own decision", "true", "as written"])
 def test_a_line_that_cannot_be_read_is_careful_and_status_says_so(app, conn, monkeypatch, line):
     for key in (OUTSIDE, APPS):
         cfg.set_ui_setting(conn, key, "own_decision")
@@ -250,7 +293,7 @@ def test_a_line_that_cannot_be_read_is_careful_and_status_says_so(app, conn, mon
     assert set(_now(conn).values()) == {"Careful"}
     page = _page(admin(app), "/status")
     for key in (OUTSIDE, APPS):
-        assert f"{key} counts as careful. It takes careful or own_decision." in page and RAISED not in page
+        assert f"{key} counts as careful. It takes careful, own_decision or as_written." in page and RAISED not in page
     monkeypatch.setenv(cfg.env_name(OUTSIDE), "")       # as if it weren't there
     assert _now(conn) == {"outside": "My own decision", "apps": "Careful"}
 
@@ -290,13 +333,15 @@ def test_privacy_checks_says_where_your_own_model_reads_the_text_once_more(app, 
     conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.llm_sweep', 'false', 'ui')")
     assert f"to an outside model or a connected app {once}" in said() and "without that" not in said()
     cfg.set_ui_setting(conn, OUTSIDE, "own_decision")
-    assert f"to connected apps {once}" in said() and "off, so text goes to the outside model without that." in said()
+    assert f"to connected apps {once}" in said() and "To the outside model it goes without that." in said()
     cfg.set_ui_setting(conn, APPS, "own_decision")
-    assert once not in said() and "off, so text goes to the outside model and connected apps without that." in said()
+    assert once not in said() and "Your own model doesn't read it once more for names now" in said()
     cfg.set_ui_setting(conn, "anonymiser.llm_sweep_mcp", True)
     assert f"to connected apps {once}" in said()
     cfg.set_ui_setting(conn, "anonymiser.llm_sweep", True)
     assert f"to an outside model or a connected app {once}" in said() and "without that" not in said()
+    cfg.set_ui_setting(conn, APPS, "as_written")
+    assert f"to the outside model {once}" in said() and "To connected apps it goes without that." in said()
 
 
 def test_a_way_out_that_is_not_there(app):

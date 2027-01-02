@@ -171,7 +171,7 @@ SETTINGS = [
       "import. With Yes, t" + SENDS[1:], unless="a job is set to the outside model"),
     S("analysis.outside.privacy_level", "privacy", "What has to hold before text goes to the outside model. careful: every "
       "[privacy check](how-names-are-replaced.md#when-text-has-to-wait) passes. own_decision: the checks that are on have to work, "
-      "but how many names they caught on your chats no longer decides", "Privacy level of the outside model", when=NOW),
+      "but how many names they caught on your chats no longer decides. as_written: real names and messages go, and nothing is checked", "Privacy level of the outside model", when=NOW),
     S("mcp.privacy_level", "privacy", "The same for connected apps", "Privacy level of connected apps", when=NOW),
     S("analysis.outside.require_preview", "privacy", "Asking before a send: per_job_type approves a kind of request for 30 "
       "days, always asks about each one, never sends without asking", when=NOW),
