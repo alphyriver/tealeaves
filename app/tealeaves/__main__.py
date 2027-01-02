@@ -300,7 +300,7 @@ def _eval_by_language(a):
     ran = ["Presidio" if c.get("anonymiser.presidio", True) else "no Presidio", "the capitalised words",
            ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in model.items() if v) if model else "no name finder",
            "no model of your own" if no_sweep else "your own model"]
-    print(f"{names_by_language.table(counts, detector is not None)}\n\nWith {'; '.join(ran)}. {len(rows)} short messages, read one "
+    print(f"{names_by_language.table(counts, detector is not None)}\n\nWith {'; '.join(ran)}. {len(rows)} messages, most of them short, read one "
           f"after the other. 1,000 like these take about {seconds:.0f} s.")
     print(f"Words that are names too, such as grace, mark and will, in messages where they are only words: {words['gone']} of "
           f"{words['words']} replaced ({words['gone'] / words['words']:.0%})"

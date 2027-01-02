@@ -14,9 +14,12 @@ Every text bound for an outside model or a connected app passes `privacy/anonymi
     you forgot are found too, [by their hashes](forgetting.md#their-name-in-other-peoples-messages), and become `[NAME]` (#598).
 2. **Patterns and NER**: emails, URLs, international phone numbers, street addresses, booking-style codes and dates; the
     [patterns of each country](how-names-are-replaced.md#patterns-for-a-country) you list in `anonymiser.regions` (none by default);
-    then Presidio with spaCy for names, places and organisations. Since 0.14.0 two models read
-    any text but Chinese, one for English and one for many languages (#8). Then, once you turn it on
-    (`anonymiser.name_model.enabled`), the name-detection model, which finds names written in lower case too.
+    then Presidio with spaCy for names, places and organisations. It has three models: one for English, one for many
+    languages (since 0.14.0, #8) and one for Chinese. The first two read any text without Chinese characters. A text with some is
+    read by all three, the first two without the Chinese characters and the Japanese kana in it. One that has no other letters is
+    read by the Chinese model alone. What any of them finds is replaced, and a text that one of them can't read isn't sent.
+    Then, once you turn it on (`anonymiser.name_model.enabled`), the name-detection model, which finds names written in lower
+    case too.
 3. **Local LLM sweep**: the local model lists anything still identifying, and its finds are saved so pass 1 catches them next time.
     Saved finds from Presidio, the name model and the sweep are counted by source on the Requests page, under Review the names
     found. If a batch of them starts replacing ordinary words, retire the finds from one check saved on or after a day there: they
@@ -198,8 +201,9 @@ outside model, go out only while every check passes; the Privacy checks page lis
     least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure
     first), is at most 30 days old, and measured the model the names service runs now (same model, weights, library version,
     threshold and training) with the Presidio, regions and extra-check settings of now. It must also have been made with the model
-    that the gateway has behind `local-reader` now, and with the installed versions of Presidio, spaCy and its models (#457): after
-    a change of any of them, measure again. A change behind the name is noticed within two minutes, and saved answers of the extra
+    that the gateway has behind `local-reader` now, with the installed versions of Presidio, spaCy and its models (#457), and with
+    each text read by the same ones of those models as now: after a change of any of them, measure again. With Presidio on,
+    0.14.0 needs a new one. A change behind the name is noticed within two minutes, and saved answers of the extra
     check go with the model that gave them. Other weights under the same name are noticed when the model server says which weights
     it has, as Ollama does (`llm.model_server`); where it doesn't, the page says so, and measuring again after such a change is up
     to you. It reads the messages training reads: no service lines, and nothing from chats that are kept out or skipped. For a

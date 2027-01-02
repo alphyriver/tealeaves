@@ -21,6 +21,7 @@ that lives in the secrets folder, never in Postgres.
 """
 from __future__ import annotations
 
+import copy
 import ctypes
 import hashlib
 import hmac
@@ -1120,11 +1121,19 @@ def _build_presidio():
 # What Presidio's finds depend on beside its settings (#457).
 _DETECTORS = ("presidio-analyzer", "spacy", "en-core-web-sm", "zh-core-web-sm", "xx-ent-wiki-sm")
 
+# Which models read which text (presidio_finds), kept with the versions: a change of it needs another value here
+_WHO_READS = {"text with Chinese": "all three, two of them without the Chinese"}
+
 
 @functools.lru_cache(maxsize=1)
-def detector_versions() -> dict[str, str | None]:
-    """{package: version} of what finds names here beside the models; None for one that isn't installed."""
+def _installed() -> dict[str, str | None]:
     return {name: name_model.version(name) for name in _DETECTORS}
+
+
+def detector_versions() -> dict[str, str | None]:
+    """{package: version} of what finds names here beside the models; None for one that isn't installed. With them,
+    which of them read which text. A measurement counts only while all of this is the same."""
+    return {**_installed(), **_WHO_READS}
 
 
 def shared_presidio():
@@ -1228,22 +1237,60 @@ NOT_STARTED = "it couldn't be started"
 PRESIDIO_RETRY_SECONDS = 300  # an engine that couldn't be built is tried again this much later
 
 
+# Chinese characters, and kana, which are Japanese beside them: the other two models were made from neither
+_NOT_FOR_THEM = re.compile(r"[\u3400-\u9fff々〆\u3041-\u309f\u30a1-\u30fa\u30fc-\u30ff\uff66-\uff9f]+")
+_AT_A_GAP = " \t\n,;:!?.()，、。；：！？（）「」"  # what a part of a find doesn't start or end with
+
+
+def _for_the_others(text: str) -> str | None:
+    """What the models that don't read Chinese are given of a text that has some, each character at its place in text; None when
+    it has no letters but those and kana. They would find only pieces of words there, which are saved and then replaced everywhere."""
+    without = _NOT_FOR_THEM.sub(lambda m: " " * len(m.group(0)), text)
+    return without if any(map(str.isalpha, without)) else None
+
+
+def _as_in(text: str, read: str, found) -> list:
+    """Finds in read as finds in text. One that goes on past Chinese which read has spaces for is one for each part around it:
+    its model never saw that there is something between them."""
+    out = []
+    for r in found:
+        if text[r.start:r.end] == read[r.start:r.end]:
+            out.append(r)
+            continue
+        at = r.start
+        for gap in [*_NOT_FOR_THEM.finditer(text, r.start, r.end), None]:
+            s, e = at, gap.start() if gap else r.end
+            at = gap.end() if gap else e
+            s, e = e - len(text[s:e].lstrip(_AT_A_GAP)), s + len(text[s:e].rstrip(_AT_A_GAP))
+            if s < e:
+                part = copy.copy(r)
+                part.start, part.end = s, e
+                out.append(part)
+    return out
+
+
 def presidio_finds(engine, text: str, entities) -> list:
-    """Presidio's results for entities in text at or above PRESIDIO_MIN_SCORE, read as Chinese when the text has
-    Chinese and the engine reads it. Any other text is read as English and, for names, by the model for many languages too:
-    nothing has to tell which language it is, and the two find more than either does, in English as well (#8). PresidioFailed
-    when it fails: nobody may take that for a text with no names in it (#454). The anonymiser and the name model's training
-    (#77) both read Presidio here.
+    """Presidio's results for entities in text at or above PRESIDIO_MIN_SCORE. A text is read as English and, for names, by the
+    model for many languages too: nothing has to tell which language it is, and the two find more than either does, in English as
+    well (#8). One with Chinese in it is read by the Chinese model, and by those two without the Chinese characters
+    (_for_the_others). Where there is no model for Chinese, they read all of it.
+    What several find is all returned, overlaps too: _apply joins them.
+    PresidioFailed when any of them fails: nobody may take that for a text with no names in it (#454). The anonymiser and the name
+    model's training (#77) both read Presidio here.
 
     Threads take turns. A long conversation needs 100 MB or more while it is read, so four calls at once could take
     the MCP server past its 1 GB limit (#161); what is found is the same either way."""
     if engine is None or not text.strip():
         return []
-    langs = ["zh"] if _CJK.search(text) and "zh" in engine.supported_languages else [x for x in ("en", ANY) if x in engine.supported_languages]
+    others = [x for x in ("en", ANY) if x in engine.supported_languages]
+    asked = [(lang, text) for lang in others]
+    if _CJK.search(text) and "zh" in engine.supported_languages:
+        rest = _for_the_others(text)
+        asked = [("zh", text), *((lang, rest) for lang in others if rest is not None)]
     with _PRESIDIO_TURN:
         try:
-            results = [r for lang in langs if (wanted := [x for x in entities if lang != ANY or x in _NAMED])
-                       for r in engine.analyze(text=text, language=lang, entities=wanted)]
+            results = [r for lang, read in asked if (wanted := [x for x in entities if lang != ANY or x in _NAMED])
+                       for r in _as_in(text, read, engine.analyze(text=read, language=lang, entities=wanted))]
         except Exception as e:
             log.warning("presidio failed: %s", type(e).__name__)
             raise PresidioFailed(type(e).__name__) from None

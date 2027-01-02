@@ -51,10 +51,30 @@ def test_the_chats_have_about_a_hundred_names_in_each_language_and_half_of_them_
         small[r["lang"]] += sum(map(by.in_small_letters, r["names"]))
         without[r["lang"]] += not r["names"]
     assert set(found) == set(by.LANGUAGES)
-    assert min(found.values()) >= 90 and set(without.values()) == {10}
+    parts = {lang for lang in found if "+" in lang}  # the texts with Chinese in them, a group in three parts
+    assert min(found[lang] for lang in found if lang not in parts) >= 90 and {without[lang] for lang in found if lang not in parts} == {10}
+    assert len(parts) == 3 and sum(found[lang] for lang in parts) >= 90 and {without[lang] for lang in parts} == {5}
     assert not small["zh"] and not small["ja"]
     assert all(0.4 < small[lang] / found[lang] < 0.65 for lang in found if lang not in ("zh", "ja")), small
     assert len({r["text"] for r in rows}) == len(rows)
+
+
+def test_the_texts_with_chinese_in_them_have_other_letters_too_and_some_are_long():
+    rows = [r for r in by.read() if "+" in r["lang"]]
+    for r in rows:
+        assert anonymiser._CJK.search(r["text"]) and re.search("[A-Za-z]", r["text"]), r["text"]
+        kana = re.search("[ぁ-ヺ]", r["text"]) is not None
+        assert kana == (r["lang"] == "ja+other"), r["text"]
+    long = [r["text"] for r in rows if r["lang"] == "other+zh" and len(r["text"]) >= 150]
+    assert len(long) >= 12 and sum(len(anonymiser._CJK.findall(t)) == 1 for t in long) >= 8
+
+
+def test_a_group_of_its_own_says_what_was_caught_and_what_else_went(conn, secrets, no_presidio, chats, monkeypatch, capsys):
+    chats.write_text(json.dumps({"lang": "other+zh", "text": "so quimby left gasthof 好", "names": ["quimby"]}, ensure_ascii=False) + "\n"
+                     + json.dumps({"lang": "zh+other", "text": "告诉quimby我不去了", "names": ["quimby"]}, ensure_ascii=False) + "\n")
+    _code, out = _measured(conn, chats, monkeypatch, capsys, Finds("quimby", "gasthof", "不去"))
+    assert "| With Chinese in it: other languages | 1 of 1 (100%) | 1 of 1 (100%) | 1 of 1 (100%) | 1 of 4 (25%) |" in out
+    assert "| With Chinese in it: Chinese with Latin names | 1 of 1 (100%) | 1 of 1 (100%) | 1 of 1 (100%) | 2 of 6 (33%) |" in out
 
 
 def test_a_name_in_small_letters():
