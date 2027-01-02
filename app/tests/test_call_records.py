@@ -218,11 +218,31 @@ def test_why_an_old_answer_was_refused_loses_its_quotes(conn):
     assert all(a["query"]["characters"] <= 99_999 for _d, a in kept)   # a length has no more digits than any other number
 
 
+def test_what_postgres_notes_about_the_records_is_as_new_as_they_are(conn):
+    """Migration 067 looks at the table again once it is done: pg_stats shows values of a column as they were when it last looked."""
+    from importlib import resources
+    conn.execute("""INSERT INTO mcp_calls (tool, args, status, detail)
+                    SELECT 'people', jsonb_build_object('query', %s || g), 'refused', 'the answer doesn''t match answer_schema: ' || %s || g
+                      FROM generate_series(1, 300) g""", (SECRET, SECRET))
+    for column in ("args", "detail"):  # as at the time of 067, whatever a later migration says of them
+        conn.execute(f"ALTER TABLE mcp_calls ALTER {column} SET STATISTICS 100")
+    conn.execute("ANALYZE mcp_calls")
+    noted = """SELECT count(*) FROM pg_stats WHERE tablename = 'mcp_calls'
+                AND concat(histogram_bounds::text, most_common_vals::text) LIKE '%%' || %s || '%%'"""
+    assert conn.execute(noted, (SECRET,)).fetchone()[0] == 2
+    conn.execute((resources.files("tealeaves.migrations") / "067_call_records.sql").read_text())
+    assert conn.execute(noted, (SECRET,)).fetchone()[0] == 0
+
+
 def test_the_update_is_quick_with_many_records_and_metrics(conn):
     """Each record is compared with the names of metrics, not with every value of each."""
     from importlib import resources
     conn.execute("""INSERT INTO metric_rollups (scope, period, period_start, metric, value)
                     SELECT 'all', 'day', date '1900-01-01' + g, 'messages.received', 1 FROM generate_series(1, 30000) g""")
+    # Postgres looked when there were none, and hasn't since. It keeps what it saw in an earlier test until that is cleared.
+    conn.execute("""SELECT pg_clear_attribute_stats('public', 'mcp_calls', attname, false) FROM pg_attribute
+                     WHERE attrelid = 'mcp_calls'::regclass AND attnum > 0 AND NOT attisdropped""")
+    conn.execute("ANALYZE mcp_calls")
     conn.execute("""INSERT INTO mcp_calls (tool, args, status)
                     SELECT 'get_metrics', jsonb_build_object('metrics', jsonb_build_array('messages', 'nothing' || g)), 'ok'
                       FROM generate_series(1, 10000) g""")
